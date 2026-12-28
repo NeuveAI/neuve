@@ -1483,6 +1483,7 @@ export const assessedOf = async (
   plan: ReadingPlan,
   hunks: ReadonlyMap<string, ManifestHunk>,
   keys: ReadonlyArray<string>,
+  conditions: Checkpoints.PlacedSection["conditions"] = [],
   signal?: AbortSignal,
 ) => {
   const sections = new Map(plan.sections.map((s) => [s.key, s]));
@@ -1501,6 +1502,7 @@ export const assessedOf = async (
     held.push({
       entry: { key, assess: judgement },
       ownedRanges: ownedRangesOf(section, hunks),
+      conditions,
     });
     files.set(section.path, held);
   }
@@ -1773,6 +1775,7 @@ export const readingStep = async (
     plan,
     hunks,
     p.assess ?? [],
+    inForce.conditions,
     signal,
   );
   const budget: ReturnType<typeof readingBudget> = readingBudget(

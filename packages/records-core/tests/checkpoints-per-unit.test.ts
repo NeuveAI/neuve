@@ -198,6 +198,43 @@ test("requirements that differ only in cites, kinds or proof stay apart; whitesp
   ]);
 });
 
+// Exact conditions must survive normalization. Shared historical assessments and ordinary copies
+// still fold spelling variants, and genuine copies of one condition still fold strictly.
+test("exact stated requirements keep their own identity alongside ordinary and historical copies", () => {
+  const conditions = [
+    { conditionId: "a", text: "Print Ada" },
+    { conditionId: "b", text: "Print ADA" },
+    { conditionId: "c", text: "Print  Ada" },
+  ];
+  const own = lines("src/a.ts", 1, 3);
+  const held = section("s", own, [
+    ...conditions.map(({ text }) => requirement(text, [own])),
+    requirement("Print ADA", [own], { agree: false }),
+    requirement("Name the user", [own]),
+    requirement("  NAME  the USER ", [own], { agree: false }),
+  ]);
+  const placed = Checkpoints.placeRequirements([
+    [held],
+    [{ ...held, checkpointBatch: "new", conditions }],
+  ]);
+  expect(
+    placed.map((unit) =>
+      unit.map(({ requirement: r }) => [r.requirement, r.agree]),
+    ),
+  ).toEqual([
+    [
+      ["Print Ada", false],
+      ["Name the user", false],
+    ],
+    [
+      ["Print Ada", true],
+      ["Print ADA", false],
+      ["Print  Ada", true],
+      ["Name the user", false],
+    ],
+  ]);
+});
+
 /** Stores a new-shape review whose one Assess class spans both batches, and reads its packet. */
 const spanning = async () => {
   const fixture = newShapeReview({ spans: true });

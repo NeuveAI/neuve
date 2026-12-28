@@ -2521,8 +2521,12 @@ const readPacketV2 = (
               joined.push({
                 entry: judgement,
                 ownedRanges: section.ownedRanges,
-                checkpointBatch:
-                  entry.checkpointScope === "batch" ? entry.batchId : undefined,
+                ...(entry.checkpointScope === "batch"
+                  ? {
+                      checkpointBatch: entry.batchId,
+                      conditions: manifest?.conditions?.rows,
+                    }
+                  : {}),
               });
           }
           if (judged) {

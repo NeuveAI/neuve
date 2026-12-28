@@ -1489,6 +1489,8 @@ export interface SettledInput {
   readonly base?: string | undefined;
   /** Each reading group's stored relation evidence: its confirmed caller rows link sections. */
   readonly evidence?: ReadonlyArray<GroupEvidence> | undefined;
+  /** The full recorded list for placement, including conditions beyond the Frame. */
+  readonly conditions?: Checkpoints.PlacedSection["conditions"];
   /** Each Frame row's condition id in the cycle's recorded list (`conditionIdsOf`). */
   readonly conditionIds?: ReadonlyMap<string, string> | undefined;
   /**
@@ -2014,7 +2016,9 @@ const guidedOf = (input: {
           input.requirements,
           (id) => records.get(id),
         );
-        if (requirements.length === 0) return check;
+        // Moving a requirement cannot clear a file's disagreement or stale proof.
+        // A proven row must still pass without the moved requirement's test exemption.
+        if (requirements.length === 0 && check.state !== "proven") return check;
         const met = judgement.rows.find(
           (answer) => answer.row === row.id && answer.status === "met",
         );
@@ -2526,6 +2530,7 @@ export const settledBatches = (input: SettledInput): SettledOutput => {
           {
             entry: decision.entry,
             checkpointBatch: mapGroup ?? undefined,
+            conditions: input.conditions,
             ownedRanges: ownedRangesOf(section, hunks),
             path: section.path,
           },

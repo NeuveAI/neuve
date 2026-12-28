@@ -1682,6 +1682,98 @@ test("Assess respects condition IDs and test exemptions, and Verify receives eve
   });
 }, 120_000);
 
+// A condition's exact spelling can be the behaviour under test. Folding it into a different
+// row would let Lane's listed candidates stand in for proof that Assess explicitly left empty.
+test("case and spaces in stated requirements keep each row's own missing proof", async () => {
+  const stated = [
+    'Calling greet("Ada") prints "Hi Ada".',
+    'Calling greet("ADA") prints "Hi ADA".',
+    'Calling greet("Ada") prints "Hi  Ada".',
+  ];
+  const cycleId = mintUlid();
+  const cited: string[][] = [];
+  let records: Records | undefined;
+  const result = await runReview({
+    directory: join(directory, "exact-conditions"),
+    base,
+    head,
+    cycleId,
+    message: "Greet the caller by name",
+    configure: async (input) => {
+      records = input.records as unknown as Records;
+      for (const id of await openOnBranch(records, cycleId, input, stated)) {
+        const prove = (kind: "test-run" | "log") =>
+          recordProof(records!, input, input.headOid, kind, id, "src/greet.ts");
+        cited.push([await prove("test-run"), await prove("log")]);
+      }
+      return input.config;
+    },
+    answer: answerer({
+      frame: { goal: "Name the caller", stratum: "nothing", sourceIds: [] },
+      linked: ["D1", "D2", "D3"],
+      assessment: () => ({
+        classes: [
+          {
+            S: [1],
+            c: "l",
+            v: "e",
+            F: [],
+            R: [0, 1, 2],
+            person: null,
+            gaps: null,
+          },
+        ],
+        factors: [],
+        impact: [],
+        requirements: stated.map((t) => ({
+          t,
+          kinds: ["test-run", "log"],
+          cites: ["1n1"],
+          testedBy: [],
+          testable: true,
+          untested: "",
+          proof: [],
+          agree: true,
+        })),
+      }),
+      rows: () =>
+        cited.map((cites, i) => ({
+          row: `D${i + 1}`,
+          reading: "The message names the caller.",
+          status: "met",
+          cites,
+        })),
+    }),
+  });
+  expect(result.outcome.status).toBe("completed");
+  const packet = await runIn(records!)(PublishedPackets.readStanding(cycleId));
+  if (packet?.kind !== "packet.published@2")
+    throw new Error("Missing published review");
+  const unit = packet.batches[0]!.units[0]!;
+  const rows = packet.conditions!.rows;
+  keep("exact-conditions.json", {
+    cited,
+    rows,
+    unit,
+    judged: judgedRows(result),
+  });
+  expect(unit.checkpoints.map((c) => [c.requirement, c.proof])).toEqual(
+    stated.map((text) => [text, "missing"]),
+  );
+  expect(new Set(rows.map((r) => r.conditionId)).size).toBe(stated.length);
+  for (const [i, row] of rows.entries()) {
+    expect(row.proofIds.toSorted()).toEqual(cited[i]!.toSorted());
+    expect(row.units[0]).toMatchObject({
+      status: "no-evidence",
+      proofState: "missing",
+    });
+  }
+  expect(
+    result.sent.some(({ agent }) => agent.startsWith("verify.claim.")),
+  ).toBe(false);
+  expect(await attachedEvents(records!)).toEqual([]);
+}, 120_000);
+
 const two = {
   base: {
     "src/a.ts": "export const a = (name: string) => `Hi`;\n",
@@ -1813,14 +1905,24 @@ test("a shared Assess class places each file’s requirements with its checkpoin
   }
 }, 120_000);
 
-/** Two readings name the same records without a line anchor. Only the first considers them sufficient. */
+/** Two readings name the same records without a line anchor. Only one considers them sufficient. */
 const twoReadings = async (
   state: "conflicting" | "thin",
-  firstBatch?: "src/a.ts" | "src/b.ts",
+  {
+    firstBatch,
+    exemptB,
+  }: {
+    firstBatch?: "src/a.ts" | "src/b.ts";
+    exemptB?: "without-test" | "uncited-test";
+  } = {},
 ) => {
   const cycleId = mintUlid();
-  const where = join(directory, `folded-${state}`, firstBatch ?? "together");
-  const first = firstBatch ?? "src/a.ts";
+  const where = join(
+    directory,
+    `folded-${state}`,
+    firstBatch ?? exemptB ?? "together",
+  );
+  const first = firstBatch ?? (exemptB ? "src/b.ts" : "src/a.ts");
   const published = Promise.withResolvers<void>();
   const text = "Both messages name the caller.";
   let records: Records | undefined;
@@ -1882,6 +1984,15 @@ const twoReadings = async (
             id!,
             "src/a.ts",
           ),
+        );
+      if (exemptB === "uncited-test")
+        await recordProof(
+          records,
+          input,
+          input.headOid,
+          "test-run",
+          id!,
+          "src/b.ts",
         );
       return input.config;
     },
@@ -1960,7 +2071,42 @@ test.each(["conflicting", "thin"] as const)(
     );
     expect(judgedRows(result)[0]!["units"]).toMatchObject([
       { path: "src/a.ts", status: "no-evidence", proofState: state },
-      { path: "src/b.ts", status: "no-evidence" },
+      { path: "src/b.ts", status: "no-evidence", proofState: state },
+    ]);
+    expect(await attachedEvents(records)).toEqual([]);
+  },
+  120_000,
+);
+
+// An exemption cannot stay on B after placement gives A the only checkpoint.
+// A test available on B cannot support the claim unless Verify inspected it.
+test.each(["without-test", "uncited-test"] as const)(
+  "a displaced test exemption cannot confirm the second reading (%s)",
+  async (exemptB) => {
+    const { records, result, packet, ids } = await twoReadings("thin", {
+      exemptB,
+    });
+    const [a, b] = packet.batches[0]!.units;
+    const row = b!.content.guided?.rows?.[0];
+    keep(`folded-${exemptB}.json`, {
+      units: [a, b],
+      rows: packet.conditions?.rows,
+      judged: judgedRows(result),
+    });
+    expect(a!.checkpoints).toMatchObject([{ proof: "thin", anchors: [] }]);
+    expect(b!.checkpoints).toEqual([]);
+    const proofState = exemptB === "without-test" ? "thin" : "proven";
+    expect(row).toMatchObject({
+      status: "no-evidence",
+      proofState,
+      rejections: [{ reason: "unconfirmed", proofIds: [...ids].sort() }],
+    });
+    expect(row?.inspections).toEqual(
+      [...ids].sort().map((proofId) => ({ proofId, status: "inspected" })),
+    );
+    expect(judgedRows(result)[0]!["units"]).toMatchObject([
+      { path: "src/a.ts", status: "no-evidence", proofState: "thin" },
+      { path: "src/b.ts", status: "no-evidence", proofState },
     ]);
     expect(await attachedEvents(records)).toEqual([]);
   },
@@ -1974,7 +2120,7 @@ test.each(["src/a.ts", "src/b.ts"] as const)(
   async (path) => {
     const { records, result, packet, repository } = await twoReadings(
       "conflicting",
-      path,
+      { firstBatch: path },
     );
     const first = result.publicationHistory.find(
       ({ event }) =>

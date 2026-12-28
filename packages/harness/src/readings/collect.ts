@@ -1929,6 +1929,7 @@ export const readingsPort = (
       head: manifest.range.headOid,
       base: manifest.range.mergeBase,
       evidence: groupEvidence,
+      conditions: recorded.conditions,
       conditionIds,
       attached: attachedByPath(recorded),
     });

@@ -3,6 +3,7 @@ import type {
   AssessedSection,
   CheckpointState,
   Citation,
+  CycleCondition,
   ProofKind,
   RecordEvent,
 } from "@neuve/records-schema";
@@ -477,6 +478,9 @@ type Requirement = Pick<
 export interface PlacedSection<R extends Requirement = JudgedRequirement> {
   /** The batch that assessed this section independently. Absent for a shared assessment. */
   readonly checkpointBatch?: string | undefined;
+  /** All conditions in force for this assessment. Omitted where placement ignored condition IDs. */
+  readonly conditions?:
+    ReadonlyArray<Pick<CycleCondition, "conditionId" | "text">> | undefined;
   readonly entry: {
     readonly key: string;
     readonly assess: {
@@ -494,8 +498,9 @@ const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 const asSet = (values: ReadonlyArray<string>) => [...new Set(values)].sort();
 
 /**
- * What identifies a requirement among a batch's sections: its text trimmed, with each run of
+ * What identifies copies of a requirement: its text trimmed, with each run of
  * whitespace made one space, and lower-cased, and its cites, kinds and proof, each as a set.
+ * Placement also distinguishes the condition whose exact words the requirement repeats.
  * Anchors are not part of it: every section of a class holds the class's requirements, each tied
  * to its own lines.
  */
@@ -551,6 +556,8 @@ export const placeRequirements = <R extends Requirement>(
         (requirement) => ({
           id: JSON.stringify([
             section.checkpointBatch,
+            section.conditions?.find((c) => c.text === requirement.requirement)
+              ?.conditionId,
             requirementIdentity(requirement),
           ]),
           section,
