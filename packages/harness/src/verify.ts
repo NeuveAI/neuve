@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 export const VERIFY_INPUT_CHARS = 24_000;
+export const VERIFY_EXCERPT_CHARS = 120;
 
 export const VerifySubmission = z.strictObject({
   decision: z.enum(["keep", "drop"]),
@@ -14,7 +15,7 @@ export const VerifyMetSubmission = z.strictObject({
   results: z
     .array(
       z.strictObject({
-        excerpt: z.string().max(120),
+        excerpt: z.string().max(VERIFY_EXCERPT_CHARS),
         outcome: z.enum(["supports", "refutes", "unobserved"]),
       }),
     )

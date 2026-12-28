@@ -9,6 +9,7 @@ import type { RangeView } from "../pipeline.ts";
 import type { AgentStep } from "../pi/stages/agent.ts";
 import { supportsInspection } from "../proof-state.ts";
 import {
+  VERIFY_EXCERPT_CHARS,
   VERIFY_INPUT_CHARS,
   VerifySubmission,
   VerifyMetSubmission,
@@ -162,7 +163,7 @@ type Excerpt = {
   readonly inspection?: ProofInspection;
 };
 
-/** Divide the space left by the claim and headings evenly among the cited excerpts. */
+/** Share space evenly for source context. Only whole observations can establish a met claim. */
 const verificationTask = (
   body: string,
   excerpts: ReadonlyArray<Excerpt>,
@@ -192,10 +193,30 @@ const verificationTask = (
     Math.min(Math.floor(room / 2), textRoom - excerpts.length * marker.length),
     "\n[evidence truncated]\n",
   );
-  const perExcerpt = Math.floor((textRoom - section.length) / excerpts.length);
-  const rendered = excerpts.map(({ heading, text, inspection }) => {
-    // A met check needs the whole condition to inspect an observation against it.
-    const limit = inspection && section !== body ? 0 : perExcerpt;
+  const remaining = textRoom - section.length;
+  const share = Math.floor(remaining / excerpts.length);
+  const met = excerpts[0]?.inspection !== undefined;
+  // A cut condition cannot be checked. Otherwise reserve a quote and cut marker per record.
+  const prefix = met
+    ? Math.min(share, VERIFY_EXCERPT_CHARS + marker.length)
+    : share;
+  const parts = excerpts.map((excerpt) => ({
+    ...excerpt,
+    limit: met && section !== body ? 0 : Math.min(prefix, excerpt.text.length),
+  }));
+  if (met && section === body) {
+    let spare = remaining - parts.reduce((sum, part) => sum + part.limit, 0);
+    for (const part of parts.toSorted(
+      (a, b) => a.text.length - b.text.length,
+    )) {
+      if (part.inspection?.status !== "inspected") continue;
+      const cost = part.text.length - part.limit;
+      if (cost > spare) break;
+      part.limit = part.text.length;
+      spare -= cost;
+    }
+  }
+  const rendered = parts.map(({ heading, text, inspection, limit }) => {
     if (inspection)
       inspections.push(
         inspection.status === "inspected" && text.length > limit
