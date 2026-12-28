@@ -108,11 +108,14 @@ export {
 } from "./ui/dropdown-menu";
 export { Field, FieldGroup, FieldLabel } from "./ui/field";
 export { Input } from "./ui/input";
+export { Meter } from "./ui/meter";
 export {
 	Popover,
 	PopoverContent,
 	PopoverTrigger,
 } from "./ui/popover";
+export { Progress } from "./ui/progress";
+export { ResizeGrip, type Resizing } from "./ui/resize-grip";
 export { Spinner } from "./ui/spinner";
 export { Toaster } from "./ui/toast";
 export { Switch } from "./ui/switch";

@@ -82,6 +82,6 @@ test("Ace's app code leaves keyboard focus to the sheet", () => {
       ),
     )
     .sort();
-  // The split grip paints itself, and a tab's panel takes focus only from the app.
-  expect(silent).toEqual(["layout/grip.tsx", "layout/layout.tsx"]);
+  // A tab's panel takes focus only from the app.
+  expect(silent).toEqual(["layout/layout.tsx"]);
 });
