@@ -210,20 +210,27 @@ export const PROOF_WEAKEST = [
   "proven",
 ] as const;
 
-/** A disagreement about a larger set cannot be assigned to just the records that remain. */
+/** A disagreement about a larger set cannot be assigned to just the records that remain.
+ * Exact checks settle before placement. Only a narrower row can still have its own check. */
 export const agreementFor = (
   requirement: Pick<RowBasis["requirements"][number], "proof" | "agree">,
   kept: ReadonlyArray<string>,
+  confirmed?: ReadonlyArray<string>,
 ) => {
-  if (requirement.agree === undefined) return true;
-  return requirement.agree === false &&
-    requirement.proof.some((id) => id.trim() !== "" && !kept.includes(id))
-    ? null
-    : requirement.agree;
+  if (requirement.agree === undefined || requirement.agree) return true;
+  const reduced = requirement.proof.some(
+    (id) => id.trim() !== "" && !kept.includes(id),
+  );
+  if (!reduced) return requirement.agree;
+  return confirmed && sameProof(kept, confirmed) ? true : null;
 };
 
 /** A later observation may replace a stale candidate, never a record an assessment still relies on. */
-const rowChecks = (row: RowBasis, proofs: ReadonlyMap<string, RowProof>) => {
+const rowChecks = (
+  row: RowBasis,
+  proofs: ReadonlyMap<string, RowProof>,
+  confirmed?: ReadonlyArray<string>,
+) => {
   const served = new Map(
     [...proofs].filter(([, proof]) => servesRow(proof, row)),
   );
@@ -236,7 +243,7 @@ const rowChecks = (row: RowBasis, proofs: ReadonlyMap<string, RowProof>) => {
       kinds: r.kinds,
       proof,
       unavailableProof: r.unavailableProof,
-      agree: agreementFor(r, proof),
+      agree: agreementFor(r, proof, confirmed),
       testable: r.testable ?? true,
       untested: r.untested ?? "",
     };
@@ -282,17 +289,8 @@ export const rowProofState = (
   confirmed?: ReadonlyArray<string>,
   unavailable?: ReadonlySet<string>,
 ) => {
-  const { checks, served } = rowChecks(row, proofs);
-  // Later placement can add a stricter check. A keep cannot clear a recorded disagreement.
-  const resolved =
-    confirmed === undefined
-      ? checks
-      : checks.map((r) =>
-          r.agree === null && sameProof(r.proof, confirmed)
-            ? { ...r, agree: true }
-            : r,
-        );
-  const { weakest: reason } = support(resolved, served, unavailable);
+  const { checks, served } = rowChecks(row, proofs, confirmed);
+  const { weakest: reason } = support(checks, served, unavailable);
   // Verify reads every observation Lane cited, including ones an assessment did not rely on.
   const proofIds = [
     ...new Set([

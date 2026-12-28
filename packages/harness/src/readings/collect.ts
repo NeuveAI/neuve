@@ -1334,8 +1334,11 @@ export const readingsPort = (
     const frame = await run(storedOutput(ctx, input.frameKey, Frame), signal);
     const recorded = await run(cycleConditions(ctx), signal);
     const conditionIds = conditionIdsOf(frame, recorded);
+    // A truncated listing still tells us which returned records were pruned.
     const listing =
-      input.proofListingGap === undefined && input.readings.length > 0
+      input.readings.length > 0 &&
+      PublishedPackets.proofListingIssue(input.proofListingGap?.kind) !==
+        "failed"
         ? await listedProofs(ctx, run, signal)
         : undefined;
     const proofListingGap = input.proofListingGap ?? listing?.gap;

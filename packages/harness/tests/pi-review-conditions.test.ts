@@ -26,6 +26,7 @@ import {
   Blobs,
 } from "@neuve/records-core";
 import { z } from "zod";
+import { testProof } from "../../records-core/tests/new-shape-support.ts";
 import { VERIFY_INPUT_CHARS } from "../src/verify.ts";
 import {
   runReview,
@@ -188,15 +189,16 @@ const publishedRows = async (result: Awaited<ReturnType<typeof runReview>>) => {
   return rows;
 };
 
+const expire = Effect.gen(function* () {
+  yield* TestClock.setTime(Date.now() + Duration.toMillis(Duration.days(31)));
+  yield* Retention.prune;
+}).pipe(Effect.provide(TestClock.layer()));
+
 test("a review judges its cycle's recorded conditions by id, and proof counts only for the condition it names", async () => {
   const cycleId = mintUlid();
   let records: Records | undefined;
   const proofs: Record<string, string> = {};
   const hashes: Record<string, string> = {};
-  const expire = Effect.gen(function* () {
-    yield* TestClock.setTime(Date.now() + Duration.toMillis(Duration.days(31)));
-    yield* Retention.prune;
-  }).pipe(Effect.provide(TestClock.layer()));
   let ids: ReadonlyArray<string> = [];
   const result = await runReview({
     directory: join(directory, "stated"),
@@ -1842,6 +1844,11 @@ test("Assess respects condition IDs and test exemptions, and Verify receives eve
   });
 }, 120_000);
 
+const greetingRow = (row: string, cites?: string[]) =>
+  cites
+    ? { row, reading: "The message names the caller.", status: "met", cites }
+    : { row, reading: "", status: "no-evidence", cites: [] };
+
 /** Two records per condition. A script can cite them in recording order or leave one unnamed. */
 const exactConditions = async (
   name: string,
@@ -1854,6 +1861,9 @@ const exactConditions = async (
     unnamed?: Record<number, string>;
     citations?: number[][];
     telemetryAt?: number;
+    olderProofs?: number;
+    pruneLog?: boolean;
+    noEvidence?: boolean;
     disagree?: boolean;
     decision?: "keep" | "drop";
   } = {},
@@ -1879,6 +1889,23 @@ const exactConditions = async (
     message: "Greet the caller by name",
     configure: async (input) => {
       records = input.records as unknown as Records;
+      if (options.olderProofs) {
+        const run = runIn(records);
+        const proof = await run(
+          testProof(mintUlid(), "older", {
+            baseRef: "refs/heads/main",
+            baseOid: input.baseOid,
+            headOid: input.headOid,
+          }),
+        );
+        const requirement = { text: "Retired", scopeItem: "retired" };
+        const payload = { ...proof.payload, requirement };
+        const older = Array.from({ length: options.olderProofs }, () => {
+          const id = mintUlid();
+          return { ...proof, id, idempotencyKey: `proof:${id}`, payload };
+        });
+        await run(Log.append(older));
+      }
       for (const id of await openOnBranch(records, cycleId, input, stated)) {
         const prove = (index: 0 | 1) =>
           recordProof(
@@ -1892,7 +1919,11 @@ const exactConditions = async (
             "src/greet.ts",
             options.unnamed?.[cited.length * 2 + index],
           );
-        cited.push([await prove(0), await prove(1)]);
+        if (options.pruneLog) {
+          const log = await prove(1);
+          await runIn(records)(expire);
+          cited.push([await prove(0), log]);
+        } else cited.push([await prove(0), await prove(1)]);
       }
       return input.config;
     },
@@ -1928,12 +1959,9 @@ const exactConditions = async (
         })),
       }),
       rows: () =>
-        linked.map((row, i) => ({
-          row,
-          reading: "The message names the caller.",
-          status: "met",
-          cites: cited[i]!,
-        })),
+        linked.map((row, i) =>
+          greetingRow(row, options.noEvidence ? undefined : cited[i]!),
+        ),
     }),
   });
   expect(result.outcome.status).toBe("completed");
@@ -1965,6 +1993,44 @@ const exactConditions = async (
     digest: packet.batches[0]!.digest,
   };
 };
+
+// Without a met proposal there is no inspection to rediscover that the listed log was pruned.
+test.each([Proofs.LIST_MAX, Proofs.LIST_MAX + 1])(
+  "a pruned log stays unavailable among %i matching records without Verify",
+  async (count) => {
+    const stated = [STATED[0]!];
+    const review = await exactConditions(`pruned-log-${count}`, stated, {
+      linked: ["D1"],
+      backed: stated,
+      olderProofs: count - 2,
+      pruneLog: true,
+      noEvidence: true,
+    });
+    const { rows, unit, cited, checks, digest, result } = review;
+    expect(checks).toBe(0);
+    expect(
+      result.publicationHistory.some(
+        ({ event }) =>
+          event.kind === "gap.disclosed@1" &&
+          event.payload.kind === "proof-listing-truncated",
+      ),
+    ).toBe(count > Proofs.LIST_MAX);
+    expect(unit.checkpoints).toMatchObject([{ proof: "thin" }]);
+    const [assessed] = unit.sections[0]!.assess!.easeOfValidation.requirements;
+    expect(assessed).toMatchObject({
+      coverage: "shallow",
+      proof: cited[0],
+      unavailableProof: [cited[0]![1]],
+    });
+    expect(rows[0]!.units[0]).toMatchObject({
+      status: "no-evidence",
+      proofState: "thin",
+      proofIds: cited[0]!.toSorted(),
+    });
+    expect(digest?.verification).toContain("1 thinly proven");
+  },
+  120_000,
+);
 
 // A negative about a larger set cannot settle the surviving pair. Only a complete check of
 // that exact assertion can establish it, never a drop, one row of a compound or a partial keep.
@@ -2356,7 +2422,7 @@ test("a shared Assess class places each file’s requirements with its checkpoin
 
 /** Two readings name the same records without a line anchor. Only one considers them sufficient. */
 const twoReadings = async (
-  state: "conflicting" | "thin",
+  state: "conflicting" | "thin" | "unverified",
   {
     firstBatch,
     exemptB,
@@ -2376,10 +2442,15 @@ const twoReadings = async (
   const text = "Both messages name the caller.";
   let records: Records | undefined;
   const ids: string[] = [];
+  let other: string | undefined;
+  const stated =
+    state === "unverified"
+      ? [text, "Both messages end in punctuation."]
+      : [text];
   const script = (first: boolean) =>
     answerer({
       frame: { goal: "Name the caller", stratum: "nothing", sourceIds: [] },
-      linked: ["D1"],
+      linked: stated.map((_, i) => `D${i + 1}`),
       assessment: () => ({
         classes: [
           { S: [1], c: "l", v: "e", F: [], R: [0], person: null, gaps: null },
@@ -2392,21 +2463,17 @@ const twoReadings = async (
             kinds: ["log"],
             cites: [ids[0]!],
             testedBy: [],
-            testable: state === "conflicting" || !first,
+            testable: state !== "thin" || !first,
             untested:
               state === "thin" && first ? "Requires manual observation." : "",
-            proof: ids,
+            proof: !first && other ? [...ids, other] : ids,
             agree: state === "thin" || first,
           },
         ],
       }),
       rows: () => [
-        {
-          row: "D1",
-          reading: "The message names the caller.",
-          status: "met",
-          cites: ids,
-        },
+        greetingRow("D1", !first && other ? undefined : ids),
+        ...(other ? [greetingRow("D2")] : []),
       ],
     });
   const agree = script(true);
@@ -2419,7 +2486,16 @@ const twoReadings = async (
     readingMaxFiles: 1,
     configure: async (input) => {
       records = input.records as unknown as Records;
-      const [id] = await openOnBranch(records, cycleId, input, [text]);
+      const [id, second] = await openOnBranch(records, cycleId, input, stated);
+      if (second)
+        other = await recordProof(
+          records,
+          input,
+          input.headOid,
+          "log",
+          second,
+          "src/b.ts",
+        );
       for (const kind of [
         state === "thin" ? "static-analysis" : "test-run",
         "log",
@@ -2465,14 +2541,13 @@ const twoReadings = async (
             },
           },
         ]);
-      const readsFirst = textOf(messages).includes(`path: ${first}`);
+      const readsFirst =
+        textOf(messages).match(/path: (src\/[ab]\.ts)/)?.[1] === first;
       if (firstBatch && agent.startsWith("lane-review.") && !readsFirst)
         await published.promise;
-      return (agent.startsWith("assess.") && !readsFirst ? dispute : agree)(
-        agent,
-        messages,
-        hunks,
-      );
+      const reading =
+        agent.startsWith("assess.") || agent.startsWith("lane-review.");
+      return (reading && !readsFirst ? dispute : agree)(agent, messages, hunks);
     },
   });
   expect(result.outcome.status).toBe("completed");
@@ -2492,22 +2567,31 @@ const twoReadings = async (
   };
 };
 
-// A reading can finish its claim check before another reading disputes the same requirement.
+// A reading can finish its claim check before another disputes the same requirement or
+// loses another condition's record, leaving agreement on the retained pair unverified.
 // The final judgment must use the folded requirement and retain the actual inspection.
-test.each(["conflicting", "thin"] as const)(
+test.each(["conflicting", "thin", "unverified"] as const)(
   "the settled row rechecks an unanchored requirement that two readings make %s",
-  async (state) => {
-    const { records, result, packet, ids } = await twoReadings(state);
+  async (reason) => {
+    const state = reason === "unverified" ? "thin" : reason;
+    const { records, result, packet, ids } = await twoReadings(reason);
     const units = packet.batches.flatMap((batch) => batch.units);
     const [a, b] = units;
     const row = a!.content.guided?.rows?.[0];
-    keep(`folded-${state}.json`, {
+    keep(`folded-${reason}.json`, {
       units,
       rows: packet.conditions?.rows,
       judged: judgedRows(result),
     });
     expect(a!.checkpoints).toMatchObject([{ proof: state, anchors: [] }]);
     expect(b!.checkpoints).toEqual([]);
+    if (reason === "unverified") {
+      const [other] = b!.sections[0]!.assess!.easeOfValidation.requirements;
+      expect(other).toMatchObject({ proof: ids, agreementUnverified: true });
+      expect(packet.batches[0]!.digest?.verification).toContain(
+        "1 thinly proven",
+      );
+    }
     expect(row).toMatchObject({
       status: "no-evidence",
       proofState: state,

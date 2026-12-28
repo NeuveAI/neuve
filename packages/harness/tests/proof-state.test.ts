@@ -317,4 +317,25 @@ test("the row and its cited subset must support every matching requirement indep
     false,
   ]);
   expect(check([], ["lint", "log"])).toEqual(["proven", false]);
+
+  // The same pair can support a narrower claim within a compound requirement, but a keep
+  // cannot settle another requirement on this file solely because it names the same IDs.
+  const pair = ["run", "lint"];
+  const confirmed = (proof: string[], agree: boolean | null) => {
+    const row = {
+      row: "D1",
+      conditionId: "condition",
+      text: "It works",
+      requirements: [
+        { ...requirement(pair), requirement: "It works" },
+        { ...requirement(proof), requirement: "A distinct assertion", agree },
+      ],
+    };
+    return rowProofState(row, held, pair, false, pair).state;
+  };
+  held.set("other", { ...held.get("log")!, id: "other", scopeItem: "second" });
+  expect(confirmed(pair, null)).toBe("thin");
+  expect(confirmed([...pair, "", " "], null)).toBe("thin");
+  expect(confirmed([...pair, "run", ""], false)).toBe("conflicting");
+  expect(confirmed([...pair, "other"], false)).toBe("proven");
 });
