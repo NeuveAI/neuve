@@ -24,12 +24,12 @@ const say = (at: number, content: object[]): SeedItem => ({
 		}],
 	},
 } as SeedItem);
-/** A command's result, an error when `code` says why it ended. */
-const ran = (at: number, id: string, code?: string): SeedItem => ({
+/** A step's result, an error when `code` says why it ended. */
+const ran = (at: number, id: string, code?: string, text = "ok", toolName = "bash"): SeedItem => ({
 	agent: {
 		kind: "pi.tool-result",
 		data: { diagnostics: code ? [{ code, message: code, severity: "error" }] : [] },
-		model: [{ role: "toolResult", toolCallId: id, toolName: "bash", content: [{ type: "text", text: "ok" }], isError: !!code, timestamp: at }],
+		model: [{ role: "toolResult", toolCallId: id, toolName, content: [{ type: "text", text }], isError: !!code, timestamp: at }],
 	},
 });
 
@@ -63,11 +63,12 @@ const wrapped: Seed = {
 	}],
 };
 
-/** How a command ended, by the code its result is stored with, and what its step and its turn then say. A call with no result says nothing. */
+/** How a command ended, by the code its result is stored with, and what its step and its turn then say. A handoff also skips a command that had not begun. A call with no result says nothing. */
 const ENDS = {
 	aborted: ["Stopped", ", 1 step stopped"],
 	interrupted: ["Stopped", ", 1 step stopped"],
 	handoff: ["Stopped", ", 1 step stopped"],
+	skipped: ["Not run", ""],
 	failed: ["Failed", ", ran 1 step"],
 	missing: ["", ""],
 } as const;
@@ -82,12 +83,41 @@ const ended: Seed = {
 			return [
 				{ author: "owner", text: `Case ${code}`, at: new Date(at).toISOString(), invoke: true },
 				say(at + 1000, [{ type: "toolCall", id: code, name: "bash", arguments: { command: `run ${code}` } }]),
-				...(code === "missing" ? [] : [ran(at + 2000, code, code)]),
+				...(code === "missing" ? [] : [code === "skipped" ? ran(at + 2000, code, "handoff", "Not run: Ada sent a message to this chat.") : ran(at + 2000, code, code)]),
 				say(at + 3000, [{ type: "text", text: `End ${code}` }]),
 			];
 		}),
 	}],
 };
+
+/** How a sub-agent ended, by the code its result is stored with, and what both the chat and the details sidebar say. */
+const HELPERS = { aborted: "Stopped", interrupted: "Stopped", failed: "Failed" } as const;
+const helped: Seed = {
+	format: "ace-seed",
+	version: 1,
+	name: "helped",
+	chats: [{
+		model: { provider: "faux", modelId: "coder" },
+		items: Object.keys(HELPERS).flatMap((code, turn): SeedItem[] => {
+			const at = AT + turn * 5 * MINUTE;
+			return [
+				{ author: "owner", text: `Case ${code}`, at: new Date(at).toISOString(), invoke: true },
+				say(at + 1000, [{ type: "toolCall", id: code, name: "subagent", arguments: { task: `Look into ${code}` } }]),
+				ran(at + 2000, code, code, "ok", "subagent"),
+				say(at + 3000, [{ type: "text", text: `End ${code}` }]),
+			];
+		}),
+	}],
+};
+
+/** Unfolds the turn that ends in `End <code>` and gives what its head said. */
+const unfold = (page: Page, code: string) =>
+	page.wait(`the turn ${code}`, () => page.tab.evaluate<string>(`(() => {
+		const row = [...document.querySelectorAll("[data-slot=scroll-view] [style*='content-visibility']")].find((each) => each.textContent.includes("End ${code}"));
+		const head = row?.querySelector("button[aria-controls$='-working']");
+		if (head?.ariaExpanded === "false") head.click();
+		return head?.textContent;
+	})()`));
 
 /** What a step's line tells a screen reader after its command, and whether it is marked as a failure. */
 const step = (page: Page, id: string) =>
@@ -262,18 +292,15 @@ describeAce("Ace's chat", (use, ace) => {
 		expect(await told(page)).toEqual([]);
 	}));
 
-	test("a step cut short says Stopped and not Failed, as it happens and after a reload", use(async (page) => {
+	test("a step cut short says Stopped and one that never began Not run, as it happens and after a reload", use(async (page) => {
 		await page.size(4000);
 		await open(page, "ended", "End missing");
 		for (const [code, [word, turn]] of Object.entries(ENDS)) {
-			const head = await page.wait(`the turn ${code}`, () => page.tab.evaluate<string>(`(() => {
-				const row = [...document.querySelectorAll("[data-slot=scroll-view] [style*='content-visibility']")].find((each) => each.textContent.includes("End ${code}"));
-				const head = row?.querySelector("button[aria-controls$='-working']");
-				if (head?.ariaExpanded === "false") head.click();
-				return head?.textContent;
-			})()`));
+			const head = await unfold(page, code);
 			expect(head).toEndWith(`Worked for 2 seconds${turn}`);
 			expect([code, ...(await step(page, code))]).toEqual([code, word, code === "failed"]);
+			const told = await page.tab.evaluate<boolean>(`[...document.querySelectorAll("[data-slot=scroll-view] [style*='content-visibility']")].find((each) => each.textContent.includes("End ${code}")).textContent.includes("Stopped")`);
+			expect([code, told]).toEqual([code, word === "Stopped"]);
 		}
 		ace().play([{ tool: "bash", id: "slow", args: { command: "sleep 60" } }]);
 		await send(page, "wait");
@@ -287,6 +314,17 @@ describeAce("Ace's chat", (use, ace) => {
 		await step(page, "slow");
 		await page.rest();
 		expect(await step(page, "slow")).toEqual(["Stopped", false]);
+	}));
+
+	test("the details sidebar says of a sub-agent what its step in the chat says", use(async (page) => {
+		await page.size(4000);
+		await open(page, "helped", "End failed");
+		for (const [code, word] of Object.entries(HELPERS)) {
+			await unfold(page, code);
+			const [said] = await step(page, code);
+			const beside = await page.wait(`${code} in the sidebar`, () => page.tab.evaluate<string>(`document.querySelector("[aria-label$=': Look into ${code}']")?.ariaLabel.split(":")[0]`));
+			expect([code, said, beside]).toEqual([code, word, word.toLowerCase()]);
+		}
 	}));
 
 	test("the keyboard reaches a step's Details, and stays in the chat when what it is on folds or scrolls away", use(async (page) => {
@@ -420,4 +458,4 @@ describeAce("Ace's chat", (use, ace) => {
 		}
 		await forget(page);
 	}));
-}, [wrapped, ended]);
+}, [wrapped, ended, helped]);

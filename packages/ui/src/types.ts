@@ -30,7 +30,7 @@ export type Tool = {
 	id: string;
 	name: string;
 	arguments: Record<string, unknown>;
-	/** `stopped` when it was cut short before it could finish or fail; `unknown` when nothing says how it ended. */
+	/** `stopped` when it was cut short before it could finish or fail, or with `unrun` before it began; `unknown` when nothing says how it ended. */
 	status: "start" | "pending" | "success" | "error" | "stopped" | "unknown";
 	agent?: Tool.Agent;
 	/** One line describing the group of consecutive calls this one belongs to. */

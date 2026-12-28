@@ -50,6 +50,7 @@ import { readAgain, usePull, usePulls } from "./pull";
 import { decisionSource, routeLabel } from "./route-label";
 import { openReview } from "./review-destination";
 import { channelUsage, chatCost, NO_COUNT } from "./routing-data";
+import { statusOf } from "./timeline";
 import type { Item } from "./transcript";
 
 const Terminal = late("Terminal", () => import("./panels/terminal").then(({ Terminal }) => Terminal));
@@ -102,16 +103,21 @@ function links(items: Item[], repo?: string): DetailsLink[] {
 	return [...seen.values()].toReversed();
 }
 
+const SUBAGENT_STATES = {
+	start: "running",
+	pending: "running",
+	success: "done",
+	error: "failed",
+	stopped: "stopped",
+	unknown: "stopped",
+} satisfies Record<ReturnType<typeof statusOf>, DetailsSubagent["state"]>;
+
 function subagents(items: Item[], busy: boolean): DetailsSubagent[] {
 	return items.flatMap((item) =>
 		item.kind === "reply"
 			? item.tools.filter((tool) => tool.name === "subagent").map((tool) => {
 				const args = tool.args as { task?: string; model?: string };
-				const state: DetailsSubagent["state"] = tool.result
-					? tool.result.error ? "failed" : "done"
-					: busy && !item.stopped
-					? "running"
-					: "stopped";
+				const state = SUBAGENT_STATES[statusOf(tool, busy && !item.stopped)];
 				const task = args.task?.trim().split("\n")[0] || "Subagent";
 				const model = args.model?.split("/").at(-1);
 				return { id: tool.call, task, model, state };

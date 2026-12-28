@@ -2,7 +2,7 @@ import { expect, mock, test } from "bun:test";
 
 mock.module("../src/host", () => ({ host: { channel: async () => undefined }, onOpen: () => () => {} }));
 const { apply } = await import("../src/transcript");
-const { toEvents } = await import("../src/timeline");
+const { statusOf, toEvents } = await import("../src/timeline");
 type Transcript = Parameters<typeof apply>[0];
 
 // Why: the transcript copies a result field by field, so a time it doesn't name is lost without an error.
@@ -29,6 +29,8 @@ test("a call that was cut short is stopped, and one with no result says nothing 
 	};
 	expect([{ stopped: true }, { interrupted: true }, { handoff: true }].map((why) => status(false, why))).toEqual(["stopped", "stopped", "stopped"]);
 	expect([status(false, {}), status(false, { error: false }), status(true), status(false)]).toEqual(["error", "success", "start", "unknown"]);
+	// Its request already says that the stop left it unanswered.
+	expect(statusOf({ call: "c", name: "bash", args: {}, unrun: true, result: { error: true, text: "", stopped: true } }, false)).toBe("error");
 });
 
 // Why: the input that starts planning draws no row, so only its turn keeps what follows out of the block before.

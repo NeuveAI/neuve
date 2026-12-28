@@ -185,10 +185,10 @@ function ownWork({ name, args }: Tool): { name: string; summary?: string; paths?
 	}
 }
 
-/** How a call stands. One a person, a restart or a handoff cut short was stopped, and one with no result left nothing to tell. */
-function statusOf({ result }: Tool, busy: boolean): Event.Message.Content.Tool["status"] {
+/** How a call stands. One a person, a restart or a handoff cut short was stopped, unless it was refused first, and one with no result left nothing to tell. */
+export function statusOf({ result, unrun }: Tool, busy: boolean): Event.Message.Content.Tool["status"] {
 	if (!result) return busy ? "start" : "unknown";
-	if (result.stopped || result.interrupted || result.handoff) return "stopped";
+	if (result.handoff || !unrun && (result.stopped || result.interrupted)) return "stopped";
 	return result.error ? "error" : "success";
 }
 
@@ -403,7 +403,7 @@ export function toEvents(
 				);
 			}
 			if (call.result?.handoff) {
-				content.push(text(`Stopped ${name} for a message from another channel.`));
+				content.push(text(call.unrun ? `Did not run ${name} because of a message from another channel.` : `Stopped ${name} for a message from another channel.`));
 			}
 		}
 		if (item.error) content.push(text(`Run failed: ${agentError(item.error)}`));

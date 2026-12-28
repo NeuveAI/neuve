@@ -54,13 +54,12 @@ type ToolData = {
 /** The id a request's raw input opens and closes by. */
 const detailsId = (tool: string, index: number) => `${tool}:details:${index}`;
 
-/** The row's record: what became of its permission requests, each different answer once, and whether it never ran or was stopped. */
+/** The row's record: what became of its permission requests, each different answer once, and whether it never ran or was stopped. A refusal says by itself that nothing ran. */
 function record(data: ToolData): string {
 	let words = (data.requests ?? [])
 		.map(({ answer, why, at }) => [why ? `${answer}: ${why}` : answer, at].filter(Boolean).join(", "));
-	if (data.unrun) {
-		if (!words.length) return "Not run";
-	} else if (data.status === "stopped") words.push("Stopped");
+	if (data.status === "stopped") words.push(data.unrun ? "Not run" : "Stopped");
+	else if (data.unrun && !words.length) return "Not run";
 	return [...new Set(words)].join(" · ");
 }
 
