@@ -1498,6 +1498,13 @@ export const readingStep = async (
   const { params } = input;
   const plan = await readPlan(ctx, run, params.plan, signal);
   const manifest = await readManifest(ctx, run, params.manifest, signal);
+  const conditions = () =>
+    remembered(
+      ctx,
+      "conditions",
+      (shared) => run(cycleConditions(ctx), shared),
+      signal,
+    );
   // A step of a run with hybrid search keys apart even where it was shown nothing found, so the
   // two kinds of run never reuse each other's answers.
   // Two returns, not one conditional, so the reader registry's audit follows the step's schema.
@@ -1548,7 +1555,18 @@ export const readingStep = async (
             claimEvidence(ctx.repository, anchors, await view()),
             signal,
           );
-    return check(p, section, { comment, reading, evidence, found, doneWhen });
+    const request =
+      p.crossBatch === undefined || p.crossBatch.comment.kind === "defect"
+        ? await conditions()
+        : undefined;
+    return check(p, section, {
+      comment,
+      reading,
+      evidence,
+      found,
+      doneWhen,
+      request,
+    });
   };
   if (input.kind === "verify-claim" && input.params.crossBatch !== undefined) {
     const { comment, section } = input.params.crossBatch;
@@ -1722,12 +1740,7 @@ export const readingStep = async (
   const p = input.params;
   const frame = await run(storedOutput(ctx, p.frame, Frame), signal);
   const map = await run(storedOutput(ctx, p.map, ReviewMap), signal);
-  const inForce = await remembered(
-    ctx,
-    "conditions",
-    (shared) => run(cycleConditions(ctx), shared),
-    signal,
-  );
+  const inForce = await conditions();
   const lookups = lookupContext(ctx, await view());
   const assessed = await assessedOf(
     ctx,

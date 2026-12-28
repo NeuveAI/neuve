@@ -611,4 +611,45 @@ test("excerpts never shorten what the claim check is given of the claim and its 
   const roomy = claimTask(comment, { text: "short" }, [], found);
   expect(roomy).toContain(`found 1\t${"q".repeat(1_200)}`);
   expect(claimTask(comment, { text: "short" })).not.toContain("found by");
+
+  // A cut request could lose its exception. Keep cited source, then whole clauses
+  // that fit, and disclose the omission before any optional search results.
+  const clauses = [
+    `Requested: Report ${"x".repeat(VERIFY_INPUT_CHARS)} unless cancelled.\n`,
+    "Excluded: Remote writes.\n",
+  ];
+  const small = [
+    {
+      anchor: { ...cited[0]!.anchor, endLine: 3 },
+      source: lines("related", 3),
+    },
+  ];
+  const retained = claimTask(
+    comment,
+    { text: "short" },
+    small,
+    found,
+    undefined,
+    clauses,
+  );
+  expect(retained.length).toBeLessThanOrEqual(VERIFY_INPUT_CHARS);
+  expect(body(retained)).toStartWith(
+    body(claimTask(comment, { text: "short" }, small)),
+  );
+  expect(retained).not.toContain("Requested: Report");
+  expect(retained).toContain(
+    "Excluded: Remote writes.\n[Some request clauses omitted.]",
+  );
+  const full = claimTask(
+    comment,
+    reading,
+    cited,
+    found,
+    { id: "D1", text: "Retain local writes." },
+    [...clauses, "[Some request clauses omitted.]\n"],
+  );
+  expect(full.length).toBeLessThanOrEqual(VERIFY_INPUT_CHARS);
+  expect(full).toContain("D1 Retain local writes.");
+  expect(full.match(/\[Some request clauses omitted\.\]/g)).toHaveLength(1);
+  expect(full).toContain(`${RELATED} (old) lines 1-900`);
 });

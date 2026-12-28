@@ -1157,6 +1157,7 @@ test("the seventh stated condition carries its own proof to Verify and publicati
   expect(task("assess.")).not.toContain(lines[6]!);
   expect(task("lane-review.")).toContain(`D5 ${lines[6]}`);
   expect(task("verify.claim.")).toContain(lines[6]!);
+  expect(task("verify.claim.")).not.toContain(lines[4]!);
   for (const id of cites) expect(task("verify.claim.")).toContain(id);
   const rows = (await runIn(records!)(PublishedPackets.readStanding(cycleId)))
     ?.conditions?.rows;
@@ -1263,6 +1264,191 @@ test("a named plan keeps the published section of long lines and their exact pre
   ]);
 }, 120_000);
 
+// The five rows limit what is scored. An objection to a requested change still needs
+// the original request, even when it comes from another reading without a row.
+test("local and incoming defects use the stated request, including unselected lines", async () => {
+  const where = join(directory, "defect-request");
+  const rejected = "Empty names now terminate the program.";
+  const trailing = "The greeting ends with a space.";
+  const fallback = answerer({
+    frame: {
+      goal: "Greet the caller by name",
+      stratum: "nothing",
+      sourceIds: [],
+      selected: [1, 3, 4, 5, 6],
+      outside: [],
+    },
+    linked: ["D1"],
+    rows: () => [],
+  });
+  const review = async (
+    required: string,
+    range?: { baseOid: string; headOid: string },
+  ) => {
+    const cycleId = mintUlid();
+    return runReview({
+      directory: where,
+      session: `${cycleId}.sqlite`,
+      cycleId,
+      ...(range ? { range } : {}),
+      base: { ...base, "src/caller.ts": "export const caller = 'A';\n" },
+      head: {
+        "src/caller.ts": "export const caller = '';\n",
+        "src/greet.ts": head["src/greet.ts"].replace("${name}", "${name} "),
+      },
+      readingMaxFiles: 1,
+      message: "Greet the caller by name",
+      configure: async (input) => {
+        await openOnBranch(
+          input.records as unknown as Records,
+          cycleId,
+          input,
+          {
+            conditions: STATED.map((text, i) => ({
+              text: i === 1 ? required : text,
+              source: "checklist",
+              sourceRef: null,
+            })),
+            outOfScope: [{ text: "Changing the help page.", sourceRef: null }],
+          },
+        );
+        return input.config;
+      },
+      answer: (agent, messages, hunks) => {
+        const text = textOf(messages);
+        const submit = (name: string, args: Args) =>
+          toolTurn([{ name, id: agent, args }]);
+        if (agent.startsWith("lane-review.")) {
+          const local = text.includes("process.exit(2)");
+          return submit("submit_review", {
+            files: [
+              {
+                f: 1,
+                checked: "Read the greeting.",
+                rows: [
+                  {
+                    row: "D1",
+                    status: local ? "not-met" : "no-evidence",
+                    reading: local ? rejected : "",
+                    cites: local ? ["1n2"] : [],
+                  },
+                ],
+              },
+            ],
+            sections: local
+              ? { a: [], r: [1], u: [] }
+              : { a: [1], r: [], u: [] },
+            comments: local
+              ? [
+                  {
+                    s: 1,
+                    side: "new",
+                    start: 2,
+                    end: 2,
+                    kind: "defect",
+                    effect: null,
+                    t: rejected,
+                    cites: ["1n2"],
+                    fails: "No greeting for the empty name.",
+                    row: "D1",
+                    evidenceAnchors: [],
+                  },
+                ]
+              : [],
+            crossBatchClaims: local
+              ? []
+              : [
+                  {
+                    path: "src/greet.ts",
+                    side: "new",
+                    startLine: 3,
+                    endLine: 3,
+                    kind: "defect",
+                    text: trailing,
+                    fails: "The output contains an extra space.",
+                    evidenceAnchors: [],
+                  },
+                ],
+            unsure: [],
+            notAsked: [],
+          });
+        }
+        if (agent.startsWith("verify.claim.")) {
+          const requested =
+            text.includes(rejected) && text.includes(STATED[1]!);
+          return submit("submit_verify", {
+            decision: requested ? "drop" : "keep",
+            reason: requested
+              ? "The plan requires this exit."
+              : "The source shows the failure.",
+          });
+        }
+        return fallback(agent, messages, hunks);
+      },
+    });
+  };
+  const checks = (result: Awaited<ReturnType<typeof review>>) =>
+    result.sent
+      .filter(({ agent }) => agent.startsWith("verify.claim."))
+      .map(({ messages }) => textOf(messages));
+  const comments = (result: Awaited<ReturnType<typeof review>>) =>
+    result.publicationHistory.flatMap(({ event }) =>
+      event.kind === "comment.recorded@3" ? [event.payload.body] : [],
+    );
+  const first = await review(STATED[1]!);
+  expect(first.outcome.status).toBe("completed");
+  expect(checks(first)).toHaveLength(2);
+  for (const task of checks(first)) {
+    expect(task).toContain(STATED[1]!);
+    expect(task).toContain("Excluded: Changing the help page.");
+    expect(task.split(STATED[0]!)).toHaveLength(2);
+    if (task.includes(rejected)) {
+      expect(task).toContain(`D1 ${STATED[0]}`);
+      expect(task.indexOf(STATED[0]!)).toBeLessThan(
+        task.indexOf("process.exit(2)"),
+      );
+    }
+  }
+  expect(comments(first).some((body) => body.includes(rejected))).toBe(false);
+  expect(comments(first).some((body) => body.includes(trailing))).toBe(true);
+  const repeated = await review(STATED[1]!, first.manifest.range);
+  expect(repeated.outcome.status).toBe("completed");
+  expect(checks(repeated)).toEqual([]);
+  const stages = (result: typeof first) =>
+    result.log
+      .read()
+      .filter(
+        (row) =>
+          row.type === "stage" &&
+          String(row["agent"]).startsWith("verify.claim."),
+      );
+  expect(stages(repeated).map((row) => row["status"])).toEqual([
+    "reused",
+    "reused",
+  ]);
+  const keys = (result: typeof first) =>
+    stages(result)
+      .map((row) => String(row["key"]))
+      .sort();
+  expect(keys(repeated)).toEqual(keys(first));
+  const changed = await review(
+    "Greet empty names as guests.",
+    first.manifest.range,
+  );
+  expect(changed.outcome.status).toBe("completed");
+  expect(checks(changed)).toHaveLength(2);
+  for (const key of keys(changed)) expect(keys(first)).not.toContain(key);
+  expect(comments(changed).some((body) => body.includes(rejected))).toBe(true);
+  keep(
+    "defect-request.json",
+    [first, repeated, changed].map((result) => ({
+      checks: checks(result),
+      comments: comments(result),
+      stages: stages(result),
+    })),
+  );
+}, 120_000);
+
 // Neither an exclusion nor an invalid answer justifies a guessed assignment. The published
 // gaps must tell them apart, while the independent readings still inspect the changed code.
 for (const outside of [true, false])
@@ -1296,6 +1482,10 @@ for (const outside of [true, false])
       }),
     });
     expect(result.outcome.status).toBe("completed");
+    const check = result.sent.find(({ agent }) =>
+      agent.startsWith("verify.claim."),
+    );
+    expect(textOf(check!.messages)).toContain(STATED[5]!);
     const packet = await runIn(records!)(
       PublishedPackets.readStanding(cycleId),
     );
