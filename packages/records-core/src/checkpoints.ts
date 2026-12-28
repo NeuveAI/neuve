@@ -453,11 +453,7 @@ export const unitCheckpoints = (options: {
  * citations are the local IDs the judgement holds.
  */
 export interface SectionCheckpoint extends Omit<Checkpoint, "cites"> {
-  /**
-   * The key of the section that places it: the unit's first, in section order, that ties it to
-   * lines, or, for a requirement no section ties to a line, the packet's first section holding it
-   * in the order units are listed in.
-   */
+  /** The key of the section that {@link placeRequirements} selects for this checkpoint. */
   readonly section: string;
   readonly cites: ReadonlyArray<string>;
 }
