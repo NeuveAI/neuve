@@ -441,7 +441,9 @@ test("a review judges its cycle's recorded conditions by id, and proof counts on
   // Verify sees each observation once. The proposal and recorder's conclusions stay
   // with the reading and the recorded proof, outside the question it must decide.
   const reading = "The function returns the name in the greeting.";
-  expect(task).toContain(JSON.stringify({ path: "src/greet.ts", row: "D1" }));
+  expect(task).toContain(
+    JSON.stringify({ path: "src/greet.ts", row: "D1", from: "plan.md" }),
+  );
   expect(task).not.toContain(reading);
   for (const [name, kind] of [
     ["name-test", "test-run"],
