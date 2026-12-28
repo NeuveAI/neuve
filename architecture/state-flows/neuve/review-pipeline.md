@@ -169,7 +169,7 @@ To tell this from a defect that Lane review raised and Verify dropped, read the 
 
 **Traps.**
 
-- Reading code gives only an indication of run-time behaviour. A run-time claim based on code alone stays in the reading and the row reads no evidence. A defect must show the failure on lines that fail without running anything or in listed proof records.
+- Assess and Lane review see an index of proof records. It names each requirement and shows which files are unchanged. Neither reader sees the recorder’s claim or the observation. Assess names one independently checkable behaviour per requirement. Lane review cites records for Verify to inspect and keeps findings on the lines that establish the failure, including in another file. A run-time claim based on code alone stays in the reading and the row reads no evidence.
 - A "could not check" note is Lane review's unsure answer. It can be false: the code may settle the question and the reviewer did not look, or ran out of lookups.
 - A test that calls the changed code is shown as context. It lifts no gap and lowers no lane.
 
