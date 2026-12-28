@@ -61,9 +61,11 @@ describeAce("Files in the message box", (use, ace) => {
 		expect(await held(page)).toEqual([0, 1]);
 		await drop(page, first!.x, first!.y);
 		expect(await held(page)).toEqual([1, 1]);
+		await drop(page, second!.x, second!.y, ["notes", "note.txt"]);
+		expect(await held(page)).toEqual([1, 2]);
 		await drop(page, 5, 5);
 		const [one, two] = await held(page);
-		expect(one! + two!).toBe(3);
+		expect(one! + two!).toBe(4);
 		await paste(page, "Second", {}, true);
 		expect(await held(page)).toEqual([one!, two! + 1]);
 	}));
