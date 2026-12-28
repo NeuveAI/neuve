@@ -334,6 +334,10 @@ test("a split file keeps its section explanations without asking for an unusable
   expect(material.files).toHaveLength(1);
   expect(split.asked).toEqual(material.asked);
   expect(split.files).toEqual([]);
+  expect(renderBriefingTask(split)).toContain("Return an empty leads array");
+  expect(renderBriefingTask(material)).not.toContain(
+    "Return an empty leads array",
+  );
   expect(partIndexOf(split, built.hunks).leads.size).toBe(0);
 });
 

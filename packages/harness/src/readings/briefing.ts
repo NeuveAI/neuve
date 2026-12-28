@@ -898,16 +898,14 @@ export const renderBriefingTask = (material: PartMaterial): string => {
         .join("\n\n"),
     )}`,
     "Write title, briefed and explained for every numbered section.",
-    ...(material.files.length === 0
-      ? []
-      : [
-          `Files with several sections (write lead): ${material.files
-            .map(
-              (file) =>
-                `${oneLine(file.path)} (sections ${file.sections.join(", ")})`,
-            )
-            .join("; ")}`,
-        ]),
+    material.files.length === 0
+      ? "Return an empty leads array, even when several sections share a file."
+      : `Files with several sections (write lead): ${material.files
+          .map(
+            (file) =>
+              `${oneLine(file.path)} (sections ${file.sections.join(", ")})`,
+          )
+          .join("; ")}. Write leads only for these files.`,
     ...(material.digest
       ? ["These are all of this batch's sections: write the batch digest too."]
       : []),
