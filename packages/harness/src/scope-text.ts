@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 import { estimateTokens } from "./budget.ts";
-import { doneWhenItems } from "./checklist.ts";
+import { doneWhenItems, outOfScopeItems } from "./checklist.ts";
 import {
   dataBlock,
   sectionBody,
@@ -72,12 +72,39 @@ export const commitsByPath = (
     },
   );
 
+export type FrameLists = {
+  conditions?: readonly string[] | undefined;
+  outOfScope?: readonly string[] | undefined;
+};
+
+/** Only a heading and a complete list already printed in this order can be replaced by a reference. */
+const suppliedList = (text: string, lists: FrameLists) => {
+  if (!lists.conditions && !lists.outOfScope?.length) return;
+  const lines = text.split("\n").filter((line) => line.trim()).length;
+  for (const [label, rows, read] of [
+    ["conditions", lists.conditions, doneWhenItems],
+    ["out-of-scope", lists.outOfScope, outOfScopeItems],
+  ] as const) {
+    if (!rows?.length || lines !== rows.length + 1) continue;
+    const items = read(text);
+    if (
+      items.length === rows.length &&
+      items.every((item, i) => item.text === rows[i])
+    )
+      return label;
+  }
+};
+
 /**
  * Frame's scope listing and the section bodies that fit `bound` tokens: tickets and pull requests
  * first, then plans, documents and AGENTS.md; commit messages are listed without their sections.
  * Sections past the bound are listed as not included.
  */
-export const scopeBlock = (ctx: LookupContext, bound: number) =>
+export const scopeBlock = (
+  ctx: LookupContext,
+  bound: number,
+  lists: FrameLists = {},
+) =>
   Effect.gen(function* () {
     const snapshot = ctx.snapshot;
     if (snapshot === undefined)
@@ -99,22 +126,29 @@ export const scopeBlock = (ctx: LookupContext, bound: number) =>
               : 3;
     const sources = [...snapshot.sources].sort((a, b) => rank(a) - rank(b));
     for (const source of sources) {
+      const listedOnly = lists.conditions !== undefined && source.contextOnly;
       listing.push(
-        `${source.id} ${source.kind} · ${scopeStratum(source)} · fetched ${source.fetchedAt} · ${source.title}${source.status === "gap" ? ` · gap: ${source.gap ?? ""}` : ""}`,
+        `${source.id} ${source.kind} · ${scopeStratum(source)} · fetched ${source.fetchedAt} · ${source.title}${listedOnly ? " (context only, do not cite)" : ""}${source.status === "gap" ? ` · gap: ${source.gap ?? ""}` : ""}`,
       );
       for (const section of source.kind === "commit-text"
         ? []
         : source.sections) {
         let inlined = false;
-        if (source.status === "fetched") {
+        if (source.status === "fetched" && !listedOnly) {
           const cost = estimateTokens(section.bytes);
           if (tokens + cost <= bound) {
             const read = yield* sectionBody(ctx, source, section);
             if (read.text !== undefined) {
               tokens += cost;
               inlined = true;
+              const label =
+                read.disclosure === undefined
+                  ? suppliedList(read.text, lists)
+                  : undefined;
               bodies.push(
-                `${read.disclosure === undefined ? "" : `(Note: ${read.disclosure}.)\n`}${dataBlock("scope", { section: section.id, source: source.id, stratum: source.stratum, fetched: source.fetchedAt, title: section.title }, read.text)}`,
+                label === undefined
+                  ? `${read.disclosure === undefined ? "" : `(Note: ${read.disclosure}.)\n`}${dataBlock("scope", { section: section.id, source: source.id, stratum: source.stratum, fetched: source.fetchedAt, title: section.title }, read.text)}`
+                  : `${section.id} contains the ${label} list above, in the same order.`,
               );
             } else if (read.disclosure !== undefined)
               listing.push(`  ${section.id} not available: ${read.disclosure}`);

@@ -10,7 +10,13 @@ import {
   repairFrame,
   type FrameSubmission,
 } from "../src/frame.ts";
-import { ScopeSnapshot, sectionsOf, type ScopeSource } from "../src/scope.ts";
+import {
+  ScopeSnapshot,
+  sectionsOf,
+  textHash,
+  type ScopeSource,
+} from "../src/scope.ts";
+import { keepScopeText } from "../src/scope-storage.ts";
 const source = (id: string, stratum: ScopeSource["stratum"]): ScopeSource => ({
   id,
   kind: "repository-document",
@@ -195,6 +201,7 @@ import { lookupContext } from "../src/pipeline.ts";
 import { scopeBlock } from "../src/scope-text.ts";
 import { view } from "./find-fixture.ts";
 import { storeFixture } from "./fixtures/link.ts";
+import { frameStep } from "../src/pi/stages/front-steps.ts";
 test("Frame lists omitted scope without naming an unavailable tool", async () => {
   const store = storeFixture("frame-scope-");
   const text = await store.run(
@@ -287,4 +294,135 @@ test("frame sourceIds cite the source containing a done-when section", () => {
   expect(frameProblems({ ...output, sourceIds: ["S1.1"] }, scoped)).toEqual([
     "Unknown source S1.1.",
   ]);
+});
+
+// The recorded lists often come from the same plan. Deduplication must preserve any
+// additional instructions and citations without making background documents requirements.
+test("Frame shows an identical plain list once, retaining mixed and reordered sections", async () => {
+  const store = storeFixture("frame-lists-");
+  await store.run(
+    Effect.gen(function* () {
+      const ctx = yield* store.ctx();
+      const plan =
+        "# Save\nOnly local saves.\n## Done when\n- Save drafts\n- Keep history\n## Out of scope\n- Uploads\n## Acceptance\nHandled later.\n- Save drafts\n- Keep history";
+      const background = "# Guide\nProject-wide conventions.";
+      const sources: ScopeSource[] = [];
+      for (const [id, text] of [
+        ["S1", plan],
+        ["S2", background],
+      ] as const) {
+        yield* keepScopeText(ctx.location, ctx.cycleId, id, text);
+        sources.push({
+          ...source(id, "plan-or-ticket-at-base"),
+          kind: "working-file",
+          contextOnly: id === "S2" ? true : undefined,
+          sha256: textHash(text),
+          sections: sectionsOf(id, text),
+        });
+      }
+      const range = { ...view(), snapshot: { ...snapshot, sources } };
+      const lookup = lookupContext(ctx, range);
+      const conditions = ["Save drafts", "Keep history"];
+      const task = yield* frameTask({
+        ctx: lookup,
+        candidates: [],
+        conditions,
+        outOfScope: ["Uploads"],
+      });
+      expect(task.text.match(/Save drafts/g)).toHaveLength(2);
+      expect(task.text.match(/Uploads/g)).toHaveLength(1);
+      expect(task.text).toContain("Only local saves.");
+      expect(task.text).toContain(
+        "Handled later.\n- Save drafts\n- Keep history",
+      );
+      expect(task.sectionIds).toContain("S1.2");
+      expect(task.text).toContain('S2.1 "Guide"');
+      expect(task.text).not.toContain("Project-wide conventions.");
+      const reordered = yield* frameTask({
+        ctx: lookup,
+        candidates: [],
+        conditions: [...conditions].reverse(),
+      });
+      expect(reordered.text.match(/Save drafts/g)).toHaveLength(3);
+      const unstated = yield* frameTask({ ctx: lookup, candidates: [] });
+      expect(unstated.text).toContain(background);
+    }),
+  );
+});
+
+// A stale Frame or a repaired guess would silently redirect a real condition's evidence.
+test("Frame sees the full list and exclusions, and refuses ambiguous, missing or invented numbers", async () => {
+  const store = storeFixture("frame-stated-");
+  const common = "The saved value ".repeat(30);
+  const lines = ["A", "B", "C", "D", "E", common + "before", common + "after"];
+  const get = (texts: string[], exclusion: string) =>
+    store.run(
+      Effect.gen(function* () {
+        const ctx = yield* store.ctx();
+        const context: ScopeSource = {
+          ...source("Guide", "plan-inside-range"),
+          contextOnly: true,
+        };
+        return yield* frameStep(
+          ctx,
+          "precomputed",
+          { ...view(), snapshot: { ...snapshot, sources: [context] } },
+          [],
+          {
+            branchCycle: 1,
+            writtenAt: "cycle-open",
+            statedIn: ctx.cycleId,
+            conditions: texts.map((text, i) => ({
+              text,
+              conditionId: `c${i + 1}`,
+              source: "request-digest",
+              sourceRef: null,
+              carriedFrom: null,
+              applicableKinds: [],
+            })),
+            outOfScope: [{ itemId: "x", text: exclusion, sourceRef: null }],
+            omitted: { conditions: 0, outOfScope: 0 },
+            attached: [],
+            offered: [],
+          },
+        );
+      }),
+    );
+  const step = await get(lines, "No export");
+  const { spec } = step;
+  expect(spec.task).toContain(`7 ${common}after`);
+  expect(spec.task).toContain("No export");
+  expect(
+    (await get([...lines.slice(0, 6), "different"], "No export")).inputs,
+  ).not.toEqual(step.inputs);
+  expect((await get(lines, "No import")).inputs).not.toEqual(step.inputs);
+  const valid = {
+    goal: "Save",
+    stratum: "nothing",
+    sourceIds: [],
+    selected: [7, 2, 1, 3, 5],
+    outside: [6],
+  };
+  expect(spec.check!(valid)).toEqual([]);
+  const invented = {
+    ...valid,
+    sourceIds: ["Guide"],
+    stratum: "plan-inside-range",
+  };
+  expect(spec.check!(invented)).not.toEqual([]);
+  expect(spec.repair!(invented)).toEqual(valid);
+  for (const selected of [
+    [7, 7, 1, 2, 3],
+    [8, 1, 2, 3, 4],
+    [6, 1, 2, 3, 4],
+    [7, 1],
+  ]) {
+    const invalid = { ...valid, selected };
+    expect(spec.check!(invalid)).not.toEqual([]);
+    expect(spec.check!(spec.repair!(invalid))).not.toEqual([]);
+  }
+  for (const selected of [[0], [-1], [1.5], ["7"], [1, 2, 3, 4, 5, 6]])
+    expect(spec.submit.schema.safeParse({ ...valid, selected }).success).toBe(
+      false,
+    );
 });

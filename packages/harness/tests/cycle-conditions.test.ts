@@ -269,7 +269,7 @@ test("a plan of lines that grow when stored still opens its cycle inside the sto
 });
 
 // Why: the run log says why a recorded condition was not judged, and a reader acts on the reason.
-// A condition among the first five that this review's Frame has no row for is not past the limit.
+// When Frame had spare places, even a sixth condition cannot have been displaced by the limit.
 test("a recorded condition this review's Frame has no row for is not called past the limit", () => {
   const condition = (conditionId: string, text: string) => ({
     conditionId,
@@ -340,7 +340,7 @@ test("a recorded condition this review's Frame has no row for is not called past
     ["c3", false, "no-frame-row"],
     ["c4", false, "no-frame-row"],
     ["c5", false, "no-frame-row"],
-    ["c6", false, "past-the-limit"],
+    ["c6", false, "no-frame-row"],
     [null, true, undefined],
   ]);
   expect(rows[0]!["judgedBy"]).toEqual({ step: "lane-review", model: "m" });

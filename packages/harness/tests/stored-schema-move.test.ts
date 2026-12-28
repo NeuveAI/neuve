@@ -70,7 +70,7 @@ const EXPECTED = {
     verify: "5ef1c18762c6d38f7171c1cafa5bf895dc6e615b226424667fbb3a584ed88e6b",
   },
   stored: {
-    frame: "54a726c8759192afd4461fdb6adf0524096ce0b0cd0d3b2e5f09da1ab97b9de0",
+    frame: "d38ddabe701c4f3b8636ae50918af6d10939e363784a96014571ddf56782d9e2",
     map: "9fdd94151371b85204a9beaed155c8b28f503c961f10d410c7f0d1bc73db7ebc",
     find: "1e852c88549508f2c536cc53fc9c361b9769ce30daf5c607cae33ee942acaadb",
     verify: "197659c0e6f55cfe89e88eb82feb68b861a49bdf3614df21b26c1e0d10a1bb79",
@@ -79,7 +79,7 @@ const EXPECTED = {
       "f1e8817bf21188827092c6354fd4dfe234ea7799819bc4e693203265e17018b2",
   },
   versions: {
-    FRAME_PROMPT_VERSION: 5,
+    FRAME_PROMPT_VERSION: 6,
     MAP_PROMPT_VERSION: 2,
     LANE_REVIEW_PROMPT_VERSION: 28,
     LANE_REVIEW_SCOPED_PROMPT_VERSION: 29,

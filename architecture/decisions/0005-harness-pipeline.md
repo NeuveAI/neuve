@@ -57,7 +57,7 @@ flowchart TD
     style KEY fill:#ffffff,stroke:#c8c8c8
 ```
 
-Precompute reads the committed range, commit subjects and bodies, and scope. Frame states the goal and up to five done-when conditions. Map groups the changed files by intent and checks that each retained file belongs to one group. Lockfiles and generated or vendored files that Map excludes form a code-only batch.
+Precompute reads the committed range, commit subjects and bodies, and scope. Frame states the goal and up to five done-when conditions. With a stated list, the same turn selects positions by the requested outcomes, priorities and exclusions for this part of the plan. Code retains the selected wording and identity in the plan's order. A failed selection leaves a gap. Without a stated list, Frame can infer provisional conditions. Map groups the changed files by intent and checks that each retained file belongs to one group. Lockfiles and generated or vendored files that Map excludes form a code-only batch.
 
 The plan task waits for Frame and Map. If the front task ends without a Map, it gives the run no readings.
 

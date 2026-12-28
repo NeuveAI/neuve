@@ -192,13 +192,17 @@ export const conditionIdsOf = (
     }),
   );
 
-const skippedAt = (position: number) =>
-  position >= DONE_WHEN_LIMIT ? "past-the-limit" : "no-frame-row";
+type Selection = Pick<Frame, "doneWhen" | "outside">;
+const skippedAt = (frame: Selection, position: number) =>
+  frame.doneWhen.length === DONE_WHEN_LIMIT &&
+  !frame.outside?.includes(position + 1)
+    ? "past-the-limit"
+    : "no-frame-row";
 
 /** The ordered list before any batch publishes. A candidate is a link, never a proof judgment. */
 export const packetConditions = (
   recorded: Conditions.Recorded,
-  frame: Pick<Frame, "doneWhen">,
+  frame: Selection,
   proofs: ReadonlyArray<Proofs.ProofRecordView>,
 ): PacketConditions => {
   const handles = new Set(conditionIdsOf(frame, recorded).values());
@@ -211,7 +215,9 @@ export const packetConditions = (
     rows: recorded.conditions.map(({ conditionId, text }, position) => ({
       conditionId,
       text,
-      ...(!handles.has(conditionId) ? { skipped: skippedAt(position) } : {}),
+      ...(!handles.has(conditionId)
+        ? { skipped: skippedAt(frame, position) }
+        : {}),
       proofIds: proofs
         .filter(({ id, requirement }) =>
           servesRow(
@@ -289,7 +295,7 @@ export const conditionsJudged = (input: {
     /** What earlier reviews attached, for the overall figure's proof state. */
     readonly attached?: ReadonlyArray<Conditions.Attachment> | undefined;
   };
-  readonly frame: Pick<Frame, "doneWhen">;
+  readonly frame: Selection;
   readonly judged: ReadonlyArray<JudgedOnUnit>;
   readonly judgedBy: { readonly step: string; readonly model: string };
 }): RunLogRecord => {
@@ -306,7 +312,10 @@ export const conditionsJudged = (input: {
         conditionId,
         row: row ?? null,
         judged: false,
-        why: row !== undefined ? "shown-on-no-unit" : skippedAt(position),
+        why:
+          row !== undefined
+            ? "shown-on-no-unit"
+            : skippedAt(input.frame, position),
         units: [],
         overall: null,
         judgedBy: null,

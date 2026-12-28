@@ -84,6 +84,7 @@ const answerer = (script: {
   readonly linked: ReadonlyArray<string>;
   readonly rows: () => Array<Args>;
   readonly assessment?: () => Args;
+  readonly defect?: string;
 }): Answer => {
   const turns = new Map<string, number>();
   return (agent, _messages, hunks) => {
@@ -119,8 +120,26 @@ const answerer = (script: {
         files: [
           { f: 1, checked: "Read the changed function.", rows: script.rows() },
         ],
-        sections: { a: [1], r: [], u: [] },
-        comments: [],
+        sections: script.defect
+          ? { a: [], r: [1], u: [] }
+          : { a: [1], r: [], u: [] },
+        comments: script.defect
+          ? [
+              {
+                s: 1,
+                side: "new",
+                start: 2,
+                end: 2,
+                kind: "defect",
+                effect: null,
+                t: script.defect,
+                cites: ["1n2"],
+                fails: "Valid callers get no greeting.",
+                row: null,
+                evidenceAnchors: [],
+              },
+            ]
+          : [],
         unsure: [],
         notAsked: [],
         crossBatchClaims: [],
@@ -128,7 +147,7 @@ const answerer = (script: {
     if (agent.startsWith("verify.claim."))
       return submit("submit_verify", {
         decision: "keep",
-        reason: "The records show the greeting check.",
+        reason: script.defect ?? "The records show the greeting check.",
       });
     if (agent.startsWith("brief.") || agent.startsWith("digest."))
       return fauxAssistantMessage("No briefing.");
@@ -259,11 +278,12 @@ test("a review judges its cycle's recorded conditions by id, and proof counts on
       return input.config;
     },
     answer: answerer({
-      // The model states the goal alone; its own rows would be ignored.
       frame: {
         goal: "Greet the caller by name",
         stratum: "nothing",
         sourceIds: [],
+        selected: [1, 2, 3, 4, 5],
+        outside: [],
       },
       linked: ["D1", "D2", "D3"],
       // Assess can cite an observation without putting it in the requirement's proof list.
@@ -340,7 +360,7 @@ test("a review judges its cycle's recorded conditions by id, and proof counts on
   const frame = result.log.read().find((row) => row.type === "frame.result");
   expect(frame?.["doneWhen"]).toEqual(STATED.slice(0, 5));
 
-  // Frame is asked once, for the goal: recording the conditions adds no model call.
+  // Choosing conditions must not add another model call.
   expect(callsOf(result)["frame"]).toBe(1);
 
   // Only a request made from the stored answer can show which observations reached Verify.
@@ -553,6 +573,8 @@ test("a met row that cites proof recorded for another condition is refused", asy
         goal: "Greet the caller by name",
         stratum: "nothing",
         sourceIds: [],
+        selected: [1, 2],
+        outside: [],
       },
       linked: ["D1", "D2"],
       // The model claims the first condition met on the second condition's two records.
@@ -637,6 +659,8 @@ test("a fallback packet accounts for conditions without claiming any was met", a
         goal: "Greet the caller by name",
         stratum: "nothing",
         sourceIds: [],
+        selected: [1, 2, 3, 4, 5],
+        outside: [],
       },
       linked: ["D1"],
       rows: () => [],
@@ -852,7 +876,7 @@ const openOnBranch = async (
 
 /**
  * A scripted model. Frame infers `inferred` as its conditions where it is asked for rows, and
- * states the goal alone where it is given them; each Frame task is kept in `frameTasks`. Map puts each file in its own group linking the
+ * selects the stated conditions otherwise. Each Frame task is kept in `frameTasks`. Map puts each file in its own group linking the
  * rows `links` names for its path, none for a file it does not name. Each file's Lane review
  * answers exactly the rows that file was given: met, citing the records, for a row whose words and
  * file a `met` entry names, no evidence otherwise.
@@ -885,7 +909,7 @@ const carryAnswerer = (script: {
         stratum: "nothing",
         sourceIds: [],
         ...(script.inferred === undefined
-          ? {}
+          ? { selected: [1, 2], outside: [] }
           : {
               doneWhen: (typeof script.inferred === "string"
                 ? [script.inferred]
@@ -1031,6 +1055,178 @@ const recordProof = async (
       }),
     )
   ).id;
+
+const greetingAssessment = () => ({
+  classes: [
+    { S: [1], c: "l", v: "e", F: [0], R: [0], person: null, gaps: null },
+  ],
+  factors: [{ f: "impact", t: "Greeting output changed.", cites: ["1n3"] }],
+  requirements: [
+    {
+      t: "A named caller receives a greeting.",
+      kinds: ["test-run"],
+      cites: ["1n3"],
+      testedBy: [],
+      testable: true,
+      untested: "",
+      proof: [],
+      agree: true,
+    },
+  ],
+  impact: [
+    {
+      s: 1,
+      effect: "changed",
+      t: "The exit now depends on the name.",
+      cites: ["1n2"],
+    },
+  ],
+});
+
+// A later priority can displace an early row. Only a full review shows whose proof and
+// judgment survive when its position in the plan differs from its handle in the review.
+test("the seventh stated condition carries its own proof to Verify and publication", async () => {
+  const cycleId = mintUlid();
+  const lines = [...STATED.slice(1), STATED[0]!];
+  let records: Records | undefined;
+  let ids: ReadonlyArray<string> = [];
+  const cites: string[] = [];
+  const result = await runReview({
+    directory: join(directory, "priority"),
+    base,
+    head,
+    message: "Update the changelog",
+    cycleId,
+    configure: async (input) => {
+      records = input.records as unknown as Records;
+      ids = await openOnBranch(records, cycleId, input, lines);
+      for (const kind of ["test-run", "static-analysis"] as const)
+        cites.push(
+          await recordProof(
+            records,
+            input,
+            input.headOid,
+            kind,
+            ids[6]!,
+            "src/greet.ts",
+          ),
+        );
+      return input.config;
+    },
+    answer: answerer({
+      frame: {
+        goal: "Greet the caller by name",
+        stratum: "nothing",
+        sourceIds: [],
+        selected: [7, 1, 2, 3, 4],
+        outside: [6],
+      },
+      linked: ["D1", "D2", "D3", "D4", "D5"],
+      assessment: greetingAssessment,
+      rows: () => [
+        ...["D1", "D2", "D3", "D4"].map((row) => ({
+          row,
+          reading: "",
+          status: "no-evidence",
+          cites: [],
+        })),
+        {
+          row: "D5",
+          reading: "The greeting prints the name.",
+          status: "met",
+          cites,
+        },
+      ],
+    }),
+  });
+  expect(result.outcome.status).toBe("completed");
+  expect(callsOf(result)["frame"]).toBe(1);
+  const task = (agent: string) =>
+    textOf(result.sent.find((call) => call.agent.startsWith(agent))!.messages);
+  expect(task("frame")).toContain(lines[6]!);
+  expect(task("map")).toContain(lines[6]!);
+  expect(task("assess.")).not.toContain(lines[6]!);
+  expect(task("lane-review.")).toContain(`D5 ${lines[6]}`);
+  expect(task("verify.claim.")).toContain(lines[6]!);
+  for (const id of cites) expect(task("verify.claim.")).toContain(id);
+  const rows = (await runIn(records!)(PublishedPackets.readStanding(cycleId)))
+    ?.conditions?.rows;
+  expect(rows?.map(({ conditionId }) => conditionId)).toEqual([...ids]);
+  expect(rows?.[4]?.gaps).toMatchObject([{ reason: "past-the-limit" }]);
+  expect(rows?.[5]?.gaps).toMatchObject([{ reason: "no-frame-row" }]);
+  expect(rows?.[6]?.units).toMatchObject([
+    { status: "met", proofIds: [...cites].sort() },
+  ]);
+  const judged = judgedRows(result);
+  expect(judged[4]?.["why"]).toBe("past-the-limit");
+  expect(judged[5]?.["why"]).toBe("no-frame-row");
+  expect(judged[6]).toMatchObject({
+    conditionId: ids[6],
+    row: "D5",
+    overall: { status: "met" },
+  });
+  keep("priority.json", { ids, cites, rows, judged });
+}, 120_000);
+
+// Neither an exclusion nor an invalid answer justifies a guessed assignment. The published
+// gaps must tell them apart, while the independent readings still inspect the changed code.
+for (const outside of [true, false])
+  test(`stated conditions stay unjudged when ${outside ? "all apply elsewhere" : "selection fails"}`, async () => {
+    const cycleId = mintUlid();
+    const defect = "The new exit guard rejects every non-empty name.";
+    let records: Records | undefined;
+    const result = await runReview({
+      directory: join(directory, outside ? "other-part" : "bad-selection"),
+      base,
+      head: { "src/greet.ts": head["src/greet.ts"].replace("===", "!==") },
+      cycleId,
+      message: "Greet the caller by name",
+      configure: async (input) => {
+        records = input.records as unknown as Records;
+        await openOnBranch(records, cycleId, input, STATED.slice(5));
+        return input.config;
+      },
+      answer: answerer({
+        frame: {
+          goal: "Greet the caller by name",
+          stratum: "nothing",
+          sourceIds: [],
+          selected: outside ? [] : [2, 2],
+          outside: outside ? [1, 2] : [],
+        },
+        linked: [],
+        rows: () => [],
+        assessment: greetingAssessment,
+        defect,
+      }),
+    });
+    expect(result.outcome.status).toBe("completed");
+    const packet = await runIn(records!)(
+      PublishedPackets.readStanding(cycleId),
+    );
+    expect(
+      packet?.conditions?.rows.map((row) => [
+        row.units,
+        row.gaps.map((gap) => gap.reason),
+      ]),
+    ).toEqual([
+      [[], ["no-frame-row"]],
+      [[], ["no-frame-row"]],
+    ]);
+    expect(packet?.gaps.map((gap) => gap.payload.detail).join("\n")).toContain(
+      outside ? "outside this part" : "could not select",
+    );
+    const comments = result.publicationHistory.flatMap(({ event }) =>
+      event.kind === "comment.recorded@3" ? [event.payload] : [],
+    );
+    keep(outside ? "excluded.json" : "invalid.json", {
+      gaps: packet?.gaps,
+      rows: packet?.conditions?.rows,
+      calls: callsOf(result),
+      comments,
+    });
+    expect(comments.some(({ body }) => body.includes(defect))).toBe(true);
+  }, 120_000);
 
 // The fix round: review, fix the reviewed file, record proof naming the plan's
 // condition, ask for review again with no read. The plan's conditions must stay in force under the
@@ -1193,7 +1389,7 @@ test("after a fix with no read, the plan's conditions stay in force under the sa
   });
   expect(third.outcome.status).toBe("completed");
   // Nothing inferred: the cycle's opening is its only conditions event, and Frame was given the
-  // plan's two lines and asked for the goal alone.
+  // plan's two lines.
   expect(
     (await recordedEvents(records!, cycles[2])).map(({ event }) =>
       event.kind === "cycle.conditions-recorded@1"

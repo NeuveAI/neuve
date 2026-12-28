@@ -2,7 +2,6 @@ import { sha256Hex } from "@neuve/records-core";
 import { Effect } from "effect";
 import { turnLimitFor } from "../../config.ts";
 import {
-  DONE_WHEN_LIMIT,
   FRAME_PROMPT_VERSION,
   Frame,
   FrameGoal,
@@ -15,6 +14,7 @@ import {
   frameTask,
   recordedRows,
   repairFrame,
+  selectionProblems,
   topAreas,
 } from "../../frame.ts";
 import {
@@ -50,9 +50,8 @@ import {
 } from "../../conditions.ts";
 
 /**
- * The Frame step. Stated conditions in force (recorded at this cycle's opening or a later read of
- * it, or by an earlier cycle of the branch) are given to Frame as its rows, word for word, and the
- * model states only the goal. A cycle whose own first review recorded them keeps the same task, so
+ * With stated conditions Frame selects positions. Code assigns the handles in the plan's order
+ * and keeps the selected lines verbatim. A cycle whose own first review inferred them keeps the same task, so
  * an unchanged Frame is reused, and its rows are the recorded ones whatever a new answer says. A
  * list an earlier cycle's review inferred is provisional: Frame states its rows again, offered those
  * lines to keep in the same words where they still hold, and `settleConditions` records its answer.
@@ -70,15 +69,7 @@ export const frameStep = (
     const provisional =
       recorded !== undefined && inferredEarlier(ctx.cycleId, recorded);
     const earlier = recorded?.offered ?? [];
-    const held = (provisional ? [] : (recorded?.conditions ?? [])).map(
-      (condition) => ({
-        text: condition.text,
-        sectionId: condition.sourceRef?.sectionId ?? null,
-        stated:
-          condition.source === "checklist" ||
-          condition.source === "request-digest",
-      }),
-    );
+    const held = provisional ? [] : (recorded?.conditions ?? []);
     // Given to Frame in its task: every list in force but the one this cycle's own first review
     // inferred, so that review's Frame is reused.
     const atOpening =
@@ -87,41 +78,54 @@ export const frameStep = (
     const task = yield* frameTask({
       ctx: lookups,
       candidates,
-      conditions: atOpening
-        ? held.slice(0, DONE_WHEN_LIMIT).map((row) => row.text)
-        : undefined,
+      conditions: atOpening ? held.map((row) => row.text) : undefined,
+      outOfScope: recorded?.outOfScope.map((row) => row.text),
       earlier,
     });
     const checks = {
       candidates,
-      snapshot: view.snapshot,
+      snapshot:
+        atOpening && view.snapshot
+          ? {
+              ...view.snapshot,
+              sources: view.snapshot.sources.filter(
+                (s) => !s.contextOnly && s.status === "fetched",
+              ),
+            }
+          : view.snapshot,
       sections: new Set(task.sectionIds),
     };
-    const rows = held.length === 0 ? undefined : recordedRows(held, checks);
-    /** The recorded rows in place of a Frame's own, each stated line on the done-when basis. */
-    const withRecorded = (frame: Frame): Frame =>
-      rows === undefined
-        ? frame
-        : {
-            ...frame,
-            doneWhen: composeFrame(
-              { ...frame, doneWhen: rows },
-              frame.inputs,
-            ).doneWhen.map((row, index) =>
-              held[index]?.stated === true
-                ? { ...row, basis: "done-when" as const }
-                : row,
-            ),
-          };
-    const fallback = () =>
-      withRecorded(
-        fallbackFrame(
-          checks,
-          topAreas(lookups),
-          view.commits.length,
+    const rows = recordedRows(held, checks);
+    const fallback = (): Frame => {
+      if (atOpening)
+        return composeFrame(
+          {
+            goal: "The requested scope could not be resolved.",
+            stratum: "nothing",
+            sourceIds: [],
+            doneWhen: [],
+          },
           task.figures,
-        ),
+          "fallback",
+          [
+            "The review could not select the applicable stated conditions. They remain unchecked.",
+          ],
+        );
+      const frame = fallbackFrame(
+        checks,
+        topAreas(lookups),
+        view.commits.length,
+        task.figures,
       );
+      return rows.length === 0
+        ? frame
+        : composeFrame(
+            { ...frame, doneWhen: rows },
+            task.figures,
+            frame.source,
+            frame.gaps,
+          );
+    };
     ctx.log.write({ type: "frame.inputs", ...task.figures });
     const shared = {
       op: "harness.frame",
@@ -130,6 +134,7 @@ export const frameStep = (
         // Precompute's key holds no leads retriever, so it is Frame's basis as it stands.
         precompute: `computation:${precompute}`,
         task: sha256Hex(task.text),
+        ...(atOpening ? { conditions: sha256Hex(JSON.stringify(held)) } : {}),
         ...(view.scopeRefresh === undefined
           ? {}
           : { scope: `computation:${view.scopeRefresh}` }),
@@ -140,27 +145,42 @@ export const frameStep = (
     const composed = (
       output: FrameSubmission | undefined,
       result: Pick<AgentResult<unknown>, "status" | "repairedFrom">,
+      outside?: number[],
     ) => {
       const frame =
         output === undefined || result.status === "backstop"
           ? fallback()
-          : withRecorded(
-              composeFrame(
-                output,
-                task.figures,
-                result.repairedFrom === undefined ? "agent" : "repaired",
-                result.repairedFrom === undefined
-                  ? []
-                  : ["Frame citations were repaired by code."],
-              ),
+          : composeFrame(
+              !atOpening && rows.length > 0
+                ? { ...output, doneWhen: rows }
+                : output,
+              task.figures,
+              result.repairedFrom === undefined ? "agent" : "repaired",
+              result.repairedFrom === undefined
+                ? []
+                : ["Frame citations were repaired by code."],
             );
+      if (held.length > 0) {
+        for (const row of frame.doneWhen) {
+          const source = held.find((item) => item.text === row.text)?.source;
+          if (source === "checklist" || source === "request-digest")
+            row.basis = "done-when";
+        }
+      }
+      if (atOpening && frame.source !== "fallback") {
+        frame.outside = outside ?? [];
+        if (frame.outside.length > 0)
+          frame.gaps.push(
+            `The review left stated conditions ${frame.outside.join(", ")} outside this part of the work. They remain unchecked.`,
+          );
+      }
       ctx.log.write({
         type: "frame.result",
         conditions: frame.doneWhen.length,
         doneWhen: frame.doneWhen.map((row) => row.text),
         gaps: frame.gaps.length,
         source: frame.source,
-        ...(rows === undefined ? {} : { recorded: recorded?.writtenAt }),
+        ...(held.length === 0 ? {} : { recorded: recorded?.writtenAt }),
       });
       return frame;
     };
@@ -172,10 +192,14 @@ export const frameStep = (
       task: task.text,
       tools: [],
     };
-    if (atOpening && rows !== undefined) {
-      const whole = (goal: FrameGoal): FrameSubmission => ({
+    if (atOpening) {
+      const whole = ({
+        selected,
+        outside: _outside,
+        ...goal
+      }: FrameGoal): FrameSubmission => ({
         ...goal,
-        doneWhen: rows,
+        doneWhen: rows.filter((_, index) => selected.includes(index + 1)),
       });
       const step: AgentStep<FrameGoal, Frame> = {
         ...shared,
@@ -185,22 +209,26 @@ export const frameStep = (
           submit: {
             schema: FrameGoal,
             description:
-              "Submit the goal. sourceIds takes source ids such as S1, not section ids.",
+              "Submit the goal, the numbers of up to five selected conditions, and the numbers outside this part. Use one-based positions. Use source ids such as S1 in sourceIds.",
           },
-          check: (o) => frameProblems(whole(o), checks),
+          check: (o) => [
+            ...selectionProblems(o, rows.length),
+            ...frameProblems(whole(o), checks),
+          ],
           repair: (o) => {
             const { doneWhen: _rows, ...goal } = repairFrame(whole(o), checks);
-            return goal;
+            return { ...o, ...goal };
           },
           backstop: () => {
             const { goal, stratum, sourceIds } = fallback();
-            return { goal, stratum, sourceIds };
+            return { goal, stratum, sourceIds, selected: [], outside: [] };
           },
         },
         compose: (result) =>
           composed(
             result.output === undefined ? undefined : whole(result.output),
             result,
+            result.output?.outside,
           ),
       };
       return erased(step);
@@ -265,6 +293,7 @@ export const mapStep = (
   manifest: { key: string; value: MapManifest },
 ): AgentStep<MapSubmission, ReviewMap> => {
   const rendered = renderMapManifest(manifest.value);
+  const { outside: _outside, ...selected } = frame.value;
   const fallback = () => fallbackMap(frame.value, manifest.value, frame.key);
   return {
     spec: {
@@ -273,7 +302,7 @@ export const mapStep = (
       turnLimit: turnLimitFor(ctx.config, "map"),
       retries: 1,
       system: mapSystem,
-      task: `Frame:\n${JSON.stringify(frame.value)}\n\nManifest:\n${rendered}`,
+      task: `Frame:\n${JSON.stringify(selected)}\n\nManifest:\n${rendered}`,
       tools: [],
       submit: {
         schema: MapSubmission,

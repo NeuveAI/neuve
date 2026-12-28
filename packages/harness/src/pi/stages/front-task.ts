@@ -390,7 +390,12 @@ export const frontTask = (
       scopeKey: frame.setup.scopeKey,
       strongestStratum: facts.strongestStratum,
       frameStratum: frame.value.stratum,
-      disclosures: frame.setup.disclosures,
+      disclosures: [
+        ...frame.setup.disclosures,
+        ...(frame.value.doneWhen.length === 0 || frame.value.outside?.length
+          ? frame.value.gaps.map((detail) => ({ kind: "frame", detail }))
+          : []),
+      ],
     };
   };
   const waitFor = async (
