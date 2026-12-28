@@ -3337,7 +3337,9 @@ test("a missing or unreadable record and setup alone still block a met proposal"
       { proofId: "third", status },
     ]);
     expect(checked.conflict).toBeUndefined();
-    expect(unavailableAttachments(checked.inspections!)).toEqual(attachments);
+    expect(unavailableAttachments(checked.inspections!)).toEqual([
+      ...attachments,
+    ]);
     expect(checked.decision).toBe(decision);
   }
 });
