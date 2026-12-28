@@ -688,7 +688,12 @@ export const placeRequirements = <R extends Requirement>(
     JSON.stringify([o.id, lineOrder(o.section).path]);
   const folded = new Map<
     string,
-    { dispute: R | undefined; testable: boolean; untested: string | undefined }
+    {
+      dispute: R | undefined;
+      unverified: boolean;
+      testable: boolean;
+      untested: string | undefined;
+    }
   >();
   for (const o of occurrences.flat()) {
     if (o.requirement.anchors.length > 0) tied.add(o.id);
@@ -705,6 +710,7 @@ export const placeRequirements = <R extends Requirement>(
         (o.requirement.agree === false && !o.requirement.agreementUnverified
           ? o.requirement
           : undefined),
+      unverified: !!(was?.unverified || o.requirement.agreementUnverified),
       testable: (was?.testable ?? false) || o.requirement.testable,
       untested: was?.untested || o.requirement.untested || undefined,
     });
@@ -736,7 +742,7 @@ export const placeRequirements = <R extends Requirement>(
       }),
       agree: fold.dispute
         ? false
-        : o.requirement.agreementUnverified
+        : fold.unverified
           ? null
           : o.requirement.agree,
       testable: fold.testable,
