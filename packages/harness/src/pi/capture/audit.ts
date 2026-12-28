@@ -21,28 +21,24 @@ export const auditCapture = (input: {
 }) =>
   Effect.gen(function* () {
     const rawCapture = input.event.payload.rawCapture;
-    let filing = input.event.id;
     const mark = yield* markFor(rawCapture);
+    const source = Blobs.captureSource(rawCapture).pipe(
+      Effect.catchTag("BlobPruned", (error) =>
+        Effect.fail(prunedScan(error.message)),
+      ),
+    );
+    let filing = input.event.id;
     if (
       input.repair === true &&
       Option.isNone(yield* Log.get(input.event.id))
     ) {
       // An unfiled legacy manifest must still be original at the moment it becomes a source.
       const sql = yield* SqlClient;
-      const [stored] = yield* sql
-        .withTransaction(
-          Effect.andThen(
-            Blobs.captureSource(rawCapture),
-            Log.append([input.event]),
-          ),
-        )
-        .pipe(
-          Effect.catchTag("BlobPruned", (error) =>
-            Effect.fail(prunedScan(error.message)),
-          ),
-        );
+      const [stored] = yield* sql.withTransaction(
+        Effect.andThen(source, Log.append([input.event])),
+      );
       filing = stored!.id;
-    }
+    } else yield* source;
     const verdict = yield* runScanProcess({
       ...input,
       observe: input.repair !== true,

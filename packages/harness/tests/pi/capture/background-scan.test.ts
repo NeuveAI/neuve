@@ -268,7 +268,7 @@ test("the isolated child scans after source removal; exports read its mark and a
   expect(repaired?.causation?.supersedes).toBe(falseMark?.id);
 }, 120000);
 
-test("filing freezes the authority by receipt, scans after deletion, and prunes checkpoint with raw capture", async () => {
+const checkCheckpoint = async (kind: "shared" | "alone") => {
   const { SourceOwnership } =
     await import("../../../src/pi/source-ownership.ts");
   const { PrivateInspection } =
@@ -281,7 +281,7 @@ test("filing freezes the authority by receipt, scans after deletion, and prunes 
   const { Blobs } = await import("@neuve/records-core");
   const { captureCheckpointSweep } =
     await import("../../../src/pi/capture/retention.ts");
-  const location = storeLocationIn(join(root, "checkpoint-store"));
+  const location = storeLocationIn(join(root, kind, "checkpoint-store"));
   const run = runIn(location);
   const journal = source("checkpoint");
   const sourceDirectory = realpathSync(join(journal, ".."));
@@ -289,7 +289,7 @@ test("filing freezes the authority by receipt, scans after deletion, and prunes 
   const authority = PrivateInspection.create({
     ownership,
     source: sourceDirectory,
-    directory: join(root, "authority"),
+    directory: join(root, kind + "-authority"),
     excludedRoots: [sourceDirectory],
   });
   const native = join(sourceDirectory, "pi.sqlite");
@@ -349,6 +349,28 @@ test("filing freezes the authority by receipt, scans after deletion, and prunes 
       TestClock.setTime(Date.now() + 31 * 24 * 60 * 60 * 1000),
       effect,
     ).pipe(Effect.provide(TestClock.layer()));
+  let current: string | undefined;
+  if (kind === "shared") {
+    const runId = "checkpoint-copy";
+    const journal = source(runId);
+    const bytes = value(
+      await run(
+        Effect.flatMap(Blobs.BlobStore, (store) => store.get(raw.capture)),
+      ),
+    );
+    if (bytes._tag !== "Present") throw new Error("expected live source");
+    const objects = join(journal, "objects");
+    mkdirSync(objects, { recursive: true });
+    writeFileSync(join(objects, raw.capture), bytes.bytes);
+    current = value(
+      await run(
+        Effect.andThen(
+          TestClock.setTime(Date.now() + 7 * 86400000),
+          captureRunDump({ runId, journal }),
+        ).pipe(Effect.provide(TestClock.layer())),
+      ),
+    ).capture;
+  }
   expect(value(await run(future(sweep.wanted)))).toBe(false);
   value(
     await run(
@@ -365,10 +387,21 @@ test("filing freezes the authority by receipt, scans after deletion, and prunes 
   expect(value(await run(future(sweep.wanted)))).toBe(true);
   value(await run(future(sweep.sweep)));
   expect(existsSync(path)).toBe(false);
+  if (current)
+    expect(value(await run(readRawCapture(current))).manifest.runId).toBe(
+      "checkpoint-copy",
+    );
   expect(value(await run(CaptureRecords.scanStatus(raw.capture))).status).toBe(
     "pruned",
   );
-}, 120000);
+};
+
+// Even a manifest retained for a younger inventory cannot extend the older private checkpoint.
+test.each(["alone", "shared"] as const)(
+  "filing freezes the authority by receipt, scans after deletion, and prunes checkpoint with raw capture (%s)",
+  checkCheckpoint,
+  120000,
+);
 
 test("retention clears abandoned private staging immediately and preserves owned work", async () => {
   const { utimesSync, existsSync } = await import("node:fs");
@@ -962,7 +995,7 @@ test.each(["write", "mark"])(
 test.each(["spare", "artifact"])(
   "%s objects keep the complete inventory without renewing an older filing",
   async (kind) => {
-    const { Blobs, Retention } = await import("@neuve/records-core");
+    const { Blobs, Retention, JobQueue } = await import("@neuve/records-core");
     const TestClock = await import("effect/testing/TestClock");
     const location = storeLocationIn(join(root, kind + "-store"));
     const run = runIn(location);
@@ -978,16 +1011,20 @@ test.each(["spare", "artifact"])(
     ).capture;
     value(await run(scanCaptures(location)));
     const mark = value(await run(CaptureRecords.markFor(older)))!;
-    const { manifest } = value(await run(readCapturedDump(older)));
+    expect(value(await run(readCapturedDump(older))).run.runId).toBe(old);
     const copies = new Map<string, Uint8Array>();
-    for (const hash of new Set([
-      older,
-      mark.payload.record,
-      ...manifest.files.map((file) => file.sha256),
-      ...value(await run(readRawManifest(older))).files.map(
-        (file) => file.sha256,
+    const originals = value(
+      await run(
+        Effect.flatMap(
+          SqlClient,
+          (sql) =>
+            sql<{
+              hash: string;
+            }>`SELECT hash FROM blobs WHERE pruned_at IS NULL`,
+        ),
       ),
-    ])) {
+    );
+    for (const { hash } of originals) {
       const held = value(
         await run(Effect.flatMap(Blobs.BlobStore, (store) => store.get(hash))),
       );
@@ -1008,13 +1045,52 @@ test.each(["spare", "artifact"])(
       await run(captureRunDump({ runId: next, journal })),
     ).capture;
     if (kind === "artifact") value(await run(scanCaptures(location)));
-    value(await run(Retention.prune));
+    // When no physical bytes are due the daily job must still expire the older filing once.
+    expect(value(await run(Retention.plan)).due.blobs).toBe(0);
+    const schedule = Effect.flatMap(
+      JobQueue.JobQueue,
+      Retention.schedulePrune,
+    ).pipe(Effect.provide(JobQueue.layer));
+    expect(value(await run(schedule))._tag).toBe("Some");
+    expect(value(await run(Retention.prune)).pruned.blobs).toBe(0);
+    expect(
+      value(
+        await run(
+          Effect.andThen(
+            TestClock.setTime(Date.now() + 2 * 86400000),
+            schedule,
+          ).pipe(Effect.provide(TestClock.layer())),
+        ),
+      )._tag,
+    ).toBe("None");
     expect(value(await run(readRawCapture(current))).manifest.runId).toBe(next);
     if (kind === "spare") value(await run(scanCaptures(location)));
     expect(value(await run(CaptureRecords.scanStatus(older))).status).toBe(
       "pruned",
     );
-    expect(Exit.isFailure(await run(readCapturedDump(older)))).toBe(true);
+    expect(
+      value(await run(readCapturedDump(older).pipe(Effect.result))),
+    ).toMatchObject({
+      _tag: "Failure",
+      failure: { _tag: "DumpRefused", reason: "raw capture was pruned" },
+    });
+    const [filed] = value(await run(CaptureRecords.rawCaptures(0, old)));
+    if (filed?._tag !== "Filed") throw new Error("expected capture filing");
+    // An expired filing must stop before an audit starts a new inspection.
+    expect(
+      value(
+        await run(
+          auditCapture({
+            location,
+            event: filed.event,
+            command: [join(root, "no-scan-command")],
+          }).pipe(Effect.result),
+        ),
+      ),
+    ).toMatchObject({
+      _tag: "Failure",
+      failure: { failureKind: "pruned", retryable: false },
+    });
     expect(
       Exit.isFailure(await run(readCapturedDump(mark.payload.record))),
     ).toBe(true);

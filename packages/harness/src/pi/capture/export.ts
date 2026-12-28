@@ -593,7 +593,7 @@ export const readCapturedDump = (
         new DumpRefused({
           capture,
           reason:
-            mark.status === "refused"
+            mark.status === "refused" || mark.status === "pruned"
               ? (mark.reason ?? "capture scan refused; export refused")
               : "capture scan has not passed; export refused",
         }),

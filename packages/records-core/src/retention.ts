@@ -12,7 +12,7 @@ import {
 import { FileSystem } from "effect/FileSystem";
 import { SqlClient } from "effect/sql/SqlClient";
 import { decodeTime } from "ulid";
-import { BlobStore, type PrunedBlob } from "./blobs.ts";
+import { BlobStore, captureExpired, type PrunedBlob } from "./blobs.ts";
 import { describeEvict, evictDeclared } from "./evictable.ts";
 import type { JobQueue } from "./queue.ts";
 import { assertCompatible, backupDirectory } from "./store.ts";
@@ -373,12 +373,16 @@ export const wantedPrune = Effect.gen(function* () {
   const sql = yield* SqlClient;
   const nowMillis = yield* Clock.currentTimeMillis;
   const cutoff = cutoffAt(nowMillis);
-  // A possibly cited proof due by age also warrants a job to check its publication.
+  // A possibly cited proof warrants a publication check. A retained manifest can outlive its filing.
   const filter = rawCaptureFilter(sql, cutoff, []);
   const [due] = yield* sql<{
     hash: string;
-  }>`SELECT hash FROM blobs
-    WHERE ${filter.due}
+  }>`SELECT hash FROM blobs WHERE ${filter.due}
+    UNION ALL
+    SELECT b.hash FROM events e JOIN blobs b
+      ON b.hash=json_extract(CASE WHEN json_valid(e.envelope) THEN e.envelope END,'$.payload.rawCapture')
+    WHERE e.kind='capture.filed@1' AND b.pruned_at IS NULL AND b.restored_after_seq < e.seq
+      AND b.captured_at < ${cutoff} AND NOT ${captureExpired(sql)}
     LIMIT 1`;
   if (
     due === undefined &&
