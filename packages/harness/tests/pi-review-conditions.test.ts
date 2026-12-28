@@ -3266,6 +3266,8 @@ const twoFiles = async (
       ? [text, "Both messages end in punctuation."]
       : [text]);
   const conflict = state === "conflicting" || state === "reduced";
+  const returned = (path: string) =>
+    conflict && path !== first ? "Bob" : "Ada";
   const script = (first: boolean) =>
     answerer({
       decision: !first && conflict ? "conflict" : "keep",
@@ -3357,7 +3359,7 @@ const twoFiles = async (
         ] as const) {
           const outcome =
             kind === "log"
-              ? `greet(Ada) returned Hi Ada, part(Ada) returned Bye ${conflict ? "Bob" : "Ada"}`
+              ? `greet(Ada) returned Hi ${returned(a)}, part(Ada) returned Bye ${returned(b)}`
               : kind === "test-run"
                 ? "PASS both messages name Ada"
                 : "No diagnostics for either message";
