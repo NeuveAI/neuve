@@ -88,14 +88,7 @@ export function channelApprovals(
 						kind: "approval-requests", chat, requests: latest.requests.toSorted((a, b) => a.openedAt - b.openedAt),
 						...(history && { history }),
 					};
-					for (const send of run.listeners) {
-						if (!listeners.has(send)) continue;
-						try { send(event); }
-						catch (error) {
-							listeners.delete(send);
-							if (run.listeners !== listeners) throw error;
-						}
-					}
+					for (const send of run.listeners) send(event);
 				} while (run.changed && listeners.size);
 			} finally {
 				delete state.run;

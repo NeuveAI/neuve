@@ -323,13 +323,18 @@ test("a step after a second message keeps the turn shown by the transcript", asy
 	} finally { await fixture.dispose(); }
 });
 
-test("an answer committed during the first read supersedes the older list for both subscribers", async () => {
+test.each([
+	["an answer committed during the first read supersedes the older list for both subscribers", false, true],
+	["an answer during the second window's first read updates the already open list too", true, true],
+	["two windows sharing an unchanged first read each receive the list before live", false, false],
+] as const)("%s", async (_, alreadyOpen, storeAnswer) => {
 	const { fixture, harness, open, answer } = await channel();
 	const snapshot = harness.snapshot;
 	const paused = Promise.withResolvers<void>();
 	const resume = Promise.withResolvers<void>();
 	try {
 		await open(record("race"));
+		const existing = alreadyOpen ? await fixture.watch(list) : undefined;
 		let reads = 0;
 		harness.snapshot = new Proxy(snapshot, { async apply(read, receiver, args) {
 			const value = await Reflect.apply(read, receiver, args);
@@ -339,14 +344,16 @@ test("an answer committed during the first read supersedes the older list for bo
 			}
 			return value;
 		} });
-		const first = fixture.watch(list);
-		await paused.promise;
+		const first = existing ?? fixture.watch(list);
 		const second = fixture.watch(list);
-		await answer("race");
+		await paused.promise;
+		if (storeAnswer) await answer("race");
 		resume.resolve();
 		for (const watch of await Promise.all([first, second])) {
-			expect(watch.events.at(-1)?.kind).toBe("live");
-			expect(watch.of("approval-requests").at(-1)?.requests[0]?.state).toMatchObject({ kind: "answered", by: OWNER });
+			if (watch !== existing) expect(watch.events.map(event => event.kind)).toEqual(["approval-requests", "live"]);
+			expect(watch.of("approval-requests").at(-1)?.requests[0]?.state).toMatchObject(
+				storeAnswer ? { kind: "answered", by: OWNER } : { kind: "open" },
+			);
 			await watch.stop();
 		}
 	} finally {
