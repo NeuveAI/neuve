@@ -23,9 +23,24 @@ const available = (settings: Settings) => {
   return hybrid !== undefined && existsSync(hybrid.e0.worker);
 };
 
-export async function workspaceReviewSettings(
+/** Each tab edits the same file. Read the next edit's input after the previous rename. */
+let pending = Promise.resolve();
+export function workspaceReviewSettings(
   change?: ReviewSetting,
   home = homedir(),
+): Promise<ReviewSettings> {
+  const result = pending.then(() => reviewSettings(change, home));
+  if (change)
+    pending = result.then(
+      () => {},
+      () => {},
+    );
+  return result;
+}
+
+async function reviewSettings(
+  change: ReviewSetting | undefined,
+  home: string,
 ): Promise<ReviewSettings> {
   try {
     const data = change

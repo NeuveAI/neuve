@@ -220,7 +220,7 @@ test("until hybrid search is set up neither option can be turned on, one that is
 	saved = { ...saved, hybridSearch: true, hybridAvailable: false };
 	await open();
 	expect(text()).toContain("Hybrid search isn't set up");
-	expect(text()).toContain("Configure search.hybrid in Neuve's settings, then refresh.");
+	expect(text()).toContain("Check search.hybrid in Neuve's settings, then refresh.");
 	expect(toggle(PREPARE).getAttribute("aria-describedby")).toContain("hybrid-setup-about");
 	expect([off(PREPARE), off(USE)]).toEqual([true, false]);
 	await click(toggle(USE));

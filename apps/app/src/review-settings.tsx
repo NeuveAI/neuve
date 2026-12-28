@@ -35,7 +35,7 @@ const toggles: { key: Toggle; field: "prepare" | "hybridSearch"; id: string; lab
 		field: "hybridSearch",
 		id: "review-hybrid",
 		label: "Use prepared excerpts in new reviews",
-		about: "Reviews add excerpts already prepared for their commits, and never search themselves. A review is refused when none of its commits are prepared, and goes ahead when some are.",
+		about: "Reviews use only excerpts already prepared, and never search. If no changed hunk in the requested range has one, the review is refused. Excerpts for some hunks are enough to start.",
 	},
 ];
 
@@ -129,8 +129,8 @@ export function ReviewOptions({ settings, active, offline }: {
 					label="Hybrid search isn't set up"
 					description={
 						<span id="hybrid-setup-about">
-							Its setup files aren't on this host, so it can't be turned on. Configure search.hybrid in
-							Neuve's settings, then refresh.
+							Neuve can't use its setup files. They may be missing or not match the configuration, so
+							neither option can be turned on. Check search.hybrid in Neuve's settings, then refresh.
 						</span>
 					}
 				>

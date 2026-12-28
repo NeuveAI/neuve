@@ -437,3 +437,24 @@ test("missing setup and invalid values cannot enable hybrid work or damage a set
   ).rejects.toThrow("Check your Neuve settings");
   expect(await readFile(path, "utf8")).toBe("private malformed data");
 });
+
+test("concurrent Ace saves retain both changes and a refusal leaves later saves usable", async () => {
+  const { home } = await scratchHome(
+    '{"version":1,"review":{"hybridSearch":true}}',
+  );
+  await Promise.all([
+    workspaceReviewSettings({ key: "review.deadline", value: 23 }, home),
+    workspaceReviewSettings({ key: "review.hybridSearch", value: false }, home),
+  ]);
+  expect(await workspaceReviewSettings(undefined, home)).toMatchObject({
+    deadline: 23,
+    hybridSearch: false,
+  });
+  await expect(
+    workspaceReviewSettings({ key: "review.deadline", value: 9 }, home),
+  ).rejects.toThrow("10 to 30");
+  expect(
+    (await workspaceReviewSettings({ key: "review.deadline", value: 16 }, home))
+      .deadline,
+  ).toBe(16);
+});
