@@ -2,7 +2,7 @@ import type { Decorator, Meta, StoryObj } from "@storybook/react-vite"
 import { createStore } from "jotai"
 import { useMemo } from "react"
 import type * as React from "react"
-import { expect, userEvent, within } from "storybook/test"
+import { expect, userEvent, waitFor, within } from "storybook/test"
 
 import {
   CODE_DIGEST_LIMITATION,
@@ -188,6 +188,35 @@ export const ConditionsAcrossReview: Story = {
     await expect(
       within(sheet).queryByText(/Current|Out of date|be checked/)
     ).toBeNull()
+  },
+}
+
+/**
+ * A settled batch folds its briefing, so the conditions' own rows sit inside
+ * an open one: each chevron turns with its own row and no other.
+ */
+export const ClosedRowsInSettledBatch: Story = {
+  args: { data: { ...reviewConditionsOverviewFixture, needYou: 0 } },
+  play: async ({ canvas }) => {
+    const turned = (label: HTMLElement) =>
+      getComputedStyle(label.closest("summary")!.querySelector("svg")!).rotate
+    const briefing = canvas.getByText("Briefing")
+    await userEvent.click(briefing)
+    // Every chevron turns over the same time, so once this one has, a row
+    // that wrongly followed it has too.
+    await waitFor(() => expect(turned(briefing)).toBe("90deg"))
+    const others = canvas.getByText("Other batches")
+    const [proof, nextProof] = canvas.getAllByText("Attached proof")
+    for (const label of [others, proof!, nextProof!]) {
+      await visible(label)
+      await expect(label.closest("details")).not.toHaveAttribute("open")
+      await expect(turned(label)).toBe("none")
+    }
+
+    await userEvent.click(proof!)
+    await waitFor(() => expect(turned(proof!)).toBe("90deg"))
+    await expect(turned(others)).toBe("none")
+    await expect(turned(nextProof!)).toBe("none")
   },
 }
 
