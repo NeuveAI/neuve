@@ -314,6 +314,29 @@ const partStep = (options: {
   };
 };
 
+// A file lead can only reach a unit if the same call saw every read section of the file.
+test("a split file keeps its section explanations without asking for an unusable lead", () => {
+  const built = realPlan();
+  const { material, keys } = partStep({});
+  const other = {
+    ...built.plan.sections.find((s) => s.key === keys[0])!,
+    key: "another-part",
+  };
+  const split = partMaterial({
+    ...built,
+    plan: { ...built.plan, sections: [...built.plan.sections, other] },
+    group: material.reading.groupId,
+    part: { sections: keys, digest: false },
+    context: material.context,
+    assess: new Map(),
+    batchSections: [...keys, other.key],
+  });
+  expect(material.files).toHaveLength(1);
+  expect(split.asked).toEqual(material.asked);
+  expect(split.files).toEqual([]);
+  expect(partIndexOf(split, built.hunks).leads.size).toBe(0);
+});
+
 // A repeat review, a follow-on or a later range finds a stored briefing again, and anything the
 // model is shown that changes misses it.
 test("the key holds only the briefing's content: run, cycle, head, group, lane, verdict, proof state, place and rank leave it equal", () => {

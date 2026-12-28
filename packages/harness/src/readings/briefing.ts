@@ -50,7 +50,7 @@ export { narrowedCite, type HunkRange };
  * group's Assess, from the plan, code's Facts, Assess's text (with each requirement's hunks and
  * tests), the group's confirmed links to the batch's other sections, the Frame and the Map only. It
  * writes behaviour and its consequences, never a list of files, links every claim to its hunk, writes
- * Briefed for every section, and a lead for each file with several sections in the call. It judges
+ * Briefed for every section, and a lead for each multi-section file wholly in the call. It judges
  * nothing: it is never shown a lane, a verdict, a Lane review, a finding, a comment, a unit or a
  * proof state, and it writes no verdict.
  *
@@ -605,7 +605,7 @@ const linkedOf = (input: {
  * A part's material: its sections' reading text as `renderReading` gives it for Assess, without
  * proof records and caller or test rows; each section's hunk IDs, code's Facts line, Assess's text
  * with each requirement's hunks and test lines, and its links to the batch's other read sections from
- * the group's stored relation evidence; the files it holds several sections of; and the batch's
+ * the group's stored relation evidence; the multi-section files it holds in full; and the batch's
  * Frame rows, title and focus. Nothing else of the review is taken: no proof state, lane or unit.
  */
 export const partMaterial = (input: {
@@ -671,7 +671,15 @@ export const partMaterial = (input: {
     keys: [...input.part.sections],
     asked: [...input.part.sections].sort(byCodeUnits),
     sections,
-    files: files.filter((file) => file.sections.length > 1),
+    // A partial lead can never pass fileLeadOf, even when the remaining parts are cut.
+    files: files.filter(
+      (file) =>
+        file.sections.length > 1 &&
+        !input.batchSections?.some(
+          (key) =>
+            byKey.get(key)?.path === file.path && !file.keys.includes(key),
+        ),
+    ),
     sides: hunkSidesOf(
       input.plan,
       sections.flatMap((section) => section.hunks),
