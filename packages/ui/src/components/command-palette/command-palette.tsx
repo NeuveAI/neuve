@@ -44,9 +44,45 @@ export function CommandPalette({
 	let results = useMemo(() => filterCommandPaletteItems(items, query), [items, query]);
 	let current = results.find(({ item }) => item.id === selected && !item.disabled) ?? results[firstEnabled(results)];
 
+	/** The same elements until the results change, so selecting an item runs none of them again. */
+	let rows = useMemo(() => results.map(({ item }) => {
+		let label = chip(item);
+		return (
+			<CommandItem
+				key={item.id}
+				value={item.id}
+				disabled={item.disabled}
+				className="grid w-full touch:min-h-touch grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-md px-2 py-1.5 text-left text-sm/5 text-foreground outline-none transition-[background-color,color] duration-150 ease-out data-disabled:cursor-not-allowed data-disabled:text-muted-foreground"
+			>
+				<span className="min-inline-size-0 truncate">
+					<span className="text-muted-foreground">{item.group}:</span>{" "}
+					<span>{item.label}</span>
+				</span>
+				{label && (
+					<span
+						className={cn(
+							"shrink-0 rounded-sm border border-border/70 bg-background/80 px-1.5 py-0.5 text-xs/none text-muted-foreground",
+							item.kind === "session"
+								&& (item.status === "mention" || item.status === "attention")
+								&& "text-person",
+							item.kind === "session" && item.status === "unread"
+								&& "text-accent-text",
+							item.kind === "session" && item.status === "busy"
+								&& "text-success",
+						)}
+					>
+						{label}
+					</span>
+				)}
+			</CommandItem>
+		);
+	}), [results]);
+
+	/** Selects the first match by its id, so items that change afterwards leave it selected. */
 	function search(value: string) {
+		let matches = filterCommandPaletteItems(items, value);
 		setQuery(value);
-		setSelected(null);
+		setSelected(matches[firstEnabled(matches)]?.item.id ?? null);
 		list.current?.scrollTo({ top: 0 });
 	}
 
@@ -89,38 +125,7 @@ export function CommandPalette({
 					/>
 					<CommandEmpty className="text-center not-empty:px-6 not-empty:py-10 text-sm text-muted-foreground">{emptyLabel}</CommandEmpty>
 					<CommandList ref={list} className="grid min-h-0 flex-1 content-start gap-0.5 overflow-y-auto overscroll-contain p-2">
-						{results.map(({ item }) => {
-							let label = chip(item);
-							return (
-								<CommandItem
-									key={item.id}
-									value={item.id}
-									disabled={item.disabled}
-									className="grid w-full touch:min-h-touch grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-md px-2 py-1.5 text-left text-sm/5 text-foreground outline-none transition-[background-color,color] duration-150 ease-out data-disabled:cursor-not-allowed data-disabled:text-muted-foreground"
-								>
-									<span className="min-inline-size-0 truncate">
-										<span className="text-muted-foreground">{item.group}:</span>{" "}
-										<span>{item.label}</span>
-									</span>
-									{label && (
-										<span
-											className={cn(
-												"shrink-0 rounded-sm border border-border/70 bg-background/80 px-1.5 py-0.5 text-xs/none text-muted-foreground",
-												item.kind === "session"
-													&& (item.status === "mention" || item.status === "attention")
-													&& "text-person",
-												item.kind === "session" && item.status === "unread"
-													&& "text-accent-text",
-												item.kind === "session" && item.status === "busy"
-													&& "text-success",
-											)}
-										>
-											{label}
-										</span>
-									)}
-								</CommandItem>
-							);
-						})}
+						{rows}
 					</CommandList>
 				</Command>
 			</DialogContent>

@@ -4,6 +4,8 @@
 // layout, no real focus and no touch, so only these notice when a change of library breaks one.
 import { expect, test } from "bun:test";
 
+import { GatewayClient } from "@ace/host/gateway-client";
+
 import type { Found, Page } from "./page";
 import { describeAce } from "./setup";
 
@@ -25,6 +27,9 @@ const answer = (page: Page, answers: Record<string, unknown>) =>
 			setTimeout(() => this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ id, ...answers[op] }) })));
 		};
 	})()`);
+
+/** The text of the item the open list has selected. */
+const selected = (page: Page) => page.tab.evaluate<string>(`document.querySelector("[role=option][aria-selected=true]").textContent`);
 
 const openPermissions = async (page: Page) => {
 	await page.press("button", "Permissions: Default");
@@ -285,6 +290,41 @@ describeAce("Ace's layers", (use, ace) => {
 		await page.type("settings");
 		await page.key("Enter");
 		await page.find("dialog", "Settings");
+		await page.key("Escape");
+		await page.gone("dialog", "Settings");
+		// "Toggle channels sidebar" comes first in the list, and is the weaker match.
+		await page.palette();
+		await page.focuses("combobox", "Command Palette");
+		await page.type("toggle");
+		await page.rest();
+		expect(await selected(page)).toContain("Toggle navigation");
+	}));
+
+	// The channel's new name is a better match for the search than the item it had selected.
+	test("a channel renamed during a search in the command palette leaves the selected item selected", use(async (page) => {
+		const { host, hash } = new URL(ace().url);
+		const client = new GatewayClient(`ws://${host}/ws`, hash.slice("#token=".length));
+		try {
+			await new Promise<void>((open) => (client.onOpen = open));
+			const { id } = (await client.request<{ id: string; name: string }[]>({ op: "channels" })).find(({ name }) => name === "other")!;
+			const rename = (name: string) => client.request({ op: "channel", channel: id, request: { op: "rename", author: "owner", name } });
+			await page.palette();
+			await page.focuses("combobox", "Command Palette");
+			await page.type("team");
+			await page.rest();
+			try {
+				await rename("team");
+				await page.find("option", "project: team");
+				await page.rest();
+				expect(await selected(page)).toContain("Team settings");
+				await page.key("Enter");
+				await page.find("dialog", "Settings");
+			} finally {
+				await rename("other");
+			}
+		} finally {
+			client.close();
+		}
 	}));
 
 	// The palette goes as the dialog comes, so the dialog must return past it.
