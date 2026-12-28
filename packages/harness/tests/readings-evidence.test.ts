@@ -3346,6 +3346,46 @@ test("a missing or unreadable record and setup alone still block a met proposal"
   }
 });
 
+// Equal shares can cut a log even when both records fit, or cut both when one fits.
+test("a met check fits complete records shortest first and keeps the offered order", () => {
+  const ids = ["log", "test"];
+  const results = ["returned 2", "PASS counts all items"] as const;
+  for (const [log, test, cut] of [
+    [22_017, 1_328, false],
+    [26_147, 15_484, true],
+    [19_116, 14_633, true],
+  ] as const) {
+    const texts = [
+      results[0].padEnd(log, "l"),
+      results[1].padEnd(test, "t"),
+    ] as const;
+    const step = metCheck(
+      ids,
+      ids.map((proofId, i) => ({
+        heading: proofId + "\n",
+        text: texts[i]!,
+        inspection: { proofId, status: "inspected" as const },
+      })),
+    );
+    const stored = metResult(
+      step,
+      false,
+      results.map((excerpt) => ({ excerpt, outcome: "supports" })),
+    );
+    expect(stored.inspections).toEqual([
+      { proofId: "log", status: cut ? "truncated" : "inspected" },
+      { proofId: "test", status: "inspected" },
+    ]);
+    expect(stored.observed).toEqual(cut ? ["test"] : ids);
+    const { task } = step.spec;
+    expect(task.length).toBeLessThanOrEqual(VERIFY_INPUT_CHARS);
+    const shown = cut
+      ? texts[0].slice(0, 120) + "\n[context truncated]\n"
+      : texts[0];
+    expect(task).toContain("log\n" + shown + "test\n" + texts[1]);
+  }
+});
+
 // The first large log must leave an excerpt of every other record inside Verify's input.
 test("a met check bounds each artefact and shows where it was cut", () => {
   const cites = ["log", "test"];
@@ -3383,6 +3423,7 @@ test("a met check bounds each artefact and shows where it was cut", () => {
   );
   expect(oversized.spec.task.length).toBeLessThanOrEqual(VERIFY_INPUT_CHARS);
   expect(oversized.spec.task).toContain("[evidence truncated]");
+  expect(oversized.spec.task.match(/\[context truncated\]/g)).toHaveLength(2);
   expect(oversized.spec.task).not.toContain("ok\n");
   expect(metResult(oversized).inspections).toEqual(metResult(step).inspections);
   // The subject and the condition share the same limit. Neither can be cut and credited.
