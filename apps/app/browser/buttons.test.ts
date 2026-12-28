@@ -13,10 +13,10 @@ const FINGER = 44;
 /** The space the chat leaves under each row. */
 const GAP = 4;
 
-/** What is wrong with each shown button for a finger, but those in a container that asks for a mouse's sizes: too small, or a corner of it that answers for something else. */
-const missed = (page: Page) =>
+/** What is wrong with each shown button `within` an element for a finger, but those in a container that asks for a mouse's sizes: too small, or a corner of it that answers for something else. */
+const missed = (page: Page, within = "body") =>
 	page.tab.evaluate<string[]>(`(() => {
-		const shown = [...document.querySelectorAll("[data-slot=button]")].filter((each) =>
+		const shown = [...document.querySelectorAll("${within} [data-slot=button]")].filter((each) =>
 			each.checkVisibility({ visibilityProperty: true, opacityProperty: true, contentVisibilityAuto: true }) && !each.closest("[inert], [class*='--button-touch:0px']"));
 		return shown.flatMap((each) => {
 			const { left, top, right, bottom, width, height } = each.getBoundingClientRect();
@@ -150,6 +150,15 @@ const agents = async (page: Page, text: string) => {
 };
 
 const REVIEW = "Request a new review";
+const REVIEW_ROW = "div:has(> [title^='New commit on'])";
+/** The ends of the review button's words that don't fit in it. */
+const cutWords = (page: Page) =>
+	page.tab.evaluate<string[]>(`(() => {
+		const button = document.querySelector("${REVIEW_ROW} > [data-slot=button]"), range = document.createRange();
+		range.selectNodeContents(button);
+		const words = range.getBoundingClientRect(), box = button.getBoundingClientRect();
+		return [words.left < box.left && "start", words.right > box.right && "end"].filter(Boolean);
+	})()`);
 const REASON = "Only people who may ask this channel's agent can request a review";
 
 /** Goes from the chat to the review button by keyboard, past nothing that has a tooltip. Right goes through the controls of a row that is one stop. */
@@ -387,14 +396,22 @@ describeAce("Ace's buttons", (use, ace) => {
 		await page.press("button", "Channel other");
 		await page.find("button", REVIEW);
 		await page.size(HEIGHT, 700);
-		await page.drag("separator", "Resize sidebar", 17, 10);
+		await page.drag("separator", "Resize sidebar", 40, 10);
 		for (const touch of [false, true]) {
-			if (touch) await page.touch();
-			for (const [width, within] of [[1280, "body"], [700, "[data-slot=scroll-view]"], [320, "body"]] as const) {
+			if (touch) {
+				await page.touch();
+				// A window as narrow as a phone closed the channel list.
+				await page.size(HEIGHT);
+				await page.press("button", "Toggle channels sidebar");
+				await page.find("separator", "Resize sidebar");
+			}
+			for (const [width, within] of [[1280, "body"], [780, "[data-slot=scroll-view]"], [700, REVIEW_ROW], [320, "body"]] as const) {
 				await page.size(HEIGHT, width);
 				await page.rest();
 				await tabToReview(page);
-				expect({ touch, width, cut: await cutRings(page, within), missed: touch ? await missed(page) : [] }).toEqual({ touch, width, cut: [], missed: [] });
+				expect({ touch, width, cut: await cutRings(page, within), missed: touch ? await missed(page, within) : [] }).toEqual({ touch, width, cut: [], missed: [] });
+				// Beside the widest channel list the row is narrower than the button.
+				expect({ touch, width, words: await cutWords(page) }).toEqual({ touch, width, words: width === 700 ? ["end"] : [] });
 			}
 		}
 		await forget(page);
