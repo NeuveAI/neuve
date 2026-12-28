@@ -385,7 +385,13 @@ test.each(["local", "shared"])(
       (["test-run", "log", "telemetry", "static-analysis"] as const).map(
         (kind) => [
           kind,
-          { id: kind, kind, currency: "current", requirement: text },
+          {
+            id: kind,
+            kind,
+            currency: "current",
+            requirement: text,
+            conditionId: "one",
+          },
         ],
       ),
     );
@@ -420,6 +426,32 @@ test.each(["local", "shared"])(
     expect(metProblem({ row: row.row, cites }, row, held)).toBeUndefined();
     const checked = rowProofState(row, held, cites);
     expect(checked.proofIds).toEqual([...cites].sort());
+    // The test can be available for the row without being named in the
+    // assessment. Its absence is specific to those cited observations.
+    expect(checked.proofNote).not.toContain("No test can check it");
+    const subset = {
+      ...requirement(["log", "telemetry"]),
+      ...requirementFor("local"),
+    };
+    const limited = coverageOf(subset, held);
+    expect(limited.proofNote).toContain("The cited proof");
+    expect(limited.proofNote).toContain("test run");
+    expect(coverageOf(subset, held, [], true).proofNote).toBe(
+      limited.proofNote,
+    );
+    const unrelated = new Map(
+      [...held].map(([id, p]) => [
+        id,
+        { ...p, conditionId: subset.proof.includes(id) ? "here" : "another" },
+      ]),
+    );
+    expect(coverageOf(subset, unrelated).proofNote).not.toContain(
+      "cited proof",
+    );
+    const unnamed = new Map(
+      [...held].map(([id, p]) => [id, { ...p, conditionId: undefined }]),
+    );
+    expect(coverageOf(subset, unnamed).proofNote).not.toContain("cited proof");
     expect(
       sufficient(checked.support!.checks, held, ["log", "telemetry"]),
     ).toBe(false);

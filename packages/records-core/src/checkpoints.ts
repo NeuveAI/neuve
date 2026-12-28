@@ -226,14 +226,61 @@ const SOURCE_WORDS: Readonly<Record<SourceStatus, string | undefined>> = {
   unknown: "the ticket it rests on couldn't be found in the review's record",
 };
 
+/** A required test cannot also be explained away by an exemption. */
+export const exemptionOf = (r: StateInput["applicable"]) =>
+  r.testable || r.kinds.includes("test-run")
+    ? undefined
+    : r.untested?.trim() || undefined;
+
+/** A test can contribute to the proof even if the assessment didn't require one. */
+export const hasOptionalTest = (
+  reason: Extract<StateReason, { state: "proven" }>,
+) => reason.untested !== undefined && reason.kinds.includes("test-run");
+
+/** Scope a shortfall to the cited proof when the condition also has other observations. */
+export const citesSubset = <T>(
+  reason: StateReason,
+  ids: ReadonlyArray<string>,
+  listed: ReadonlyMap<string, T>,
+  conditionOf: (record: T) => string | undefined,
+) => {
+  if (
+    reason.state !== "thin" ||
+    reason.why === "unverified" ||
+    reason.conditionId !== undefined
+  )
+    return false;
+  const cited = new Set<string>();
+  const conditions = new Set<string>();
+  for (const id of ids) {
+    const record = listed.get(id);
+    if (record === undefined) continue;
+    cited.add(id);
+    const condition = conditionOf(record);
+    if (condition !== undefined) conditions.add(condition);
+  }
+  if (!conditions.size || listed.size === cited.size) return false;
+  for (const [id, record] of listed) {
+    if (cited.has(id)) continue;
+    const condition = conditionOf(record);
+    if (condition !== undefined && conditions.has(condition)) return true;
+  }
+  return false;
+};
+
 /**
  * What a state rests on, in plain words for the reader (the plain-text rule: no codes, IDs or
- * handles). Out of date names every reason, so the reader sees what a refresh needs.
+ * handles). A complete listing unless truncated (true) or restricted to cited observations.
+ * Earlier checkpoints keep their original explanation of a test exemption.
  */
-export const stateNote = (reason: StateReason, listingTruncated = false) => {
+export const stateNote = (
+  reason: StateReason,
+  scope: boolean | "cited" = false,
+  describeOptionalTest = true,
+) => {
   switch (reason.state) {
     case "missing":
-      if (listingTruncated && !reason.named)
+      if (scope === true && !reason.named)
         return "No proof was linked from the truncated listing.";
       return reason.named
         ? "No proof record it names is in Records."
@@ -249,8 +296,13 @@ export const stateNote = (reason: StateReason, listingTruncated = false) => {
     }
     case "conflicting":
       return `Its records disagree: ${listed(reason.kinds.map((k) => KIND_WORDS[k]))}.`;
-    case "proven":
-      return `Its kinds of proof agree and are current: ${listed(reason.kinds.map((k) => KIND_WORDS[k]))}.${reason.untested === undefined ? "" : ` No test can check it: ${reason.untested.trim().replace(/\.$/, "")}.`}`;
+    case "proven": {
+      const proof = `Its kinds of proof agree and are current: ${listed(reason.kinds.map((k) => KIND_WORDS[k]))}.`;
+      if (reason.untested === undefined) return proof;
+      return describeOptionalTest && hasOptionalTest(reason)
+        ? `${proof} The assessment did not require a test. It said “${reason.untested}”`
+        : `${proof} No test can check it: ${reason.untested.trim().replace(/\.$/, "")}.`;
+    }
     case "thin": {
       const absent = listed(reason.absent.map((k) => KIND_WORDS[k]));
       if (reason.conditionId !== undefined) {
@@ -260,20 +312,26 @@ export const stateNote = (reason: StateReason, listingTruncated = false) => {
             : absent || "another kind of proof";
         return `For one condition the cited proof includes ${listed(reason.kinds.map((k) => KIND_WORDS[k]))}. It still needs ${needed}.`;
       }
+      const subject =
+        scope === "cited"
+          ? "The cited proof"
+          : scope
+            ? "The listed proof"
+            : undefined;
       switch (reason.why) {
         case "unverified":
           return "The records are current. Whether their observations agree is unverified.";
         case "no-test-run":
-          return listingTruncated
-            ? "The listed proof contains no current test run, and a test can check it."
+          return subject
+            ? `${subject} contains no current test run, and a test can check it.`
             : "No current test run is recorded, and a test can check it.";
         case "one-kind":
-          return listingTruncated
-            ? `The listed proof contains only ${KIND_WORDS[reason.kinds[0]!]}.${absent ? ` It lacks ${absent}.` : ""}`
+          return subject
+            ? `${subject} contains only ${KIND_WORDS[reason.kinds[0]!]}.${absent ? ` It lacks ${absent}.` : ""}`
             : `One kind of proof alone: ${KIND_WORDS[reason.kinds[0]!]}${absent ? `; not recorded: ${absent}` : ""}.`;
         case "kind-not-recorded":
-          return listingTruncated
-            ? `The listed proof lacks ${absent}.`
+          return subject
+            ? `${subject} lacks ${absent}.`
             : `Not recorded: ${absent}.`;
       }
     }
@@ -465,7 +523,14 @@ const checkpointsOf = (
           number: index + 1,
           requirement: r.requirement,
           proof: reason.state,
-          note: stateNote(reason, listingTruncated),
+          note: stateNote(
+            reason,
+            conditionByProof !== undefined &&
+              citesSubset(reason, r.proof, conditionByProof, (id) => id)
+              ? "cited"
+              : listingTruncated,
+            conditionByProof !== undefined,
+          ),
           kinds: r.kinds,
           records,
           anchors: r.anchors,
@@ -654,8 +719,8 @@ export const placeRequirements = <R extends Requirement>(
   units: ReadonlyArray<ReadonlyArray<PlacedSection<R>>>,
 ) => requirementPlacement(units).checkpoints;
 
-/** A unit keeps its own assessment of an untied requirement even when another unit
- * holds the checkpoint. A requirement tied to lines speaks only for its own sections. */
+/** Untied requirements share testability even on a unit without the checkpoint.
+ * Each unit keeps its own observations. Line anchors apply only on their own sections. */
 export const requirementPlacement = <R extends Requirement>(
   units: ReadonlyArray<ReadonlyArray<PlacedSection<R>>>,
 ) => {
@@ -773,9 +838,11 @@ export const requirementPlacement = <R extends Requirement>(
     }),
   );
   const local = (unit: number) =>
-    occurrences[unit]!.flatMap(({ id, requirement }) =>
-      !tied.has(id) || requirement.anchors.length > 0 ? [requirement] : [],
-    );
+    occurrences[unit]!.flatMap(({ id, requirement }) => {
+      if (tied.has(id))
+        return requirement.anchors.length > 0 ? [requirement] : [];
+      return [{ ...requirement, testable: folded.get(id)!.testable }];
+    });
   // The checkpoint is displayed once. Other files keep their own declarations for
   // Guided, with the shared test obligation, never another file's agreement.
   const guided = (unit: number) => [
@@ -829,7 +896,9 @@ export const sectionCheckpoints = (options: {
             kinds: r.kinds,
             agree: r.agree,
             testable: r.testable,
-            untested: r.untested || undefined,
+            untested: unit.conditionByProof
+              ? exemptionOf(r)
+              : r.untested || undefined,
           },
           kinds: r.kinds,
           anchors,

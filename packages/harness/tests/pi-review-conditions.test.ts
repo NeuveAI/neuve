@@ -2730,6 +2730,19 @@ test.each(["reduced", "unverified", "thin", "confirmed"] as const)(
   120_000,
 );
 
+const replayedSections = (result: Awaited<ReturnType<typeof runReview>>) => {
+  const rows = result.log.read().filter((r) => r.type === "reading.section");
+  expect(rows).toHaveLength(2);
+  for (const row of rows) {
+    const { judged, surfaced, floors, applied } = recordedLane(
+      row["entry"] as RecordedEntry,
+      [],
+    );
+    expect(row["lane"]).toEqual({ judged, surfaced, floors, applied });
+  }
+  return rows;
+};
+
 // The same class is recorded on both sections. A's line alone cannot close B, nor
 // can B's missing telemetry block A. Both still owe a requirement without a line.
 // The high-and-hard gap rule needs the original citations even on the other section.
@@ -2791,7 +2804,7 @@ test.each(["one line", "mixed", "untied", "high and hard"] as const)(
       },
     });
     const { units } = packet.batches[0]!;
-    const rows = result.log.read().filter((r) => r.type === "reading.section");
+    const rows = replayedSections(result);
     keep(`class-${name}.json`, { units, rows });
     expect(units.map((u) => u.judgement.lane)).toEqual(
       high
@@ -2811,14 +2824,6 @@ test.each(["one line", "mixed", "untied", "high and hard"] as const)(
       coverage: "solid",
       anchors: [],
     });
-    expect(rows).toHaveLength(2);
-    for (const row of rows) {
-      const { judged, surfaced, floors, applied } = recordedLane(
-        row["entry"] as RecordedEntry,
-        [],
-      );
-      expect(row["lane"]).toEqual({ judged, surfaced, floors, applied });
-    }
   },
   120_000,
 );
@@ -2829,6 +2834,8 @@ test.each([
   ["dispute", false, "conflicting", 0],
   ["required kind", false, "thin", 0],
   ["shared exemption", false, "proven", 2],
+  ["explicit test", false, "proven", 2],
+  ["optional test", false, "proven", 2],
   ["dispute by record ID", true, "conflicting", 1],
   ["required kind beside anchor", true, "thin", 0],
   ["one exemption beside anchor", true, "thin", 1],
@@ -2836,9 +2843,15 @@ test.each([
   "Guided checks the shared requirement on each file (%s)",
   async (reason, separate, state, checks) => {
     const name = `guided-${reason}`;
-    const waiver =
+    const explicit = reason === "explicit test";
+    const noTest =
       reason === "shared exemption" || reason === "one exemption beside anchor";
-    const { packet, result, ids } = await twoFiles(waiver ? "thin" : "agreed", {
+    const waiver = explicit || noTest || reason === "optional test";
+    const why =
+      reason === "optional test"
+        ? "Needs direct observation!"
+        : "Needs direct observation.";
+    const { packet, result, ids } = await twoFiles(noTest ? "thin" : "agreed", {
       documents: true,
       shared: {
         name,
@@ -2851,12 +2864,16 @@ test.each([
               reason === "dispute by record ID"
                 ? "Check both greetings."
                 : "Both messages name the caller.",
-            kinds: state === "thin" && !waiver ? ["telemetry"] : ["log"],
+            kinds: explicit
+              ? ["log", "test-run"]
+              : state === "thin" && !waiver
+                ? ["telemetry"]
+                : ["log"],
             cites: [proof[0]!],
             proof,
             testedBy: [],
             testable: !exempt,
-            untested: exempt ? "Needs direct observation." : "",
+            untested: exempt ? why : "",
             agree: state !== "conflicting" || (separate && first),
           };
           return {
@@ -2908,7 +2925,52 @@ test.each([
         proofState: state,
         proofIds: [...ids].sort(),
       });
-    if (waiver) expect(units[1]!.judgement.lane).toBe("static-automation");
+    // Both files owe a test if either reading requires it. Passing B's own
+    // anchored check cannot close B on a local exemption.
+    if (waiver) {
+      const b = units[1]!;
+      const section = b.sections[0]!;
+      expect(b.judgement.lane).toBe(separate ? "agentic" : "static-automation");
+      replayedSections(result);
+      expect(section.assess!.easeOfValidation.requirements[0]).toMatchObject({
+        cites: [ids[0]!],
+        proof: ids,
+        testable: false,
+        untested: why,
+        proofState: state,
+        coverage: separate ? "shallow" : "solid",
+      });
+      if (separate) {
+        expect(b.content.guided?.proof).toContain(
+          '"Both messages name the caller." rests on 2 proof record(s) (shallow).',
+        );
+        expect(b.disposition?.payload).toMatchObject({
+          verdict: "approve",
+          proof: [...ids].sort(),
+          note: b.content.guided?.proof,
+        });
+      } else if (!noTest) {
+        // A named test remains required. An optional run can still help without
+        // contradicting the original reason the assessment didn't require it.
+        const note = units[0]!.checkpoints[0]!.note;
+        expect(note).toContain("a test run");
+        expect(note).not.toContain("No test can check it");
+        expect(b.content.guided?.rows?.[0]?.proofNote).toBe(note);
+        const requirement = section.assess!.easeOfValidation.requirements[0]!;
+        expect(requirement.proofNote).toBe(note);
+        if (explicit) expect(note).not.toContain("did not require a test");
+        else {
+          expect(note).toContain("The assessment did not require a test.");
+          expect(note).toContain(`“${why}”`);
+          expect(requirement.coverageNote).toBe(
+            "current test-run + log agree; test optional",
+          );
+        }
+      } else
+        expect(b.content.guided?.rows?.[0]?.proofNote).toContain(
+          "No test can check it: Needs direct observation.",
+        );
+    }
     expect(calls).toHaveLength(checks);
   },
   120_000,
@@ -2931,7 +2993,26 @@ test.each(["without-test", "uncited-test"] as const)(
     });
     expect(a!.checkpoints).toMatchObject([{ proof: "thin", anchors: [] }]);
     expect(b!.checkpoints).toEqual([]);
+    // A listed test can help this file's row, but the assessment and claim
+    // named only the static check and log.
+    const note =
+      exemptB === "without-test"
+        ? "No current test run is recorded, and a test can check it."
+        : "The cited proof contains no current test run, and a test can check it.";
+    expect(a!.checkpoints[0]!.note).toBe(note);
+    expect(
+      b!.sections[0]!.assess!.easeOfValidation.requirements[0],
+    ).toMatchObject({
+      proof: ids,
+      proofState: "thin",
+      coverage: "shallow",
+      proofNote: note,
+    });
     const proofState = exemptB === "without-test" ? "thin" : "proven";
+    if (exemptB === "uncited-test") {
+      expect(row?.proofNote).toContain("a test run");
+      expect(row?.proofNote).not.toContain("No test can check it");
+    }
     expect(row).toMatchObject({
       status: "no-evidence",
       proofState,
