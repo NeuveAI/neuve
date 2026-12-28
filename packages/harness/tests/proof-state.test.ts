@@ -25,11 +25,15 @@ const records: ReadonlyMap<string, NamedProof> = new Map([
 
 const requirement = (
   proof: ReadonlyArray<string>,
-  rest: Partial<{ agree: boolean; testable: boolean; untested: string }> = {},
+  rest: Partial<{
+    agree: boolean | null;
+    testable: boolean;
+    untested: string;
+  }> = {},
 ) => ({
   kinds: ["test-run", "static-analysis"] as const,
   proof,
-  agree: rest.agree ?? true,
+  agree: rest.agree === undefined ? true : rest.agree,
   testable: rest.testable ?? true,
   untested: rest.untested ?? "",
 });
@@ -161,7 +165,7 @@ test("a record that names a condition serves that condition's row alone, and the
   ).toEqual(["thin", false]);
   expect(
     states([proof("a", "test-run", "c1"), proof("b", "static-analysis", "c1")]),
-  ).toEqual(["proven", true]);
+  ).toEqual(["thin", true]);
   // One kind current and one gone stale: the current one is what stands, and it is one kind.
   expect(
     states([
@@ -182,7 +186,7 @@ test("a record that names a condition serves that condition's row alone, and the
     ]),
   ).toEqual(["out-of-date", false]);
   // Proof recorded after the fix, naming the same condition, counts beside the stale proof from
-  // before it: the row is Proven and can read met.
+  // before it. It can be offered for inspection but is not yet verified.
   expect(
     states([
       proof("a", "test-run", "c1", "stale: src/greet.ts changed after it"),
@@ -195,7 +199,7 @@ test("a record that names a condition serves that condition's row alone, and the
       proof("c", "test-run", "c1"),
       proof("d", "static-analysis", "c1"),
     ]),
-  ).toEqual(["proven", true]);
+  ).toEqual(["thin", true]);
   // Two kinds recorded for another condition leave this one with nothing.
   expect(
     states([proof("a", "test-run", "c2"), proof("b", "static-analysis", "c2")]),
@@ -263,6 +267,17 @@ test("the row and its cited subset must support every matching requirement indep
     const state = rowProofState(row, held);
     return [state.state, !metProblem({ row: row.row, cites }, row, held)];
   };
+  // A pair can be inspected without claiming success. Another Thin requirement cannot
+  // hide behind this one when the two states tie.
+  const offered = requirement(["run", "lint"], { agree: null });
+  expect(check([offered])).toEqual(["thin", true]);
+  expect(check([offered, requirement(["run"])])).toEqual(["thin", false]);
+  expect(check([offered], ["run", "log"])).toEqual(["thin", false]);
+  expect(coverageOf(offered, held)).toMatchObject({
+    coverage: "shallow",
+    proofState: "thin",
+    proofNote: expect.stringMatching(/unverified/),
+  });
   expect(check([requirement([])])).toEqual(["missing", false]);
   expect(check([requirement(["run"]), requirement(["lint"])])).toEqual([
     "thin",
@@ -281,5 +296,5 @@ test("the row and its cited subset must support every matching requirement indep
     "proven",
     false,
   ]);
-  expect(check([], ["lint", "log"])).toEqual(["proven", false]);
+  expect(check([], ["lint", "log"])).toEqual(["thin", false]);
 });

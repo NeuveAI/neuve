@@ -679,6 +679,8 @@ export interface CollectedSection {
   readonly claims: ReadonlyArray<
     Claim & {
       readonly met?: true;
+      readonly conflict?: true;
+      readonly observed?: ReadonlyArray<string>;
       readonly inspections?: ReadonlyArray<ProofInspection>;
     }
   >;
@@ -1142,6 +1144,84 @@ export const sectionAdded = (
   );
 };
 
+/** Match only the final answer on this file. A refusal, an ordinary drop, or a check with
+ * insufficient inspected observations establishes neither agreement nor disagreement. */
+const metChecks = (
+  path: string,
+  judgement: LaneReviewJudgement,
+  claims: CollectedSection["claims"],
+) =>
+  new Map(
+    judgement.rows.flatMap((answer) => {
+      if (answer.status !== "met") return [];
+      const { key, proofIds } = metClaim(path, answer, judgement);
+      const checked = claims.find((claim) => claim.id === key);
+      const credited = (checked?.inspections ?? []).flatMap((result) =>
+        result.status === "inspected" &&
+        proofIds.includes(result.proofId) &&
+        (checked?.observed === undefined ||
+          checked.observed.includes(result.proofId))
+          ? [result.proofId]
+          : [],
+      );
+      const support = judgement.rowProofs?.find(
+        (check) => check.row === answer.row,
+      )?.support;
+      const agree =
+        support && sufficient(support.checks, support.records, credited)
+          ? checked?.verify === "confirmed"
+            ? true
+            : checked?.verify === "refuted" && checked.conflict
+              ? false
+              : null
+          : null;
+      return [
+        [
+          answer.row,
+          {
+            answer,
+            key,
+            proofIds,
+            checked,
+            credited,
+            agree,
+            condition: support?.condition,
+          },
+        ] as const,
+      ];
+    }),
+  );
+
+/** A checked condition can establish an assessment only for the same assertion and the
+ * same complete set of observations. Preserve recorded answers, including earlier booleans. */
+const observedAssessment = (path: string, held: CollectedSection) => {
+  if (!held.assess.judged || !held.review.judged) return held.assess;
+  const checks = [
+    ...metChecks(path, held.review.judgement, held.claims).values(),
+  ];
+  const { judgement } = held.assess;
+  const { easeOfValidation } = judgement;
+  const requirements = easeOfValidation.requirements.map((r) => {
+    if (r.agree !== null) return r;
+    const match = checks.find(
+      ({ condition, agree, proofIds, credited }) =>
+        agree !== null &&
+        condition &&
+        Checkpoints.namesCondition(r, condition) &&
+        r.proof.length === proofIds.length &&
+        r.proof.every((id) => credited.includes(id)),
+    );
+    return match ? { ...r, agree: match.agree } : r;
+  });
+  return {
+    judged: true as const,
+    judgement: {
+      ...judgement,
+      easeOfValidation: { ...easeOfValidation, requirements },
+    },
+  };
+};
+
 /**
  * Every planned section decided by `decideSection`, read or not: a too-large or unreadable section
  * is decided as not judged by that cause; an excluded one (a lockfile or declared-generated file) is
@@ -1262,10 +1342,12 @@ export const decideSections = (input: {
     const held = input.collected.get(section.key);
     const claims = claimsOf(section.key);
     const outcomes = {
-      assess: held?.assess ?? {
-        judged: false as const,
-        cause: "failed" as const,
-      },
+      assess: held
+        ? observedAssessment(section.path, held)
+        : {
+            judged: false as const,
+            cause: "failed" as const,
+          },
       review: held?.review ?? {
         judged: false as const,
         cause: "failed" as const,
@@ -2004,6 +2086,7 @@ const guidedOf = (input: {
       const section = input.collected.get(key);
       if (section?.review.judged !== true) return undefined;
       const { judgement } = section.review;
+      const checks = metChecks(unit.path, judgement, section.claims);
       // Another reading can change the requirements on this file. Keep the claim key
       // and the inspected records from Lane review, but check them against the final placement.
       const rowProofs = judgement.rowProofs?.map((check) => {
@@ -2022,15 +2105,19 @@ const guidedOf = (input: {
         );
         // Moving a requirement cannot clear a file's disagreement or stale proof.
         // A proven row must still pass without the moved requirement's test exemption.
-        if (requirements.length === 0 && check.state !== "proven") return check;
-        const met = judgement.rows.find(
-          (answer) => answer.row === row.id && answer.status === "met",
-        );
+        const met = checks.get(row.id);
+        if (
+          requirements.length === 0 &&
+          check.state !== "proven" &&
+          met?.agree == null
+        )
+          return check;
         return rowProofState(
           { ...basis, requirements },
           records,
-          met?.cites,
+          met?.answer.cites,
           input.listing === "truncated",
+          met,
         );
       });
       return {
@@ -2038,28 +2125,22 @@ const guidedOf = (input: {
         rowProofs,
         rows: judgement.rows.map((answer) => {
           if (answer.status === "met") {
-            const { key, proofIds } = metClaim(unit.path, answer, judgement);
-            const checked = section.claims.find((claim) => claim.id === key);
+            const { key, proofIds, checked, credited } = checks.get(
+              answer.row,
+            )!;
             let reason = checked?.verify ?? "unconfirmed";
             const proof = rowProofs?.find((proof) => proof.row === answer.row);
             if (checked?.inspections) {
               const results =
                 inspections.get(answer.row) ??
                 new Map<string, ProofInspection>();
-              const inspected: string[] = [];
-              for (const result of checked.inspections) {
+              for (const result of checked.inspections)
                 results.set(`${result.proofId}:${result.status}`, result);
-                if (
-                  result.status === "inspected" &&
-                  proofIds.includes(result.proofId)
-                )
-                  inspected.push(result.proofId);
-              }
               inspections.set(answer.row, results);
               const support = proof?.support;
               if (
                 !support ||
-                !sufficient(support.checks, support.records, inspected)
+                !sufficient(support.checks, support.records, credited)
               )
                 reason = "unconfirmed";
             }

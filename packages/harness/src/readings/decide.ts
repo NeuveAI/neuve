@@ -149,7 +149,7 @@ export interface StoredRequirement {
   readonly coverage: "missing" | "shallow" | "solid";
   readonly proof: ReadonlyArray<string>;
   readonly kinds: AssessJudgement["easeOfValidation"]["requirements"][number]["kinds"];
-  readonly agree: boolean;
+  readonly agree: boolean | null;
   readonly testable: boolean;
   readonly untested: string;
   readonly proofState: CheckpointState;

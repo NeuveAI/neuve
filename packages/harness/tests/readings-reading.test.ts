@@ -830,9 +830,9 @@ test("the keys that carry the reading's rendering moved, and the listed digest d
     );
   }
   // The pinned prompt and answer versions; the scope-and-tests variants have their own numbers.
-  expect([ASSESS_PROMPT_VERSION, LANE_REVIEW_PROMPT_VERSION]).toEqual([15, 30]);
-  expect([assess.opVersion, review.opVersion]).toEqual([15, 30]);
-  expect([ASSESS_ANSWER_VERSION, LANE_REVIEW_ANSWER_VERSION]).toEqual([6, 6]);
+  expect([ASSESS_PROMPT_VERSION, LANE_REVIEW_PROMPT_VERSION]).toEqual([17, 32]);
+  expect([assess.opVersion, review.opVersion]).toEqual([17, 32]);
+  expect([ASSESS_ANSWER_VERSION, LANE_REVIEW_ANSWER_VERSION]).toEqual([8, 6]);
 });
 
 // A fact's ID is what an answer cites, and the clause keeps the fact's meaning.

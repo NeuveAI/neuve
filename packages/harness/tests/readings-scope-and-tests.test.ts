@@ -311,8 +311,8 @@ test("every setting admits comprehensive readings while historical answers and p
       [
         assess,
         {
-          opVersion: 15,
-          answer: 6,
+          opVersion: 17,
+          answer: 8,
           system: assessSystem,
           schema: AssessAnswer,
         },
@@ -320,7 +320,7 @@ test("every setting admits comprehensive readings while historical answers and p
       [
         review,
         {
-          opVersion: 30,
+          opVersion: 32,
           answer: 6,
           system: laneReviewSystem,
           schema: LaneReviewAnswer,
@@ -823,7 +823,6 @@ const testedAnswer = (
         untested,
         ...(testedBy === null ? {} : { testedBy: [...testedBy] }),
         proof: [],
-        agree: true,
       },
     ],
     impact: [],
@@ -1063,6 +1062,28 @@ test("the lane rule and the decision code never read testedBy, the not-asked lis
   expect(recordedLane(withTested, [])).toEqual(recordedLane(entry, []));
 });
 
+// Assess sees the index alone. Its new contract cannot claim a result, while a stored answer
+// keeps both historical values, including an explicit disagreement.
+test("only stored Assess answers can carry an agreement judgement", () => {
+  for (const tested of [false, true]) {
+    const form = tested ? AssessTestedAnswer : AssessAnswer;
+    const answer = testedAnswer(tested ? [] : null);
+    const { index } = assessReading(tested);
+    const agreement = (raw: unknown) =>
+      assessExpand(raw, index)[0]?.judgement.easeOfValidation.requirements[0]
+        ?.agree;
+    expect(agreement(form.parse(answer))).toBeNull();
+    for (const agree of [false, true]) {
+      const old = {
+        ...answer,
+        requirements: [{ ...answer.requirements[0], agree }],
+      };
+      expect(form.safeParse(old).success).toBe(false);
+      expect(agreement(old)).toBe(agree);
+    }
+  }
+});
+
 // The same requirement can label opposite results. Readers can identify records for inspection
 // without knowing the result, and a stale or unrelated record cannot stand in for the current one.
 test("the readers get a proof index and only the cited current pair for this row goes to Verify", () => {
@@ -1211,12 +1232,12 @@ test("on, neither prompt nor reading shows the lane, the lane rule, or that an a
     on.assess.opVersion,
     on.assess.inputs["answer"],
     on.assess.inputs["recipe"],
-  ]).toEqual([16, 7, READING_RECIPE_SCOPE_AND_TESTS]);
+  ]).toEqual([18, 9, READING_RECIPE_SCOPE_AND_TESTS]);
   expect([
     on.review.opVersion,
     on.review.inputs["answer"],
     on.review.inputs["recipe"],
-  ]).toEqual([31, 8, READING_RECIPE_SCOPE_AND_TESTS]);
+  ]).toEqual([33, 8, READING_RECIPE_SCOPE_AND_TESTS]);
   expect(keyOf(on.assess)).not.toBe(keyOf(assessOf(src.id)));
   expect(keyOf(on.review)).not.toBe(keyOf(reviewOf(src.id)));
 });

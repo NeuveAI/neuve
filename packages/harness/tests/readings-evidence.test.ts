@@ -3186,15 +3186,17 @@ const metCheck = (
   });
 };
 
-const metResult = (step: ReturnType<typeof metCheck>, backstop = false) =>
+const metResult = (
+  step: ReturnType<typeof metCheck>,
+  backstop = false,
+  results: string[] = [],
+) =>
   step.schema.parse(
     step.compose({
       agent: step.spec.agent,
       stage: "verify",
       status: backstop ? "backstop" : "submitted",
-      output: backstop
-        ? step.spec.backstop()
-        : { decision: "keep", reason: "The records show the count." },
+      output: backstop ? step.spec.backstop() : { decision: "keep", results },
       endedBy: backstop ? "turn-limit" : "submit",
       turnsUsed: 1,
       turnLimit: 1,
@@ -3206,6 +3208,43 @@ const metResult = (step: ReturnType<typeof metCheck>, backstop = false) =>
       modelCalls: 1,
     }),
   );
+
+// A claimed result can occur in an assertion, in a different artefact, or past a cut.
+// Only the matching complete body can contribute proof, even when Verify says keep.
+test("a met check credits exact results in the corresponding inspected artefact only", () => {
+  const ids = ["test", "log"];
+  const results = ["PASS counts all items", "returned 2"];
+  const step = metCheck(
+    ids,
+    ids.map((proofId, i) => ({
+      heading: "Recorder says returned 3\n",
+      text: `run\n${results[i]}\n`,
+      inspection: { proofId, status: "inspected" as const },
+    })),
+  );
+  const checked = (...excerpts: string[]) => metResult(step, false, excerpts);
+  expect(checked(...results).observed).toEqual(ids);
+  expect(checked(...results.toReversed()).observed).toEqual([]);
+  expect(checked(results[0]!).observed).toEqual([]);
+  expect(checked(results[0]!, "returned 3").observed).toEqual(["test"]);
+  expect(checked(" ", "").observed).toEqual([]);
+  expect(checked("", "returned 4").inspections).toEqual(
+    ids.map((proofId) => ({ proofId, status: "inspected" })),
+  );
+  expect(JSON.stringify(checked(...results))).not.toContain(results[0]!);
+  expect(
+    step.spec.submit.schema.safeParse({
+      decision: "keep",
+      reason: "The log passed.",
+    }).success,
+  ).toBe(false);
+  expect(
+    step.spec.submit.schema.safeParse({
+      decision: "keep",
+      results: ["x".repeat(121)],
+    }).success,
+  ).toBe(false);
+});
 
 // The first large log must leave an excerpt of every other record inside Verify's input.
 test("a met check bounds each artefact and shows where it was cut", () => {
@@ -3223,6 +3262,9 @@ test("a met check bounds each artefact and shows where it was cut", () => {
   expect(task).toContain("log observed");
   expect(task).toContain("test observed");
   expect(task.match(/\[context truncated\]/g)).toHaveLength(2);
+  expect(
+    metResult(step, false, ["log observed", "test observed"]).observed,
+  ).toEqual([]);
   expect(metResult(step).inspections).toEqual(
     cites.map((proofId) => ({ proofId, status: "truncated" })),
   );
@@ -3328,7 +3370,7 @@ test("Verify separates recorder claims from masked text and discloses why other 
     { proofId: "video", status: "unsupported" },
   ]);
   expect(metResult(step, true).inspections).toBeUndefined();
-  const { inspections, ...historical } = stored;
+  const { inspections, observed, characters, ...historical } = stored;
   expect(step.schema.parse(historical)).toEqual(historical);
 });
 
@@ -3436,7 +3478,7 @@ test("equal reading evidence shares step keys across runs, and changed evidence 
   expect(keyOf(mixedReview)).not.toBe(PARENT.review);
   // Restoring the parent's prompt, budget and stored inputs recovers the pins.
   for (const [step, parent, back] of [
-    [mixedAssess, PARENT.assess, { opVersion: 6, turnLimit: 2 }],
+    [mixedAssess, PARENT.assess, { opVersion: 6, turnLimit: 2, answer: 6 }],
     [mixedReview, PARENT.review, { opVersion: 5, turnLimit: 3, answer: 4 }],
   ] as const)
     expect(
@@ -3448,7 +3490,7 @@ test("equal reading evidence shares step keys across runs, and changed evidence 
           ...withoutOffered(step).inputs,
           recipe: "neuve-reading-v3",
           stored: 2,
-          ...("answer" in back ? { answer: back.answer } : {}),
+          answer: back.answer,
         },
       }),
     ).toBe(parent);

@@ -1064,7 +1064,8 @@ const JudgedRequirement = z.looseObject({
   coverage: z.enum(["missing", "shallow", "solid"]),
   proof: z.array(z.string()),
   kinds: z.array(ProofKind),
-  agree: z.boolean(),
+  /** Null when the cited observations have not established agreement or disagreement. */
+  agree: z.boolean().nullable(),
   testable: z.boolean(),
   anchors: z.array(
     z.looseObject({

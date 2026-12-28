@@ -10,6 +10,7 @@ import type { AgentStep } from "../pi/stages/agent.ts";
 import {
   VERIFY_INPUT_CHARS,
   VerifySubmission,
+  VerifyMetSubmission,
   verifyMetSystem,
   verifySystem,
 } from "../verify.ts";
@@ -123,6 +124,11 @@ export const ClaimStored = VerifySubmission.extend({
   source: z.enum(["agent", "final-generation", "backstop"]),
   /** Contents supplied for an answered met check. Older checks have no inspection details. */
   inspections: z.array(ProofInspection).optional(),
+  /** Two inspected observations disagree. A dropped claim alone does not establish this. */
+  conflict: z.literal(true).optional(),
+  /** IDs whose inspected text contains the submitted result. No artefact text is copied. */
+  observed: z.array(z.string()).optional(),
+  characters: z.int().nonnegative().optional(),
 });
 export type ClaimStored = z.infer<typeof ClaimStored>;
 
@@ -356,7 +362,7 @@ export const claimVerifyStep = (
     readonly section: string;
     readonly turnLimit: number;
   } & ClaimEvidence,
-): AgentStep<VerifySubmission, ClaimStored> => {
+): AgentStep<VerifySubmission | VerifyMetSubmission, ClaimStored> => {
   const { task, inspections } =
     "met" in p
       ? metClaimTask(p)
@@ -370,11 +376,11 @@ export const claimVerifyStep = (
           ),
           inspections: undefined,
         };
-  const fallback = (): VerifySubmission => ({
-    decision: "drop",
-    reason: "The claim was not checked.",
-  });
-  return withOffered({
+  const fallback = (): VerifySubmission | VerifyMetSubmission =>
+    inspections === undefined
+      ? { decision: "drop", reason: "The claim was not checked." }
+      : { decision: "drop", results: [] };
+  return withOffered<VerifySubmission | VerifyMetSubmission, ClaimStored>({
     spec: {
       stage: "verify",
       agent: `verify.claim.${p.key.slice(0, 12)}`,
@@ -386,7 +392,8 @@ export const claimVerifyStep = (
       tools: [],
       submit: {
         description: "Decide whether the cited evidence supports this claim.",
-        schema: VerifySubmission,
+        schema:
+          inspections === undefined ? VerifySubmission : VerifyMetSubmission,
       },
       backstop: fallback,
     },
@@ -407,14 +414,36 @@ export const claimVerifyStep = (
           : r.status === "final-generation"
             ? "final-generation"
             : "backstop";
+      const output = r.output ?? fallback();
+      const base = { claim: p.key, section: p.section, source } as const;
+      if ("reason" in output) return { ...base, ...output };
+      if (!("met" in p) || !inspections || source === "backstop" || !r.output)
+        return {
+          ...base,
+          decision: "drop",
+          reason: "The claim was not checked.",
+        };
+      // A missing slot makes the order ambiguous. Match only in the complete masked body
+      // offered for that position, never the heading, another artefact or the recorder's claim.
+      const observed =
+        output.results.length !== inspections.length
+          ? []
+          : inspections.flatMap(({ proofId, status }, i) => {
+              const excerpt = output.results[i]!.trim();
+              return status === "inspected" &&
+                excerpt &&
+                p.excerpts[i]!.text.includes(excerpt)
+                ? [proofId]
+                : [];
+            });
       return {
-        ...(r.output ?? fallback()),
-        claim: p.key,
-        section: p.section,
-        source,
-        ...(inspections && r.output && source !== "backstop"
-          ? { inspections }
-          : {}),
+        ...base,
+        decision: output.decision === "keep" ? "keep" : "drop",
+        reason: "Check of the cited observations.",
+        ...(output.decision === "conflict" ? { conflict: true as const } : {}),
+        inspections,
+        observed,
+        characters: JSON.stringify(output).length,
       };
     },
     schema: ClaimStored,

@@ -324,7 +324,6 @@ test("a repaired Assess answer checks a long requirement against its original co
         kinds: ["log"],
         cites: ["p1"],
         proof: ["p1"],
-        agree: true,
         testable: true,
         untested: "",
       },

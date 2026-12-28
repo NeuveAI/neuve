@@ -73,7 +73,7 @@ test("sections in one class share evidence and keep their own requirement anchor
         cites: ["src/a.ts:new:12-12", "src/a.ts:new:55-58"],
         proof: ["p1"],
         kinds: ["test-run"],
-        agree: true,
+        agree: null,
         testable: true,
         untested: "",
         anchors,
@@ -141,7 +141,7 @@ test("sections in one class share evidence and keep their own requirement anchor
               cites: ["src/a.ts:new:72-72"],
               proof: [],
               kinds: ["log"],
-              agree: false,
+              agree: null,
               testable: false,
               untested: "No error path is reachable.",
               anchors: [anchor(72, 72)],
@@ -540,7 +540,6 @@ test("a full 27-section assessment fits its budget without clipping or unresolve
       testable: true,
       untested: "",
       proof: [],
-      agree: true,
     })),
     impact: [{ s: 17, effect: "narrowed", t: text(B.impactText), cites }],
     classes: [
@@ -564,23 +563,23 @@ test("a full 27-section assessment fits its budget without clipping or unresolve
   // - two cites: 2 x (12 + 2 quotes) + 1 comma = 29;
   // - a factor: {"f":"","t":"","cites":[]} is 26, + a kind of at most 19 + 80 + 29 = 154; two in
   //   brackets with a comma, 311;
-  // - a requirement: {"t":"","kinds":[],"cites":[],"testable":true,"untested":"","proof":[],
-  //   "agree":true} is 84, + 90 + two kinds (28) + 29 = 231; three, 697;
+  // - a requirement: {"t":"","kinds":[],"cites":[],"testable":true,"untested":"","proof":[]}
+  //   is 71, + 90 + two kinds (28) + 29 = 218; three, 658;
   // - the impact entry: {"s":17,"effect":"narrowed","t":"","cites":[]} is 46, + 90 + 29 = 165; in
   //   brackets, 167;
   // - the classes: the shared one 64 (its skeleton) + 25 section numbers (42 digits, 24 commas) +
   //   F's 1 + R's 3 = 134; the other 64 - 4 (null) + the gap in brackets (2 + 46 + 40 + 60) + S's 4
   //   + F's 3 + R's 5 = 220; in brackets with a comma, 357;
   // - the answer: {"factors":[],"requirements":[],"impact":[],"classes":[]} is 57, less the 8
-  //   characters of its empty brackets, + 311 + 697 + 167 + 357 = 1,581.
-  // 1,581 characters is about 395 tokens at four characters a token: 14.6 tokens per section,
+  //   characters of its empty brackets, + 311 + 658 + 167 + 357 = 1,542.
+  // 1,542 characters is about 386 tokens at four characters a token: 14.3 tokens per section,
   // reasoning not counted.
-  const BOUND = 1581;
+  const BOUND = 1542;
   const written = JSON.stringify(answer).length;
   expect(written).toBeLessThanOrEqual(BOUND);
   // The derivation is not slack: the answer measured is within a character of it.
   expect(BOUND - written).toBeLessThanOrEqual(1);
-  expect(written / 4 / numbers.length).toBeLessThan(14.7);
+  expect(written / 4 / numbers.length).toBeLessThan(14.3);
   // Nothing in it is over a cap or a bound, and every cite resolves: it is a typical answer, read
   // whole, not a clipped one.
   const index = readingIndex({
