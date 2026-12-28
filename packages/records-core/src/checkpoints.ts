@@ -479,6 +479,8 @@ type Requirement = Pick<
 
 /** A section as the placement reads it: its requirements and owned ranges, for line order. */
 export interface PlacedSection<R extends Requirement = JudgedRequirement> {
+  /** The batch that assessed this section independently. Absent for a shared assessment. */
+  readonly checkpointBatch?: string | undefined;
   readonly entry: {
     readonly key: string;
     readonly assess: {
@@ -535,11 +537,11 @@ const byLines = (a: AnchorLines, b: AnchorLines) =>
  * Where each distinct requirement of a packet's version 4 units lands, one list per unit: once on
  * each unit where some section ties it to lines, anchored by the union of those sections' lines in
  * that unit, in line order, under the unit's first section in section order that ties it. A unit
- * whose sections hold it on no line gets none of it. A requirement no section of the packet ties to
- * a line is kept once, with no anchors (its unit as a whole), on the unit holding the packet's
- * first section that holds it, in the order units are listed in (path, then the new side's start
- * line; a tie keeps the earlier). The whole packet is read at once, since an Assess class can span
- * batches: reading groups follow directories, not Map groups. A unit's requirements keep the order
+ * whose sections hold it on no line gets none of it. Within each independently assessed batch,
+ * a requirement no section ties to a line is kept once, with no anchors (its unit as a whole),
+ * on the first section that holds it in the order units are listed in (path, then the new side's
+ * start line; a tie keeps the earlier). Sections without a checkpoint batch are placed together:
+ * earlier Assess classes could span batches. A unit's requirements keep the order
  * of their first appearance in its sections. Copies of one requirement are folded strictest first:
  * it agrees only when every copy agrees, is testable when any copy is, and its reason no test
  * applies is the first copy's that gives one; the placing section's copy gives the rest.
@@ -551,7 +553,10 @@ export const placeRequirements = <R extends Requirement>(
     sections.flatMap((section, at) =>
       (section.entry.assess?.easeOfValidation.requirements ?? []).map(
         (requirement) => ({
-          id: requirementIdentity(requirement),
+          id: JSON.stringify([
+            section.checkpointBatch,
+            requirementIdentity(requirement),
+          ]),
           section,
           at,
           requirement,

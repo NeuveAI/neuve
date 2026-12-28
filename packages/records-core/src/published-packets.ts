@@ -2515,10 +2515,15 @@ const readPacketV2 = (
           for (const section of blobSections)
             if (!byKey.has(section.key)) byKey.set(section.key, section);
           const joined: PlacedSection[] = [];
-          for (const entry of judgements?.values() ?? []) {
-            const section = byKey.get(entry.key);
+          for (const judgement of judgements?.values() ?? []) {
+            const section = byKey.get(judgement.key);
             if (section)
-              joined.push({ entry, ownedRanges: section.ownedRanges });
+              joined.push({
+                entry: judgement,
+                ownedRanges: section.ownedRanges,
+                checkpointBatch:
+                  entry.checkpointScope === "batch" ? entry.batchId : undefined,
+              });
           }
           if (judged) {
             // An entry that did not decode was already disclosed.
@@ -2538,7 +2543,7 @@ const readPacketV2 = (
                 ...of,
               });
           }
-          // An assessment can span batches. Place requirements across the whole packet.
+          // A packet can contain both an earlier spanning assessment and independent batches.
           placing.push({
             units,
             at: units.length,

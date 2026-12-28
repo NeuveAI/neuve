@@ -817,6 +817,67 @@ test("one listing failure stays with the original run’s batches after a follow
   ).toEqual([result.first, result.first, result.next]);
 });
 
+// Old Assess classes could span batches. An independent assessment on a follow-on run cannot
+// move their single unanchored checkpoint or lose its own, in either path order.
+test("a follow-on keeps the original placement of spanning and independent assessments", async () => {
+  const store = scratch();
+  const batch = (path: string) => {
+    const change = section({
+      label: path,
+      path,
+      name: path,
+      where: { startLine: 1, endLine: 1 },
+      ranges: lines(path, 1, 1),
+      lane: "human-required",
+    });
+    change.entry.assess!.easeOfValidation.requirements.push({
+      requirement: "Both messages name the caller.",
+      anchors: [],
+      cites: [],
+      kinds: ["log"],
+      proof: [],
+      agree: true,
+      testable: true,
+      sources: [],
+      coverage: "missing",
+    });
+    return batchOf(
+      path,
+      [path],
+      [change],
+      [unit(path, "human-required", [change])],
+    );
+  };
+  const independent = (path: string) => ({
+    ...batch(path),
+    checkpointScope: "batch" as const,
+  });
+  const input = (batches: SettledBatch[], ending = false) =>
+    inputOf(batches, { totals: { batches: 4, sections: 4 }, ending });
+  const packets = await store.run(
+    Effect.gen(function* () {
+      const first = store.ctx();
+      yield* publishSettled(first, input([batch("b"), batch("c")]));
+      const next = store.ctx();
+      yield* publishSettled(next, input([independent("d")]));
+      yield* publishSettled(next, input([independent("a")], true));
+      return yield* Effect.forEach(yield* packetsOf(first.cycleId), (event) =>
+        PublishedPackets.readExact(event.id),
+      );
+    }),
+  );
+  const homes = packets.map((packet) =>
+    packet?.kind === "packet.published@2"
+      ? packet.batches.flatMap(({ units }) =>
+          units.flatMap((unit) =>
+            unit.checkpoints.map(() => unit.sections[0]!.parts.path),
+          ),
+        )
+      : [],
+  );
+  expect(homes).toEqual([["b"], ["b", "d"], ["b", "d", "a"]]);
+});
+
 // A follow-on run continues its sequence: its first packet starts with the earlier run's
 // batches, verbatim, published by that run.
 test("a follow-on run with the same run key continues the chain", async () => {

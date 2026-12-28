@@ -665,6 +665,8 @@ export const ManifestBatch = z.looseObject({
   batch: z.string(),
   candidate: z.string().optional(),
   batchId: z.string(),
+  /** Independently assessed batches place their own checkpoints. Older classes could span batches. */
+  checkpointScope: z.literal("batch").optional(),
   /** `computation:<key>` of the assembled batch every reference and citation resolves through. */
   assembled: z.string().optional(),
   units: z.array(ManifestUnit),

@@ -5,6 +5,7 @@ import {
   CheckpointState,
   Citation,
   ConditionGap,
+  ManifestBatch,
   ProofInspection,
   RejectedClaim,
   OwnedRange,
@@ -139,6 +140,7 @@ export type WithheldReason =
   | "id-form";
 
 export interface SettledBatch {
+  readonly checkpointScope?: "batch";
   /** The Map group's label. */
   readonly title: string;
   readonly focus: string;
@@ -544,6 +546,7 @@ void guidedStored;
 
 /** A `SettledBatch` as the stored decision holds it; the entry is the stored entry, read as stored. */
 export const SettledBatchSchema = z.strictObject({
+  checkpointScope: ManifestBatch.shape.checkpointScope,
   title: z.string(),
   focus: z.string(),
   paths: z.array(z.string()),
@@ -2516,12 +2519,13 @@ export const settledBatches = (input: SettledInput): SettledOutput => {
   );
   const placed = input.sections.filter((s) => !unnamed.includes(s));
   // Keep the full class for the recorded lane trail. The proof text, citations and digest
-  // speak only for requirements Records places here, including across Map groups.
-  const assessed = placed.flatMap(({ section, decision }) =>
+  // speak only for requirements Records places here, across this Map batch's readings.
+  const assessed = placed.flatMap(({ section, decision, mapGroup }) =>
     decision?.settled && decision.entry.assess !== null
       ? [
           {
             entry: decision.entry,
+            checkpointBatch: mapGroup ?? undefined,
             ownedRanges: ownedRangesOf(section, hunks),
             path: section.path,
           },
@@ -3335,6 +3339,9 @@ export const settledBatches = (input: SettledInput): SettledOutput => {
     });
     if (!ready) continue;
     batches.push({
+      ...(group.id === GENERATED_GROUP.id
+        ? {}
+        : { checkpointScope: "batch" as const }),
       title: group.label,
       focus: group.why,
       paths: group.files.map((file) => file.path),

@@ -5,8 +5,7 @@
 // in one unit, one class across units with and without anchors, a requirement no section ties to a
 // line, and requirements that look alike but differ in what identifies them. Identity is easy to
 // get wrong both ways: merging what differs hides a requirement, keeping copies multiplies it.
-// An Assess class can also span batches (reading groups follow directories, not Map groups), so
-// placement is read over the whole packet, and merged copies must not hide a disagreement.
+// Older Assess classes can span batches. Independent batches place their own checkpoints.
 import { afterAll, expect, test } from "bun:test";
 import { Effect } from "effect";
 import type { AssessedSection } from "@neuve/records-schema";
@@ -251,6 +250,39 @@ test("a requirement no section ties to a line, held across two batches, is one c
   expect(held).toEqual([[large.local, fixture.sectionKeys.k1, []]]);
   expect(small.checkpoints).toEqual([]);
 });
+
+// An anchor, a disagreement or a test exemption in one assessment cannot change another's checks.
+test.each(["a", "b"])(
+  "a later assessment leaves the first batch’s checkpoints in %s intact",
+  (first) => {
+    const second = first === "a" ? "b" : "a";
+    const assessed = (path: string, disputed: boolean) => {
+      const own = lines(path, 1, 2);
+      return {
+        ...section(path, own, [
+          requirement(TEXTS[0]!, [], {
+            agree: !disputed,
+            testable: disputed,
+            untested: disputed ? "" : "Inspect manually.",
+          }),
+          requirement(TEXTS[1]!, disputed ? [own] : []),
+        ]),
+        checkpointBatch: path,
+      };
+    };
+    const one = [assessed(first, false)];
+    const [before] = Checkpoints.placeRequirements([one]);
+    const [after, next] = Checkpoints.placeRequirements([
+      one,
+      [assessed(second, true)],
+    ]);
+    expect(after).toEqual(before);
+    expect(next).toMatchObject([
+      { requirement: { agree: false, testable: true } },
+      { anchors: [lines(second, 1, 2)] },
+    ]);
+  },
+);
 
 test("within one unit, a checkpoint sits under the first section that ties it to lines", async () => {
   const text = TEXTS[3]!;

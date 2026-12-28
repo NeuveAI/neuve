@@ -1813,90 +1813,131 @@ test("a shared Assess class places each file’s requirements with its checkpoin
   }
 }, 120_000);
 
+/** Two readings name the same records without a line anchor. Only the first considers them sufficient. */
+const twoReadings = async (
+  state: "conflicting" | "thin",
+  firstBatch?: "src/a.ts" | "src/b.ts",
+) => {
+  const cycleId = mintUlid();
+  const where = join(directory, `folded-${state}`, firstBatch ?? "together");
+  const first = firstBatch ?? "src/a.ts";
+  const published = Promise.withResolvers<void>();
+  const text = "Both messages name the caller.";
+  let records: Records | undefined;
+  const ids: string[] = [];
+  const script = (first: boolean) =>
+    answerer({
+      frame: { goal: "Name the caller", stratum: "nothing", sourceIds: [] },
+      linked: ["D1"],
+      assessment: () => ({
+        classes: [
+          { S: [1], c: "l", v: "e", F: [], R: [0], person: null, gaps: null },
+        ],
+        factors: [],
+        impact: [],
+        requirements: [
+          {
+            t: text,
+            kinds: ["log"],
+            cites: [ids[0]!],
+            testedBy: [],
+            testable: state === "conflicting" || !first,
+            untested:
+              state === "thin" && first ? "Requires manual observation." : "",
+            proof: ids,
+            agree: state === "thin" || first,
+          },
+        ],
+      }),
+      rows: () => [
+        {
+          row: "D1",
+          reading: "The message names the caller.",
+          status: "met",
+          cites: ids,
+        },
+      ],
+    });
+  const agree = script(true);
+  const dispute = script(false);
+  const result = await runReview({
+    directory: where,
+    ...two,
+    cycleId,
+    message: "Greet and part by name",
+    readingMaxFiles: 1,
+    configure: async (input) => {
+      records = input.records as unknown as Records;
+      const [id] = await openOnBranch(records, cycleId, input, [text]);
+      for (const kind of [
+        state === "thin" ? "static-analysis" : "test-run",
+        "log",
+      ] as const)
+        ids.push(
+          await recordProof(
+            records,
+            input,
+            input.headOid,
+            kind,
+            id!,
+            "src/a.ts",
+          ),
+        );
+      return input.config;
+    },
+    afterBatchPublished: (index) => {
+      if (index === 0) published.resolve();
+    },
+    answer: async (agent, messages, hunks) => {
+      if (agent === "map" && firstBatch)
+        return toolTurn([
+          {
+            name: "submit_map",
+            id: "split",
+            args: {
+              groups: (first === "src/a.ts" ? [1, 2] : [2, 1]).map((n) => ({
+                label: n === 1 ? "Greeting" : "Farewell",
+                why: "Each changed function names the caller.",
+                tier: "core",
+                doneWhen: ["D1"],
+                entries: [`f${n}`],
+              })),
+            },
+          },
+        ]);
+      const readsFirst = textOf(messages).includes(`path: ${first}`);
+      if (firstBatch && agent.startsWith("lane-review.") && !readsFirst)
+        await published.promise;
+      return (agent.startsWith("assess.") && !readsFirst ? dispute : agree)(
+        agent,
+        messages,
+        hunks,
+      );
+    },
+  });
+  expect(result.outcome.status).toBe("completed");
+  const packet = await runIn(records!)(
+    PublishedPackets.readStanding(cycleId, {
+      repository: join(where, "repo"),
+    }),
+  );
+  if (packet?.kind !== "packet.published@2")
+    throw new Error("Missing published review");
+  return {
+    records: records!,
+    result,
+    packet,
+    ids,
+    repository: join(where, "repo"),
+  };
+};
+
 // A reading can finish its claim check before another reading disputes the same requirement.
 // The final judgment must use the folded requirement and retain the actual inspection.
 test.each(["conflicting", "thin"] as const)(
   "the settled row rechecks an unanchored requirement that two readings make %s",
   async (state) => {
-    const cycleId = mintUlid();
-    const where = join(directory, `folded-${state}`);
-    const text = "Both messages name the caller.";
-    let records: Records | undefined;
-    const ids: string[] = [];
-    const script = (first: boolean) =>
-      answerer({
-        frame: { goal: "Name the caller", stratum: "nothing", sourceIds: [] },
-        linked: ["D1"],
-        assessment: () => ({
-          classes: [
-            { S: [1], c: "l", v: "e", F: [], R: [0], person: null, gaps: null },
-          ],
-          factors: [],
-          impact: [],
-          requirements: [
-            {
-              t: text,
-              kinds: ["log"],
-              cites: [ids[0]!],
-              testedBy: [],
-              testable: state === "conflicting" || !first,
-              untested:
-                state === "thin" && first ? "Requires manual observation." : "",
-              proof: ids,
-              agree: state === "thin" || first,
-            },
-          ],
-        }),
-        rows: () => [
-          {
-            row: "D1",
-            reading: "The message names the caller.",
-            status: "met",
-            cites: ids,
-          },
-        ],
-      });
-    const greeting = script(true);
-    const farewell = script(false);
-    const result = await runReview({
-      directory: where,
-      ...two,
-      cycleId,
-      message: "Greet and part by name",
-      readingMaxFiles: 1,
-      configure: async (input) => {
-        records = input.records as unknown as Records;
-        const [id] = await openOnBranch(records, cycleId, input, [text]);
-        for (const kind of [
-          state === "thin" ? "static-analysis" : "test-run",
-          "log",
-        ] as const)
-          ids.push(
-            await recordProof(
-              records,
-              input,
-              input.headOid,
-              kind,
-              id!,
-              "src/a.ts",
-            ),
-          );
-        return input.config;
-      },
-      answer: (agent, messages, hunks) =>
-        (agent.startsWith("assess.") &&
-          textOf(messages).includes("path: src/b.ts")
-          ? farewell
-          : greeting)(agent, messages, hunks),
-    });
-    expect(result.outcome.status).toBe("completed");
-    const packet = await runIn(records!)(
-      PublishedPackets.readStanding(cycleId, {
-        repository: join(where, "repo"),
-      }),
-    );
-    if (packet?.kind !== "packet.published@2")
-      throw new Error("Missing published review");
+    const { records, result, packet, ids } = await twoReadings(state);
     const units = packet.batches.flatMap((batch) => batch.units);
     const [a, b] = units;
     const row = a!.content.guided?.rows?.[0];
@@ -1921,7 +1962,67 @@ test.each(["conflicting", "thin"] as const)(
       { path: "src/a.ts", status: "no-evidence", proofState: state },
       { path: "src/b.ts", status: "no-evidence" },
     ]);
-    expect(await attachedEvents(records!)).toEqual([]);
+    expect(await attachedEvents(records)).toEqual([]);
+  },
+  120_000,
+);
+
+// Two independent batches share the condition, but the second cannot move the first's
+// checkpoint or change its proof or judgment when the later publication adds another unit.
+test.each(["src/a.ts", "src/b.ts"] as const)(
+  "independent Map batches keep their checkpoints when %s publishes first",
+  async (path) => {
+    const { records, result, packet, repository } = await twoReadings(
+      "conflicting",
+      path,
+    );
+    const first = result.publicationHistory.find(
+      ({ event }) =>
+        event.kind === "packet.published@2" && event.payload.ordinal === 1,
+    );
+    const original = await runIn(records)(
+      PublishedPackets.readExact(first!.event.id, { repository }),
+    );
+    if (original?.kind !== "packet.published@2")
+      throw new Error("Missing first publication");
+    const before = original.batches[0]!;
+    const after = packet.batches[0]!;
+    const second = packet.batches[1]!;
+    keep(`independent-${path.slice(4)}.json`, {
+      before,
+      after,
+      second,
+      rows: packet.conditions?.rows,
+      judged: judgedRows(result),
+    });
+    expect(original.batches).toHaveLength(1);
+    expect(before.units[0]!.sections[0]?.parts.path).toBe(path);
+    expect(before.units[0]!.checkpoints).toMatchObject([{ proof: "proven" }]);
+    expect(after).toEqual(before);
+    expect(second.units[0]!.checkpoints).toMatchObject([
+      { proof: "conflicting" },
+    ]);
+    expect(packet.conditions?.rows).toMatchObject([
+      {
+        conditionId: original.conditions!.rows[0]!.conditionId,
+        units: [
+          { status: "met", proofState: "proven" },
+          { status: "no-evidence", proofState: "conflicting" },
+        ],
+      },
+    ]);
+    expect(judgedRows(result)[0]!["units"]).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ path, status: "met", proofState: "proven" }),
+        expect.objectContaining({
+          status: "no-evidence",
+          proofState: "conflicting",
+        }),
+      ]),
+    );
+    expect(
+      (await attachedEvents(records)).map((event) => event.payload.path),
+    ).toEqual([path]);
   },
   120_000,
 );

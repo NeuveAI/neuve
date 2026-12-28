@@ -1880,6 +1880,9 @@ const writePublication = (
         batch: bh,
         batchId,
         key: batchKey,
+        ...(batch.checkpointScope === undefined
+          ? {}
+          : { checkpointScope: batch.checkpointScope }),
         ...(index === undefined ? {} : { assembled: `computation:${index}` }),
         units: unitEntries.map((unit) => ({
           ...unit.entry,
