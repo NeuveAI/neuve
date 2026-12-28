@@ -27,6 +27,7 @@ import {
 } from "@neuve/records-core";
 import { z } from "zod";
 import { testProof } from "../../records-core/tests/new-shape-support.ts";
+import type { AssessTestedAnswer } from "../src/readings/answers.ts";
 import { VERIFY_INPUT_CHARS } from "../src/verify.ts";
 import {
   runReview,
@@ -1613,8 +1614,8 @@ test("after a fix with no read, the plan's conditions stay in force under the sa
   });
 }, 480_000);
 
-// A retired ID can change Assess's agreement before later filtering removes it. A provisional
-// list, however, can still regain an earlier condition when Frame reads the same words again.
+// A fallback can hide a rejected assessment behind a verified row. Both a fixed list and
+// a provisional list that Frame restores must yield a stored assessment of the active pair.
 for (const fixed of [true, false])
   test(`Assess respects a ${fixed ? "fixed" : "provisional"} condition list`, async () => {
     const first = mintUlid();
@@ -1652,8 +1653,7 @@ for (const fixed of [true, false])
             testable: true,
             untested: "",
             proof: offered,
-            agree: !offered.includes(retired),
-          },
+          } satisfies AssessTestedAnswer["requirements"][number],
         ],
       }),
       rows: () => [
@@ -1706,6 +1706,9 @@ for (const fixed of [true, false])
     });
     expect(result.outcome.status).toBe("completed");
     expect(offered).toEqual(pair);
+    expect(
+      result.sent.filter(({ agent }) => agent.startsWith("assess.")),
+    ).toHaveLength(1);
     const checked = result.sent.filter(({ agent }) =>
       agent.startsWith("verify.claim."),
     );
@@ -1717,10 +1720,17 @@ for (const fixed of [true, false])
         repository: join(where, "repo"),
       }),
     );
-    expect(packet?.conditions?.rows).toMatchObject([
+    if (packet?.kind !== "packet.published@2")
+      throw new Error("Missing published review");
+    const section = packet.batches[0]!.units[0]!.sections[0]!;
+    expect(section.assess?.easeOfValidation.requirements).toMatchObject([
+      { requirement: text, proof: pair, agree: true, proofState: "proven" },
+    ]);
+    expect(section.lane?.applied).toBe("human-suggested");
+    expect(packet.conditions?.rows).toMatchObject([
       { conditionId: active, units: [{ status: "met", proofState: "proven" }] },
     ]);
-    expect(packet?.conditions?.unmatched).toEqual([
+    expect(packet.conditions?.unmatched).toEqual([
       { proofId: retired, reason: "names-no-condition-in-force" },
     ]);
     expect(
@@ -2955,12 +2965,13 @@ test.each(["exact", "inferred"] as const)(
   120_000,
 );
 
-// Only a section with a line anchor can earn static automation here. If both files
-// own the same checkpoint, a dispute on either must reach both lane decisions.
+// Only a section with a line anchor can earn static automation here. A dispute
+// on either file reaches every owner, even if the disputing file owns no checkpoint.
 test.each([
   ["owner", "one", "neither"],
   ["copy", "one", "neither"],
   ["both", "one", "neither"],
+  ["both", "one", "copy"],
   ["both", "two", "neither"],
   ["both", "two", "owner"],
   ["both", "two", "copy"],
@@ -3002,7 +3013,7 @@ test.each([
               input.headOid,
               kind,
               id!,
-              anchors === "two" ? [a, b] : a,
+              offered === "both" ? [a, b] : a,
               undefined,
               kind === "test-run" ? "PASS each greeting names the caller" : log,
             ),
@@ -3064,25 +3075,31 @@ test.each([
     if (packet?.kind !== "packet.published@2")
       throw new Error("Missing published review");
     const [owner, copy] = packet.batches[0]!.units;
-    if (anchors === "two") {
+    if (anchors === "two" || disputed) {
       const state = disputed ? "conflicting" : "proven";
+      const proofIds = [...ids].sort();
       const lane = disputed ? "agentic" : "static-automation";
       expect(packet.batches[0]!.units).toHaveLength(2);
       for (const [i, unit] of packet.batches[0]!.units.entries()) {
         const path = i === 0 ? a : b;
-        expect(unit.checkpoints).toMatchObject([
-          { proof: state, anchors: [{ path }] },
-        ]);
+        expect(unit.checkpoints).toMatchObject(
+          anchors === "one" && path === b
+            ? []
+            : [{ proof: state, anchors: [{ path }] }],
+        );
         expect(unit.content.guided?.rows).toMatchObject([
           {
             proofState: state,
             status: disputed ? "no-evidence" : "met",
+            inspections: proofIds.map((proofId) => ({
+              proofId,
+              status: "inspected",
+            })),
           },
         ]);
+        const reason = disputed === path ? "refuted" : "unconfirmed";
         expect(unit.content.guided?.rows?.[0]?.rejections ?? []).toMatchObject(
-          disputed
-            ? [{ reason: disputed === path ? "refuted" : "unconfirmed" }]
-            : [],
+          disputed ? [{ reason, proofIds }] : [],
         );
         expect(
           unit.sections[0]!.assess!.easeOfValidation.requirements,
@@ -3096,6 +3113,7 @@ test.each([
           needs: disputed ? "a-disposition" : "no-disposition",
         });
       }
+      expect(packet.batches[0]!.digest?.verification).toContain(`1 ${state}`);
       return;
     }
     const confirmed = offered !== "copy";
