@@ -23,6 +23,7 @@ import {
   captureRunDump,
   exportCapturedDump,
   readCapturedDump,
+  readSessionDump,
 } from "../../../src/pi/capture/export.ts";
 import { readRawCapture } from "../../../src/pi/capture/raw.ts";
 import * as CaptureRecords from "../../../src/pi/capture/records.ts";
@@ -734,3 +735,68 @@ test("the scan child refuses a sealed manifest re-presented as a legacy raw capt
     "clean",
   );
 }, 120000);
+
+for (const order of ["before", "after"] as const) {
+  test(`shared output survives when A expires ${order} B is filed`, async () => {
+    const { Blobs } = await import("@neuve/records-core");
+    const TestClock = await import("effect/testing/TestClock");
+    const location = storeLocationIn(join(root, order));
+    const run = runIn(location);
+    const file = async (runId: string) =>
+      value(
+        await run(
+          captureRunDump({ runId, journal: source(runId), close: "ended" }),
+        ),
+      ).capture;
+    const prune = async (cutoff: number) =>
+      value(
+        await run(
+          Effect.gen(function* () {
+            yield* TestClock.setTime(cutoff + 30 * 86400000);
+            const blobs = yield* Blobs.BlobStore;
+            return yield* blobs.prune({
+              cutoff: new Date(cutoff).toISOString(),
+              limit: 128,
+            });
+          }).pipe(Effect.provide(TestClock.layer())),
+        ),
+      );
+    const datasets = join(root, order, "datasets");
+    mkdirSync(datasets, { recursive: true });
+    const open = async (capture: string) => {
+      const exported = value(
+        await run(
+          exportCapturedDump({
+            capture,
+            root: datasets,
+            retention: { policy: "synthetic" },
+          }),
+        ),
+      );
+      const dump = value(await run(readSessionDump(exported.directory)));
+      expect(dump.manifest.scan?.rawCapture).toBe(capture);
+      expect(dump.unverifiableOriginals).toEqual([]);
+      return dump.manifest.files;
+    };
+    const a = await file(order + "-a");
+    value(await run(scanCaptures(location)));
+    const original = await open(a);
+    const cutoff = Date.now();
+    if (order === "before") await prune(cutoff);
+    const b = await file(order + "-b");
+    value(await run(scanCaptures(location)));
+    if (order === "after") await prune(cutoff);
+    expect(Exit.isFailure(await run(readCapturedDump(a)))).toBe(true);
+    const current = await open(b);
+    const shared = current.filter((file) =>
+      original.some((prior) => prior.sha256 === file.sha256),
+    );
+    expect(shared.map((file) => file.name)).toEqual(
+      expect.arrayContaining(["source/projection.json", "calls/unjoined.json"]),
+    );
+    const removed = await prune(Date.now() + 1);
+    for (const file of shared)
+      expect(removed.some((row) => row.hash === file.sha256)).toBe(true);
+    expect(Exit.isFailure(await run(readCapturedDump(b)))).toBe(true);
+  }, 120000);
+}
