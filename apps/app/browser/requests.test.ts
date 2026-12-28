@@ -61,6 +61,12 @@ describeAce("Permission requests", (use, ace) => {
 			const { top, bottom } = step.getBoundingClientRect();
 			return top >= 0 && bottom <= innerHeight;
 		})()`));
+		const on = (what: string) => page.tab.evaluate<boolean>(`!!document.activeElement.closest(${JSON.stringify(what)})`);
+		await page.wait("the keyboard on the step", () => on("[data-step=refused]"));
+		await page.key("ArrowDown");
+		expect(await focused(page)).toBe("Details");
+		await page.key("ArrowDown");
+		expect([await on("[data-row]"), await focused(page)]).toEqual([true, expect.stringContaining("Done")]);
 	}));
 
 	// A tab saved while the host could send the list must not outlive that, nor take the chat with it.
