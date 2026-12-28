@@ -1,7 +1,7 @@
 import { closeHistory } from "prosemirror-history";
 import type { EditorState } from "prosemirror-state";
 import type { EditorView } from "prosemirror-view";
-import type { EditorChange, TextEditorAdapter } from "@ui-sdk/react/trigger-menu";
+import { createTriggerMenuController, type EditorChange, type TextEditorAdapter } from "@ui-sdk/react/trigger-menu";
 
 import { typedAt } from "./plugins";
 
@@ -14,6 +14,8 @@ import { typedAt } from "./plugins";
  */
 function createTextEditor(view: EditorView, offered: () => boolean) {
 	let listeners = new Set<(change: EditorChange) => void>();
+	let controller = createTriggerMenuController();
+	let current: string | null = null;
 
 	function emit(change: EditorChange) {
 		for (let listener of listeners) listener(change);
@@ -53,6 +55,17 @@ function createTextEditor(view: EditorView, offered: () => boolean) {
 
 	return {
 		adapter,
+		controller,
+		/** Takes the item the menu has made current. */
+		highlight(value: string | null) {
+			current = value;
+		},
+		/** Picks the current item, if there is one, and answers whether a list is open. */
+		pick() {
+			let open = controller.isOpen();
+			if (open && current !== null) controller.choose(current);
+			return open;
+		},
 		/** Tells the menu what the editor did since `before`. */
 		changed(before: EditorState) {
 			let { doc } = view.state;
@@ -76,4 +89,6 @@ function createTextEditor(view: EditorView, offered: () => boolean) {
 	};
 }
 
-export { createTextEditor };
+type TextEditor = ReturnType<typeof createTextEditor>;
+
+export { createTextEditor, type TextEditor };

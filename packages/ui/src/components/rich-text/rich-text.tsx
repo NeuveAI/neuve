@@ -1,7 +1,6 @@
 import {
 	type ComponentPropsWithRef,
 	type Ref,
-	useCallback,
 	useEffect,
 	useEffectEvent,
 	useImperativeHandle,
@@ -19,7 +18,6 @@ import { inputRules, undoInputRule } from "prosemirror-inputrules";
 import { createHighlightPlugin } from "prosemirror-highlight";
 import { createParser } from "prosemirror-highlight/shiki";
 import { SearchIndex } from "emoji-mart";
-import type { TextEditorAdapter } from "@ui-sdk/react/trigger-menu";
 import { useLocalAtom } from "../../hooks/use-local-atom";
 import { initEmoji } from "../../lib/emoji";
 import { getHighlighter } from "../../lib/highlighter";
@@ -52,8 +50,8 @@ import {
 	typedAt,
 } from "./plugins";
 import { isPlan, isPlanBoundary, PLAN_NAME } from "./references";
-import type { Suggestion } from "./suggestion-menu";
-import { createTextEditor } from "./text-editor";
+import { type Suggestion, SuggestionMenu } from "./suggestion-menu";
+import { createTextEditor, type TextEditor } from "./text-editor";
 import "./rich-text.css";
 
 function findMentions(mentions: Mention[] | undefined, query: string): Suggestion[] {
@@ -282,11 +280,9 @@ function useEditor(
 	let view = useRef<EditorView | null>(null);
 	let placeholderRef = useRef(placeholder || "");
 	let planRef = useRef(plan);
-	let editor = useRef<ReturnType<typeof createTextEditor> | null>(null);
-	let [adapter, setAdapter] = useLocalAtom<TextEditorAdapter | undefined>(() => undefined);
+	let [editor, setEditor] = useLocalAtom<TextEditor | undefined>(() => undefined);
 	// Kept once nothing is offered, so a closing list keeps its rows while its exit plays.
 	let [suggestions, setSuggestions] = useLocalAtom<Suggestion[]>(() => []);
-	let [menu, setMenu] = useLocalAtom<typeof import("./suggestion-menu") | undefined>(() => undefined);
 	let offered = useRef(false);
 	useLayoutEffect(() => {
 		mentionsRef.current = mentions;
@@ -295,10 +291,7 @@ function useEditor(
 
 	function offer(items: Suggestion[]) {
 		offered.current = items.length > 0;
-		if (!items.length) return;
-		setSuggestions(items);
-		// Loaded once there is something to list, so opening Ace does not wait for it.
-		void import("./suggestion-menu").then(setMenu);
+		if (items.length) setSuggestions(items);
 	}
 
 	/** Settles what to list for the text now before the caret. An emoji search answers later, and keeps the rows of the search before it until then. */
@@ -313,7 +306,7 @@ function useEditor(
 			let now = view.current && typedAt(view.current.state);
 			if (now?.char !== ":" || now.query !== typed.query || now.range.from !== typed.range.from) return;
 			offer(items);
-			if (!items.length) editor.current?.reread();
+			if (!items.length) editor?.reread();
 		});
 	}
 
@@ -342,7 +335,8 @@ function useEditor(
 			&& !touchOnly()
 		) {
 			e.preventDefault();
-			onSubmit(v);
+			// The menu leaves Option+Enter alone, and a list that is open still comes before sending.
+			if (!editor?.pick()) onSubmit(v);
 			return true;
 		}
 		return false;
@@ -454,13 +448,11 @@ function useEditor(
 
 		let lists = createTextEditor(v, () => offered.current);
 		view.current = v;
-		editor.current = lists;
-		setAdapter(lists.adapter);
+		setEditor(lists);
 		update(v);
 
 		return () => {
 			view.current = null;
-			editor.current = null;
 			v.destroy();
 		};
 	}, [initial]);
@@ -483,13 +475,11 @@ function useEditor(
 		if (v) v.dispatch(v.state.tr);
 	}, [plan]);
 
-	let reread = useCallback(() => editor.current?.reread(), []);
-
-	return { mount, adapter, menu, suggestions, reread };
+	return { mount, editor, suggestions };
 }
 
 function RichText({ className, ...props }: Props) {
-	let { mount, adapter, menu, suggestions, reread } = useEditor(props);
+	let { mount, editor, suggestions } = useEditor(props);
 	let {
 		ref,
 		onChange,
@@ -510,7 +500,7 @@ function RichText({ className, ...props }: Props) {
 			className={cn("rich-text content", className)}
 			{...attributes}
 		>
-			{menu && adapter && <menu.SuggestionMenu editor={adapter} suggestions={suggestions} onChange={reread} />}
+			{editor && <SuggestionMenu editor={editor} suggestions={suggestions} />}
 		</div>
 	);
 }

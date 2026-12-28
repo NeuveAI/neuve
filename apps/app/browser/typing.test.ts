@@ -5,6 +5,7 @@ import { expect, test } from "bun:test";
 import type { Page } from "./page";
 import { describeAce } from "./setup";
 
+const ALT = 1;
 const BOX = `document.querySelector('[role=textbox][aria-label="Message"]')`;
 
 describeAce("Lists while typing", (use) => {
@@ -79,13 +80,46 @@ describeAce("Lists while typing", (use) => {
 		expect(await offered(page)).toEqual(["Escape", "Enter"]);
 	}));
 
-	test("Escape and Enter are the message box's while emoji are looked for", use(async (page) => {
-		// Loads the menu itself, so that only the search is left to wait for.
+	// The menu leaves Option+Enter to the message box, which would send the half typed name.
+	test("Option+Enter picks from an open list, and does not send", use(async (page) => {
+		await empty(page);
+		await page.type("ask @neu");
+		await page.find("listbox");
+		await page.key("Enter", ALT);
+		await page.gone("listbox");
+		await becomes(page, "ask neuve");
+	}));
+
+	// The menu knows a closed list by its place, so it must hear that the sent text is gone.
+	test("a list closed with Escape does not keep the next message's closed", use(async (page) => {
 		await empty(page);
 		await page.type("@");
 		await page.find("listbox");
-		await empty(page);
+		await page.key("Escape");
 		await page.gone("listbox");
+		await page.key("Enter");
+		await becomes(page, "");
+		await page.type("@");
+		await page.find("listbox");
+	}));
+
+	// Which of two equal letters went cannot be read from the text, and the closed list moves with it.
+	test("a list closed with Escape stays closed as a doubled letter before it is corrected", use(async (page) => {
+		await empty(page);
+		await page.type("untill @neu");
+		await page.find("listbox");
+		await page.key("Escape");
+		await page.gone("listbox");
+		for (let left = 0; left < 5; left++) await page.key("ArrowLeft");
+		await page.key("Backspace");
+		await page.key("End");
+		await page.type("v");
+		await becomes(page, "until @neuv");
+		expect(await offered(page)).toEqual(["Escape", "Enter"]);
+	}));
+
+	test("Escape and Enter are the message box's while emoji are looked for", use(async (page) => {
+		await empty(page);
 		// The editor reads what was typed before the awaited step ends, and the search answers after it.
 		expect(await offered(page, `document.execCommand("insertText", false, ":smi"); await null;`)).toEqual(["Escape", "Enter"]);
 		await page.find("listbox");

@@ -1,6 +1,5 @@
 import { useEffect } from "react";
 import {
-	type TextEditorAdapter,
 	type TokenInsert,
 	TriggerMenu,
 	TriggerMenuContent,
@@ -14,6 +13,7 @@ import type { AgentLineView } from "../../types";
 import { menuLayer } from "../../ui/dropdown-menu";
 import { motion } from "../../ui/popup";
 import { AgentLine } from "../agents/agents";
+import type { TextEditor } from "./text-editor";
 
 type Suggestion = {
 	key: string;
@@ -32,14 +32,17 @@ const TRIGGERS = ["@", "&", ":"].map((char) => ({
 	filter: false as const,
 }));
 
-/** The list of mentions, the Plan or emoji at the caret. `onChange` is called each time new `suggestions` are in place. */
-function SuggestionMenu(
-	{ editor, suggestions, onChange }: { editor: TextEditorAdapter; suggestions: Suggestion[]; onChange: () => void },
-) {
-	useEffect(onChange, [suggestions, onChange]);
+/** The list of mentions, the Plan or emoji at the caret. The menu reads the text again once new `suggestions` are in place. */
+function SuggestionMenu({ editor, suggestions }: { editor: TextEditor; suggestions: Suggestion[] }) {
+	useEffect(() => editor.reread(), [editor, suggestions]);
 
 	return (
-		<TriggerMenu editor={editor} triggers={TRIGGERS}>
+		<TriggerMenu
+			editor={editor.adapter}
+			controller={editor.controller}
+			triggers={TRIGGERS}
+			onHighlight={editor.highlight}
+		>
 			<TriggerMenuStatus className="sr-only" />
 			<TriggerMenuContent
 				container={menuLayer()}

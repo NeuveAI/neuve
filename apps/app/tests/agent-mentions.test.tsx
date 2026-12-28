@@ -103,12 +103,7 @@ const type = (editor: HTMLElement, text: string) =>
 		window.getSelection()!.collapse(node, text.length);
 		await new Promise((resolve) => setTimeout(resolve, 50));
 	});
-/** What the list holds, once it has loaded. */
-const rows = async () => {
-	const options = () => [...document.querySelectorAll("[role=option]")].map((row) => row.textContent);
-	while (!options().length) await act(() => new Promise((resolve) => setTimeout(resolve, 5)));
-	return options();
-};
+const rows = () => [...document.querySelectorAll("[role=option]")].map((row) => row.textContent);
 
 afterEach(() => {
 	act(() => root?.unmount());
@@ -120,7 +115,7 @@ afterEach(() => {
 test("an agent chosen from the mention list goes on the request as its chat", async () => {
 	const editor = await open();
 	await type(editor, "@rev");
-	expect(await rows()).toEqual(["Reviewer", "reviewer-bob"]);
+	expect(rows()).toEqual(["Reviewer", "reviewer-bob"]);
 	await key(editor, "Enter");
 	await key(editor, "Enter");
 	expect(sent).toEqual([{ op: "say", chat: 1, author: "me", text: "@reviewer", agents: [3] }]);
@@ -130,7 +125,7 @@ test("an agent chosen from the mention list goes on the request as its chat", as
 test("the Plan chosen from its list goes on the request by name", async () => {
 	const editor = await open(true);
 	await type(editor, "&");
-	expect(await rows()).toEqual(["plan.md"]);
+	expect(rows()).toEqual(["plan.md"]);
 	await key(editor, "Enter");
 	await key(editor, "Enter");
 	expect(sent).toMatchObject([{ op: "say", text: "&plan.md" }]);
