@@ -560,9 +560,8 @@ const sectionLines = (
       : [
           `      not decided by an agent: ${line(section.undecided.cause)} (at the ${line(section.undecided.reading)} stage); lane ${lane === undefined ? "not recorded" : trailText(lane)}`,
         ]),
-    // Each requirement with the proof state code set at this read.
-    // A checkpoint is one distinct requirement of the unit, listed under the section that places
-    // it; its coverage is that section's word for the same requirement.
+    // The placing section's assessment can predate a currency change or disagree with another
+    // copy of the requirement folded into this checkpoint.
     ...checkpoints.map((checkpoint) => {
       if (listingFailed && checkpoint.records.length === 0)
         return `      requirement PROOF UNKNOWN (listing failed): ${line(checkpoint.requirement)}`;
@@ -572,11 +571,16 @@ const sectionLines = (
         kinds: checkpoint.kinds,
         proof: checkpoint.records.map((record) => record.eventId),
       });
-      const coverage = requirements.find(
+      const recorded = requirements.find(
         (requirement) =>
           Checkpoints.requirementIdentity(requirement) === identity,
       )?.coverage;
-      return `      requirement ${checkpoint.proof.toUpperCase()}${coverage === undefined ? "" : ` (coverage ${line(coverage)})`}: ${line(checkpoint.requirement)}${checkpoint.records.length === 0 ? "" : ` [proof ${checkpoint.records.map((record) => idText(record.eventId)).join(", ")}]`}`;
+      const coverage = Checkpoints.coverageOfState(checkpoint.proof);
+      const history =
+        recorded !== undefined && recorded !== coverage
+          ? `, recorded coverage ${line(recorded)}`
+          : "";
+      return `      requirement ${checkpoint.proof.toUpperCase()} (coverage ${coverage}${history}): ${line(checkpoint.requirement)}${checkpoint.records.length === 0 ? "" : ` [proof ${checkpoint.records.map((record) => idText(record.eventId)).join(", ")}]`}`;
     }),
     ...(section.impact ?? []).map(
       (impact) => `      impact, ${line(impact.effect)}: ${line(impact.text)}`,

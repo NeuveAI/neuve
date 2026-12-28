@@ -2159,8 +2159,8 @@ const rejectionReasons = (
  * that did not stand and the agent's reading, as the harness's readings
  * write them on the row (records keeps the row a loose object). A reading
  * needs words; its text loses its local IDs and its cites resolve as
- * `evidence` does, as their own list. An older row gives none of these but
- * Missing.
+ * `evidence` does, as their own list. A part the row doesn't hold is left
+ * out, and so is a state `unprovenOf` gives nothing for.
  */
 const rowProof = (
   row: PublishedProof & Readonly<Record<string, unknown>>,

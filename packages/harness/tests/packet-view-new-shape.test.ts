@@ -122,7 +122,7 @@ test("a new-shape packet prints each unit's lane, its sections' trails, the coun
   expect(checkpoints).toHaveLength(2);
   for (const checkpoint of checkpoints)
     expect(lines).toContain(
-      `      requirement ${checkpoint.proof.toUpperCase()} (coverage solid): ${checkpoint.requirement} [proof ${tail(fixture.namedProof)}]`,
+      `      requirement OUT-OF-DATE (coverage shallow, recorded coverage solid): ${checkpoint.requirement} [proof ${tail(fixture.namedProof)}]`,
     );
 
   // The section no agent decided: its cause and reading, and the lane code applied.
@@ -690,6 +690,30 @@ const readWith = async (
     throw new Error("expected both publications of the chain");
   return { fixture, second: read.second, first: read.first };
 };
+
+// Records folds disagreement across copies of a requirement. The change that displays the
+// checkpoint can still have solid coverage in its original assessment.
+test("a conflicting checkpoint shows its own coverage alongside the original assessment", async () => {
+  const { fixture, second } = await readWith({ spans: true });
+  const batch = second.batches[0]!;
+  const unit = batch.units[0]!;
+  const checkpoint = unit.checkpoints[0]!;
+  const lines = describePacket({
+    ...second,
+    batches: [
+      {
+        ...batch,
+        units: [
+          { ...unit, checkpoints: [{ ...checkpoint, proof: "conflicting" }] },
+        ],
+      },
+      ...second.batches.slice(1),
+    ],
+  });
+  expect(lines).toContain(
+    `      requirement CONFLICTING (coverage shallow, recorded coverage solid): ${checkpoint.requirement} [proof ${tail(fixture.namedProof)}]`,
+  );
+});
 
 // A failed listing leaves availability unknown only for its run. A receipt can also contain
 // checkpoints with recorded observations and batches frozen by a different run.
