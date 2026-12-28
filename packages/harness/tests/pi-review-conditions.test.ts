@@ -2440,7 +2440,11 @@ const twoFiles = async (
     firstBatch?: "src/a.ts" | "src/b.ts";
     exemptB?: "without-test" | "uncited-test";
     documents?: boolean;
-    shared?: { name: string; assessment: (ids: string[]) => Args };
+    shared?: {
+      name: string;
+      separate?: boolean;
+      assessment: (ids: string[], first: boolean) => Args;
+    };
   } = {},
 ) => {
   const cycleId = mintUlid();
@@ -2462,6 +2466,7 @@ const twoFiles = async (
   let other: string | undefined;
   const reduceFirst = state === "reduced" || state === "confirmed";
   const reduceSecond = state === "unverified" || state === "confirmed";
+  const files = shared && !shared.separate ? 2 : 1;
   const stated =
     reduceFirst || reduceSecond
       ? [text, "Both messages end in punctuation."]
@@ -2470,9 +2475,9 @@ const twoFiles = async (
     answerer({
       frame: { goal: "Name the caller", stratum: "nothing", sourceIds: [] },
       linked: stated.map((_, i) => `D${i + 1}`),
-      files: shared ? 2 : 1,
+      files,
       assessment: () =>
-        shared?.assessment(ids) ?? {
+        shared?.assessment(ids, first) ?? {
           classes: [
             { S: [1], c: "l", v: "e", F: [], R: [0], person: null, gaps: null },
           ],
@@ -2524,7 +2529,7 @@ const twoFiles = async (
       : two),
     cycleId,
     message: "Greet and part by name",
-    readingMaxFiles: shared ? 2 : 1,
+    readingMaxFiles: files,
     configure: async (input) => {
       records = input.records as unknown as Records;
       const [id, second] = await openOnBranch(records, cycleId, input, stated);
@@ -2818,7 +2823,98 @@ test.each(["one line", "mixed", "untied", "high and hard"] as const)(
   120_000,
 );
 
-// An exemption cannot stay on B after placement gives A the only checkpoint.
+// One checkpoint cannot hide a local requirement from the other file's claim check.
+// A second, anchored requirement can pass independently without clearing that constraint.
+test.each([
+  ["dispute", false, "conflicting", 0],
+  ["required kind", false, "thin", 0],
+  ["shared exemption", false, "proven", 2],
+  ["dispute by record ID", true, "conflicting", 1],
+  ["required kind beside anchor", true, "thin", 0],
+  ["one exemption beside anchor", true, "thin", 1],
+] as const)(
+  "Guided checks the shared requirement on each file (%s)",
+  async (reason, separate, state, checks) => {
+    const name = `guided-${reason}`;
+    const waiver =
+      reason === "shared exemption" || reason === "one exemption beside anchor";
+    const { packet, result, ids } = await twoFiles(waiver ? "thin" : "agreed", {
+      documents: true,
+      shared: {
+        name,
+        separate,
+        assessment: (proof, first) => {
+          const anchored = separate && !first;
+          const exempt = waiver && (!separate || !first);
+          const requirement = {
+            t:
+              reason === "dispute by record ID"
+                ? "Check both greetings."
+                : "Both messages name the caller.",
+            kinds: state === "thin" && !waiver ? ["telemetry"] : ["log"],
+            cites: [proof[0]!],
+            proof,
+            testedBy: [],
+            testable: !exempt,
+            untested: exempt ? "Needs direct observation." : "",
+            agree: state !== "conflicting" || (separate && first),
+          };
+          return {
+            classes: [
+              {
+                S: separate ? [1] : [1, 2],
+                c: "l",
+                v: "e",
+                F: [],
+                R: anchored ? [0, 1] : [0],
+                person: null,
+                gaps: null,
+              },
+            ],
+            factors: [],
+            impact: [],
+            requirements: [
+              requirement,
+              ...(anchored
+                ? [
+                    {
+                      ...requirement,
+                      t: "Check the farewell.",
+                      cites: ["1n3"],
+                      kinds: ["log"],
+                      agree: true,
+                    },
+                  ]
+                : []),
+            ],
+          };
+        },
+      },
+    });
+    const { units, digest } = packet.batches[0]!;
+    const calls = result.sent.filter(({ agent }) =>
+      agent.startsWith("verify.claim."),
+    );
+    keep(`${name}.json`, { units, ids, digest, calls: callsOf(result) });
+    expect(units[0]!.checkpoints).toMatchObject([
+      { proof: state, anchors: [] },
+    ]);
+    expect(units[1]!.checkpoints.map((c) => c.proof)).toEqual(
+      separate ? ["proven"] : [],
+    );
+    for (const unit of units)
+      expect(unit.content.guided?.rows?.[0]).toMatchObject({
+        status: state === "proven" ? "met" : "no-evidence",
+        proofState: state,
+        proofIds: [...ids].sort(),
+      });
+    if (waiver) expect(units[1]!.judgement.lane).toBe("static-automation");
+    expect(calls).toHaveLength(checks);
+  },
+  120_000,
+);
+
+// An exemption cannot stay on B if another reading requires a test.
 // A test available on B cannot support the claim unless Verify inspected it.
 test.each(["without-test", "uncited-test"] as const)(
   "a displaced test exemption cannot confirm the second reading (%s)",

@@ -681,6 +681,8 @@ export const requirementPlacement = <R extends Requirement>(
   const unavailable = new Map<string, Set<string>>();
   const onFile = (o: Occurrence) =>
     JSON.stringify([o.id, lineOrder(o.section).path]);
+  const agreement = ({ requirement: r }: Occurrence) =>
+    r.agreementUnverified ? null : r.agree;
   const folded = new Map<
     string,
     { agree: boolean | null; testable: boolean; untested: string | undefined }
@@ -694,9 +696,7 @@ export const requirementPlacement = <R extends Requirement>(
       unavailable.set(key, ids);
     }
     const was = folded.get(o.id);
-    const agree = o.requirement.agreementUnverified
-      ? null
-      : o.requirement.agree;
+    const agree = agreement(o);
     folded.set(o.id, {
       agree:
         was?.agree === false || agree === false
@@ -776,7 +776,23 @@ export const requirementPlacement = <R extends Requirement>(
     occurrences[unit]!.flatMap(({ id, requirement }) =>
       !tied.has(id) || requirement.anchors.length > 0 ? [requirement] : [],
     );
-  return { checkpoints, local };
+  // The checkpoint is displayed once. Other files keep their own declarations for
+  // Guided, with the shared test obligation, never another file's agreement.
+  const guided = (unit: number) => [
+    ...checkpoints[unit]!.map(({ requirement }) => requirement),
+    ...occurrences[unit]!.flatMap((o) => {
+      const owner = home.get(o.id);
+      if (!owner || owner.path === lineOrder(o.section).path) return [];
+      return [
+        {
+          ...o.requirement,
+          agree: agreement(o),
+          sharedTestable: folded.get(o.id)!.testable,
+        },
+      ];
+    }),
+  ];
+  return { checkpoints, local, guided };
 };
 
 /**

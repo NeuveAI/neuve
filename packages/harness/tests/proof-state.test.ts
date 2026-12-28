@@ -338,4 +338,38 @@ test("the row and its cited subset must support every matching requirement indep
   expect(confirmed([...pair, "", " "], null)).toBe("thin");
   expect(confirmed([...pair, "run", ""], false)).toBe("conflicting");
   expect(confirmed([...pair, "other"], false)).toBe("proven");
+
+  // Two independently proven requirements can still leave a claim short of
+  // a required kind or a test. Combining the named IDs would hide that gap.
+  held.set("second-run", { ...held.get("run")!, id: "second-run" });
+  const shared = (proof: string[], cites: string[], exempt = false) => {
+    const row = {
+      row: "D1",
+      conditionId: "condition",
+      text: "It works",
+      requirements: [
+        {
+          ...requirement(exempt ? ["lint", "log"] : pair),
+          requirement: "It works",
+          kinds: exempt ? (["log"] as const) : [],
+          testable: !exempt,
+          untested: exempt ? "Needs direct observation." : "",
+        },
+        {
+          ...requirement(proof),
+          requirement: "Another assertion",
+          kinds: ["log"] as const,
+          sharedTestable: true,
+        },
+      ],
+    };
+    expect(rowProofState(row, held).state).toBe("proven");
+    return metProblem({ row: row.row, cites }, row, held);
+  };
+  expect(shared(["run", "log"], pair)).toBeDefined();
+  expect(shared(["second-run", "log"], [...pair, "log"])).toBeDefined();
+  expect(shared(["second-run", "log"], ["lint", "log"], true)).toBeDefined();
+  expect(
+    shared(["second-run", "log"], [...pair, "second-run", "log"]),
+  ).toBeUndefined();
 });
