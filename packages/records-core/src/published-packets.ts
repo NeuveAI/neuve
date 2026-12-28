@@ -21,7 +21,10 @@ import {
   lineCiteOf,
   phraseLinks,
   type ManifestBatch,
+  type CheckpointState,
   type ConditionGap,
+  type PacketConditions,
+  type ProofInspection,
   type RejectedClaim,
   type ManifestUnit,
   type OwnedRange,
@@ -1814,7 +1817,9 @@ export interface PublishedCondition {
     readonly required: boolean;
     readonly status: "met" | "not-met" | "no-evidence";
     readonly proofIds: ReadonlyArray<string>;
-    readonly proofState: "missing" | "thin" | "proven" | "out-of-date" | null;
+    readonly proofState: CheckpointState | null;
+    readonly proofNote?: string;
+    readonly inspections?: ReadonlyArray<ProofInspection>;
     readonly rejections: ReadonlyArray<RejectedClaim>;
   }>;
   readonly gaps: ReadonlyArray<{
@@ -1834,6 +1839,7 @@ export interface PublishedConditions {
   readonly cycleId: string;
   readonly inferred: boolean;
   readonly omitted: number;
+  readonly unmatched?: PacketConditions["unmatched"];
   readonly rows: ReadonlyArray<PublishedCondition>;
 }
 
@@ -1883,6 +1889,10 @@ const publishedConditions = (
           status,
           required: row.required !== false,
           proofState: row.proofState ?? null,
+          ...(row.proofNote === undefined ? {} : { proofNote: row.proofNote }),
+          ...(row.inspections === undefined
+            ? {}
+            : { inspections: row.inspections }),
           proofIds: row.proofIds ?? [],
           rejections: row.rejections ?? [],
         });
@@ -1910,6 +1920,9 @@ const publishedConditions = (
       cycleId: packet.attribution.cycleId,
       inferred: snapshot.inferred,
       omitted: snapshot.omitted,
+      ...(snapshot.unmatched === undefined
+        ? {}
+        : { unmatched: snapshot.unmatched }),
       rows: rows.map(({ skipped, gaps, units, ...row }) => ({
         ...row,
         units: [...units.values()],

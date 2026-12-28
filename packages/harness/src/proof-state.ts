@@ -124,32 +124,15 @@ export interface RowBasis {
   }>;
 }
 
-const plain = (text: string) => text.trim().toLowerCase().replace(/\s+/g, " ");
-
-/**
- * Whether a proof record serves a row: one of the row's requirements names it, or its recorder
- * named the row as what it serves. A record that names a condition id serves the row with that id
- * and no other. A record that names none serves the row whose wording, or whose requirement's
- * wording, its own requirement repeats. Two current records that serve something else never make a
- * row met.
- */
+/** A named record serves only its condition. An unnamed one needs the condition's exact words. */
 export const servesRow = (
   proof: Pick<RowProof, "id" | "requirement" | "scopeItem">,
   row: RowBasis | undefined,
-) => {
-  if (row === undefined) return false;
-  if (row.requirements.some((r) => r.proof.includes(proof.id))) return true;
-  if (
-    row.conditionId !== undefined &&
-    proof.scopeItem !== undefined &&
-    proof.scopeItem !== null
-  )
-    return proof.scopeItem === row.conditionId;
-  const served = plain(proof.requirement);
-  return [row.text, ...row.requirements.map((r) => r.requirement)].some(
-    (text) => plain(text) === served,
-  );
-};
+) =>
+  row !== undefined &&
+  (proof.scopeItem == null
+    ? proof.requirement === row.text
+    : proof.scopeItem === row.conditionId);
 
 /**
  * Why a row cannot read `met` on the proof records it cites, or undefined when it can: two or more

@@ -523,9 +523,12 @@ test("a met row that cites proof recorded for another condition is refused", asy
       );
       await run(Log.append([opening]));
       ids = opening.payload.conditions.map((entry) => entry.conditionId);
-      for (const [name, kind] of [
-        ["exit-test", "test-run"],
-        ["exit-types", "static-analysis"],
+      // Earlier or other-branch IDs cannot fall back to identical wording.
+      for (const [name, kind, scopeItem] of [
+        ["exit-test", "test-run", ids[1]!],
+        ["exit-types", "static-analysis", ids[1]!],
+        ["retired", "log", "retired"],
+        ["renamed", "log", undefined],
       ] as const)
         proofs[name] = (
           await run(
@@ -538,8 +541,11 @@ test("a met row that cites proof recorded for another condition is refused", asy
                 kind,
                 range: `${input.baseOid}..${input.headOid}`,
                 claim: `${name}: the check passed.`,
-                requirement: `Check ${name}`,
-                scopeItem: ids[1]!,
+                requirement:
+                  scopeItem === undefined
+                    ? STATED[0]!.toLowerCase()
+                    : STATED[0]!,
+                ...(scopeItem === undefined ? {} : { scopeItem }),
                 text: `${name} ok`,
                 ownedPaths: ["src/greet.ts"],
               },
@@ -581,6 +587,12 @@ test("a met row that cites proof recorded for another condition is refused", asy
     units: [{ proofIds: [] }],
   });
   expect(statusOf(verdicts[0]!)).toBe("no-evidence");
+  const packet = await runIn(records!)(PublishedPackets.readStanding(cycleId));
+  expect(packet?.conditions?.rows[0]?.proofIds).toEqual([]);
+  expect(packet?.conditions?.unmatched).toEqual([
+    { proofId: proofs["renamed"]!, reason: "wording-differs" },
+    { proofId: proofs["retired"]!, reason: "names-no-condition-in-force" },
+  ]);
   // A met refused by the record checks must never reach Verify.
   const checks = result.sent.filter(({ agent }) =>
     agent.startsWith("verify.claim."),
@@ -1308,7 +1320,7 @@ test("after a fix with no read, the plan's conditions stay in force under the sa
   expect(
     fourth.log.read().find((row) => row.type === "frame.result")?.["doneWhen"],
   ).toEqual([L1, L2b]);
-  // The proof that named the retired line is read by its words, and the run log says so.
+  // The proof that named the retired line is set aside, and the run log says so.
   expect(
     fourth.log
       .read()

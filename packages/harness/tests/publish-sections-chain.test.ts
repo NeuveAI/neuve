@@ -366,6 +366,12 @@ test("pending and unreadable conditions keep earlier proof through a follow-on",
   const conditions = (proofIds: string[]) => ({
     inferred: false,
     omitted: 0,
+    unmatched: [
+      { proofId: "retired", reason: "names-no-condition-in-force" as const },
+      ...(proofIds.length
+        ? [{ proofId: "other", reason: "wording-differs" as const }]
+        : []),
+    ],
     rows: [{ conditionId: "one", text: "Change names.", proofIds }],
   });
   const result = await store.run(
@@ -398,6 +404,16 @@ test("pending and unreadable conditions keep earlier proof through a follow-on",
     proofIds: ["held"],
     gaps: [{ reason: "unavailable" }],
   });
+  expect(result.later?.conditions?.unmatched).toEqual(
+    conditions(["held"]).unmatched,
+  );
+  const text = describePacket(result.later!).join("\n");
+  expect(text).toContain(
+    "Unmatched proof retired. Its condition ID is not in force on this branch.",
+  );
+  expect(text).toContain(
+    "Unmatched proof other. No condition has its exact wording.",
+  );
 });
 
 /** The whole chain's observable output: packets, their manifests' bytes and every keyed ID. */

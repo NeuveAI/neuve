@@ -1305,9 +1305,8 @@ const proofsFor = async (
       }),
     signal,
   );
-  // A scope item that names no condition in force (one the plan has since reworded, or a free
-  // label) is its recorder's own label: the record then serves by its words, as one that names
-  // nothing does. The run log says which records were read so, once a run.
+  // Keep the original ID even when it names no condition in force. Only unnamed proof can
+  // match by wording.
   const inForce = await remembered(
     ctx,
     "conditions",
@@ -1376,11 +1375,7 @@ const proofsFor = async (
       id: proof.id,
       kind: proof.kind,
       requirement: proof.requirement.text,
-      scopeItem:
-        proof.requirement.scopeItem != null &&
-        conditions.has(proof.requirement.scopeItem)
-          ? proof.requirement.scopeItem
-          : null,
+      scopeItem,
       currency: byPath,
     });
   }

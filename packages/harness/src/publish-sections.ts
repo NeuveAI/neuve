@@ -2213,8 +2213,14 @@ const continuedConditions = (
   const seen = new Map(
     earlier.rows.map(({ conditionId, proofIds }) => [conditionId, proofIds]),
   );
+  const unmatched = new Map(
+    [...(earlier.unmatched ?? []), ...(current.unmatched ?? [])].map(
+      (proof) => [proof.proofId, proof],
+    ),
+  );
   return {
     ...current,
+    ...(unmatched.size === 0 ? {} : { unmatched: [...unmatched.values()] }),
     rows: current.rows.map((row) => ({
       ...row,
       proofIds: [

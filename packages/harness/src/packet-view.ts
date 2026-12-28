@@ -358,6 +358,10 @@ const conditionLines = (
   ...(conditions.omitted === 0
     ? []
     : [`  Records omitted ${conditions.omitted} condition(s).`]),
+  ...(conditions.unmatched ?? []).map(
+    ({ proofId, reason }) =>
+      `  Unmatched proof ${line(proofId)}. ${reason === "names-no-condition-in-force" ? "Its condition ID is not in force on this branch." : "No condition has its exact wording."}`,
+  ),
   ...conditions.rows.flatMap((row) => [
     `  ${line(row.conditionId)} ${quoted(row.text)}`,
     ...(row.proofIds.length === 0
@@ -369,6 +373,15 @@ const conditionLines = (
     ),
     ...row.units.flatMap((unit) => [
       `    ${conditionUnit(unit.unitId, names)}: ${unit.status === "not-met" ? "failed" : unit.status === "no-evidence" ? "unverified" : "met"}`,
+      ...(unit.proofState
+        ? [
+            `      Proof ${unit.proofState}.${unit.proofNote ? " " + line(unit.proofNote) : ""}`,
+          ]
+        : []),
+      ...(unit.inspections ?? []).map(
+        ({ proofId, status }) =>
+          `      Verify contents ${line(proofId)}: ${status}`,
+      ),
       ...unit.rejections.map(
         (claim) =>
           `      Claim ${line(claim.claimId)} ${claim.reason}${claim.proofIds.length === 0 ? "" : ` (${claim.proofIds.map(line).join(", ")})`}`,

@@ -125,13 +125,28 @@ test("a record that names a condition serves that condition's row alone, and the
   expect(
     servesRow(proof("a", "test-run", null, "current", row.text)[1], row),
   ).toBe(true);
-  // A row whose cycle recorded no condition matches by words whatever the record names.
+  // Neither a row missing its ID nor an Assess citation may appropriate a named record.
   expect(
     servesRow(proof("a", "test-run", "c9", "current", row.text)[1], {
       ...row,
       conditionId: undefined,
     }),
-  ).toBe(true);
+  ).toBe(false);
+  expect(
+    servesRow(proof("a", "test-run", "c9", "current", row.text)[1], {
+      ...row,
+      requirements: [{ requirement: row.text, kinds: [], proof: ["a"] }],
+    }),
+  ).toBe(false);
+  // Changing case, whitespace or punctuation changes a stated condition.
+  for (const words of [
+    row.text.toUpperCase(),
+    " " + row.text,
+    row.text.slice(0, -1),
+  ])
+    expect(
+      servesRow(proof("a", "test-run", null, "current", words)[1], row),
+    ).toBe(false);
 
   const states = (proofs: ReadonlyArray<readonly [string, RowProof]>) => {
     const held = new Map(proofs);

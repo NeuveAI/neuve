@@ -192,7 +192,7 @@ export const conditionIdsOf = (
     }),
   );
 
-const skippedAt = (position: number) =>
+const skippedAt = (position: number): "past-the-limit" | "no-frame-row" =>
   position >= DONE_WHEN_LIMIT ? "past-the-limit" : "no-frame-row";
 
 /** The ordered list before any batch publishes. A candidate is a link, never a proof judgment. */
@@ -202,32 +202,43 @@ export const packetConditions = (
   proofs: ReadonlyArray<Proofs.ProofRecordView>,
 ): PacketConditions => {
   const handles = new Set(conditionIdsOf(frame, recorded).values());
-  const ids = new Set(
-    recorded.conditions.map(({ conditionId }) => conditionId),
-  );
+  const unmatched = new Set(proofs);
+  const rows = recorded.conditions.map(({ conditionId, text }, position) => ({
+    conditionId,
+    text,
+    ...(!handles.has(conditionId) ? { skipped: skippedAt(position) } : {}),
+    proofIds: proofs.flatMap((proof) => {
+      const { id, requirement } = proof;
+      if (
+        !servesRow(
+          {
+            id,
+            requirement: requirement.text,
+            scopeItem: requirement.scopeItem,
+          },
+          { conditionId, text, row: conditionId, requirements: [] },
+        )
+      )
+        return [];
+      unmatched.delete(proof);
+      return [id];
+    }),
+  }));
   return {
     inferred: Conditions.isProvisional(recorded),
     omitted: recorded.omitted.conditions,
-    rows: recorded.conditions.map(({ conditionId, text }, position) => ({
-      conditionId,
-      text,
-      ...(!handles.has(conditionId) ? { skipped: skippedAt(position) } : {}),
-      proofIds: proofs
-        .filter(({ id, requirement }) =>
-          servesRow(
-            {
-              id,
-              requirement: requirement.text,
-              scopeItem:
-                requirement.scopeItem && ids.has(requirement.scopeItem)
-                  ? requirement.scopeItem
-                  : null,
-            },
-            { conditionId, text, row: conditionId, requirements: [] },
-          ),
-        )
-        .map(({ id }) => id),
-    })),
+    rows,
+    ...(unmatched.size === 0
+      ? {}
+      : {
+          unmatched: [...unmatched].map(({ id, requirement }) => ({
+            proofId: id,
+            reason:
+              requirement.scopeItem == null
+                ? ("wording-differs" as const)
+                : ("names-no-condition-in-force" as const),
+          })),
+        }),
   };
 };
 

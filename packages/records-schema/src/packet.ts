@@ -509,6 +509,20 @@ export const RejectedClaim = z.strictObject({
 });
 export type RejectedClaim = z.infer<typeof RejectedClaim>;
 
+/** What Verify received of a proof record's contents, independently of the claim's outcome. */
+export const ProofInspection = z.strictObject({
+  proofId: z.string(),
+  status: z.enum([
+    "inspected",
+    "truncated",
+    "unsupported",
+    "pruned",
+    "missing",
+    "unreadable",
+  ]),
+});
+export type ProofInspection = z.infer<typeof ProofInspection>;
+
 const GuidedEvidence = z.array(z.string());
 
 /** One Guided row as Publish stores it: this unit's status for one obligation. */
@@ -526,7 +540,9 @@ export const GuidedContentRow = z.looseObject({
   evidence: GuidedEvidence,
   conditionId: z.string().optional(),
   proofIds: z.array(z.string()).optional(),
-  proofState: z.enum(["missing", "thin", "out-of-date", "proven"]).optional(),
+  proofState: CheckpointState.optional(),
+  proofNote: z.string().optional(),
+  inspections: z.array(ProofInspection).optional(),
   rejections: z.array(RejectedClaim).optional(),
   /** Assemble rated the row solid and the review disagreed. */
   disagreement: z.string().optional(),
@@ -676,6 +692,14 @@ export type ManifestBatch = z.infer<typeof ManifestBatch>;
 export const PacketConditions = z.strictObject({
   omitted: z.int().min(0),
   inferred: z.boolean(),
+  unmatched: z
+    .array(
+      z.strictObject({
+        proofId: z.string(),
+        reason: z.enum(["names-no-condition-in-force", "wording-differs"]),
+      }),
+    )
+    .optional(),
   rows: z.array(
     z.strictObject({
       conditionId: z.string(),
