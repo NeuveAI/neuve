@@ -3297,7 +3297,14 @@ export const settledBatches = (input: SettledInput): SettledOutput => {
         const id = row.conditionId ?? sha256Hex(row.text).slice(0, 16);
         if (disclosed.has(id)) continue;
         disclosed.add(id);
-        const [prefix, suffix] = CONDITION_GAP[reason];
+        const [prefix, ending] = CONDITION_GAP[reason];
+        const { inspections, proofIds } = row;
+        const suffix =
+          reason === "unconfirmed" &&
+          inspections?.length &&
+          proofIds?.some((id) => !inspections.some((i) => i.proofId === id))
+            ? `${ending} Some linked records have no inspection result.`
+            : ending;
         const text = clipText(row.text, 2_000 - prefix.length - suffix.length);
         gaps.push({
           key: `review-gap:${unitTag(unit)}:${id}`,
