@@ -2,9 +2,10 @@ import { createContext, use } from "react";
 
 import { useLocalAtom } from "../../hooks/use-local-atom";
 import type { PlanCardView } from "../../types";
+import { IconTasks } from "../../icons";
 import { Button } from "../../ui/button";
 
-import { CARD, CARD_HEAD, cardFooterHeight, RequestCard, RequestCardFooter, RequestCardHead, StatePill } from "./card";
+import { CARD, CARD_HEAD, cardFooterHeight, cardWidth, RequestCard, RequestCardFooter, RequestCardHead, StatePill } from "./card";
 
 /** What the plan card's controls do; the app provides them around the timeline. */
 type PlanActions = {
@@ -21,8 +22,6 @@ export const PlanActionsProvider = PlanActionsContext.Provider;
 
 export const NOT_ALLOWED_TO_APPROVE = "Only people who may ask this channel's agents can approve a plan";
 
-const MAX_WIDTH = 440;
-
 /** What a plan's main button says: it approves a draft or starts a `startable` plan, and is absent when the plan offers neither. */
 export function planAction(plan: Pick<PlanCardView, "state" | "startable">, pending: boolean) {
 	if (plan.startable) return pending ? "Starting…" : "Start work";
@@ -37,11 +36,7 @@ export function PlanBadge({ state }: { state: PlanCardView["state"] }) {
 
 /** The card's height: its head, less the line under the title when it has none, and its footer. */
 export function planCardHeight(view: PlanCardView) {
-	return CARD_HEAD - (view.meta === undefined ? CARD.metaGap + CARD.metaLine : 0) + cardFooterHeight();
-}
-
-export function planCardWidth(available: number) {
-	return Math.min(available, MAX_WIDTH);
+	return CARD_HEAD - (view.meta === undefined ? CARD.metaLine : 0) + cardFooterHeight();
 }
 
 /** A plan the chat's agent wrote, opened from its footer, with the person's approval while it is a draft or its start while it is `startable`. */
@@ -54,25 +49,25 @@ export function PlanCard({ view, width }: { view: PlanCardView; width: number })
 		<RequestCard
 			aria-label="Plan"
 			className="overflow-hidden"
-			style={{ inlineSize: planCardWidth(width), blockSize: planCardHeight(view) }}
+			style={{ inlineSize: cardWidth(width), blockSize: planCardHeight(view) }}
 		>
 			<RequestCardHead
+				icon={IconTasks}
 				title={
 					<>
-						<span className="min-w-0 truncate">{view.title || "Plan"}</span>
+						<span className="min-w-0 shrink-[1000] truncate">{view.title || "Plan"}</span>
 						<PlanBadge state={view.state} />
 					</>
 				}
 				meta={view.meta}
 				metaProps={{ className: "truncate" }}
 			/>
-			<RequestCardFooter className="items-center justify-end gap-1.5">
-				<Button size="sm" variant="outline" onClick={() => actions?.open(view.plan)}>
+			<RequestCardFooter className="items-center justify-end gap-2">
+				<Button variant="outline" onClick={() => actions?.open(view.plan)}>
 					Open plan
 				</Button>
 				{action && (
 					<Button
-						size="sm"
 						unavailable={allowed ? null : NOT_ALLOWED_TO_APPROVE}
 						disabled={approving}
 						focusableWhenDisabled

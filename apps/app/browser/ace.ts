@@ -131,13 +131,13 @@ export interface Ace {
 	readonly project: string;
 	/** Adds one piece to the reply that is streaming; `null` ends it. */
 	readonly reply: (piece: string | null) => void;
-	/** What the agent does from its next turn on, before the reply that streams. */
+	/** What the agent does from its next turn on, before a new reply that streams. */
 	readonly play: (steps: Step[]) => void;
 	readonly stop: () => Promise<void>;
 }
 
-/** Builds Ace as a release does, plus the counter in canvas frames, and serves it until stopped; if it fails to start, nothing of it is left. */
-export async function startAce(): Promise<Ace> {
+/** Builds Ace as a release does, plus the counter in canvas frames, and serves it until stopped, with a channel for each of `added` beside its own; if it fails to start, nothing of it is left. */
+export async function startAce(added: Seed[] = []): Promise<Ace> {
 	await using owned = new AsyncDisposableStack();
 	// Short: a channel's socket path must fit in 104 bytes.
 	const root = realpathSync(mkdtempSync(join(tmpdir(), "a")));
@@ -153,16 +153,16 @@ export async function startAce(): Promise<Ace> {
 
 	const replies = join(root, "reply.jsonl");
 	const script = join(root, "script.json");
-	writeFileSync(replies, "");
 	const play = (steps: Step[]) => {
+		writeFileSync(replies, "");
 		writeFileSync(script, JSON.stringify([...steps, { follow: replies }]));
 		writeFileSync(`${script}.cursor`, "0");
 	};
 	play([]);
-	const seeds = Object.entries({ long: talk(LONG), short: talk(2), other: [PICTURE, ...talk(2), ...work] }).map(([name, items]) => {
-		const file = join(root, `${name}.json`);
-		writeFileSync(file, JSON.stringify(seed(name, items)));
-		return { name, file };
+	const seeds = [...added, seed("long", talk(LONG)), seed("short", talk(2)), seed("other", [PICTURE, ...talk(2), ...work])].map((each) => {
+		const file = join(root, `${each.name}.json`);
+		writeFileSync(file, JSON.stringify(each));
+		return { name: each.name, file };
 	});
 	const environment = {
 		PATH: process.env.PATH ?? "",

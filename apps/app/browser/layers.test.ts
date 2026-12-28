@@ -533,11 +533,11 @@ describeAce("Ace's layers", (use, ace) => {
 		await page.press("button", "Channel other");
 		await page.text("Edited them");
 		await page.size(HEIGHT);
-		for (const row of ["Worked for less than a second, ran 31 tool calls", "Ran 1 command"]) await page.press("button", row);
-		await page.press("button", "bash seq 90");
+		await page.press("button", "Worked for less than a second, ran 31 steps");
+		await page.press("button", "seq 90");
 		await page.text("89");
 		await page.rest();
-		const { top, bottom } = await page.find("button", "bash seq 90");
+		const { top, bottom } = await page.find("button", "seq 90");
 		expect(top).toBeGreaterThan(48);
 		expect(bottom).toBeLessThan(HEIGHT);
 	}));
@@ -566,7 +566,7 @@ describeAce("Ace's layers", (use, ace) => {
 		const lines = (word: string) => Array.from({ length: 60 }, (_, line) => `${word}${line + 1}\n\n`).join("");
 		await page.press("button", "Channel other");
 		await page.text("Edited them");
-		for (const row of ["Worked for less than a second, ran 31 tool calls", "Ran 1 command", "bash seq 90"]) await page.press("button", row);
+		for (const row of ["Worked for less than a second, ran 31 steps", "seq 90"]) await page.press("button", row);
 		await page.rest();
 
 		await write("mine");

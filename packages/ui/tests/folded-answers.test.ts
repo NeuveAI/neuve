@@ -3,10 +3,10 @@ import "./canvas";
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 
-import { itemHeight, toBlocks } from "../src/components/timeline/layout";
+import { groupHead, itemHeight, toBlocks } from "../src/components/timeline/layout";
 import { detailsId, titleFor, type ToolData } from "../src/components/blocks/tool-layout";
 import { compile, type TimelineItem } from "../src/lib/timeline";
-import { toToolNode } from "../src/lib/tool-summary";
+import { summarizeTools, toToolNode } from "../src/lib/tool-summary";
 import type { Event, Tool } from "../src/types";
 
 type TimelineGroup = Extract<TimelineItem, { kind: "group" }>;
@@ -29,11 +29,45 @@ const denied = { requests: [{ answer: "Denied by you", text: "Asked to run a com
 // request that ran nothing must not be counted as a tool call there.
 test("a folded turn says what was answered inside it and counts only the calls that ran", () => {
 	const turn = (...tools: unknown[]) => folded(...tools).turn!;
-	const asked = tool("r1", { ...denied, requestOnly: true });
+	const asked = tool("r1", { ...denied, unrun: true });
 	const mixed = turn(tool("t1", denied), asked, tool("t2"));
-	expect([mixed.summary, mixed.answers]).toEqual(["Worked for 9 seconds, ran 2 tool calls", "2 denied by you"]);
+	expect([mixed.summary, mixed.answers]).toEqual(["Worked for 9 seconds, ran 2 steps", "2 denied by you"]);
 	const only = turn(asked);
 	expect([only.summary, only.answers]).toEqual(["Asked for permission", "1 denied by you"]);
+});
+
+// Why: a line that says a command ran, above a request nobody answered, tells the reader the opposite of
+// what happened. Each verb must come from a step that did it, and work under way must not read as done.
+test("a group's words name only what its steps did", () => {
+	const words = (...tools: Tool[]) => summarizeTools(tools.map(toToolNode));
+	const step = (name: string, more: object = {}) => tool(name + JSON.stringify(more), { name, ...more }) as unknown as Tool;
+	const [unrun, failed, running] = [{ unrun: true, status: "error" }, { status: "error" }, { status: "start" }];
+	expect(words(step("bash", unrun))).toBe("");
+	expect(words(step("bash"), step("bash", unrun))).toBe("Ran 1 command");
+	expect(words(step("bash"), step("bash", failed))).toBe("Ran 2 commands, 1 step failed");
+	expect(words(step("edit", { arguments: { path: "a.ts" } }), step("edit", { ...failed, arguments: { path: "b.ts" } }))).toBe("Edited 1 file, 1 step failed");
+	expect(words(step("read", failed))).toBe("1 step failed");
+	expect(words(step("bash"), step("read", running))).toBe("Ran 1 command, Exploring 1 file");
+	const row = (name: string, status: string, unrun = false) => titleFor({ id: "t", name, args: "src/a.ts", status, unrun } as ToolData);
+	expect([row("edit", "start"), row("edit", "success"), row("edit", "error"), row("edit", "error", true)]).toEqual(["Editing src/a.ts", "Edited src/a.ts", "Edit src/a.ts", "Edit src/a.ts"]);
+	const files = folded(tool("w1", { name: "edit", arguments: { path: "a.ts" } }), tool("w2", { name: "edit", status: "error", arguments: { path: "b.ts" } })).turn!.files;
+	expect(files.map(({ path }) => path)).toEqual(["a.ts"]);
+});
+
+// Why: a spinner over a command that waits for a permission says it is running before anyone allowed it.
+test("a group is under way only while a step of it runs", () => {
+	const running = (...tools: object[]) =>
+		groupHead({ type: "tools", summary: "Used 1 tool", tools: tools.map((more, at) => toToolNode(tool(`g${at}`, more) as unknown as Tool)) } as Parameters<typeof groupHead>[0], 600).running;
+	expect([running({}, { status: "start", unrun: true }), running({}, { status: "start" }), running({})]).toEqual([false, true, false]);
+});
+
+// Why: the space between a reply's words and its code is the code's own. Counted twice, it makes the row 8px
+// taller than its reply.
+test("a reply with code is as tall as its parts", () => {
+	const item = folded(tool("t1"));
+	const part = { measure: () => ({ height: 50, fit: 10 }), render: () => null };
+	const height = (count: number) => itemHeight(item, new Map([["a2", Array(count).fill(part)]]), 600);
+	expect(height(3) - height(1)).toBe(100);
 });
 
 // Why: on a phone the answers have pushed out the summary, their own end and the arrow. They go below
@@ -54,8 +88,8 @@ test("a folded turn is taller by its answers' own lines only when they don't fit
 test("a row holds every line of a command, with a mark where each one ends", () => {
 	const args = "cd /repo\nrm -rf dist\nbun run build\n";
 	const row = { id: "t", name: "bash", args, status: "success" } as ToolData;
-	expect(titleFor(row)).toBe("bash cd /repo ↵ rm -rf dist ↵ bun run build");
-	expect(titleFor(row, ", ")).toBe("bash cd /repo, rm -rf dist, bun run build");
+	expect(titleFor(row)).toBe("cd /repo ↵ rm -rf dist ↵ bun run build");
+	expect(titleFor(row, ", ")).toBe("cd /repo, rm -rf dist, bun run build");
 });
 
 // Why: a runtime's raw input can be a screen long. Shown in an opened step, it pushes the command, the

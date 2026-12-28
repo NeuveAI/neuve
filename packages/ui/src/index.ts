@@ -44,7 +44,7 @@ export { NOT_ALLOWED_TO_APPROVE, PlanActionsProvider } from "./components/reques
 export { BuildActionsProvider } from "./components/requests/build";
 export { CanvasBar, type CanvasChangeView, CanvasPointer } from "./components/canvas/canvas";
 export { CanvasOpenProvider } from "./components/requests/canvas";
-export { AgentLine, AgentModelProvider } from "./components/agents/agents";
+export { AgentLine, AgentModelProvider, RoleAvatar } from "./components/agents/agents";
 export { PlanView, type PlanViewProps } from "./components/plan/plan-view";
 export {
 	type PlanCommentActions,

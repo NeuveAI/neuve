@@ -1,6 +1,7 @@
 import { type AgentName, PLAN_COMMENT_TOOL, PLAN_TOOL, type QueuedMessage, type Reactions } from "@ace/channel/protocol";
 import type { Listing, People } from "@ace/host/protocol";
 import type { Event } from "@ace/ui";
+import { recordTime } from "@ace/ui/time";
 import type { WorkKind } from "@neuve/runtime/approval";
 
 import { AGENT_ALIAS, withAgentMention } from "./agent-mention";
@@ -157,8 +158,6 @@ export function credit(
 	return `asked by ${name(asker)} · ${where}`;
 }
 
-const NOT_RUN = "Not run";
-
 /** The agent's answer to a plan comment, which is its words to the person, not a tool's output. */
 function commentAnswer(tool: Tool) {
 	if (tool.name !== PLAN_COMMENT_TOOL || !tool.result || tool.result.error) return;
@@ -167,7 +166,7 @@ function commentAnswer(tool: Tool) {
 }
 
 /** Work a runtime did by itself is stored under one tool name, so its row is named by what it did. */
-function ownWork({ name, args }: Tool): { name: string; summary?: string } | undefined {
+function ownWork({ name, args }: Tool): { name: string; summary?: string; paths?: string[] } | undefined {
 	if (name !== "runtime_work") return;
 	const { kind, input } = (args ?? {}) as { kind?: WorkKind; input?: Record<string, unknown> };
 	const text = (value: unknown) => typeof value === "string" ? value : "";
@@ -176,7 +175,8 @@ function ownWork({ name, args }: Tool): { name: string; summary?: string } | und
 			return { name: "bash", summary: commandLine(text(input?.command)) };
 		case "file-change": {
 			const changes = Array.isArray(input?.changes) ? input.changes as { path?: unknown }[] : [];
-			return { name: "patch", summary: filesLine(changes.map(({ path }) => text(path))) };
+			const paths = changes.map(({ path }) => text(path));
+			return { name: "patch", summary: filesLine(paths), paths };
 		}
 		case "web-search":
 			return { name: "web_search", summary: visible(text(input?.query)) };
@@ -186,7 +186,7 @@ function ownWork({ name, args }: Tool): { name: string; summary?: string } | und
 }
 
 /** The name, words and result a call's row shows in place of its own. */
-function shownAs(call: Tool, reviews: ReviewCards): { name: string; summary?: string; result?: string } | undefined {
+function shownAs(call: Tool, reviews: ReviewCards): { name: string; summary?: string; result?: string; paths?: string[] } | undefined {
 	return reviewTool(call, reviews) ?? planTool(call) ?? panelTool(call) ?? ownWork(call);
 }
 
@@ -197,6 +197,7 @@ function tool(
 	image: (chat: number, call: string, index: number) => string,
 	caption?: string,
 	recap?: string,
+	shownAt?: number,
 ): Event.Message.Content.Tool {
 	const status = tool.result ? (tool.result.error ? "error" : "success") : busy ? "start" : "error";
 	// Neuve's review tools and the tools that write plans and canvases read as one plain line; their state lives in their card.
@@ -206,20 +207,21 @@ function tool(
 		id: tool.call,
 		name: review?.name ?? tool.name,
 		arguments: review
-			? review.summary ? { summary: review.summary } : {}
+			? { ...(review.summary ? { summary: review.summary } : {}), ...(review.paths ? { paths: review.paths } : {}) }
 			: (tool.args ?? {}) as Record<string, unknown>,
 		status,
-		...(tool.unrun ? { caption: NOT_RUN } : caption ? { caption } : {}),
+		...(caption ? { caption } : {}),
 		...(recap ? { recap } : {}),
 		...(tool.requests ? { requests: tool.requests } : {}),
-		...(tool.requestOnly ? { requestOnly: true } : {}),
-		...(tool.unrun
-			? { result: { content: `${NOT_RUN}: the run ended while the agent was writing this call.` } }
+		...(tool.unrun ? { unrun: true } : {}),
+		...(tool.unrun && !tool.requests
+			? { result: { content: "The run ended while the agent was writing this call." } }
 			: {}),
 		...(tool.result
 			? {
 				result: {
 					content: review?.result ?? tool.result.text,
+					...(tool.result.at === undefined || tool.unrun ? {} : { at: recordTime(tool.result.at, shownAt) }),
 					...(tool.result.images
 						? {
 							images: tool.result.images.map(({ chat }, index) => image(chat, tool.call, index)),
@@ -385,7 +387,7 @@ export function toEvents(
 		const content: Event.Message.Agent["content"] = item.text ? [text(item.text)] : [];
 		for (const call of item.tools) {
 			const answer = commentAnswer(call);
-			content.push(answer === undefined ? tool(call, busy, reviews, image, captions[call.call], recaps[call.call]) : text(answer));
+			content.push(answer === undefined ? tool(call, busy, reviews, image, captions[call.call], recaps[call.call], item.at) : text(answer));
 		}
 		for (const call of item.tools) {
 			const name = shownAs(call, reviews)?.name ?? call.name;

@@ -35,11 +35,20 @@ export const AGENT_STATE_ICONS: Record<AgentLineView["state"], [Icon, string]> =
 /** A subagent's `done` is the answer its call returned, so it keeps the success tone. */
 export const SUBAGENT_STATE_ICONS = { ...AGENT_STATE_ICONS, done: [IconCircleCheck, "text-success"] } satisfies typeof AGENT_STATE_ICONS;
 
-function AgentStateIcon({ state }: { state: AgentLineView["state"] }) {
+/** A state's icon and its word, which a `plain` line only reads out. */
+function AgentState({ state, plain }: { state: AgentLineView["state"]; plain?: boolean }) {
 	const [Icon, color] = AGENT_STATE_ICONS[state];
+	if (plain) {
+		return (
+			<span className="inline-flex shrink-0" role="img" aria-label={state}>
+				<Icon className={cn("size-3.5", color)} aria-hidden />
+			</span>
+		);
+	}
 	return (
-		<span className="inline-flex shrink-0" role="img" aria-label={state}>
+		<span className="inline-flex shrink-0 items-center gap-1 text-xs font-medium">
 			<Icon className={cn("size-3.5", color)} aria-hidden />
+			<span className="inline-block first-letter:uppercase">{state}</span>
 		</span>
 	);
 }
@@ -69,7 +78,7 @@ export function RoleAvatar(
 function AgentLabel({ agent }: { agent: Pick<AgentLineView, "name" | "caption"> }) {
 	return (
 		<>
-			<bdi className="min-w-0 max-w-[60%] truncate font-medium text-foreground">{agent.name}</bdi>
+			<bdi className="min-w-0 max-w-[60%] truncate font-medium">{agent.name}</bdi>
 			{agent.caption && <bdi className="min-w-0 flex-1 truncate text-muted-foreground">{agent.caption}</bdi>}
 		</>
 	);
@@ -91,9 +100,9 @@ export function AgentLine({ agent, plain }: { agent: AgentLineView; plain?: bool
 				? <RoleAvatar role={agent.role} size={20} />
 				: <img className="size-5 shrink-0 rounded-full object-cover" src={agent.avatar} alt="" />}
 			<AgentLabel agent={agent} />
-			<span className="ml-auto flex shrink-0 items-center gap-1.5">
+			<span className="ml-auto flex shrink-0 items-center gap-2">
 				{agent.chat !== undefined && model?.(agent.chat, plain)}
-				<AgentStateIcon state={agent.state} />
+				<AgentState state={agent.state} plain={plain} />
 			</span>
 		</>
 	);

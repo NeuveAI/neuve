@@ -13,6 +13,7 @@ import { cn } from "../../lib/utils";
 
 import { RequestCard, RequestCardBody, RequestCardFooter, RequestCardHead } from "./card";
 
+import { OPTION } from "./question-input";
 import { isAnswered } from "./question-state";
 
 export type QuestionItem = {
@@ -185,7 +186,7 @@ export function QuestionView(
 		>
 			<RequestCardHead
 				title={title}
-				meta={<>Requested by {requester}{extra > 0 && ` · ${extra} more pending`}</>}
+				meta={<>Requested by {requester}{extra > 0 && `, ${extra} more pending`}</>}
 				aside={syncing && <span className="shrink-0 text-xs text-muted-foreground">Syncing…</span>}
 			/>
 
@@ -202,14 +203,14 @@ export function QuestionView(
 			)}
 
 			<RequestCardBody bare>
-				<div className="flex max-h-[min(56vh,32rem)] flex-col gap-4 overflow-y-auto px-3 py-3">
+				<div className="flex max-h-[min(56vh,32rem)] flex-col gap-4 overflow-y-auto p-3.5">
 					{question && (
 						<div
 							role={tabs ? "tabpanel" : undefined}
 							id={tabs ? panelId() : undefined}
 							aria-labelledby={tabs ? tabId(question.id) : undefined}
 						>
-							<QuestionAnswer form={form} question={question} index={index} item={id} />
+							<QuestionAnswer form={form} question={question} item={id} />
 						</div>
 					)}
 				</div>
@@ -235,17 +236,16 @@ function QuestionFooter(
 		<RequestCardFooter className="items-center justify-between gap-3">
 			<p
 				role={error || validation ? "alert" : undefined}
-				className="min-w-0 text-xs text-muted-foreground"
+				className={cn("min-w-0 text-xs [overflow-wrap:anywhere]", error || validation ? "text-destructive" : "text-muted-foreground")}
 			>
 				{error || validation || status
 					|| (tabs ? `Question ${index + 1} of ${questions.length}` : "")}
 			</p>
-			<div className="flex shrink-0 gap-1.5">
+			<div className="flex shrink-0 gap-2">
 				{form.actions}
 				{error && retry && (
 					<Button
-						size="sm"
-						variant="secondary"
+						variant="outline"
 						onClick={retry}
 					>
 						Retry
@@ -253,8 +253,7 @@ function QuestionFooter(
 				)}
 				{tabs && index > 0 && (
 					<Button
-						size="sm"
-						variant="secondary"
+						variant="outline"
 						disabled={submitting}
 						onClick={() => select(index - 1)}
 					>
@@ -264,7 +263,6 @@ function QuestionFooter(
 				{tabs && !last
 					? (
 						<Button
-							size="sm"
 							disabled={submitting}
 							onClick={() => select(index + 1)}
 						>
@@ -273,11 +271,10 @@ function QuestionFooter(
 					)
 					: (
 						<Button
-							size="sm"
 							disabled={disabled}
 							onClick={() => void submit()}
 						>
-							{submitting ? "Submitting…" : "Submit answers"}
+							{submitting ? "Submitting…" : (tabs ? "Submit answers" : "Submit answer")}
 						</Button>
 					)}
 			</div>
@@ -286,10 +283,9 @@ function QuestionFooter(
 }
 
 function QuestionAnswer(
-	{ form, question, index, item }: {
+	{ form, question, item }: {
 		form: QuestionForm;
 		question: QuestionItem;
-		index: number;
 		item: string;
 	},
 ) {
@@ -299,7 +295,6 @@ function QuestionAnswer(
 	return (
 		<fieldset disabled={disabled} className="min-w-0">
 			<legend className="min-w-0 font-medium">
-				<span className="mr-1.5 text-xs text-muted-foreground">{index + 1}.</span>
 				{question.header}
 			</legend>
 			{presence && (
@@ -307,10 +302,10 @@ function QuestionAnswer(
 					{presence.content}
 				</div>
 			)}
-			<p className="mb-2 text-xs leading-relaxed text-muted-foreground">
+			<p className="mb-2 text-ui">
 				{question.question}
 			</p>
-			<div className="flex flex-col gap-1.5">
+			<div className="flex flex-col gap-0.5">
 				{question.options.map((option) => {
 					let checked = answer?.mode === "choices" && (question.multiple
 						? !!answer.options?.[option.id]
@@ -319,7 +314,7 @@ function QuestionAnswer(
 						<label
 							key={option.id}
 							onPointerDown={event => event.currentTarget.querySelector("input")?.focus()}
-							className="flex cursor-pointer items-start gap-2 rounded-md px-1.5 py-1 hover:bg-muted/60 has-disabled:cursor-not-allowed"
+							className={OPTION}
 						>
 							<input
 								type={question.multiple ? "checkbox" : "radio"}
@@ -336,12 +331,12 @@ function QuestionAnswer(
 										event.currentTarget.checked,
 									);
 								}}
-								className="mt-1 size-3.5 shrink-0 accent-primary"
+								className="mt-0.75 size-3.5 shrink-0 accent-primary"
 							/>
 							<span className="min-w-0">
 								<span className="block">{option.label}</span>
 								{option.description && (
-									<span className="block text-xs leading-relaxed text-muted-foreground">
+									<span className="block text-xs/4.5 text-muted-foreground">
 										{option.description}
 									</span>
 								)}
@@ -369,7 +364,7 @@ function QuestionTabs({ questions, index, view, presence, tabId, panelId, select
 			bare
 			role="tablist"
 			aria-label="Questions"
-			className="scrollbar-none flex min-w-0 overflow-x-auto bg-muted/30"
+			className="scrollbar-none flex min-w-0 overflow-x-auto"
 		>
 			{questions.map((item, tab) => {
 				let selected = tab === index;
@@ -390,11 +385,11 @@ function QuestionTabs({ questions, index, view, presence, tabId, panelId, select
 						tabIndex={selected ? 0 : -1}
 						data-active={selected || undefined}
 						onClick={() => select(tab)}
-						className="group flex h-9 min-w-28 max-w-44 shrink-0 items-center gap-1.5 border-r border-border px-2.5 text-left text-xs text-muted-foreground transition-colors hover:bg-muted/50 data-[active]:bg-background data-[active]:text-foreground -outline-offset-2"
+						className="group flex h-9 min-w-28 max-w-44 shrink-0 items-center gap-1.5 border-r border-border px-3 text-left text-xs text-muted-foreground transition-colors hover:bg-muted data-[active]:bg-muted data-[active]:font-medium data-[active]:text-foreground touch:h-touch -outline-offset-2"
 					>
 						<span
 							data-complete={complete || undefined}
-							className="flex size-4 shrink-0 items-center justify-center rounded-full border border-border text-2xs font-medium group-data-[active]:border-foreground/30 data-[complete]:border-primary data-[complete]:bg-primary data-[complete]:text-primary-foreground"
+							className="flex size-4 shrink-0 items-center justify-center rounded-full border border-border text-2xs font-medium group-data-[active]:border-foreground data-[complete]:border-primary data-[complete]:bg-primary data-[complete]:text-primary-foreground"
 						>
 							{tab + 1}
 						</span>

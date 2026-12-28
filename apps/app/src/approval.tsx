@@ -1,4 +1,5 @@
 import { Button, Code, Diff, patchFile, RequestCard, RequestCardBody, RequestCardFooter, RequestCardHead, RequestDetails } from "@ace/ui";
+import { IconHand } from "@ace/ui/icons";
 import { useLocalAtom } from "@ace/ui/local-atom";
 
 import type { ApprovalCardView } from "./approval-card";
@@ -25,7 +26,7 @@ async function answerApproval(
 }
 
 const CODE =
-	"rounded-md border border-border bg-code px-2.5 py-2 text-xs leading-[18px] [&_pre]:!whitespace-pre-wrap [&_pre]:[overflow-wrap:anywhere]";
+	"rounded-md bg-code px-3 py-2 text-xs/4.5 [&_pre]:!whitespace-pre-wrap [&_pre]:[overflow-wrap:anywhere]";
 
 /** A file's diff in the app's diff view, or as diff text when the view would drop any of it. */
 function Change({ patch }: { patch: string }) {
@@ -52,6 +53,7 @@ export function ApprovalCard({ view, mayAnswer, owner, sending, error, answer, r
 	return (
 		<RequestCard aria-label={view.title} className="mb-2 overflow-hidden">
 			<RequestCardHead
+				icon={IconHand}
 				title={<span className="min-w-0 [overflow-wrap:anywhere]">{view.title}</span>}
 				meta={requester === undefined ? undefined : <>Requested by {requester}</>}
 			/>
@@ -74,11 +76,11 @@ export function ApprovalCard({ view, mayAnswer, owner, sending, error, answer, r
 					</div>
 				))}
 				{view.rows.length > 0 && (
-					<dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
+					<dl className="grid grid-cols-[minmax(4.5rem,auto)_1fr] gap-x-3 gap-y-1 text-xs/4.5">
 						{view.rows.map((row, index) => (
 							<div key={index} className="contents">
 								<dt className="text-muted-foreground">{row.key}</dt>
-								<dd className="min-w-0 font-mono break-all whitespace-pre-wrap text-foreground/90">{row.value}</dd>
+								<dd className="min-w-0 font-mono break-all whitespace-pre-wrap">{row.value}</dd>
 							</div>
 						))}
 					</dl>
@@ -99,11 +101,10 @@ export function ApprovalCard({ view, mayAnswer, owner, sending, error, answer, r
 			)}
 			{mayAnswer && (
 				<RequestCardFooter className="items-center justify-between gap-3">
-					<p role={error ? "alert" : undefined} className="min-w-0 text-xs text-muted-foreground">{error}</p>
-					<div className="flex shrink-0 gap-1.5">
+					<p role={error ? "alert" : undefined} className="min-w-0 text-xs text-destructive [overflow-wrap:anywhere]">{error}</p>
+					<div className="flex shrink-0 gap-2">
 						<Button
-							size="sm"
-							variant="secondary"
+							variant="outline"
 							disabled={!!sending}
 							focusableWhenDisabled
 							onClick={() => answer("deny")}
@@ -112,7 +113,6 @@ export function ApprovalCard({ view, mayAnswer, owner, sending, error, answer, r
 						</Button>
 						{!view.unreadable && (
 							<Button
-								size="sm"
 								disabled={!!sending}
 								focusableWhenDisabled
 								onClick={() => answer("allow")}

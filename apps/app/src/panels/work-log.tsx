@@ -1,7 +1,8 @@
 import { useMemo } from "react";
 
 import type { Listing } from "@ace/host/protocol";
-import { AgentLine, Timeline } from "@ace/ui";
+import { AgentLine, RoleAvatar, Timeline } from "@ace/ui";
+import { recordTime } from "@ace/ui/time";
 
 import { useAgentAvatar } from "../agent-avatar";
 import { agentAuthor, lineView, mainLines, workEvents } from "../build-card";
@@ -31,6 +32,7 @@ export function WorkLog({ channel, channels, user, chat, onChat, onOpen }: Props
 	const agents = list.flatMap((build) => build.agents);
 	const lines = mainLines(list, info?.chats ?? [], avatar).concat(agents.map((agent) => lineView(agent, agents)));
 	const chosen = lines.find((line) => line.chat === chat);
+	const agent = agents.find((each) => each.chat === chosen?.chat);
 	const events = useMemo(
 		() => workEvents(builds?.list ?? [], builds?.messages ?? [], channel.id),
 		[builds, channel.id],
@@ -42,15 +44,15 @@ export function WorkLog({ channel, channels, user, chat, onChat, onOpen }: Props
 	return (
 		<section className="flex h-full min-h-0 flex-col bg-background">
 			{agents.length > 0 && (
-				<ul aria-label="Agents" className="flex shrink-0 flex-col gap-0.5 border-b border-border px-2 py-1.5">
+				<ul aria-label="Agents" className="m-3 flex max-h-1/2 shrink-0 flex-col divide-y divide-border overflow-y-auto rounded-lg border border-edge bg-card">
 					{lines.map((line) => {
 						const on = line.chat === chosen?.chat;
 						// The row is the button, laid under the line so the line's model picker stays its own control.
 						return (
 							<li
 								key={line.chat}
-								className={`relative flex h-7 w-full min-w-0 items-center gap-2 rounded-lg border border-transparent bg-clip-padding px-2 text-xs transition-colors duration-120 motion-reduce:transition-none ${
-									on ? "bg-popover/35 selected-surface " : "hover:bg-muted/60"
+								className={`relative flex h-9 w-full min-w-0 shrink-0 items-center gap-2 px-3 text-ui transition-colors duration-120 first:rounded-t-lg last:rounded-b-lg motion-reduce:transition-none touch:h-touch ${
+									on ? "bg-muted" : "hover:bg-muted"
 								}`}
 							>
 								<button
@@ -65,6 +67,13 @@ export function WorkLog({ channel, channels, user, chat, onChat, onOpen }: Props
 						);
 					})}
 				</ul>
+			)}
+			{agent && chosen && (
+				<header className="flex shrink-0 items-center gap-2 px-6 pb-2">
+					<RoleAvatar role={agent.role} size={28} />
+					<h2 className="min-w-0 flex-1 truncate text-sm/5.5 font-medium"><bdi>{chosen.name}</bdi></h2>
+					<p className="shrink-0 text-xs/4.5 text-muted-foreground">Started {recordTime(agent.started)}</p>
+				</header>
 			)}
 			<div className="flex min-h-0 flex-1 flex-col">
 				{chosen

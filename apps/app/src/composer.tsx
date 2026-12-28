@@ -123,7 +123,7 @@ type Props = {
 	/** What the channel picks for a chat on Automatic. */
 	automatic?: ModelRef;
 	busy: boolean;
-	/** What a pending send waits on, as its submit control's label. */
+	/** What a pending send waits on, shown over the message box and as its submit control's label. */
 	waiting: string;
 	/** Whether teammates may invoke agents; absent while unknown. */
 	shared?: boolean;
@@ -419,6 +419,12 @@ export function Composer(
 
 	return (
 		<>
+			{/* Over the line of who is typing. A screen reader has these words as the send button's name. */}
+			{pending && (
+				<p aria-hidden className="absolute right-5 bottom-full mb-0.5 [[data-typing]~*_&]:mb-5.5 max-w-[calc(100%-2.5rem)] rounded-md bg-background px-1 text-end text-xs text-muted-foreground wrap-anywhere">
+					{waiting}
+				</p>
+			)}
 			<ChatComposer
 				ref={composer}
 				accessory={accessory}

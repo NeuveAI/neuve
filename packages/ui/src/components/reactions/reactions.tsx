@@ -1,10 +1,11 @@
-import { useEffect, useEffectEvent } from "react";
+import { type CSSProperties, useEffect, useEffectEvent } from "react";
 
 import { useLocalAtom } from "../../hooks/use-local-atom";
 import type { Event } from "../../types";
 
 import { lookupCustomEmoji } from "../../lib/emoji";
 import { cn } from "../../lib/utils";
+import { LIMIT } from "./measure";
 import {
 	Popover,
 	PopoverContent,
@@ -18,6 +19,8 @@ type CurrentUser = Event.Viewer;
 type ReactionsProps = {
 	/** Flat reactions array from the message event. */
 	reactions: Event.Message.Reaction[];
+	/** The width they may take up, which for a finger can be wider than their message. */
+	width: number;
 	/** Which edge stays fixed as stacked chips expand. */
 	align?: "left" | "right";
 	/** Current user — chips that include this user render with a highlighted style. */
@@ -34,7 +37,6 @@ type Entry = { count: number; mine: boolean; seen: Set<string>; users: Event.Mes
 
 /** Custom-emoji shortcode pattern: `:id:` (mirrors what the emoji-mart picker emits). */
 const SHORTCODE = /^:([\w-]+):$/;
-const LIMIT = 8;
 
 /** Render a single emoji string — image for custom shortcodes, text for unicode. */
 function EmojiGlyph({ emoji }: { emoji: string }) {
@@ -130,7 +132,7 @@ function stack(count: number, right: boolean): string {
  * Clicking a chip toggles the current user's reaction for that emoji.
  */
 function Reactions(
-	{ reactions, align = "left", currentUser, onReact, onOpenChange, className }: ReactionsProps,
+	{ reactions, width, align = "left", currentUser, onReact, onOpenChange, className }: ReactionsProps,
 ) {
 	let [more, setMore] = useLocalAtom(() => false);
 	let chips = group(reactions, currentUser);
@@ -156,10 +158,11 @@ function Reactions(
 		<div
 			data-open={more || undefined}
 			className={cn(
-				"group/reactions flex h-5.5 w-fit -translate-y-2 -mb-2",
+				"group/reactions flex h-5.5 w-fit -translate-y-2 -mb-2 touch:mt-1 touch:mb-0 touch:h-auto touch:w-(--reactions-width) touch:translate-y-0 touch:flex-wrap touch:gap-0.5",
 				right && "flex-row-reverse",
 				className,
 			)}
+			style={{ "--reactions-width": `${width}px` } as CSSProperties}
 		>
 			{shown.map(({ emoji, count, mine, users }, i) => (
 				<Tooltip key={emoji}>
@@ -170,7 +173,7 @@ function Reactions(
 								aria-pressed={mine}
 								onClick={() => onReact?.(emoji)}
 								className={cn(
-									"relative h-5.5 shrink-0 rounded-full text-xs leading-none flex items-center justify-center gap-1 transition-[margin-left,margin-right,background-color] duration-200 motion-reduce:transition-colors",
+									"relative h-5.5 shrink-0 touch:m-0! touch:h-touch touch:w-14 rounded-full text-xs leading-none flex items-center justify-center gap-1 transition-[margin-left,margin-right,background-color] duration-200 motion-reduce:transition-colors",
 									i > 0 && stack(shown[i - 1]!.count, right),
 									size(count),
 									mine
@@ -181,7 +184,7 @@ function Reactions(
 						}
 					>
 						<EmojiGlyph emoji={emoji} />
-						<span className="text-foreground/70 font-semibold tabular-nums">{count}</span>
+						<span className="font-semibold tabular-nums">{count}</span>
 					</TooltipTrigger>
 					<TooltipContent>{reactors(users, currentUser)}</TooltipContent>
 				</Tooltip>
@@ -194,7 +197,7 @@ function Reactions(
 								type="button"
 								aria-label={`${total} more reactions`}
 								className={cn(
-									"relative h-5.5 min-w-5.5 px-1.5 rounded-full bg-muted hover:bg-secondary text-xs font-semibold text-muted-foreground tabular-nums flex items-center justify-center transition-[margin-left,margin-right,background-color] duration-200 motion-reduce:transition-colors",
+									"relative h-5.5 min-w-5.5 px-1.5 touch:m-0! touch:h-touch touch:w-14 rounded-full bg-muted hover:bg-secondary text-xs font-semibold text-muted-foreground tabular-nums flex items-center justify-center transition-[margin-left,margin-right,background-color] duration-200 motion-reduce:transition-colors",
 									stack(shown.at(-1)?.count || 1, right),
 								)}
 							/>
@@ -215,7 +218,7 @@ function Reactions(
 									key={`${reaction.emoji}-${reaction.from}`}
 									type="button"
 									onClick={() => onReact?.(reaction.emoji)}
-									className="flex items-center gap-1.5 rounded-sm px-1.5 py-1 text-left text-xs -outline-offset-2 hover:bg-secondary"
+									className="flex items-center gap-1.5 rounded-sm px-1.5 py-1 touch:min-h-touch text-left text-xs -outline-offset-2 hover:bg-secondary"
 								>
 									<span className="flex size-5 items-center justify-center rounded-full bg-muted">
 										<EmojiGlyph emoji={reaction.emoji} />

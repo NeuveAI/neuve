@@ -395,7 +395,7 @@ export function reviewTool(
 		const card = cards[tool.call];
 		const admitted = admission(value);
 		return {
-			name: "Start Neuve review",
+			name: card?.kind === "refused" || refusal(value) ? "Ask for Neuve review" : "Start Neuve review",
 			summary: card?.kind === "review"
 				? card.label
 				: admitted

@@ -2,6 +2,8 @@ import { layout, prepare } from "@chenglou/pretext";
 import { createContext, type MouseEvent, use } from "react";
 
 import { useLocalAtom } from "../../hooks/use-local-atom";
+import { IconFork } from "../../icons";
+import { controlHeight } from "../../lib/control-height";
 import type { BuildCardView } from "../../types";
 import { Spinner } from "../../ui/spinner";
 import { cn } from "../../lib/utils";
@@ -11,8 +13,7 @@ import { FONT } from "../blocks/constants";
 import { checkSummary } from "../checks/checks";
 import { needPerson, PULL_ICONS } from "../session-details/session-details";
 
-import { CARD, CARD_HEAD, cardFooterHeight, RequestCard, RequestCardBody, RequestCardFooter, RequestCardHead, StatePill } from "./card";
-import { planCardWidth } from "./plan";
+import { CARD, CARD_HEAD, cardFooterHeight, cardWidth, RequestCard, RequestCardBody, RequestCardFooter, RequestCardHead, StatePill } from "./card";
 import { LaneGlyph, REVIEW_LANE_COLORS, useReviewActions } from "./review";
 
 /** What the build card's controls do; the app provides them around the timeline. */
@@ -33,8 +34,12 @@ export const BuildActionsProvider = BuildActionsContext.Provider;
 const NOT_ALLOWED_TO_STOP = "Only people who may ask this channel's agents can stop them";
 const NOT_ALLOWED_TO_MERGE = "Only people who may ask this channel's agents can merge its plans";
 
-const ROW = 24;
 const ROWS_PAD_Y = 6;
+
+/** The height of one row: the pull request, the review or an agent. */
+function rowHeight() {
+	return controlHeight(36);
+}
 
 const META_FONT = `400 12px ${FONT.replace(/^\S+\s+/, "")}`;
 
@@ -54,18 +59,18 @@ export function buildCardHeight(view: BuildCardView, width: number) {
 	let head = 0;
 	if (view.title !== undefined) {
 		// Measured a little narrower than drawn, so a rounding difference leaves space, never overlap.
-		const inner = planCardWidth(width) - CARD.border * 2 - CARD.padX * 2 - 2;
+		const inner = cardWidth(width) - CARD.border * 2 - CARD.padX * 2 - CARD.icon - CARD.iconGap - 2;
 		const meta = view.meta === undefined
 			? 0
-			: CARD.metaGap + (wraps(view)
-				? layout(prepare(view.meta, META_FONT), Math.max(1, inner), CARD.metaLine).height
-				: CARD.metaLine);
-		head = CARD_HEAD - CARD.border * 2 - CARD.metaGap - CARD.metaLine + meta;
+			: wraps(view)
+			? layout(prepare(view.meta, META_FONT), Math.max(1, inner), CARD.metaLine).height
+			: CARD.metaLine;
+		head = CARD_HEAD - CARD.border * 2 - CARD.metaLine + meta;
 	}
 	const plan = planRows(view);
-	const rows = (plan ? (head ? CARD.border : 0) + ROWS_PAD_Y * 2 + plan * ROW : 0)
+	const rows = (plan ? (head ? CARD.border : 0) + ROWS_PAD_Y * 2 + plan * rowHeight() : 0)
 		+ (view.agents.length
-			? (head || plan ? CARD.border : 0) + ROWS_PAD_Y * 2 + view.agents.length * ROW + cardFooterHeight()
+			? (head || plan ? CARD.border : 0) + ROWS_PAD_Y * 2 + view.agents.length * rowHeight() + cardFooterHeight()
 			: 0);
 	return CARD.border * 2 + head + rows;
 }
@@ -83,8 +88,8 @@ function PullRow({ pull }: { pull: NonNullable<BuildCardView["pull"]> }) {
 			rel="noopener noreferrer"
 			title={pull.url}
 			aria-label={`Pull request #${pull.number}, ${pull.state}`}
-			className="-mx-1 flex min-w-0 items-center gap-2 rounded-md px-1 text-xs -outline-offset-2 hover:bg-muted/60"
-			style={{ blockSize: ROW }}
+			className="-mx-1 flex min-w-0 items-center gap-2 rounded-md px-1 -outline-offset-2 hover:bg-muted"
+			style={{ blockSize: rowHeight() }}
 		>
 			<Icon className={cn("size-4 shrink-0", color)} aria-hidden />
 			<span className="shrink-0 tabular-nums">#{pull.number}</span>
@@ -109,7 +114,7 @@ function ReviewRow({ review }: { review: NonNullable<BuildCardView["review"]> })
 	const finished = review.phase === "finished";
 	const desk = review.desk;
 	return (
-		<div className="flex min-w-0 items-center gap-2 text-xs" style={{ blockSize: ROW }}>
+		<div className="flex min-w-0 items-center gap-2" style={{ blockSize: rowHeight() }}>
 			{finished
 				? (
 					<span className="grid size-4 shrink-0 place-items-center">
@@ -117,7 +122,7 @@ function ReviewRow({ review }: { review: NonNullable<BuildCardView["review"]> })
 					</span>
 				)
 				: <Spinner className="size-4 text-muted-foreground" />}
-			<span className={cn("min-w-0 truncate", finished && count > 0 && "font-medium text-(--review-req-ink)")}>
+			<span className={cn("min-w-0 truncate", finished && count > 0 && "font-medium text-person")}>
 				{finished ? needPerson(count) : `Neuve review ${review.phase === "queued" ? "queued" : "running"}`}
 			</span>
 			{review.stale && <StatePill tone="muted">Newer commits</StatePill>}
@@ -130,7 +135,7 @@ function ReviewRow({ review }: { review: NonNullable<BuildCardView["review"]> })
 						event.preventDefault();
 						actions.open(desk);
 					}}
-					className="ml-auto shrink-0 rounded-sm text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+					className="ml-auto flex shrink-0 items-center self-stretch rounded-sm text-muted-foreground underline-offset-2 -outline-offset-2 hover:text-foreground hover:underline"
 				>
 					Open review desk
 				</a>
@@ -149,12 +154,12 @@ export function BuildCard({ view, width }: { view: BuildCardView; width: number 
 	return (
 		<RequestCard
 			aria-label="Build"
-			tone={view.tone}
 			className={cn("overflow-hidden", REVIEW_LANE_COLORS)}
-			style={{ inlineSize: planCardWidth(width), blockSize: buildCardHeight(view, width) }}
+			style={{ inlineSize: cardWidth(width), blockSize: buildCardHeight(view, width) }}
 		>
 			{view.title !== undefined && (
 				<RequestCardHead
+					icon={IconFork}
 					title={<span className="min-w-0 truncate">{view.title}</span>}
 					meta={view.meta === undefined ? undefined : <bdi>{view.meta}</bdi>}
 					metaProps={{
@@ -184,18 +189,17 @@ export function BuildCard({ view, width }: { view: BuildCardView; width: number 
 							{view.agents.map((agent) => (
 								<li
 									key={agent.chat ?? agent.name}
-									className="flex min-w-0 items-center gap-2 text-xs"
-									style={{ blockSize: ROW }}
+									className="flex min-w-0 items-center gap-2"
+									style={{ blockSize: rowHeight() }}
 								>
 									<AgentLine agent={agent} />
 								</li>
 							))}
 						</ul>
 					</RequestCardBody>
-					<RequestCardFooter className="items-center justify-end gap-1.5">
+					<RequestCardFooter className="items-center justify-end gap-2">
 						{view.stoppable && (
 							<Button
-								size="sm"
 								variant="ghost"
 								unavailable={allowed ? null : NOT_ALLOWED_TO_STOP}
 								disabled={stopping}
@@ -210,7 +214,6 @@ export function BuildCard({ view, width }: { view: BuildCardView; width: number 
 							</Button>
 						)}
 						<Button
-							size="sm"
 							variant="outline"
 							onClick={() => actions?.open(view.agents.find((agent) => agent.state === "waiting")?.chat)}
 						>
@@ -218,7 +221,6 @@ export function BuildCard({ view, width }: { view: BuildCardView; width: number 
 						</Button>
 						{view.mergeable && (
 							<Button
-								size="sm"
 								unavailable={allowed ? null : NOT_ALLOWED_TO_MERGE}
 								disabled={merging}
 								focusableWhenDisabled

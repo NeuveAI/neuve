@@ -2,25 +2,36 @@ import { layout, prepare } from "@chenglou/pretext";
 
 import type { Tool } from "../../types";
 import { languages, patchFile } from "../../lib/highlighter";
+import { controlHeight } from "../../lib/control-height";
+import { isLoading, kind, stepTitle } from "../../lib/tool-summary";
 import { width as textWidth } from "../../lib/truncate";
-import { SMALL_FONT, SMALL_LINE_HEIGHT } from "./constants";
+import { CODE_LINE_HEIGHT, SMALL_CODE_FONT, SMALL_FONT, SMALL_LINE_HEIGHT } from "./constants";
 import { diff as diffBlock } from "./diff";
-import { fonts as blockFonts } from "./parse";
 
-const ROW_HEIGHT = 26;
-const BORDER = 1;
-/** Where a row's name starts: its border, padding, icon and gap. */
-const NAME_INDENT = 29;
-/** What a row holds beside its name: the chevron, the answer's gap and the row's end. */
-const NAME_END = 39;
-const ERROR_MARK = 20;
-const ANSWER_PAD_END = 4;
-const RESULT_PAD_X = 16;
-const RESULT_PAD_Y = 10;
+const ROW_PAD_X = 8;
+const ROW_GAP = 8;
+const ICON = 14;
+const CHEVRON = 12;
+/** Where a step's name starts: the row's end, its icon and their gap. */
+const NAME_INDENT = ROW_PAD_X + ICON + ROW_GAP;
+/** What a row holds after its name: the chevron with its gap, and the row's end. */
+const NAME_END = ROW_GAP + CHEVRON + ROW_PAD_X;
+/** The mark of a step that is under way or failed, with its gap. */
+const MARK = ROW_GAP + ICON;
+const ANSWER_PAD_END = 6;
+/** The space an open step leaves round and between what it shows. */
+const RESULT_INSET = 8;
+const RESULT_PAD_X = 12;
+const RESULT_PAD_Y = 8;
 const RESULT_MAX_HEIGHT = 320;
 const AGENT_PREVIEW_MAX_LINES = 8;
-const toolTextFonts = blockFonts();
-const TOOL_TEXT_FONT = { font: toolTextFonts.font, lineHeight: `${toolTextFonts.lineHeight}px` };
+const STEP_FONT = SMALL_CODE_FONT;
+const STEP_TEXT = { font: STEP_FONT, lineHeight: `${CODE_LINE_HEIGHT}px` };
+
+/** The height of one step's row, or of the row over a group of them. */
+function rowHeight(): number {
+	return controlHeight(28);
+}
 
 type Status = Tool["status"] | "running";
 
@@ -32,6 +43,10 @@ type ToolData = {
 	args?: string;
 	result?: string;
 	images?: string[];
+	/** When its result was stored, as text ready to show. */
+	at?: string;
+	/** Nothing ran: it was refused or cut off before it began, or it is only a permission request. */
+	unrun?: boolean;
 	/** `open` is whether the request's raw input shows. */
 	requests?: (Tool.Request & { open: boolean })[];
 };
@@ -39,96 +54,63 @@ type ToolData = {
 /** The id a request's raw input opens and closes by. */
 const detailsId = (tool: string, index: number) => `${tool}:details:${index}`;
 
-/** The row's words for what became of its permission requests, each different answer once. */
-function answers(data: ToolData): string {
-	let words = (data.requests ?? [])
+/** The row's record: what became of its permission requests, each different answer once, or that it never ran. */
+function record(data: ToolData): string {
+	if (!data.requests?.length) return data.unrun ? "Not run" : "";
+	let words = data.requests
 		.map(({ answer, why, at }) => [why ? `${answer}: ${why}` : answer, at].filter(Boolean).join(", "));
 	return [...new Set(words)].join(" · ");
 }
 
-/**
- * The height the answers add below the row's name, or 0 when they fit beside it. The name keeps at
- * least half of the space the two share.
- */
-function answersHeight(data: ToolData, width: number): number {
-	let text = answers(data);
-	if (!text) return 0;
-	let room = width - NAME_INDENT - NAME_END - (failed(data) ? ERROR_MARK : 0);
-	// A name this long fills its half of any row, so the rest of it needs no measuring.
-	let name = textWidth(titleFor(data).slice(0, 200), toolTextFonts.font);
-	return heightBelow(text, room - Math.min(name, room / 2), width - NAME_INDENT - RESULT_PAD_X);
+/** What the row says of a step under way or failed, beside a mark. Any other step's words say it. */
+function mark(data: ToolData): "Running" | "Failed" | undefined {
+	if (data.unrun) return undefined;
+	if (data.status === "error" || data.agent?.status === "error") return "Failed";
+	return isLoading(data.status) || data.agent?.status === "pending" || data.agent?.status === "running" ? "Running" : undefined;
 }
 
-/** The height small text adds on lines of its own, `below` wide, or 0 when it fits the space `beside` a label. */
-function heightBelow(text: string, beside: number, below: number): number {
-	if (textWidth(text, SMALL_FONT) <= beside) return 0;
+/**
+ * The height `text` adds below a row's name, or 0 when it fits beside it. The name keeps at least half
+ * of the space the two share. `marked` is whether the row ends in a mark of its state.
+ */
+function belowHeight(text: string, name: string, font: string, width: number, marked: boolean): number {
+	if (!text) return 0;
+	let room = width - NAME_INDENT - NAME_END - (marked ? MARK : 0);
+	// A name this long fills its half of any row, so the rest of it needs no measuring.
+	let named = textWidth(name.slice(0, 200), font);
+	if (textWidth(text, SMALL_FONT) + ROW_GAP <= room - Math.min(named, room / 2)) return 0;
+	let below = width - NAME_INDENT - ROW_PAD_X;
 	return layout(prepare(text, SMALL_FONT), below, SMALL_LINE_HEIGHT).height + ANSWER_PAD_END;
 }
 
-function failed(data: ToolData): boolean {
-	return data.status === "error" || data.agent?.status === "error";
+/** The height a step's record adds below its name. */
+function recordHeight(data: ToolData, width: number): number {
+	return belowHeight(record(data), titleFor(data), STEP_FONT, width, !!mark(data));
 }
 
-/** Tool names whose result is a verbatim file body and should be highlighted
- *  by the file's extension. Normalized via `normalize()` so PascalCase,
- *  snake_case, and kebab-case spellings all collapse to the same key. */
-const READ = new Set([
-	"cat",
-	"notebookread",
-	"open",
-	"read",
-	"readfile",
-	"view",
-	"viewfile",
-	"viewrange",
-]);
-
-function normalize(name: string) {
-	return name.toLowerCase().replace(/[^a-z0-9]/g, "");
-}
-
-function resultFrame(
-	data: ToolData,
-	expanded: boolean,
-	resultExpanded: boolean,
-	width: number,
-) {
-	if (!expanded) return { clipped: false, height: 0 };
-
+/** What an open step shows of its output: its height, whether the rest of it is cut off, and its diff. */
+function resultFrame(data: ToolData, resultExpanded: boolean, width: number) {
 	let preview = agentPreview(data);
-	if (preview) {
-		let lines = preview.split("\n").length;
-		return { clipped: false, height: lines * toolTextFonts.lineHeight + RESULT_PAD_Y * 2 + BORDER };
-	}
-
-	if (!data.result) return { clipped: false, height: 0 };
-	let file = patchFile(data.result);
+	let text = (value: string) => value.split("\n").length * CODE_LINE_HEIGHT + RESULT_PAD_Y * 2;
+	if (preview) return { clipped: false, height: text(preview) };
+	let result = data.result ?? "";
+	let file = patchFile(result);
 	if (file) {
-		let diff = diffBlock(data.result, false, file);
+		let diff = diffBlock(result, false, file);
 		return { clipped: false, diff, height: diff.measure(width).height };
 	}
-
-	let lines = data.result.split("\n").length;
-	let full = lines * SMALL_LINE_HEIGHT + RESULT_PAD_Y * 2 + BORDER;
-	let clipped = isRead(data.name) && full > RESULT_MAX_HEIGHT && !resultExpanded;
+	let full = text(result);
+	let clipped = isRead(data) && full > RESULT_MAX_HEIGHT && !resultExpanded;
 	return { clipped, height: clipped ? RESULT_MAX_HEIGHT : full };
 }
 
-function loadingStatus(status: Status) {
-	return status === "pending" || status === "start" || status === "running";
-}
-
-/** A row's name and what it was given, on one line, with `lineBreak` where the text breaks. */
+/** A step's name on one line, with `lineBreak` where the text it was given breaks. */
 function titleFor(data: ToolData, lineBreak = " ↵ "): string {
 	if (isSubagent(data)) {
-		let name = data.agent?.display ?? data.agent?.name ?? data.args ?? "sub-agent";
-		return `Sub-agent: ${name}`;
+		return `Sub-agent: ${data.agent?.display ?? data.agent?.name ?? data.args ?? "sub-agent"}`;
 	}
-
-	if (!data.args) return data.name;
-	let name = normalize(data.name);
-	if (READ.has(name)) return `${data.name} ${basename(data.args)}`;
-	return `${data.name} ${data.args.trim().replaceAll("\n", lineBreak)}`;
+	let args = data.args?.trim().replaceAll("\n", lineBreak);
+	return stepTitle(data, args && isRead(data) ? basename(args) : args);
 }
 
 function basename(path: string): string {
@@ -138,17 +120,18 @@ function basename(path: string): string {
 
 function language(data: ToolData) {
 	if (/^---\s|\ndiff --git\s|\n@@\s/.test(data.result || "")) return "diff";
-	if (!isRead(data.name)) return undefined;
+	if (!isRead(data)) return undefined;
 	let ext = data.args?.match(/\.([a-z0-9]+)(?=$|[\s"'`):])/i)?.[1]?.toLowerCase();
 	return ext ? languages.get(ext) : undefined;
 }
 
-function isRead(name: string) {
-	return READ.has(normalize(name));
+/** Whether the result is a file's own text, which is drawn in the file's language. */
+function isRead(data: ToolData) {
+	return kind(data) === "explore";
 }
 
 function isSubagent(data: ToolData) {
-	return data.agent?.kind === "subagent" || normalize(data.name) === "task";
+	return kind(data) === "subagent";
 }
 
 function agentPreview(data: ToolData) {
@@ -162,20 +145,22 @@ function agentPreview(data: ToolData) {
 
 export {
 	agentPreview,
-	answers,
-	answersHeight,
+	belowHeight,
 	detailsId,
-	failed,
-	heightBelow,
 	isSubagent,
 	language,
-	loadingStatus,
+	mark,
 	NAME_INDENT,
+	record,
+	recordHeight,
+	RESULT_INSET,
 	RESULT_PAD_X,
 	RESULT_PAD_Y,
 	resultFrame,
-	ROW_HEIGHT,
+	ROW_GAP,
+	ROW_PAD_X,
+	rowHeight,
+	STEP_TEXT,
 	titleFor,
-	TOOL_TEXT_FONT,
 	type ToolData,
 };

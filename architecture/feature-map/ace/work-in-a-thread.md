@@ -18,6 +18,8 @@ A person writes in a thread and an agent works in the chat's work lane, on the m
 - Write in a thread of a coding channel in Ace. Choose the model in the composer.
 - To [work together in a hosted workspace](hosted-workspace.md), open the team's link. Archive and review cards below are available on a personal host.
 - Answer a question or a request on its card in the chat.
+- Read a chat from the keyboard. **Tab** stops at the chat once, on the newest message in view or where you last were. **Up** and **Down** move between messages and cards, **Left** and **Right** between the buttons and links on one, and **Tab** leaves.
+- On a touch screen, tap a message for **More**, which holds everything its buttons do.
 - Open a live canvas from its card in the chat, or from **New tab**. Everyone who can open the channel can see all its canvases, change their values and undo. **Undo** takes back your own latest change or an agent's, never another person's. Choosing a line in **Changes** goes back to that point, other people's later changes included.
 
 ## How an agent reaches it
@@ -31,6 +33,8 @@ A person writes in a thread and an agent works in the chat's work lane, on the m
 - When you load earlier messages, keep your place in the conversation. Expanded turns and file summaries stay open, and an answer that is streaming stays visible. A long pause inside a step does not split a turn.
 - When your browser receives confirmation, the composer clears the sent message even if you left the channel and came back. Newer words stay in place. Press **Up** in the empty composer to recall the message. Check the mode before sending again. Recall can switch between Chat and Neuve. It never switches into or out of Plan.
 - The channel's Diff shows the agent's changes. On a host using worktrees, `git worktree list` shows the lane.
+- A step’s line says what it did only once it did it. A command that was refused or never ran keeps its name and says who denied it, one waiting for a permission request says “Waiting for an answer”, and the line for the whole turn counts only the steps that ran.
+- A screen reader hears once that a reply finished, that a question is asked and that a permission is requested. It hears nothing about what the chat already held when it opened.
 - While a chat waits, its channel's row in the sidebar carries a mark labelled "Needs you: the agent is waiting for your answer". It lifts when the person answers.
 - A change to a live canvas shows for everyone who has it open. What a person undid stays away when the agent changes the canvas again.
 - After a channel is archived, each lane's branch is still there. Once it is unarchived, running a chat again brings its lane back with its uncommitted work.

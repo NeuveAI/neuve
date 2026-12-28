@@ -47,12 +47,10 @@ export type Tool = {
 	};
 	/** The running call's live output tail, until its result replaces it. */
 	progress?: { text: string; truncated?: boolean };
-	/** The reply ended while the agent was still writing this call, so it never ran. */
+	/** Nothing ran: the reply ended first, the call was refused, or the row is only a permission request. */
 	unrun?: boolean;
 	/** The settled permission requests about this call, oldest first. */
 	requests?: Step.Request[];
-	/** The row is a permission request about no call, so nothing ran. */
-	requestOnly?: true;
 };
 
 export type Item =
