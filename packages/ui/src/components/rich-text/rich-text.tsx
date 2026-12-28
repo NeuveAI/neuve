@@ -423,8 +423,10 @@ function useEditor(
 				// The menu closes as the person leaves the window, and they find it again as they come back.
 				focus: () => lists.reread(),
 				paste(v, e) {
-					// WebKit would insert a pasted image the message box did not take, outside the schema.
-					if (e.clipboardData?.files.length && !e.clipboardData.types.includes("text/plain")) {
+					// Copied text can carry a picture of itself or its file. The text wins, so the message box never sees them.
+					if (e.clipboardData?.types.includes("text/plain")) e.stopPropagation();
+					// WebKit would insert a pasted image outside the schema.
+					else if (e.clipboardData?.files.length) {
 						e.preventDefault();
 						return true;
 					}

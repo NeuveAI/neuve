@@ -1,7 +1,7 @@
 // Why: a file is dropped on the page but belongs to one message box, and which one takes it is settled
 // by listeners on the page. Only a browser sends a real drop through them.
 import { expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { build } from "vite";
 
@@ -31,11 +31,13 @@ async function twoComposers(page: Page) {
 }
 
 describeAce("Files in the message box", (use, ace) => {
-	const drop = async (page: Page, x: number, y: number) => {
-		const file = join(ace().project, "note.txt");
-		writeFileSync(file, "hello");
+	/** Drops these from the project, where `notes` is a folder that holds a file. */
+	const drop = async (page: Page, x: number, y: number, names = ["note.txt"]) => {
+		mkdirSync(join(ace().project, "notes"), { recursive: true });
+		for (const file of ["note.txt", "notes/inside.txt"]) writeFileSync(join(ace().project, file), "hello");
+		const files = names.map((name) => join(ace().project, name));
 		for (const type of ["dragEnter", "dragOver", "drop"])
-			await page.tab.send("Input.dispatchDragEvent", { type, x, y, data: { items: [], files: [file], dragOperationsMask: 1 } });
+			await page.tab.send("Input.dispatchDragEvent", { type, x, y, data: { items: [], files, dragOperationsMask: 1 } });
 		await Bun.sleep(200);
 	};
 	/** How many files each message box holds. */
@@ -66,11 +68,21 @@ describeAce("Files in the message box", (use, ace) => {
 		expect(await held(page)).toEqual([one!, two! + 1]);
 	}));
 
-	// Spreadsheets and documents copy a picture of the text beside it.
+	// Spreadsheets and documents copy a picture of the text beside it, with or without its formatting.
 	test("text copied with a picture of itself pastes as text", use(async (page) => {
 		await twoComposers(page);
-		expect(await paste(page, "First", { "text/plain": "4,100", "text/html": "<b>4,100</b>" }, true)).toBe("4,100");
+		expect(await paste(page, "First", { "text/plain": "4,100" }, true)).toBe("4,100");
+		expect(await paste(page, "Second", { "text/plain": "4,100", "text/html": "<b>4,100</b>" }, true)).toBe("4,100");
 		expect(await held(page)).toEqual([0, 0]);
+	}));
+
+	test("a dropped folder is refused by name, and only a file dropped beside it is attached", use(async (page) => {
+		const { x, y } = await page.find("textbox", "Message");
+		await drop(page, x, y, ["notes"]);
+		await page.text("notes wasn't attached");
+		expect(await held(page, "body")).toEqual([0]);
+		await drop(page, 700, 200, ["notes", "note.txt"]);
+		expect(await held(page, "body")).toEqual([1]);
 	}));
 
 	test("a file dropped while a message is edited is refused, and the draft behind it stays as it was", use(async (page) => {
@@ -80,7 +92,7 @@ describeAce("Files in the message box", (use, ace) => {
 		await page.find("button", "Cancel edit");
 		const { x, y } = await page.find("textbox", "Message");
 		await drop(page, x, y);
-		await drop(page, 700, 200);
+		await drop(page, 700, 200, ["notes", "note.txt"]);
 		await page.press("button", "Cancel edit");
 		await page.gone("button", "Cancel edit");
 		expect(await held(page, "body")).toEqual([0]);

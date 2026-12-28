@@ -1,5 +1,6 @@
-import { type ComponentPropsWithRef, useEffect, useRef } from "react";
+import { type ComponentPropsWithRef, useEffect, useEffectEvent, useRef } from "react";
 import { FileInput, type FileInputController, FileInputDropzone } from "@ui-sdk/react/file-input";
+import { toast } from "@ui-sdk/react/toast";
 import { animate, m as motion, useMotionValue, useReducedMotion, useTransform } from "motion/react";
 import { cn } from "../../lib/utils";
 
@@ -141,9 +142,27 @@ function refuseLink(event: DragEvent) {
 function Body({ className, picker, onFiles, children, ...props }: BodyProps) {
 	let body = useRef<HTMLDivElement>(null);
 
+	/** Refuses dropped folders, which the file input would open and read. Files beside them attach before the drop ends. */
+	let refuseFolders = useEffectEvent((event: DragEvent) => {
+		let items = Array.from(event.dataTransfer?.items ?? []).filter(item => item.kind === "file");
+		let folders = items.flatMap(item => item.webkitGetAsEntry() ?? []).filter(entry => entry.isDirectory);
+		let zone = event.target instanceof Element && event.target.closest("[data-slot=file-input-dropzone]");
+		if (!onFiles || !folders.length || (zone && zone !== body.current)) return;
+		event.preventDefault();
+		event.stopImmediatePropagation();
+		let files = items.flatMap(item => item.webkitGetAsEntry()?.isDirectory ? [] : item.getAsFile() ?? []);
+		toast(folders.length === 1 ? `${folders[0]!.name} wasn't attached` : `${folders.length} folders weren't attached`, {
+			description: "Only images, text files, and PDFs can be attached.",
+		});
+		if (files.length) onFiles(files);
+	});
+
 	useEffect(() => {
-		document.addEventListener("dragover", refuseLink);
-		return () => document.removeEventListener("dragover", refuseLink);
+		let page = new AbortController();
+		let { signal } = page;
+		document.addEventListener("dragover", refuseLink, { signal });
+		document.addEventListener("drop", event => refuseFolders(event), { capture: true, signal });
+		return () => page.abort();
 	}, []);
 
 	return (
@@ -157,7 +176,6 @@ function Body({ className, picker, onFiles, children, ...props }: BodyProps) {
 		>
 			<FileInputDropzone
 				ref={body}
-				pasteTarget={() => body.current}
 				className={cn(
 					"composer:body peer relative z-10 min-w-0 overflow-clip rounded-xl bg-background shadow-composer [grid-area:composer]",
 					className,
