@@ -39,7 +39,7 @@ export const candidateObligations = (ctx: LookupContext) =>
           id: `O${out.length + 1}`,
           sourceId: source.id,
           sectionId: section.id,
-          text: item.text.slice(0, 400),
+          text: item.text,
         });
       }
     }

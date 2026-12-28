@@ -22,8 +22,10 @@ import {
   PublishedPackets,
   Retention,
   mintUlid,
+  storeLocationIn as fixtureStore,
   Blobs,
 } from "@neuve/records-core";
+import * as ReviewScope from "../src/scope.ts";
 import { z } from "zod";
 import {
   runReview,
@@ -832,7 +834,7 @@ const openOnBranch = async (
   records: Records,
   cycleId: string,
   at: { readonly baseOid: string; readonly headOid: string },
-  stated: ReadonlyArray<string>,
+  stated: ReadonlyArray<string> | Conditions.StatedScope,
 ) => {
   const run = runIn(records);
   const occurredAt = new Date().toISOString();
@@ -842,14 +844,21 @@ const openOnBranch = async (
       branch: BRANCH,
       actor,
       occurredAt,
-      stated: {
-        conditions: stated.map((text) => ({
-          text,
-          source: "checklist" as const,
-          sourceRef: { path: "plan.md", section: "Done when", sectionId: null },
-        })),
-        outOfScope: [],
-      },
+      stated:
+        "conditions" in stated
+          ? stated
+          : {
+              conditions: stated.map((text) => ({
+                text,
+                source: "checklist" as const,
+                sourceRef: {
+                  path: "plan.md",
+                  section: "Done when",
+                  sectionId: null,
+                },
+              })),
+              outOfScope: [],
+            },
     }),
   );
   await run(
@@ -1166,6 +1175,92 @@ test("the seventh stated condition carries its own proof to Verify and publicati
     overall: { status: "met" },
   });
   keep("priority.json", { ids, cites, rows, judged });
+}, 120_000);
+
+// A shortened checklist item can hide a section or cite an excluded neighbour.
+// Check the section delivered to the reader against a plan opened through the scope reader.
+test("a named plan keeps the published section of long lines and their exact prefixes", async () => {
+  const where = join(directory, "named");
+  const cycleId = mintUlid();
+  const prefix = "Greet ".padEnd(400, "a");
+  const plan = [
+    "# Greetings",
+    "## Acceptance for local work",
+    ...STATED.slice(1, 6).map((text) => `- ${text}`),
+    `- ${prefix} except in guest mode.`,
+    "## Acceptance for hosted work",
+    `- ${prefix}`,
+  ].join("\n");
+  let ids: readonly string[] = [];
+  const result = await runReview({
+    directory: where,
+    base,
+    head,
+    cycleId,
+    message: "Greet the caller by name",
+    configure: async (input) => {
+      const records = input.records as unknown as Records;
+      const run = runIn(records);
+      writeFileSync(join(input.repository, "plan.md"), plan);
+      const read = await run(
+        ReviewScope.readLocalScope(input.repository, input.baseOid, [
+          "plan.md",
+        ]),
+      );
+      const payload = await run(
+        ReviewScope.keepLocalScope(
+          { location: fixtureStore(join(where, "store")), cycleId },
+          read,
+          () => {},
+        ),
+      );
+      await run(
+        Log.append([
+          {
+            id: mintUlid(),
+            kind: "cycle.local-scope-selected@1",
+            idempotencyKey: `cycle.local-scope:${cycleId}`,
+            actor,
+            occurredAt: new Date().toISOString(),
+            attribution: { cycleId },
+            payload,
+          },
+        ]),
+      );
+      ids = await openOnBranch(
+        records,
+        cycleId,
+        input,
+        ReviewScope.statedScope(read),
+      );
+      return input.config;
+    },
+    answer: answerer({
+      frame: {
+        goal: "Greet the caller by name",
+        stratum: "plan-or-ticket-at-base",
+        sourceIds: ["S1"],
+        selected: [1, 2, 3, 4, 7],
+        outside: [6],
+      },
+      linked: ["D1", "D2", "D3", "D4", "D5"],
+      assessment: greetingAssessment,
+      rows: () =>
+        ["D1", "D2", "D3", "D4", "D5"].map((row) => ({
+          row,
+          reading: "",
+          status: "no-evidence",
+          cites: [],
+        })),
+    }),
+  });
+  const rows = await publishedRows(result);
+  expect(
+    rows.filter((row) => row["row"] === "D3" || row["row"] === "D5"),
+  ).toMatchObject([
+    { conditionId: ids[2], text: LONG, sectionId: "S1.2" },
+    { conditionId: ids[6], text: prefix, sectionId: "S1.3" },
+  ]);
 }, 120_000);
 
 // Neither an exclusion nor an invalid answer justifies a guessed assignment. The published

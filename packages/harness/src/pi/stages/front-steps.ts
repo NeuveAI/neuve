@@ -61,7 +61,7 @@ export const frameStep = (
   ctx: RunContext["Service"],
   precompute: string,
   view: RangeView,
-  candidates: ChangeMap["candidates"],
+  items: ChangeMap["candidates"],
   recorded?: ReviewConditions | undefined,
 ) =>
   Effect.gen(function* () {
@@ -75,6 +75,10 @@ export const frameStep = (
     const atOpening =
       held.length > 0 &&
       (recorded === undefined || !inferredHere(ctx.cycleId, recorded));
+    // Recorded lines need exact matches. Only the candidate list offered for inference is clipped.
+    const candidates = atOpening
+      ? items
+      : items.map((item) => ({ ...item, text: item.text.slice(0, 400) }));
     const task = yield* frameTask({
       ctx: lookups,
       candidates,
