@@ -35,7 +35,7 @@ const toggles: { key: Toggle; field: "prepare" | "hybridSearch"; id: string; lab
 		field: "hybridSearch",
 		id: "review-hybrid",
 		label: "Use prepared excerpts in new reviews",
-		about: "Reviews use only excerpts already prepared, and never search. If no changed hunk in the requested range has one, the review is refused. Excerpts for some hunks are enough to start.",
+		about: "Reviews never run a search. If there are searchable changes, at least one must have prepared results or the review is refused.",
 	},
 ];
 
