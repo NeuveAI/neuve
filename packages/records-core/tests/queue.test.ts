@@ -360,3 +360,37 @@ test("a retired kind's job drops while waiting or delayed, and while active only
     detail: "0 jobs; 3 of kinds this build no longer runs, all ended",
   });
 });
+
+// A retry must reach admission only when due and retain its attempt count if held.
+test("a due retry can wait for admission without starting another attempt", async () => {
+  await runOn(
+    freshLocation(),
+    withQueue((queue) =>
+      Effect.gen(function* () {
+        const kinds = ["review.run@2"] as const;
+        yield* queue.enqueue({ kind: kinds[0], dedupeKey: "retry-review" });
+        const job = Option.getOrThrow(yield* queue.take(kinds));
+        yield* queue.fail(job.seq, job.attempts, {
+          tag: "Unavailable",
+          message: "retry later",
+        });
+        expect(Option.isNone(yield* queue.candidate(kinds, []))).toBe(true);
+        yield* makeDue(job.seq);
+        const waiting = Option.getOrThrow(yield* queue.candidate(kinds, []));
+        expect(waiting).toMatchObject({
+          seq: job.seq,
+          state: "waiting",
+          attempts: 1,
+        });
+        expect(Option.isNone(yield* queue.candidate(kinds, [job.seq]))).toBe(
+          true,
+        );
+        expect(
+          Option.getOrThrow(
+            yield* queue.take(kinds, [], Effect.void, waiting.seq),
+          ),
+        ).toMatchObject({ seq: job.seq, attempts: 2, state: "active" });
+      }),
+    ),
+  );
+});

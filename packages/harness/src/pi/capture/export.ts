@@ -6,7 +6,12 @@ import * as CaptureRecords from "./records.ts";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { CloseDiagnostic } from "./close-diagnostic.ts";
-import { fileRawCapture, scanRawCapture, RawCapturePruned } from "./raw.ts";
+import {
+  fileRawCapture,
+  scanRawCapture,
+  RawCapturePruned,
+  readRawManifest,
+} from "./raw.ts";
 import { joinedScan, withProgressWatchdog } from "./watchdog.ts";
 import { inspectionBudgetRefusal } from "./inspection-refusal.ts";
 import {
@@ -90,7 +95,7 @@ import {
  * may authorize deleting a run folder always names a capture the reader accepts.
  */
 
-export const DUMP_MEDIA_TYPE = "application/vnd.neuve.session-dump+json";
+export const DUMP_MEDIA_TYPE = Blobs.DUMP_MEDIA_TYPE;
 
 const manifestOf = (
   run: RunDump,
@@ -221,23 +226,17 @@ export const sealCapturedDump = (
         };
       }
       const put = (request: Blobs.PutRequest) =>
-        Effect.gen(function* () {
-          const raw = yield* blobs.inspect(scan.rawCapture);
-          if (Option.isNone(raw) || raw.value.prunedAt !== null)
-            return yield* Effect.fail(
-              new DumpRefused({
-                capture: scan.rawCapture,
-                reason: "raw capture was pruned",
-              }),
-            );
-          return yield* blobs.put({ ...request, restore: "never" });
-        });
-      for (const content of dump.contents) {
-        yield* put({
-          bytes: content.bytes,
-          mediaType: content.mediaType,
-          retention: "raw-capture",
-        });
+        blobs.put({ ...request, restore: { rawCapture: scan.rawCapture } });
+      // A file copied from the raw inventory must still exist. Rebuilding it would hide a prune.
+      const source = yield* readRawManifest(scan.rawCapture, input.limits);
+      const inputs = new Set(source.files.map((file) => file.sha256));
+      for (const file of dump.manifest.files) {
+        if (!inputs.has(file.sha256))
+          yield* put({
+            bytes: dump.files.get(file.name)!,
+            mediaType: file.mediaType,
+            retention: "raw-capture",
+          });
         input.progress?.();
       }
       yield* put({
@@ -581,14 +580,15 @@ const readCapturedFiles = (
     return { source, manifest, manifestBytes, files };
   });
 
-/** Reads a restricted capture back from Records by its manifest's hash; a pruned one is refused by name. */
-export const readCapturedDump = (
+const readCleanDump = (
   capture: string,
   limits: DumpLimits = DEFAULT_LIMITS,
   budget?: InspectionBudget,
 ) =>
   Effect.gen(function* () {
     const mark = yield* CaptureRecords.scanStatus(capture);
+    if (mark.status === "pruned")
+      return yield* new RawCapturePruned({ reason: mark.reason });
     if (mark.status !== "clean")
       return yield* Effect.fail(
         new DumpRefused({
@@ -622,6 +622,20 @@ export const readCapturedDump = (
       catch: asRejection(held.source),
     });
   });
+
+/** Reads a restricted capture back from Records by its manifest's hash; a pruned one is refused by name. */
+export const readCapturedDump = (
+  capture: string,
+  limits: DumpLimits = DEFAULT_LIMITS,
+  budget?: InspectionBudget,
+) =>
+  readCleanDump(capture, limits, budget).pipe(
+    Effect.catchTag("RawCapturePruned", (error) =>
+      Effect.fail(
+        new DumpRefused({ capture, reason: `${error.reason}; export refused` }),
+      ),
+    ),
+  );
 
 /** Reads a dataset folder back: every file checked against its size and hash, then its schema. */
 export const readSessionDump = (
@@ -992,7 +1006,8 @@ export interface ExportOptions extends FileInput {
  */
 export const exportCapturedDump = (options: ExportOptions) =>
   Effect.gen(function* () {
-    const restored = yield* readCapturedDump(options.capture, options.limits);
+    // The CLI presents the original, public pruning reason on its own.
+    const restored = yield* readCleanDump(options.capture, options.limits);
     const mark = yield* CaptureRecords.scanStatus(options.capture);
     if (mark.status !== "clean")
       return yield* Effect.fail(
@@ -1077,6 +1092,7 @@ export const inspectRawCapture = (
       metadata._tag === "Some" &&
       metadata.value.mediaType === DUMP_MEDIA_TYPE
     ) {
+      yield* Blobs.captureSource(rawCapture);
       const held = yield* readCapturedFiles(
         rawCapture,
         DEFAULT_LIMITS,
@@ -1117,7 +1133,7 @@ export const inspectRawCapture = (
           bytes,
           mediaType: DUMP_MEDIA_TYPE,
           retention: "raw-capture",
-          restore: "never",
+          restore: { rawCapture },
         });
       return { record: sha256Of(bytes), basis: "legacy-certificates" as const };
     }
@@ -1149,9 +1165,7 @@ export const legacyCaptures = (after = 0, runId?: string) =>
       cursor: number;
       hash: string;
       prunedAt: string | null;
-    }>`SELECT rowid AS cursor,hash,pruned_at FROM blobs b WHERE rowid>${after} AND media_type=${DUMP_MEDIA_TYPE}
-    AND NOT EXISTS (SELECT 1 FROM events e WHERE e.kind='capture.filed@1' AND json_extract(CASE WHEN json_valid(e.envelope) THEN e.envelope ELSE '{}' END,'$.payload.rawCapture')=b.hash)
-    AND NOT EXISTS (SELECT 1 FROM events e WHERE e.kind='capture.sealed@1' AND json_extract(CASE WHEN json_valid(e.envelope) THEN e.envelope ELSE '{}' END,'$.payload.record')=b.hash) ORDER BY rowid LIMIT 128`;
+    }>`SELECT rowid AS cursor,hash,pruned_at FROM blobs b WHERE rowid>${after} AND ${Blobs.legacyDump(sql)} ORDER BY rowid LIMIT 128`;
     const captures = [];
     for (const row of rows) {
       if (row.prunedAt !== null) {
