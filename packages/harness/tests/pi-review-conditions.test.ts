@@ -14,6 +14,7 @@ import * as TestClock from "effect/testing/TestClock";
 import type { FileSystem } from "effect/FileSystem";
 import type { SqlClient } from "effect/sql/SqlClient";
 import {
+  Admin,
   Conditions,
   Computations,
   Identity,
@@ -25,6 +26,7 @@ import {
   sha256Hex,
   Blobs,
 } from "@neuve/records-core";
+import { AssessedSection } from "@neuve/records-schema";
 import { z } from "zod";
 import { testProof } from "../../records-core/tests/new-shape-support.ts";
 import type { AssessTestedAnswer } from "../src/readings/answers.ts";
@@ -82,6 +84,14 @@ const runIn =
   ) =>
     Effect.runPromise(effect.pipe(Effect.provide(records)));
 const actor = Identity.UNRESOLVED_ACTOR;
+
+// The stored Boolean is readable by earlier builds. The markers make its
+// meaning local and keep it distinct from a recorded disagreement.
+const unverifiedHere = {
+  agree: false,
+  agreementUnverified: true,
+  unverifiedHere: true,
+} as const;
 
 /** The scripted model: Frame as given, a Map linking the given rows, and the given row answers. */
 type Args = Parameters<typeof toolTurn>[0][number]["args"];
@@ -2294,7 +2304,11 @@ test.each([
     expect(
       unit.sections[0]!.assess!.easeOfValidation.requirements,
     ).toMatchObject([
-      { agree, coverage: agree ? "solid" : "shallow", proofState: state },
+      {
+        ...(agree === null ? unverifiedHere : { agree }),
+        coverage: agree ? "solid" : "shallow",
+        proofState: state,
+      },
     ]);
     expect(unit.sections[0]!.lane).toMatchObject({
       judged: agree ? "static-automation" : "agentic",
@@ -2425,7 +2439,7 @@ test.each(["required", "optional"] as const)(
       expect(
         unit.sections[0]!.assess!.easeOfValidation.requirements,
       ).toMatchObject([
-        { agree: null, coverage: "shallow", unavailableProof: [trace] },
+        { ...unverifiedHere, coverage: "shallow", unavailableProof: [trace] },
       ]);
     } else {
       expect(row.proofNote).toContain("a test run and logs");
@@ -2479,7 +2493,7 @@ test.each(["narrow", "inferred", "full"] as const)(
       unit.sections[0]!.assess!.easeOfValidation.requirements,
     ).toMatchObject([
       {
-        agree: full ? false : null,
+        ...(full ? { agree: false } : unverifiedHere),
         proof: full ? all : cited[0],
         proofState: state,
       },
@@ -2581,13 +2595,13 @@ test.each(["keep", "drop"] as const)(
       unit.sections[0]!.assess!.easeOfValidation.requirements,
     ).toMatchObject([
       {
-        agree: kept ? true : null,
+        ...(kept ? { agree: true } : unverifiedHere),
         proof: cited[0],
       },
       { agree: false, proof: cited[1] },
-      { agree: null, proof: [...cited[2]!, ...cited[3]!] },
+      { ...unverifiedHere, proof: [...cited[2]!, ...cited[3]!] },
       {
-        agree: null,
+        ...unverifiedHere,
         proof: [...cited[3]!, cited[4]![0]],
       },
     ]);
@@ -3218,7 +3232,7 @@ test.each([
       copy!.sections[0]!.assess!.easeOfValidation.requirements,
     ).toMatchObject([
       {
-        agree: checked ? true : null,
+        ...(checked ? { agree: true } : unverifiedHere),
         proof: ids,
         proofState: checked ? "proven" : "thin",
         coverage: checked ? "solid" : "shallow",
@@ -3483,10 +3497,27 @@ test.each(["conflicting", "thin", "unverified"] as const)(
       const [other] = b!.sections[0]!.assess!.easeOfValidation.requirements;
       expect(other).toMatchObject({
         proof: ids,
-        agree: null,
+        ...unverifiedHere,
         proofState: "thin",
       });
-      expect(other?.agreementUnverified).toBeUndefined();
+      // Resolve the original event, then read the same judgements through
+      // the rebuilt projection. Losing one entry would drop its checkpoints.
+      const event = b!.assessment;
+      if (event?.kind !== "assessment.recorded@4")
+        throw new Error("Missing section assessment");
+      const stored = await result.read(
+        event.refs[0].ref.slice("computation:".length),
+        z.looseObject({ sections: z.array(AssessedSection) }),
+      );
+      const saved = stored.sections[0]!.assess!.easeOfValidation.requirements;
+      expect(saved).toEqual([other!]);
+      expect(saved[0]!.agree).toBe(false);
+      const replay = await runIn(records)(Admin.rebuild);
+      expect(replay.afterCombined).toBe(replay.beforeCombined);
+      const projected = await runIn(records)(
+        PublishedPackets.latestJudgements([b!.unitId]),
+      );
+      expect(projected.get(b!.unitId)).toEqual(stored.sections);
       expect(packet.batches[0]!.digest?.verification).toContain("1 proven.");
     }
     expect(row).toMatchObject({
@@ -3602,7 +3633,9 @@ test.each(["reduced", "unverified", "thin", "confirmed"] as const)(
       ).toMatchObject([
         {
           proof: ids,
-          agree: checked ? i === 0 || reason === "confirmed" : null,
+          ...(checked
+            ? { agree: i === 0 || reason === "confirmed" }
+            : unverifiedHere),
           proofState: checked ? state : "thin",
           coverage: solid ? "solid" : "shallow",
         },
@@ -3714,7 +3747,7 @@ test.each([
       });
       expect(copy).toMatchObject({
         proof: own.proof,
-        agree: confirmed ? true : null,
+        ...(confirmed ? { agree: true } : unverifiedHere),
         coverage: confirmed ? "solid" : "shallow",
         anchors: [],
       });
@@ -3839,7 +3872,7 @@ test.each([
       const local = b.sections[0]!.assess!.easeOfValidation.requirements[1]!;
       expect(local).toMatchObject({
         requirement: anchor.t,
-        agree: independent ? true : null,
+        ...(independent ? { agree: true } : unverifiedHere),
         anchors: [{ path: "src/b.md" }],
       });
       if (independent) {

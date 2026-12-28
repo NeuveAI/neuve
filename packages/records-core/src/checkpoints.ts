@@ -562,11 +562,12 @@ type Requirement = Pick<
   JudgedRequirement,
   | "requirement"
   | "clippedConditionId"
-  | "agree"
   | "agreementUnverified"
+  | "unverifiedHere"
   | "testable"
   | "untested"
 > & {
+  readonly agree: boolean | null;
   readonly disagreement?: ReadonlyArray<string> | undefined;
   readonly cites: ReadonlyArray<string>;
   readonly kinds: ReadonlyArray<ProofKind>;
@@ -574,6 +575,17 @@ type Requirement = Pick<
   readonly unavailableProof?: ReadonlyArray<string> | undefined;
   readonly anchors: ReadonlyArray<AnchorLines>;
 };
+
+/** Older readers require a Boolean. A section with no observation must never
+ * assert agreement or erase another section's observation. */
+export const storedAgreement = (agree: boolean | null) =>
+  agree === null
+    ? ({
+        agree: false,
+        agreementUnverified: true,
+        unverifiedHere: true,
+      } as const)
+    : { agree };
 
 /** A section as the placement reads it: its requirements and owned ranges, for line order. */
 export interface PlacedSection<R extends Requirement = JudgedRequirement> {
@@ -694,7 +706,7 @@ export const requirementPlacement = <R extends Requirement>(
   const onFile = (o: Occurrence) =>
     JSON.stringify([o.id, lineOrder(o.section).path]);
   const agreement = ({ requirement: r }: Occurrence) =>
-    r.agreementUnverified ? null : r.agree;
+    r.agreementUnverified || r.unverifiedHere ? null : r.agree;
   const disputeOf = (o: Occurrence) =>
     agreement(o) === false ? o.requirement : undefined;
   const folded = new Map<
@@ -717,7 +729,10 @@ export const requirementPlacement = <R extends Requirement>(
     const was = folded.get(o.id);
     folded.set(o.id, {
       dispute: was?.dispute ?? disputeOf(o),
-      unverified: !!(was?.unverified || o.requirement.agreementUnverified),
+      unverified: !!(
+        was?.unverified ||
+        (o.requirement.agreementUnverified && !o.requirement.unverifiedHere)
+      ),
       testable: (was?.testable ?? false) || o.requirement.testable,
       untested: was?.untested || o.requirement.untested || undefined,
     });
@@ -738,7 +753,11 @@ export const requirementPlacement = <R extends Requirement>(
       if (order < 0) home.set(o.id, here);
     }
   });
-  const withFold = (o: Occurrence) => {
+  const withFold = (
+    o: Occurrence,
+  ): {
+    [K in keyof R]: R[K] | (K extends "agree" ? boolean | null : never);
+  } => {
     const fold = folded.get(o.id)!;
     const dispute = disputeOf(o) ?? fold.dispute;
     const ids = unavailable.size ? unavailable.get(onFile(o)) : undefined;
@@ -746,7 +765,7 @@ export const requirementPlacement = <R extends Requirement>(
       ...o.requirement,
       ...(ids ? { unavailableProof: [...ids].sort() } : {}),
       ...(dispute?.disagreement && { disagreement: dispute.disagreement }),
-      agree: dispute ? false : fold.unverified ? null : o.requirement.agree,
+      agree: dispute ? false : fold.unverified ? null : agreement(o),
       testable: fold.testable,
       ...(fold.untested === undefined ? {} : { untested: fold.untested }),
     };

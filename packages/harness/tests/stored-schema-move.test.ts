@@ -84,7 +84,7 @@ const EXPECTED = {
     LANE_REVIEW_PROMPT_VERSION: 34,
     LANE_REVIEW_SCOPED_PROMPT_VERSION: 35,
     PUBLISH_VERSION: 7,
-    PIPELINE_VERSION: 13,
+    PIPELINE_VERSION: 14,
   },
 };
 if (process.env["PRINT_FINGERPRINTS"] === "1")
@@ -107,7 +107,7 @@ test("new runs have distinct keys while agent keys bind retry policy and reuse a
     headOid: "b".repeat(40),
   };
   const config = defaultConfig(undefined, OPUS_ROUTE);
-  expect(PIPELINE_VERSION).toBe(13);
+  expect(PIPELINE_VERSION).toBe(14);
   expect(runKeyFor(range, config)).not.toBe(
     runKeyFor(range, defaultConfig(undefined, SOL_ROUTE)),
   );
