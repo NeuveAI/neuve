@@ -171,7 +171,7 @@ export const frameStep = (
         frame.outside = outside ?? [];
         if (frame.outside.length > 0)
           frame.gaps.push(
-            `The review left stated conditions ${frame.outside.join(", ")} outside this part of the work. They remain unchecked.`,
+            `The review left stated ${frame.outside.length === 1 ? "condition" : "conditions"} ${frame.outside.join(", ")} unchecked as outside this part of the work.`,
           );
       }
       ctx.log.write({

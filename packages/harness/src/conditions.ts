@@ -195,7 +195,8 @@ export const conditionIdsOf = (
 type Selection = Pick<Frame, "doneWhen" | "outside">;
 const skippedAt = (frame: Selection, position: number) =>
   frame.doneWhen.length === DONE_WHEN_LIMIT &&
-  !frame.outside?.includes(position + 1)
+  frame.outside !== undefined &&
+  !frame.outside.includes(position + 1)
     ? "past-the-limit"
     : "no-frame-row";
 
