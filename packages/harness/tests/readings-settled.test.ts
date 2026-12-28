@@ -2368,6 +2368,12 @@ test.each(["unconfirmed", "not-reached", "no stored claim"] as const)(
       status: "no-evidence",
       proofState: "proven",
       proofIds: ["p1", "p2"],
+      rejections: [
+        {
+          reason: verify === "no stored claim" ? "unconfirmed" : verify,
+          proofIds: ["p1", "p2"],
+        },
+      ],
     });
     expect(gaps).toEqual([
       countGap(

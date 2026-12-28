@@ -1861,7 +1861,7 @@ const exactConditions = async (
     declaredTest?: boolean;
     withoutResult?: string | undefined;
     telemetryAt?: number;
-    third?: "required" | "optional";
+    third?: "required" | "optional" | "unsupported";
   } = {},
 ) => {
   const {
@@ -1899,9 +1899,11 @@ const exactConditions = async (
             records!,
             input,
             input.headOid,
-            options.telemetryAt === cited.length * 2 + index
-              ? "telemetry"
-              : kinds[index],
+            options.third === "unsupported" && cited.length === 1 && index === 0
+              ? "screenshot"
+              : options.telemetryAt === cited.length * 2 + index
+                ? "telemetry"
+                : kinds[index],
             id,
             path,
             options.unnamed?.[cited.length * 2 + index],
@@ -2207,6 +2209,39 @@ test("a condition with no matching requirement cannot credit an unoffered record
     proofIds: [...cited[0]!, cited[1]![0]!].sort(),
     inspections: cited[0]!.map((proofId) => ({ proofId, status: "inspected" })),
     rejections: [{ reason: "unconfirmed", proofIds: [...cited[0]!].sort() }],
+  });
+}, 120_000);
+
+// A refuted condition does not refute an attachment that Verify could not read.
+test("only the two observed failures are attributed to a refuted claim", async () => {
+  const text = "The greeting names Ada.";
+  const { rows, cited, checks } = await exactConditions(
+    "refuted-unsupported",
+    [text, "A separate condition."],
+    {
+      requirements: [],
+      linked: ["D1"],
+      unnamed: { 2: text },
+      third: "unsupported",
+      observations: [
+        "FAIL greet(Ada) returned Hi Bob",
+        "greet(Ada) returned Hi Bob",
+      ],
+      decision: "drop",
+    },
+  );
+  expect(checks).toBe(1);
+  const pair = [...cited[0]!].sort();
+  const screenshot = cited[1]![0]!;
+  expect(rows[0]!.units[0]).toMatchObject({
+    status: "no-evidence",
+    proofState: "thin",
+    proofIds: [...pair, screenshot].sort(),
+    inspections: [
+      ...cited[0]!.map((proofId) => ({ proofId, status: "inspected" })),
+      { proofId: screenshot, status: "unsupported" },
+    ],
+    rejections: [{ reason: "refuted", proofIds: pair }],
   });
 }, 120_000);
 

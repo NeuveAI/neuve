@@ -2194,7 +2194,9 @@ const guidedOf = (input: {
               claimId: key,
               reason,
               proofIds:
-                agree === false && reason === "refuted" ? credited : proofIds,
+                reason === "refuted" && checked?.inspections
+                  ? credited
+                  : proofIds,
             });
             rejected.set(answer.row, claims);
             const verify = reason === "not-reached" ? "unconfirmed" : reason;
