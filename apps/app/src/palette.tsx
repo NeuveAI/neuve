@@ -5,51 +5,21 @@ import {
 	CommandPalette,
 	type CommandPaletteCommandItem,
 	type CommandPaletteItem,
-	type CommandPaletteShortcut,
 } from "@ace/ui";
 import { channelProject, type Listing, type WindowState } from "@ace/host/protocol";
 import { useLocalAtom } from "@ace/ui/local-atom";
 
 import type { Attention } from "./attention";
-import { desktop } from "./desktop";
-import { hosted } from "./hosted";
 import { switcher } from "./layout/layout";
 import { type AppProject, label } from "./projects";
-
-function action(
-	id: string,
-	label: string,
-	group: string,
-	key?: string,
-	shift?: boolean,
-): CommandPaletteCommandItem {
-	const shortcut: CommandPaletteShortcut | undefined = key
-		? { key, modifiers: shift ? ["mod", "shift"] : ["mod"] }
-		: undefined;
-	return { kind: "command", id, label, group, shortcut };
-}
-
-/** Each id is a window action that `WindowControls`, or the app for updates, already handles. */
-const ACTIONS = [
-	action("dashboard", "Dashboard", "Go to", "1"),
-	action("channels", "Channels", "Go to", "2"),
-	action("issues", "Issues", "Go to", "3"),
-	action("prs", "Pull requests", "Go to", "4"),
-	...(hosted
-		? []
-		: [
-			action("project-open", "Open folder…", "Project", "o"),
-			action("project-clone", "Clone from URL…", "Project"),
-		]),
-	action("settings", "Settings", "Neuve", ","),
-	...(desktop ? [action("updates", "Check for updates…", "Neuve")] : []),
-	action("nav-toggle", "Toggle navigation", "View", "b"),
-	action("channels-toggle", "Toggle channels sidebar", "View", "b", true),
-];
+import { ACTIONS } from "./shortcuts";
 
 const CREATE = "channel-new";
 const TEAM: CommandPaletteCommandItem = {
-	...action("team", "Team settings", "Neuve"),
+	kind: "command",
+	id: "team",
+	label: "Team settings",
+	group: "Neuve",
 	keywords: ["Open your hosted team link"],
 };
 
@@ -97,7 +67,7 @@ function tabItems(window: WindowState): CommandPaletteItem[] {
 	}));
 }
 
-/** Mod+K searches channels in every project, the open channel's tabs, and window actions. */
+/** Searches channels in every project, the open channel's tabs, and window actions. `ace:palette` opens and closes it. */
 export function Palette(
 	{ channels, projects, host, project, github, attention, onChannel, onCreate, onTeam }: {
 		channels: Listing[];
@@ -120,23 +90,21 @@ export function Palette(
 	const [tabs, setTabs] = useLocalAtom<CommandPaletteItem[]>(() => []);
 
 	useEffect(() => {
-		function key(event: KeyboardEvent) {
-			if ((!event.metaKey && !event.ctrlKey) || event.altKey || event.shiftKey) return;
-			// The composer links with the same keys while it has focus.
-			if (event.key.toLowerCase() !== "k" || event.defaultPrevented) return;
-			event.preventDefault();
+		function toggle() {
 			const state = switcher.current?.window();
 			setTabs(state ? tabItems(state) : []);
 			setOpen((value) => !value);
 		}
-		window.addEventListener("keydown", key);
-		return () => window.removeEventListener("keydown", key);
+		window.addEventListener("ace:palette", toggle);
+		return () => window.removeEventListener("ace:palette", toggle);
 	}, []);
 
 	if (!open) return null;
 	const items: CommandPaletteItem[] = [
-		...(onCreate ? [action(CREATE, `New channel in ${onCreate.name}`, "Channel")] : []),
-		...(github ? ACTIONS : ACTIONS.filter(({ id }) => id !== "issues" && id !== "prs")),
+		...(onCreate
+			? [{ kind: "command" as const, id: CREATE, label: `New channel in ${onCreate.name}`, group: "Channel" }]
+			: []),
+		...ACTIONS.filter((action) => github || !action.github),
 		...(onTeam ? [TEAM] : []),
 		...tabs,
 		...channelItems(channels, projects, host, project, attention),
@@ -154,7 +122,6 @@ export function Palette(
 
 	return (
 		<CommandPalette
-			open
 			items={items}
 			onOpenChange={setOpen}
 			onSelect={(item) => {

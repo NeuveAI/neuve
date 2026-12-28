@@ -1515,12 +1515,9 @@ export const assessedOf = async (
     });
     files.set(section.path, held);
   }
-  const placed = Checkpoints.placeRequirements([...files.values()]);
+  const { guided } = Checkpoints.requirementPlacement([...files.values()]);
   const requirements = new Map(
-    [...files.keys()].map((path, i) => [
-      path,
-      placed[i]!.map((p) => p.requirement),
-    ]),
+    [...files.keys()].map((path, i) => [path, guided(i)]),
   );
   return { assessed, requirements };
 };

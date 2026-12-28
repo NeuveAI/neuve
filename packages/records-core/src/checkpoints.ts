@@ -693,8 +693,10 @@ export const requirementPlacement = <R extends Requirement>(
   const unavailable = new Map<string, Set<string>>();
   const onFile = (o: Occurrence) =>
     JSON.stringify([o.id, lineOrder(o.section).path]);
-  const disputeOf = (r: R) =>
-    r.agree === false && !r.agreementUnverified ? r : undefined;
+  const agreement = ({ requirement: r }: Occurrence) =>
+    r.agreementUnverified ? null : r.agree;
+  const disputeOf = (o: Occurrence) =>
+    agreement(o) === false ? o.requirement : undefined;
   const folded = new Map<
     string,
     {
@@ -714,7 +716,7 @@ export const requirementPlacement = <R extends Requirement>(
     }
     const was = folded.get(o.id);
     folded.set(o.id, {
-      dispute: was?.dispute ?? disputeOf(o.requirement),
+      dispute: was?.dispute ?? disputeOf(o),
       unverified: !!(was?.unverified || o.requirement.agreementUnverified),
       testable: (was?.testable ?? false) || o.requirement.testable,
       untested: was?.untested || o.requirement.untested || undefined,
@@ -738,7 +740,7 @@ export const requirementPlacement = <R extends Requirement>(
   });
   const withFold = (o: Occurrence) => {
     const fold = folded.get(o.id)!;
-    const dispute = disputeOf(o.requirement) ?? fold.dispute;
+    const dispute = disputeOf(o) ?? fold.dispute;
     const ids = unavailable.size ? unavailable.get(onFile(o)) : undefined;
     return {
       ...o.requirement,
@@ -790,7 +792,23 @@ export const requirementPlacement = <R extends Requirement>(
     occurrences[unit]!.flatMap(({ id, requirement }) =>
       !tied.has(id) || requirement.anchors.length > 0 ? [requirement] : [],
     );
-  return { checkpoints, local };
+  // The checkpoint is displayed once. Other files keep their own declarations for
+  // Guided, with the shared test obligation, never another file's agreement.
+  const guided = (unit: number) => [
+    ...checkpoints[unit]!.map(({ requirement }) => requirement),
+    ...occurrences[unit]!.flatMap((o) => {
+      const owner = home.get(o.id);
+      if (!owner || owner.path === lineOrder(o.section).path) return [];
+      return [
+        {
+          ...o.requirement,
+          agree: agreement(o),
+          sharedTestable: folded.get(o.id)!.testable,
+        },
+      ];
+    }),
+  ];
+  return { checkpoints, local, guided };
 };
 
 /**

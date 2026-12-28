@@ -3,11 +3,17 @@
 // between the interface library, Ace's own code and the browser. Tests without a browser have no
 // layout, no real focus and no touch, so only these notice when a change of library breaks one.
 import { expect, test } from "bun:test";
+import { execFileSync } from "node:child_process";
+import { dirname, join } from "node:path";
+
+import { GatewayClient } from "@ace/host/gateway-client";
 
 import type { Found, Page } from "./page";
 import { describeAce } from "./setup";
 
 const HEIGHT = 800;
+const CTRL = 2;
+const META = 4;
 const SHIFT = 8;
 
 /** The element is wholly inside a window this high. */
@@ -23,6 +29,24 @@ const answer = (page: Page, answers: Record<string, unknown>) =>
 			setTimeout(() => this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ id, ...answers[op] }) })));
 		};
 	})()`);
+
+/** Ace's own client, connected to the host at the address a page opens. */
+const connect = async (url: string) => {
+	const { host, hash } = new URL(url);
+	const client = new GatewayClient(`ws://${host}/ws`, hash.slice("#token=".length));
+	await new Promise<void>((open) => (client.onOpen = open));
+	return client;
+};
+
+/** Loads Ace again as on this platform, whichever one the tests run on. */
+const loadOn = async (page: Page, platform: "MacIntel" | "Win32", url: string) => {
+	await page.tab.send("Emulation.setUserAgentOverride", { userAgent: "", platform });
+	await page.tab.navigate(url);
+	await page.find("button", "Channel short");
+};
+
+/** The text of the item the open list has selected. */
+const selected = (page: Page) => page.tab.evaluate<string>(`document.querySelector("[role=option][aria-selected=true]").textContent`);
 
 const openPermissions = async (page: Page) => {
 	await page.press("button", "Permissions: Default");
@@ -189,17 +213,230 @@ describeAce("Ace's layers", (use, ace) => {
 	}));
 
 	// The palette has no button of its own to return to, only what had focus before.
-	test("the command palette gives focus back to where it was", use(async (page) => {
+	test("the command palette closes by Escape or its own key, and gives focus back to where it was", use(async (page) => {
+		for (const [close, modifiers] of [["Escape", 0], ["k", CTRL], ["k", META]] as const) {
+			await page.key("k", modifiers || CTRL);
+			await page.focuses("combobox", "Command Palette");
+			await page.type("set");
+			await page.key(close, modifiers);
+			await page.gone("dialog", "Command Palette");
+			await page.focuses("button", "Channel short");
+		}
+	}));
+
+	// On a Mac, Control+K is the shell's own key: it deletes to the end of the line.
+	test("a focused terminal gives up the system's key for the command palette, and keeps Control+K on a Mac", use(async (page) => {
+		for (const [platform, modifier] of [["Win32", CTRL], ["MacIntel", META]] as const) {
+			await loadOn(page, platform, ace().url);
+			await page.press("button", "New tab");
+			await page.press("menuitem", "Terminal");
+			try {
+				await page.focuses("textbox", "Terminal input");
+				await page.key("k", modifier);
+				await page.focuses("combobox", "Command Palette");
+				await page.key("k", modifier);
+				await page.gone("dialog", "Command Palette");
+				await page.focuses("textbox", "Terminal input");
+				if (platform === "MacIntel") await page.key("k", CTRL);
+				await page.rest();
+				expect(await page.all("dialog", "Command Palette")).toHaveLength(0);
+			} finally {
+				// The channel keeps its tabs, and the tests after this one open the same channel. A palette left open covers them.
+				await page.key("Escape");
+				await page.press("button", "Close Terminal");
+				await page.gone("tab", "Terminal");
+			}
+		}
+	}));
+
+	test("holding the command palette's key opens it once", use(async (page) => {
+		await page.hold("k", CTRL);
+		await page.rest();
+		expect(await page.all("dialog", "Command Palette")).toHaveLength(1);
+		await page.hold("k", CTRL);
+		await page.rest();
+		expect(await page.all("dialog", "Command Palette")).toHaveLength(0);
+	}));
+
+	// Chrome marks the key as composing; Safari ends the composition first and only the key's code tells.
+	test("Enter that confirms composed text runs no command", use(async (page) => {
 		await page.palette();
-		await page.focuses("textbox", "Command Palette");
-		await page.key("Escape");
+		await page.focuses("combobox", "Command Palette");
+		await page.tab.send("Input.imeSetComposition", { text: "settings", selectionStart: 8, selectionEnd: 8 });
+		await page.rest();
+		await page.key("Enter");
+		await page.rest();
+		expect(await page.all("dialog", "Command Palette")).toHaveLength(1);
+		await page.tab.send("Input.insertText", { text: "settings" });
+		await page.tab.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 229 });
+		await page.rest();
+		expect(await page.all("dialog", "Command Palette")).toHaveLength(1);
+		await page.key("Enter");
 		await page.gone("dialog", "Command Palette");
-		await page.focuses("button", "Channel short");
+		await page.find("dialog", "Settings");
+	}));
+
+	test("the rail and the command palette show the keys of the person's own system", use(async (page) => {
+		for (const [platform, keys] of [["MacIntel", ["⌘1", "⇧⌘B"]], ["Win32", ["Ctrl+1", "Ctrl+Shift+B"]]] as const) {
+			await loadOn(page, platform, ace().url);
+			await page.palette();
+			await page.focuses("combobox", "Command Palette");
+			const shown = await page.tab.evaluate<string[]>(`[
+				...document.querySelectorAll("nav a[href='#dashboard'] kbd"),
+				...[...document.querySelectorAll("[role=option]")].filter(({ textContent }) => /Dashboard|channels sidebar/.test(textContent)).map((option) => option.lastElementChild),
+			].map(({ textContent }) => textContent.replace(/[\u2066\u2069]/g, ""))`);
+			expect(shown).toEqual([keys[0], ...keys]);
+		}
+	}));
+
+	test("the command palette's items start under its field, and the last one scrolls into a short window", use(async (page) => {
+		const height = 320;
+		await page.palette();
+		const field = await page.find("combobox", "Command Palette");
+		await page.rest();
+		const [first] = await page.all("option");
+		expect(first!.top - field.bottom).toBeLessThan(16);
+		await page.size(height);
+		await page.rest();
+		await page.key("ArrowUp");
+		await page.rest();
+		const last = (await page.all("option")).at(-1)!;
+		expect(last.top).toBeGreaterThan(field.bottom);
+		expect(inside(last, height)).toBe(true);
+	}));
+
+	// The announcement waits for typing to pause, and by then the palette and its items are gone.
+	test("a command run right after its search is not announced as no results", use(async (page) => {
+		await page.palette();
+		await page.focuses("combobox", "Command Palette");
+		await page.tab.evaluate(`{
+			window.said = [];
+			new MutationObserver(() => said.push(...[...document.querySelectorAll("[role=status]")].map(({ textContent }) => textContent).filter(Boolean)))
+				.observe(document.body, { childList: true, characterData: true, subtree: true });
+		}`);
+		const heard = () => page.tab.evaluate<string[]>("new Promise((done) => setTimeout(() => done(said.splice(0)), 1000))");
+		await page.type("settings");
+		expect(await heard()).toContain("2 results");
+		await page.type(" ");
+		await page.key("Enter");
+		await page.find("dialog", "Settings");
+		expect(await heard()).not.toContain("No results");
+	}));
+
+	test("a search in the command palette selects its first match, whatever was selected before", use(async (page) => {
+		await page.palette();
+		await page.focuses("combobox", "Command Palette");
+		for (let press = 0; press < 4; press++) await page.key("ArrowDown");
+		await page.type("settings");
+		await page.key("Enter");
+		await page.find("dialog", "Settings");
+		await page.key("Escape");
+		await page.gone("dialog", "Settings");
+		// "Toggle channels sidebar" comes first in the list, and is the weaker match.
+		await page.palette();
+		await page.focuses("combobox", "Command Palette");
+		await page.type("toggle");
+		await page.rest();
+		expect(await selected(page)).toContain("Toggle navigation");
+	}));
+
+	// The channel's new name is a better match for the search than the item it had selected.
+	test("a channel renamed during a search in the command palette leaves the selected item selected", use(async (page) => {
+		const client = await connect(ace().url);
+		try {
+			const { id } = (await client.request<{ id: string; name: string }[]>({ op: "channels" })).find(({ name }) => name === "other")!;
+			const rename = (name: string) => client.request({ op: "channel", channel: id, request: { op: "rename", author: "owner", name } });
+			await page.palette();
+			await page.focuses("combobox", "Command Palette");
+			await page.type("team");
+			await page.rest();
+			try {
+				await rename("team");
+				await page.find("option", "project: team");
+				await page.rest();
+				expect(await selected(page)).toContain("Team settings");
+				await page.key("Enter");
+				await page.find("dialog", "Settings");
+			} finally {
+				await rename("other");
+			}
+		} finally {
+			client.close();
+		}
+	}));
+
+	// The project's name sorts before every other group, so each of these channels goes to the top of the list.
+	test("channels that come and go before any key is pressed leave the command palette's selected item selected", use(async (page) => {
+		const client = await connect(ace().url);
+		const project = join(dirname(ace().project), "acme");
+		const channels: Record<string, string> = {};
+		const create = async (name: string) => {
+			channels[name] = (await client.request<{ id: string }>({ op: "create", project, name })).id;
+		};
+		const remove = async (name: string) => {
+			await client.request({ op: "delete", channel: channels[name]! });
+			delete channels[name];
+		};
+		execFileSync("git", ["clone", "--quiet", ace().project, project]);
+		try {
+			await client.request({ op: "project-open", path: project });
+			await create("beta");
+			await page.tab.navigate(ace().url.replace("#", `?project=${encodeURIComponent(project)}#`));
+			await page.find("button", "Channel beta");
+			await page.palette();
+			await page.focuses("combobox", "Command Palette");
+			expect(await selected(page)).toContain("acme: beta");
+			await create("alpha");
+			await page.find("option", "acme: alpha");
+			await page.rest();
+			expect(await selected(page)).toContain("acme: beta");
+			// Away for a moment, as an item also is while the connection to the host drops.
+			const archive = (archived: boolean) => client.request({ op: "archive", channel: channels["beta"]!, archived });
+			await archive(true);
+			await page.gone("option", "acme: beta");
+			await page.rest();
+			expect(await selected(page)).toContain("acme: alpha");
+			await archive(false);
+			await page.find("option", "acme: beta");
+			await page.rest();
+			expect(await selected(page)).toContain("acme: beta");
+			await remove("beta");
+			await page.gone("option", "acme: beta");
+			await page.rest();
+			expect(await selected(page)).toContain("acme: alpha");
+			await create("aardvark");
+			await page.find("option", "acme: aardvark");
+			await page.rest();
+			expect(await selected(page)).toContain("acme: alpha");
+			await page.key("Enter");
+			await page.gone("dialog", "Command Palette");
+			await page.find("tab", "alpha");
+		} finally {
+			for (const name of Object.keys(channels)) await remove(name);
+			await client.request({ op: "project-remove", path: project });
+			client.close();
+		}
 	}));
 
 	// The palette goes as the dialog comes, so the dialog must return past it.
-	test("an address typed for a link is still there after the command palette", use(async (page) => {
+	test("the message box keeps its keys for bold and a link, and an address typed there is still there after the command palette", use(async (page) => {
+		const sidebar = () => page.tab.evaluate<string>("document.querySelector('nav[data-state]').dataset.state");
+		await loadOn(page, "MacIntel", ace().url);
+		const before = await sidebar();
 		await page.press("generic", "Message");
+		await page.key("b", META);
+		await page.type("x");
+		await page.rest();
+		expect(await page.tab.evaluate<string>("document.activeElement.querySelector('strong')?.textContent")).toBe("x");
+		// The channel keeps its draft, and the tests after this one write their own.
+		await page.key("Backspace");
+		expect(await sidebar()).toBe(before);
+		await page.key("k", META);
+		await page.focuses("textbox", "Link");
+		await page.rest();
+		expect(await page.all("dialog", "Command Palette")).toHaveLength(0);
+		await page.key("Escape");
+		await page.gone("textbox", "Link");
 		await page.press("button", "Link");
 		await page.focuses("textbox", "Link");
 		await page.type("https://example.com");
@@ -215,10 +452,10 @@ describeAce("Ace's layers", (use, ace) => {
 		for (const command of ["Settings", "Clone from URL"]) {
 			await page.focus("button", "New tab");
 			await page.palette();
-			await page.focuses("textbox", "Command Palette");
+			await page.focuses("combobox", "Command Palette");
 			await page.type(command);
 			await page.key("Enter");
-			await page.gone("textbox", "Command Palette");
+			await page.gone("combobox", "Command Palette");
 			await page.find("dialog");
 			await page.key("Escape");
 			await page.gone("dialog");

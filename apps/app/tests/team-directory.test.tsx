@@ -116,7 +116,7 @@ async function show(element: React.ReactNode) {
 	await settle();
 }
 const find = (name: string) =>
-	[...document.querySelectorAll<HTMLElement>("button, [role=radio]")].findLast((value) =>
+	[...document.querySelectorAll<HTMLElement>("button, [role=radio], [role=option]")].findLast((value) =>
 		value.getAttribute("aria-label") === name || value.textContent?.trim() === name
 	);
 async function click(name: string) {
