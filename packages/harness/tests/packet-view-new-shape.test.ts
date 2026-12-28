@@ -715,6 +715,39 @@ test("a conflicting checkpoint shows its own coverage alongside the original ass
   );
 });
 
+// Even when proof, cites and displayed words all match, the first assessment's coverage
+// cannot be attributed to the second condition.
+test("clipped checkpoints show the original coverage of the condition they name", async () => {
+  const { fixture, second } = await readWith({ spans: true });
+  const unit = second.batches[0]!.units[0]!;
+  const checkpoint = unit.checkpoints[0]!;
+  if (!("section" in checkpoint)) throw new Error("Missing section checkpoint");
+  const section = unit.sections.find((s) => s.key === checkpoint.section)!;
+  const requirements = section.assess!.easeOfValidation.requirements;
+  const original = requirements.find(
+    (r) => r.requirement === checkpoint.requirement,
+  )!;
+  const requirement = "The command retries…";
+  requirements.unshift(
+    {
+      ...original,
+      requirement,
+      clippedConditionId: null,
+      agree: false,
+      coverage: "shallow",
+    },
+    { ...original, requirement, clippedConditionId: "count" },
+  );
+  Object.assign(checkpoint, {
+    requirement,
+    clippedConditionId: "count",
+    proof: "conflicting",
+  });
+  expect(describePacket(second)).toContain(
+    `      requirement CONFLICTING (coverage shallow, recorded coverage solid): ${requirement} [proof ${tail(fixture.namedProof)}]`,
+  );
+});
+
 // A failed listing leaves availability unknown only for its run. A receipt can also contain
 // checkpoints with recorded observations and batches frozen by a different run.
 test("a failed proof listing cannot make an empty checkpoint read Missing", async () => {

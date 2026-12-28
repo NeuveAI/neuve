@@ -574,6 +574,7 @@ const sectionLines = (
       const recorded = requirements.find(
         (requirement) =>
           requirement.requirement === checkpoint.requirement &&
+          requirement.clippedConditionId === checkpoint.clippedConditionId &&
           Checkpoints.requirementIdentity(requirement) === identity,
       )?.coverage;
       const coverage = Checkpoints.coverageOfState(checkpoint.proof);

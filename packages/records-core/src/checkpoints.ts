@@ -456,6 +456,7 @@ export const unitCheckpoints = (options: {
 export interface SectionCheckpoint extends Omit<Checkpoint, "cites"> {
   /** The key of the section that {@link placeRequirements} selects for this checkpoint. */
   readonly section: string;
+  readonly clippedConditionId?: string | null;
   readonly cites: ReadonlyArray<string>;
 }
 
@@ -466,7 +467,7 @@ type JudgedRequirement = NonNullable<
 /** Placement needs the same fields before and after the proof state is written. */
 type Requirement = Pick<
   JudgedRequirement,
-  "requirement" | "agree" | "testable" | "untested"
+  "requirement" | "clippedConditionId" | "agree" | "testable" | "untested"
 > & {
   readonly cites: ReadonlyArray<string>;
   readonly kinds: ReadonlyArray<ProofKind>;
@@ -496,6 +497,19 @@ export interface PlacedSection<R extends Requirement = JudgedRequirement> {
 
 const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 const asSet = (values: ReadonlyArray<string>) => [...new Set(values)].sort();
+
+/** A clipped display string cannot name a condition, even one that ends in a literal ellipsis. */
+export const namesCondition = (
+  r: Pick<Requirement, "requirement" | "clippedConditionId">,
+  condition: {
+    readonly text: string;
+    readonly conditionId?: string | undefined;
+  },
+) =>
+  r.clippedConditionId === undefined
+    ? r.requirement === condition.text
+    : r.clippedConditionId !== null &&
+      r.clippedConditionId === condition.conditionId;
 
 /**
  * What identifies copies of a requirement: its text trimmed, with each run of
@@ -556,7 +570,7 @@ export const placeRequirements = <R extends Requirement>(
         (requirement) => ({
           id: JSON.stringify([
             section.checkpointBatch,
-            section.conditions?.find((c) => c.text === requirement.requirement)
+            section.conditions?.find((c) => namesCondition(requirement, c))
               ?.conditionId,
             requirementIdentity(requirement),
           ]),
@@ -687,11 +701,16 @@ export const sectionCheckpoints = (options: {
         options.attached,
       );
       return {
-        checkpoints: checkpoints.map((checkpoint, at): SectionCheckpoint => ({
-          ...checkpoint,
-          section: requirements[at]!.section,
-          cites: requirements[at]!.requirement.cites,
-        })),
+        checkpoints: checkpoints.map((checkpoint, at): SectionCheckpoint => {
+          const { section, requirement } = requirements[at]!;
+          const { clippedConditionId, cites } = requirement;
+          return {
+            ...checkpoint,
+            section,
+            ...(clippedConditionId === undefined ? {} : { clippedConditionId }),
+            cites,
+          };
+        }),
         proofCurrency,
       };
     }),

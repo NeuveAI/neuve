@@ -361,6 +361,15 @@ export const assessStep = (p: {
   const repair = (raw: unknown, index: ReadingIndex) =>
     assessRepair(raw, index, tested);
   const checks = checksOf(issues, reading.index);
+  const compose = composeWith<AnyAssessAnswer>(
+    "assess",
+    reading,
+    emptyAssess,
+    repair,
+    issues,
+    checks.first,
+    p.by,
+  );
   return withOffered<AnyAssessAnswer, AssessStored>({
     spec: {
       stage: p.stage,
@@ -397,15 +406,17 @@ export const assessStep = (p: {
       proofs: [...reading.proofIds].sort(),
       listed: listedDigest(reading),
     },
-    compose: composeWith<AnyAssessAnswer>(
-      "assess",
-      reading,
-      emptyAssess,
-      repair,
-      issues,
-      checks.first,
-      p.by,
-    ),
+    compose: (result) => {
+      const stored: AssessStored = compose(result);
+      // Assess can precede Frame. Repair keeps requirement positions, even when it clips text.
+      const given = result.repairedFrom ?? result.output;
+      for (const [i, r] of stored.answer.requirements.entries()) {
+        const text = given?.requirements[i]?.t;
+        if (text !== undefined && text !== r.t)
+          r.wordingDigest = sha256Hex(text);
+      }
+      return stored;
+    },
     schema: AssessStored,
     note: (stored) =>
       `${stored.sections.length - stored.unanswered.length} of ${stored.sections.length} sections answered; source ${stored.source}`,
@@ -590,15 +601,22 @@ export const assessOutcomes = (
     plan,
   );
   const listed = new Map(proofs.map((p) => [p.id, p]));
+  const clipped = new Map<number, string | null>();
   const answer = {
     ...stored.answer,
-    requirements: stored.answer.requirements.map((requirement) => {
+    requirements: stored.answer.requirements.map((requirement, i) => {
       // Fold copies only after each one has established any exemption from testing.
       const applicable = {
         ...requirement,
         testable: testableRequirement(requirement),
       };
-      const row = conditions.find((c) => c.text === requirement.t);
+      const { wordingDigest } = requirement;
+      const row = conditions.find((c) =>
+        wordingDigest === undefined
+          ? c.text === requirement.t
+          : sha256Hex(c.text) === wordingDigest,
+      );
+      if (wordingDigest !== undefined) clipped.set(i, row?.conditionId ?? null);
       if (!row) return applicable;
       const eligible = (id: string) => {
         const proof = listed.get(id);
@@ -611,7 +629,7 @@ export const assessOutcomes = (
       };
     }),
   };
-  return outcomesOf(stored, assessExpand(answer, index));
+  return outcomesOf(stored, assessExpand(answer, index, clipped));
 };
 
 /** Each section's Lane review outcome from a stored step output and the plan: an unanswered section is not judged (`failed`). */

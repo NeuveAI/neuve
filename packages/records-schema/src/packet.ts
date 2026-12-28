@@ -1058,6 +1058,8 @@ const JudgedFactor = z.looseObject({
  */
 const JudgedRequirement = z.looseObject({
   requirement: z.string(),
+  /** Only when clipped: the condition the original words matched, or null for no match. */
+  clippedConditionId: z.string().nullable().optional(),
   cites: LocalIds,
   coverage: z.enum(["missing", "shallow", "solid"]),
   proof: z.array(z.string()),

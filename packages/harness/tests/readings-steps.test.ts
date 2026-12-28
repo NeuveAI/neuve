@@ -297,6 +297,56 @@ const result = <O>(
   modelCalls: status === "backstop" ? 0 : 1,
 });
 
+// A repaired submission is already clipped by composition time. Only its original words can
+// distinguish its condition from another with the same displayed prefix.
+test("a repaired Assess answer checks a long requirement against its original condition", () => {
+  const base = build();
+  const t =
+    "Counting returns the number of items from the parsed list, including items with repeated names.";
+  const assess = assessOf(base, [
+    {
+      id: "p1",
+      kind: "log",
+      requirement: t,
+      scopeItem: "other",
+      currency: { "src/parse.ts": "current" },
+    },
+  ]);
+  const answer: AssessAnswer = {
+    classes: [
+      { S: [1], c: "l", v: "e", F: [], R: [0], person: null, gaps: null },
+    ],
+    factors: [],
+    impact: [],
+    requirements: [
+      {
+        t,
+        kinds: ["log"],
+        cites: ["p1"],
+        proof: ["p1"],
+        agree: true,
+        testable: true,
+        untested: "",
+      },
+    ],
+  };
+  const repaired = assess.spec.repair!(answer);
+  const stored = AssessStored.parse(
+    assess.compose({ ...result("submitted", repaired), repairedFrom: answer }),
+  );
+  const short = stored.answer.requirements[0]!.t;
+  expect(short).toEndWith("…");
+  expect(JSON.stringify(stored.answer)).not.toContain(t);
+  const [first] = assessOutcomes(stored, base.plan, [
+    { conditionId: "other", text: short },
+    { conditionId: "original", text: t },
+  ]);
+  if (!first?.outcome.judged) throw new Error("Missing first assessment");
+  expect(first.outcome.judgement.easeOfValidation.requirements).toMatchObject([
+    { requirement: short, proof: [], cites: [] },
+  ]);
+});
+
 // A failed reading must end as "not judged", never as an approval.
 test("a backstop leaves every section not judged, and an answer missing one section leaves exactly that one", () => {
   const base = build();

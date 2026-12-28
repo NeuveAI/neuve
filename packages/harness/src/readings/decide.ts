@@ -143,6 +143,7 @@ export interface DecideInput {
 /** A requirement as stored: as the reading wrote it, with what code set. */
 export interface StoredRequirement {
   readonly requirement: string;
+  readonly clippedConditionId?: string | null;
   readonly cites: ReadonlyArray<string>;
   readonly coverage: "missing" | "shallow" | "solid";
   readonly proof: ReadonlyArray<string>;
@@ -376,6 +377,9 @@ const storedAssess = (
         const proof = coverageOf(r, input.proof.records, statuses);
         return {
           requirement: r.requirement,
+          ...(r.clippedConditionId === undefined
+            ? {}
+            : { clippedConditionId: r.clippedConditionId }),
           cites: r.cites,
           coverage: proof.coverage,
           proof: r.proof,

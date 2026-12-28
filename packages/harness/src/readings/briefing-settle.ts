@@ -350,12 +350,16 @@ const STATE_WORDS = [
 export const verificationOf = (
   checkpoints: ReadonlyArray<{
     readonly requirement: string;
+    readonly clippedConditionId?: string | null | undefined;
     readonly state: string;
   }>,
   proofListingFailed = false,
 ): string => {
   const distinct = new Map(
-    checkpoints.map((c) => [JSON.stringify([c.requirement, c.state]), c.state]),
+    checkpoints.map(({ requirement, clippedConditionId, state }) => [
+      JSON.stringify({ requirement, clippedConditionId, state }),
+      state,
+    ]),
   );
   const states = [...distinct.values()];
   if (states.length === 0) return "No unit of this batch names a checkpoint.";

@@ -132,6 +132,7 @@ export interface RowBasis {
   readonly conditionId?: string | undefined;
   readonly requirements: ReadonlyArray<{
     readonly requirement: string;
+    readonly clippedConditionId?: string | null;
     readonly kinds: ReadonlyArray<ProofKind>;
     readonly proof: ReadonlyArray<string>;
     /** Older readings retained only the kinds and IDs. */
@@ -161,7 +162,7 @@ export const requirementsForRow = (
 ) =>
   requirements.filter(
     (r) =>
-      r.requirement === row.text ||
+      Checkpoints.namesCondition(r, row) ||
       r.proof.some((id) => {
         const proof = lookup(id);
         return proof !== undefined && servesRow(proof, row);

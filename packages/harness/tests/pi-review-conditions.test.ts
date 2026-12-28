@@ -22,6 +22,7 @@ import {
   PublishedPackets,
   Retention,
   mintUlid,
+  sha256Hex,
   Blobs,
 } from "@neuve/records-core";
 import { z } from "zod";
@@ -1682,19 +1683,20 @@ test("Assess respects condition IDs and test exemptions, and Verify receives eve
   });
 }, 120_000);
 
-// A condition's exact spelling can be the behaviour under test. Folding it into a different
-// row would let Lane's listed candidates stand in for proof that Assess explicitly left empty.
-test("case and spaces in stated requirements keep each row's own missing proof", async () => {
-  const stated = [
-    'Calling greet("Ada") prints "Hi Ada".',
-    'Calling greet("ADA") prints "Hi ADA".',
-    'Calling greet("Ada") prints "Hi  Ada".',
-  ];
+/** Each condition has two candidates. Only the named requirement relies on them. */
+const exactConditions = async (
+  name: string,
+  stated: string[],
+  requirements = stated,
+  backed?: string,
+) => {
   const cycleId = mintUlid();
+  const where = join(directory, name);
+  const linked = ["D1", "D2", "D3"];
   const cited: string[][] = [];
   let records: Records | undefined;
   const result = await runReview({
-    directory: join(directory, "exact-conditions"),
+    directory: where,
     base,
     head,
     cycleId,
@@ -1710,7 +1712,7 @@ test("case and spaces in stated requirements keep each row's own missing proof",
     },
     answer: answerer({
       frame: { goal: "Name the caller", stratum: "nothing", sourceIds: [] },
-      linked: ["D1", "D2", "D3"],
+      linked,
       assessment: () => ({
         classes: [
           {
@@ -1718,45 +1720,70 @@ test("case and spaces in stated requirements keep each row's own missing proof",
             c: "l",
             v: "e",
             F: [],
-            R: [0, 1, 2],
+            R: requirements.map((_, i) => i),
             person: null,
             gaps: null,
           },
         ],
         factors: [],
         impact: [],
-        requirements: stated.map((t) => ({
+        requirements: requirements.map((t) => ({
           t,
           kinds: ["test-run", "log"],
           cites: ["1n1"],
           testedBy: [],
           testable: true,
           untested: "",
-          proof: [],
+          proof: t === backed ? cited[stated.indexOf(t)]! : [],
           agree: true,
         })),
       }),
       rows: () =>
-        cited.map((cites, i) => ({
-          row: `D${i + 1}`,
+        linked.map((row, i) => ({
+          row,
           reading: "The message names the caller.",
           status: "met",
-          cites,
+          cites: cited[i]!,
         })),
     }),
   });
   expect(result.outcome.status).toBe("completed");
-  const packet = await runIn(records!)(PublishedPackets.readStanding(cycleId));
+  const packet = await runIn(records!)(
+    PublishedPackets.readStanding(cycleId, { repository: join(where, "repo") }),
+  );
   if (packet?.kind !== "packet.published@2")
     throw new Error("Missing published review");
   const unit = packet.batches[0]!.units[0]!;
   const rows = packet.conditions!.rows;
-  keep("exact-conditions.json", {
+  keep(`${name}.json`, {
     cited,
     rows,
     unit,
+    digest: packet.batches[0]!.digest,
     judged: judgedRows(result),
   });
+  return {
+    rows,
+    unit,
+    cited,
+    result,
+    records: records!,
+    digest: packet.batches[0]!.digest,
+  };
+};
+
+// A condition's exact spelling can be the behaviour under test. Folding it into a different
+// row would let Lane's listed candidates stand in for proof that Assess explicitly left empty.
+test("case and spaces in stated requirements keep each row's own missing proof", async () => {
+  const stated = [
+    'Calling greet("Ada") prints "Hi Ada".',
+    'Calling greet("ADA") prints "Hi ADA".',
+    'Calling greet("Ada") prints "Hi  Ada".',
+  ];
+  const { rows, unit, cited, result, records } = await exactConditions(
+    "exact-conditions",
+    stated,
+  );
   expect(unit.checkpoints.map((c) => [c.requirement, c.proof])).toEqual(
     stated.map((text) => [text, "missing"]),
   );
@@ -1771,7 +1798,78 @@ test("case and spaces in stated requirements keep each row's own missing proof",
   expect(
     result.sent.some(({ agent }) => agent.startsWith("verify.claim.")),
   ).toBe(false);
-  expect(await attachedEvents(records!)).toEqual([]);
+  expect(await attachedEvents(records)).toEqual([]);
+}, 120_000);
+
+// Four requirements shorten to the third condition’s literal wording. Clipping cannot erase
+// their checks or give the third a new one. The last has a checkpoint but lies beyond Frame.
+test("clipped requirements keep their original conditions and never match by the displayed prefix", async () => {
+  const prefix =
+    "The greeting must give the caller by name and leave the text of the name as originally";
+  const first = `${prefix} provided by the caller.`;
+  const second = `${prefix} entered twice.`;
+  const short = `${prefix}…`;
+  const other = `${prefix} recorded in the archive.`;
+  const last = `${prefix} specified by the caller.`;
+  const { rows, unit, result, records, digest, cited } = await exactConditions(
+    "clipped-conditions",
+    [first, second, short, "Greet once.", "End on a newline.", last],
+    [first, second, other, last],
+    last,
+  );
+  expect(unit.checkpoints.map((c) => [c.requirement, c.proof])).toEqual([
+    [short, "missing"],
+    [short, "missing"],
+    [short, "missing"],
+    [short, "proven"],
+  ]);
+  expect(unit.checkpoints[3]!.records.map((r) => r.eventId).sort()).toEqual(
+    cited[5]!.toSorted(),
+  );
+  expect(rows[5]).toMatchObject({
+    text: last,
+    units: [],
+    gaps: [{ reason: "past-the-limit", unitIds: [] }],
+  });
+  expect(digest?.verification).toBe(
+    "4 checkpoints across this batch's units: 1 proven and 3 without proof.",
+  );
+  expect(
+    unit.checkpoints.map((c) => "section" in c && c.clippedConditionId),
+  ).toEqual([
+    rows[0]!.conditionId,
+    rows[1]!.conditionId,
+    null,
+    rows[5]!.conditionId,
+  ]);
+  expect(unit.content.guided?.implied).toMatchObject([
+    { clippedConditionId: rows[0]!.conditionId },
+    { clippedConditionId: rows[1]!.conditionId },
+    { clippedConditionId: null },
+    { clippedConditionId: rows[5]!.conditionId },
+  ]);
+  expect(JSON.stringify(unit)).not.toContain("wordingDigest");
+  expect(
+    rows
+      .slice(0, 3)
+      .map((r) => [r.text, r.units[0]?.proofState, r.units[0]?.status]),
+  ).toEqual([
+    [first, "missing", "no-evidence"],
+    [second, "missing", "no-evidence"],
+    [short, "proven", "met"],
+  ]);
+  expect(
+    (await attachedEvents(records)).flatMap((e) => e.payload.conditions),
+  ).toEqual([rows[2]!.conditionId]);
+  const sent = result.sent.filter(({ agent }) =>
+    agent.startsWith("verify.claim."),
+  );
+  expect(sent).toHaveLength(1);
+  const offered = JSON.stringify(result.sent);
+  expect(offered).not.toContain("recorded in the archive.");
+  expect(offered).not.toContain("clippedConditionId");
+  for (const text of [first, second, other, last])
+    expect(offered).not.toContain(sha256Hex(text));
 }, 120_000);
 
 const two = {

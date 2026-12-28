@@ -279,13 +279,14 @@ export interface SettledGuidedRow {
     readonly text: string;
     readonly cites: ReadonlyArray<string>;
   };
-  /** No stored field ties a requirement to a row: they are the unit's `implied`. */
+  /** Requirements are listed once for the unit in `implied`. */
   readonly requirements: ReadonlyArray<never>;
 }
 
 /** A validation requirement of the unit with no row as its basis. */
 export interface SettledRequirement {
   readonly requirement: string;
+  readonly clippedConditionId?: string | null;
   readonly kinds: ReadonlyArray<string>;
   readonly proof: ReadonlyArray<string>;
 }
@@ -432,6 +433,7 @@ const SettledCommentSchema = z.strictObject({
 
 const Requirement = z.strictObject({
   requirement: z.string(),
+  clippedConditionId: z.string().nullable().optional(),
   kinds: z.array(z.string()),
   proof: z.array(z.string()),
 });
@@ -2192,6 +2194,9 @@ const guidedOf = (input: {
     for (const r of entry.assess?.easeOfValidation.requirements ?? []) {
       const requirement = {
         requirement: r.requirement,
+        ...(r.clippedConditionId === undefined
+          ? {}
+          : { clippedConditionId: r.clippedConditionId }),
         kinds: [...r.kinds],
         proof: [...new Set(r.proof)].sort(),
       };
@@ -3290,6 +3295,7 @@ export const settledBatches = (input: SettledInput): SettledOutput => {
                   .requirements ?? []
               ).map((r) => ({
                 requirement: r.requirement,
+                clippedConditionId: r.clippedConditionId,
                 state: r.proofState,
               }))
             : [],

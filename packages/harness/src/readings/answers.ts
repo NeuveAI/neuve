@@ -232,6 +232,8 @@ const TestedRequirement = z.strictObject({
 const StoredRequirement = z.strictObject({
   ...Requirement.shape,
   testedBy: AssessCites.optional(),
+  /** Original wording when code clipped `t`. Only storage can supply this digest. */
+  wordingDigest: z.string().optional(),
 });
 
 /** The Assess answer's schema over the effects its impact entries may give. */
@@ -1359,6 +1361,8 @@ export interface AssessJudgement {
     readonly level: "easy" | "hard";
     readonly requirements: ReadonlyArray<{
       readonly requirement: string;
+      /** Only when clipped: the condition the original words matched, or null for no match. */
+      readonly clippedConditionId?: string | null;
       readonly cites: ReadonlyArray<string>;
       readonly proof: ReadonlyArray<string>;
       readonly kinds: ReadonlyArray<RowProof["kind"]>;
@@ -1439,6 +1443,7 @@ const anchorsOf = (
 export const assessExpand = (
   raw: unknown,
   index: ReadingIndex,
+  clippedConditions?: ReadonlyMap<number, string | null>,
 ): ReadonlyArray<{
   readonly section: number;
   readonly key: string;
@@ -1483,8 +1488,10 @@ export const assessExpand = (
         level: easy ? "easy" : "hard",
         requirements: requirements.map((i) => {
           const r = requirementsOf(answer)[i]!;
+          const clippedConditionId = clippedConditions?.get(i);
           return {
             requirement: r.t,
+            ...(clippedConditionId === undefined ? {} : { clippedConditionId }),
             cites: stableOf(index, r.cites),
             proof: [...new Set(r.proof)],
             kinds: [...new Set(r.kinds)],
