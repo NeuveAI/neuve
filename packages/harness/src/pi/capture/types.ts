@@ -1,3 +1,4 @@
+import { Blobs } from "@neuve/records-core";
 import { Data } from "effect";
 import { z } from "zod";
 import { PiUsage } from "./usage.ts";
@@ -37,7 +38,7 @@ export interface DumpLimits {
 }
 
 export const DEFAULT_LIMITS: DumpLimits = {
-  manifestBytes: 16 * 1024 * 1024,
+  manifestBytes: Blobs.CAPTURE_MANIFEST_BYTES,
   objectBytes: 512 * 1024 * 1024,
   totalBytes: 4 * 1024 * 1024 * 1024,
   journalBytes: 2 * 1024 * 1024 * 1024,

@@ -189,9 +189,13 @@ export const RequestSchema = z.discriminatedUnion("op", [
 		file: z.string(),
 		state: z.enum(["committed", "uncommitted", "untracked"]).optional(),
 	}),
-	z.strictObject({ op: z.literal("history"), chat, before: id, turns, ...replayFlags }),
+	z.strictObject({ op: z.literal("history"), chat, before: id.optional(), through: id.optional(), turns, ...replayFlags })
+		.refine((value): value is Extract<Request, { op: "history" }> => (value.before === undefined) !== (value.through === undefined), {
+			message: "Choose exactly one of before and through.",
+		}),
 	z.strictObject({
 		op: z.literal("watch"),
+		channelApprovals: z.literal(true).optional(),
 		chat,
 		turns: turns.optional(),
 		after: id.optional(),
@@ -205,6 +209,8 @@ export const RequestSchema = z.discriminatedUnion("op", [
 		planComments: z.boolean().optional(),
 		builds: z.boolean().optional(),
 		panels: z.boolean().optional(),
+	}).refine(value => !value.channelApprovals || Object.keys(value).length === 2, {
+		message: "Watch channel approvals separately.",
 	}).refine(({ after, turns }) => after === undefined || turns === undefined, {
 		message: "Choose either after or turns.",
 		path: ["after"],

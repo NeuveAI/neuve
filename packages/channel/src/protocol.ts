@@ -144,6 +144,13 @@ export type ApprovalRequest = Record<string, JSONType> & {
 	| { toolName?: never; work: WorkKind }
 );
 
+export type ApprovalHistory = {
+	/** Messages that led to these requests, once each, without images or files. */
+	messages: Pick<Extract<Event, { kind: "message" }>, "entry" | "at" | "author" | "label" | "text" | "system" | "deleted" | "edited">[];
+	/** Requests without a known message or step have no entry. */
+	origins: Record<string, { message?: EntryId; step?: { entry: EntryId; call: string; result?: EntryId; failed?: true } }>;
+};
+
 export type ApprovalRequestsState = { requests: ApprovalRequest[] };
 
 /** Forks start empty because each request belongs to a turn in its original chat. */
@@ -819,11 +826,17 @@ export type Request =
 	| { op: "approval-answer"; chat?: ChatId; author: string; requestId: string; decision: ApprovalDecision }
 	| { op: "tool-image"; chat: ChatId; call: string; index: number }
 	| { op: "chat-file"; chat: ChatId; path: string }
-	/** Read older transcript entries before the supplied entry, then return one HistoryPage. */
-	| ({ op: "history"; chat?: ChatId; before: number; turns: number } & ReplayFlags)
+	/** Read a page excluding before or including through. */
+	| ({ op: "history"; chat?: ChatId; turns: number } & ReplayFlags & ({ before: EntryId; through?: never } | { through: EntryId; before?: never }))
 	/** Replay the chat's transcript, then stream its events until the connection closes. */
 	| ({
 		op: "watch";
+		/**
+		 * A separate watch for every chat’s permission requests, without transcript replay.
+		 * `live` means every request stored when the watch opened has been sent.
+		 * A request made during the first read may arrive just after `live` as an update.
+		 */
+		channelApprovals?: true;
 		chat?: ChatId;
 		/** Replay only the newest this many turns. */
 		turns?: number;
@@ -1000,9 +1013,10 @@ export type Event =
 	}
 	/**
 	 * The chat's complete list of open, answered, and closed approval requests, oldest opening
-	 * first. Sent on attachment and every change when the watch opts in with `approvals`.
+	 * first. Only the separate channelApprovals watch includes history. A chat watch
+	 * opts in to the requests alone with approvals.
 	 */
-	| { kind: "approval-requests"; chat: ChatId; requests: ApprovalRequest[] }
+	| { kind: "approval-requests"; chat: ChatId; requests: ApprovalRequest[]; history?: ApprovalHistory }
 	/** Durable retry projection, sent initially and on every transition. */
 	| { kind: "turn-retry-status"; chat: ChatId; status?: TurnRetryStatus }
 	/** `author` is writing in the chat; live only, and stale once a few seconds pass without another. */

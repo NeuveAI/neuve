@@ -132,6 +132,31 @@ describeAce("Ace's buttons", (use, ace) => {
 		expect(await sent()).toBe(0);
 	}));
 
+	// The first tooltip of a page adds a stylesheet, which must not take away the row it opens from.
+	test("the first Tab and the first tap after a page load show why, and the button keeps the keyboard", use(async (page) => {
+		await guest(page);
+		await page.press("button", "Channel other");
+		for (const how of ["Tab", "tap"]) {
+			await page.moveTo(1, 1);
+			await page.tab.send("Page.reload");
+			await page.find("button", REVIEW);
+			await page.rest();
+			if (how === "tap") await page.tap(await page.find("button", REVIEW));
+			else {
+				// From the chat, past nothing that has a tooltip. Right goes through the controls of a row that is one stop.
+				await page.tab.evaluate(`document.querySelector("[role=tabpanel]").focus()`);
+				const on = (what: string) => page.tab.evaluate<boolean>(what);
+				for (let presses = 0; presses < 60 && !(await on(`document.activeElement.textContent.trim() === "${REVIEW}"`)); presses++) {
+					await page.key((await on("document.activeElement.matches('[data-row]')")) ? "ArrowRight" : "Tab");
+				}
+			}
+			await page.find("tooltip", REASON);
+			await page.rest();
+			await page.find("tooltip", REASON);
+			await page.focuses("button", REVIEW);
+		}
+	}));
+
 	// The bubble is a layer that stays while the pointer or the keyboard does, whatever becomes of its words.
 	test("the reason goes once the button can be used, and the button keeps the keyboard", use(async (page) => {
 		await guest(page);
@@ -253,6 +278,43 @@ describeAce("Ace's buttons", (use, ace) => {
 		await page.rest();
 		expect(await misfit(page)).toEqual([]);
 		await forget(page);
+	}));
+
+	// The chat breaks lines and places rows by the widths of the text, which another font changes.
+	test("a reply is as tall once its fonts load late as when they were there first, on screen or away from it", use(async (page) => {
+		const height = () => page.tab.evaluate<number>("[...document.querySelectorAll('[data-slot=scroll-view] [style*=content-visibility]')].find((row) => row.textContent.includes('gives up'))?.getBoundingClientRect().height ?? 0");
+		const settled = async () => {
+			await page.wait("the reply", async () => (await height()) > 0);
+			await page.rest();
+			return height();
+		};
+		const loaded = () => page.tab.evaluate<boolean>("[...document.fonts].some((font) => font.status === 'loaded')");
+		await page.press("button", "Channel long");
+		await page.find("tab", "long");
+		await page.rest();
+		ace().play([{ text: "The worker retries three times and then gives up. ".repeat(80) }]);
+		await page.press("generic", "Message");
+		await page.type("explain");
+		await page.key("Enter");
+		await settled();
+		await page.tab.send("Page.reload");
+		const right = await settled();
+		const held: string[] = [];
+		page.tab.on("Fetch.requestPaused", ({ requestId }) => void held.push(requestId as string));
+		await page.tab.send("Fetch.enable", { patterns: [{ urlPattern: "*.woff2*" }] });
+		for (const away of [false, true]) {
+			await page.tab.send("Page.reload", { ignoreCache: true });
+			expect(await settled()).not.toBe(right);
+			expect(await loaded()).toBe(false);
+			if (away) {
+				await page.press("link", "Dashboard");
+				await page.wait("the chat to go", () => page.tab.evaluate<boolean>("!document.querySelector('[data-slot=scroll-view]')"));
+			}
+			for (const requestId of held.splice(0)) await page.tab.send("Fetch.continueRequest", { requestId });
+			await page.wait("the fonts", loaded);
+			if (away) await page.press("link", "Channels");
+			expect({ away, height: await settled() }).toEqual({ away, height: right });
+		}
 	}));
 
 	test("on a touch screen every button takes a finger, wide and narrow", use(async (page) => {

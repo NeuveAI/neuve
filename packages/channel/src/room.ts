@@ -9,6 +9,7 @@ import type {
 import {
 	CompactionTask,
 	defineEntry,
+	type EntryId,
 	type EntryRecord,
 	type JsonObject,
 	type PromptSection,
@@ -20,6 +21,21 @@ import { utf8 } from "./bytes";
 import { MetadataDoc } from "./metadata";
 import { type AgentRole, type Image, isAgent, MAX_IMAGES, PERSON_LABEL, type TextFile } from "./protocol";
 export { isAgent };
+
+/** Reads entries in order and returns the ID of the message that started the current turn, or undefined before the first turn. */
+export function turnTracker() {
+	let turn: EntryId | undefined;
+	let running = false;
+	return function advance(entry: EntryRecord) {
+		const message = entry.model?.[0];
+		if (message?.role === "assistant") running = message.content.some(block => block.type === "toolCall");
+		else if (entry.kind === "pi.user") {
+			if (entry.byTaskId === undefined || !running) turn = entry.id;
+			running = true;
+		}
+		return turn;
+	};
+}
 
 /** A human message that did not invoke an agent. */
 export const MessageEntry = defineEntry<{ author: string; text: string }>("ace.message");

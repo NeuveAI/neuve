@@ -39,11 +39,11 @@ import { EFFORTS, useModels } from "./model-choice";
 import { usePanelFacts } from "./panel-state";
 import { Canvas } from "./panels/canvas";
 import { Diff, GROUPS } from "./panels/diff";
+import { late } from "./panels/late";
 import { Live } from "./panels/live";
 import { Note } from "./panels/note";
 import { Plan } from "./panels/plan";
 import { Review } from "./panels/review";
-import { Terminal } from "./panels/terminal";
 import { WorkLog } from "./panels/work-log";
 import { placement } from "./placement";
 import { readAgain, usePull, usePulls } from "./pull";
@@ -51,6 +51,8 @@ import { decisionSource, routeLabel } from "./route-label";
 import { openReview } from "./review-destination";
 import { channelUsage, chatCost, NO_COUNT } from "./routing-data";
 import type { Item } from "./transcript";
+
+const Terminal = late("Terminal", () => import("./panels/terminal").then(({ Terminal }) => Terminal));
 
 export type ChannelDraft = { channel: string; text: string };
 

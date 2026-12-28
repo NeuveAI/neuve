@@ -1,0 +1,5 @@
+/* While a grip is dragged the root names the cursor, and the whole page holds it. */
+:root[style*="--resize-cursor"],
+:root[style*="--resize-cursor"] * {
+	cursor: var(--resize-cursor) !important;
+}
