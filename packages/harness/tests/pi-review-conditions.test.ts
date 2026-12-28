@@ -31,6 +31,7 @@ import { z } from "zod";
 import { testProof } from "../../records-core/tests/new-shape-support.ts";
 import type { AssessTestedAnswer } from "../src/readings/answers.ts";
 import { recordedLane, type RecordedEntry } from "../src/lane-rule.ts";
+import { describePacket } from "../src/packet-view.ts";
 import { VERIFY_INPUT_CHARS } from "../src/verify.ts";
 import {
   runReview,
@@ -787,6 +788,78 @@ test("a fallback packet accounts for conditions without claiming any was met", a
     { reason: "past-the-limit" },
   ]);
 }, 120_000);
+
+// A failed Frame cannot turn excluded proof into an empty receipt. Both
+// publishers need the exclusions even when there were no sections to read.
+test.each(["sections", "without-readings", "empty"] as const)(
+  "when Frame fails with no recorded condition, the packet retains unmatched proof (%s)",
+  async (mode) => {
+    const cycleId = mintUlid();
+    let records: Records | undefined;
+    const ids: string[] = [];
+    const answer = answerer({ frame: {}, linked: [], rows: () => [] });
+    const result = await runReview({
+      directory: join(directory, `no-condition-${mode}`),
+      base,
+      head,
+      cycleId,
+      message: "Greet the caller by name",
+      configure: async (input) => {
+        records = input.records as unknown as Records;
+        await openOnBranch(records, cycleId, input, []);
+        if (mode !== "empty")
+          for (const unnamed of [undefined, "Earlier wording"])
+            ids.push(
+              await recordProof(
+                records,
+                input,
+                input.headOid,
+                "log",
+                "retired",
+                "src/greet.ts",
+                unnamed,
+              ),
+            );
+        if (mode !== "without-readings") return input.config;
+        const { readings: _readings, ...withoutReadings } = input.config;
+        return withoutReadings;
+      },
+      answer: (agent, messages, hunks) =>
+        agent === "frame"
+          ? fauxAssistantMessage("No goal submitted.")
+          : answer(agent, messages, hunks),
+    });
+    expect(result.outcome.status).toBe("completed");
+    const packet = await runIn(records!)(
+      PublishedPackets.readStanding(cycleId),
+    );
+    keep(`no-condition-${mode}.json`, { ids, packet, calls: callsOf(result) });
+    expect(packet?.kind).toBe(
+      mode === "without-readings" ? "packet.published@1" : "packet.published@2",
+    );
+    const printed = describePacket(packet!).join("\n");
+    if (mode === "empty") {
+      expect(packet?.conditions).toBeUndefined();
+      expect(printed).not.toContain("Unmatched proof");
+    } else {
+      expect(packet?.conditions).toMatchObject({
+        rows: [],
+        unmatched: [
+          { proofId: ids[1], reason: "wording-differs" },
+          { proofId: ids[0], reason: "names-no-condition-in-force" },
+        ],
+      });
+      expect(printed).toContain(`Unmatched proof for cycle ${cycleId}`);
+      expect(printed).toContain(
+        `Unmatched proof ${ids[0]}. Its condition ID is not in force on this branch.`,
+      );
+      expect(printed).toContain(
+        `Unmatched proof ${ids[1]}. No condition has its exact wording.`,
+      );
+    }
+  },
+  120_000,
+);
 
 test("a cycle that opened with no condition records what its first review inferred, once, and a later review keeps it", async () => {
   const cycleId = mintUlid();

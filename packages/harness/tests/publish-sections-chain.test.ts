@@ -360,6 +360,62 @@ test.each(["interrupted", "open plan", "refused", "complete"])(
   },
 );
 
+// The first successful Frame can attach proof that a fallback packet had to set aside.
+test("a follow-on removes only the unmatched notices for proof now attached", async () => {
+  const store = scratch();
+  const { a, b, c } = threeBatches();
+  const retired = {
+    proofId: "retired",
+    reason: "names-no-condition-in-force" as const,
+  };
+  const linked = { proofId: "linked", reason: "wording-differs" as const };
+  const other = { ...linked, proofId: "other" };
+  const row = {
+    conditionId: "one",
+    text: "Change names.",
+    proofIds: ["linked"],
+  };
+  const [first, next, last] = await store.run(
+    Effect.gen(function* () {
+      yield* publishSettled(store.ctx(), {
+        ...inputOf([a]),
+        conditions: {
+          inferred: false,
+          omitted: 0,
+          rows: [],
+          unmatched: [retired, linked],
+        },
+      });
+      yield* publishSettled(store.ctx(), {
+        ...inputOf([b]),
+        conditions: {
+          inferred: true,
+          omitted: 0,
+          rows: [row],
+          unmatched: [other],
+        },
+      });
+      yield* publishSettled(store.ctx(), {
+        ...inputOf([c], { ending: true }),
+        conditions: {
+          inferred: true,
+          omitted: 0,
+          rows: [{ ...row, proofIds: [] }],
+        },
+      });
+      return yield* Effect.forEach(yield* packetsOf(store.cycleId), (packet) =>
+        PublishedPackets.readExact(packet.id),
+      );
+    }),
+  );
+  expect(first?.conditions?.unmatched).toEqual([retired, linked]);
+  for (const packet of [next, last]) {
+    expect(packet?.conditions?.rows[0]?.proofIds).toEqual(["linked"]);
+    expect(packet?.conditions?.unmatched).toEqual([retired, other]);
+    expect(packet?.batches[0]).toEqual(first?.batches[0]);
+  }
+});
+
 // A refusal and a delivery that cannot decode must not be reported as a final lack of assignment.
 test("pending and unreadable conditions keep earlier proof through a follow-on", async () => {
   const store = scratch();

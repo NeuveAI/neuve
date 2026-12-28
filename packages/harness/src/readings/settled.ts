@@ -1359,8 +1359,8 @@ export const decideSections = (input: {
         });
     return [...claims.values()];
   };
-  // Place the observations before choosing a lane. The section owning a checkpoint must
-  // meet the combined requirement, while every reading keeps its own judgement.
+  // Place observations before choosing a lane. The checkpoint appears once, but
+  // every section assessed against that requirement needs proof on its file.
   const assessed = plan.sections.map((section) => {
     const held = input.collected.get(section.key);
     const assess = held && observedAssessment(section.path, held);
@@ -1378,7 +1378,7 @@ export const decideSections = (input: {
     };
     return { section, held, assess, unavailable, entry };
   });
-  const { checkpoints, local } = Checkpoints.requirementPlacement(
+  const { local } = Checkpoints.requirementPlacement(
     assessed.map(({ section, entry }) => [
       {
         entry,
@@ -1394,9 +1394,9 @@ export const decideSections = (input: {
     { section, held, assess, unavailable },
   ] of assessed.entries()) {
     const claims = claimsOf(section.key);
-    const applicable = new Map(local(i).map((r) => [r.index, r]));
-    for (const { requirement: r } of checkpoints[i]!)
-      applicable.set(r.index, r);
+    const applicable = new Map(
+      local(i).map(({ applicable: r }) => [r.index, r]),
+    );
     const outcomes = {
       assess: assess ?? { judged: false as const, cause: "failed" as const },
       review: held?.review ?? {
@@ -2733,7 +2733,7 @@ export const settledBatches = (input: SettledInput): SettledOutput => {
             ...assess,
             easeOfValidation: {
               ...assess.easeOfValidation,
-              requirements: local(i),
+              requirements: local(i).map(({ requirement }) => requirement),
             },
           },
         },

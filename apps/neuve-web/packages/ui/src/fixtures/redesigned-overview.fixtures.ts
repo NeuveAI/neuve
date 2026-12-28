@@ -309,7 +309,9 @@ export const REVIEW_CONDITIONS: ReviewConditions = {
         records: ATTACHED_PROOF.map((record) => ({
           ...record,
           claim: "The second caller probes again after a failure.",
-          rejections: [{ reason: "refuted", unit: LOCATE.title }],
+          rejections: [
+            { reason: "refuted", unitId: LOCATE.id, unit: LOCATE.title },
+          ],
         })),
       },
     },
@@ -392,13 +394,25 @@ const PARTLY_INSPECTED: Array<CheckpointRecord> = ATTACHED_PROOF.flatMap(
     {
       ...record,
       claim: "The log holds one retry after a failed discovery.",
-      inspections: [{ status: "inspected" as const, unit: LOCATE.title }],
+      inspections: [
+        {
+          status: "inspected" as const,
+          unitId: LOCATE.id,
+          unit: LOCATE.title,
+        },
+      ],
     },
     {
       ...record,
       kind: "screenshot" as const,
       claim: "The folder opens on the second try.",
-      inspections: [{ status: "unsupported" as const, unit: LOCATE.title }],
+      inspections: [
+        {
+          status: "unsupported" as const,
+          unitId: LOCATE.id,
+          unit: LOCATE.title,
+        },
+      ],
     },
   ]
 )

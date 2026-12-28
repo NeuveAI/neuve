@@ -842,7 +842,6 @@ test.skipIf(graph.skip)(
         { ...ctx, runId: mintUlid() },
         run,
         undefined,
-        false,
       );
       expect(full.proofListingGap).toBeUndefined();
       expect(full.conditions?.rows[0]?.proofIds).toEqual([older.id]);

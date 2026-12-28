@@ -248,6 +248,39 @@ test("a repeated requirement keeps unavailable observations on their own file", 
   expect(other![0]!.requirement.unavailableProof).toBeUndefined();
 });
 
+// A owns the checkpoint. B's two readings must share their limits in both
+// Guided and the lane decision, independently of A's disagreement or C's proof.
+test("the other file's sections share only their own observations", () => {
+  const copy = (
+    path: string,
+    line: number,
+    over: Partial<Requirement> = {},
+  ) => [
+    section(path + line, lines(path, line, line), [
+      requirement(TEXTS[0]!, [], { proof: ["test", "log"], ...over }),
+    ]),
+  ];
+  const { checkpoints, local, guided } = Checkpoints.requirementPlacement([
+    copy("a", 1, { agree: false }),
+    copy("b", 1),
+    copy("b", 2, {
+      agree: false,
+      agreementUnverified: true,
+      unavailableProof: ["log"],
+    }),
+    copy("c", 1),
+  ]);
+  expect(checkpoints.map((placed) => placed.length)).toEqual([1, 0, 0, 0]);
+  expect(checkpoints[0]![0]!.requirement.agree).toBe(false);
+  for (const i of [1, 2]) {
+    const limits = { agree: null, unavailableProof: ["log"] };
+    expect(guided(i)).toMatchObject([limits]);
+    expect(local(i)[0]!.applicable).toMatchObject(limits);
+  }
+  expect(local(3)[0]!.applicable.agree).toBe(true);
+  expect(guided(3)[0]!.unavailableProof).toBeUndefined();
+});
+
 // Exact conditions must survive normalization. Shared historical assessments and ordinary copies
 // still fold spelling variants, and genuine copies of one condition still fold strictly.
 test("exact stated requirements keep their own identity alongside ordinary and historical copies", () => {
