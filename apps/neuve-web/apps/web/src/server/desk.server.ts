@@ -19,6 +19,7 @@ import type {
 
 import {
   NO_PEOPLE,
+  conditionProofIds,
   deskBatchContext,
   deskData,
   humanDispositions,
@@ -39,7 +40,7 @@ import type {
 } from "./projection"
 import { feedbackTargets } from "./feedback.server"
 import { LANE_FACTS } from "./lane-facts"
-import type { DeskUnit } from "./lane-facts"
+import type { DeskPacket, DeskUnit } from "./lane-facts"
 import { hunksFor, repositoryName, sourcesFor } from "./git-source.server"
 import {
   NoStore,
@@ -243,6 +244,13 @@ export const viewer = async (at: string) => {
   return personFrom(Identity.humanFingerprint(person.email), person)
 }
 
+/** The proof a packet's conditions name, as `reviewConditionsOf` takes it. */
+export const conditionProofsOf = (packet: DeskPacket) =>
+  Effect.map(Proofs.byIds(conditionProofIds(packet)), (byId) => ({
+    byId,
+    base: process.env.NEUVE_REVIEW_BASE || "/",
+  }))
+
 /**
  * The overview's read of Records: the batch asked for (else the newest
  * cycle's first), its standing packet, and people's decisions on it unless
@@ -288,8 +296,9 @@ export const overviewRead = (
       ? yield* newestOf(found.cycleId)
       : yield* batchSuccessor(batch.units, found.cycleId)
     const replaced = newer ? { newer } : {}
-    if (!options.people)
-      return { found, latest, batch, human: NO_PEOPLE, ...replaced }
+    const conditionProofs = yield* conditionProofsOf(found.packet)
+    const read = { found, latest, batch, conditionProofs, ...replaced }
+    if (!options.people) return { ...read, human: NO_PEOPLE }
     const dispositions = humanDispositions(batch.units)
     const human: OverviewPeople = {
       viewer: options.viewer,
@@ -299,7 +308,7 @@ export const overviewRead = (
       ),
       dispositions,
     }
-    return { found, latest, batch, human, ...replaced }
+    return { ...read, human }
   })
 
 type OverviewRead = NonNullable<Effect.Success<ReturnType<typeof overviewRead>>>
@@ -341,6 +350,7 @@ export const overviewOf = (
       packet: read.found.packet,
       batch: read.batch,
       newest: read.latest,
+      conditionProofs: read.conditionProofs,
       ...(hunks ? { hunks } : {}),
       ...(read.found.runGoing === undefined
         ? {}
@@ -488,6 +498,15 @@ export const citedProof = (unitId: string, hash: string) =>
     if (!page) return undefined
     const proofs = yield* proofsOf(page.unit)
     return [...proofs.values()].find((proof) => proof.artefact.hash === hash)
+  })
+
+/** The proof one publication's conditions name, and no other packet's. */
+export const conditionProof = (packetId: string, hash: string) =>
+  Effect.gen(function* () {
+    const packet = yield* PublishedPackets.readExact(packetId)
+    if (!packet) return undefined
+    const { byId } = yield* conditionProofsOf(packet)
+    return [...byId.values()].find((proof) => proof.artefact.hash === hash)
   })
 
 /**

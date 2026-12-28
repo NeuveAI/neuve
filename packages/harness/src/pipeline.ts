@@ -30,7 +30,12 @@ import {
   mintUlid,
   type StoreLocation,
 } from "@neuve/records-core";
-import { VentText, type Range, type SourcePin } from "@neuve/records-schema";
+import {
+  VentText,
+  type PacketConditions,
+  type Range,
+  type SourcePin,
+} from "@neuve/records-schema";
 import { ScopeChangeSubmission, type Freshness } from "./freshness.ts";
 import type { AgentResult } from "./pi/stages/agent.ts";
 
@@ -924,6 +929,7 @@ export type ScopeChangeStored = z.infer<typeof ScopeChangeStored>;
 export const publishStage = (
   ctx: RunContext["Service"],
   inputs: {
+    readonly conditions?: PacketConditions | undefined;
     readonly findings?: ReadonlyArray<string> | undefined;
     readonly candidates: ReadonlyArray<PublishCandidate>;
     readonly stages: ReadonlyArray<StageRecord>;
@@ -944,6 +950,7 @@ export const publishStage = (
       yield* recordStageStart(ctx, "publish");
       ctx.log.write({ type: "progress", message: "publish: started" });
       const summary = yield* publishPacket(ctx, {
+        conditions: inputs.conditions,
         findings: inputs.findings,
         candidates: inputs.candidates,
         stages: [...inputs.stages],

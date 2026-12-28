@@ -35,6 +35,7 @@ import {
   removeTemporaryDirectories,
 } from "../../../../../../packages/records-core/tests/support"
 
+import { ClientClosed } from "./client-closed"
 import { deskRead, successorOf } from "./desk.server"
 import { homeLoad } from "./home.server"
 import { REPOSITORY_VARIABLE } from "./records.server"
@@ -1116,6 +1117,99 @@ test("a unit waits only while its review's work is live: merged, squash-merged, 
       ).toMatchObject({ gate: [], batches: [{ needYou: 0 }] })
   } finally {
     spawn.mockRestore()
+    if (before === undefined) delete process.env[REPOSITORY_VARIABLE]
+    else process.env[REPOSITORY_VARIABLE] = before
+    rmSync(repo, { recursive: true, force: true })
+  }
+})
+
+// Several tabs open the home page at once, so its conditions are read once for them all; and the
+// list is the page's work, so it must still show when the conditions can't be read.
+test("home loads share one conditions read, skip it when none are named, and keep the list when it fails", async () => {
+  const repo = mkdtempSync(join(tmpdir(), "home-conditions-"))
+  const before = process.env[REPOSITORY_VARIABLE]
+  const joined = Promise.withResolvers<void>()
+  let calls = 0
+  let runs = 0
+  let failure: Error | undefined
+  const run = SharedWork.prototype.run
+  const spy = spyOn(SharedWork.prototype, "run").mockImplementation(function (
+    this: SharedWork<unknown, unknown>,
+    options
+  ) {
+    if (options.scope !== "web.load.home.conditions" || options.crossProcess)
+      return run.call(this, options)
+    if (++calls === 2) joined.resolve()
+    return run.call(this, {
+      ...options,
+      async run(signal) {
+        runs++
+        if (failure) throw failure
+        // Both loads must ask before the first read ends, or neither could share it.
+        await joined.promise
+        return options.run(signal)
+      },
+    })
+  })
+  const warn = spyOn(console, "warn").mockImplementation(() => {})
+  try {
+    const [plainHead, namedHead] = liveHeads(repo, 2)
+    const location = storeLocationIn(join(repo, ".git"))
+    const plain = {
+      ...oldReview(plainHead, []),
+      manifest: canonicalJson({ batches: [] }),
+    }
+    await seed([plain], location)
+    process.env[REPOSITORY_VARIABLE] = repo
+    const listed = async () => {
+      const read = await homeLoad({ page: 1 })
+      if (read.status !== "ready") throw new Error("no reviews read")
+      return read.data.lists.all.reviews.map((review) => [
+        review.id,
+        review.conditions?.rows[0].text,
+      ])
+    }
+    expect(await listed()).toEqual([[plain.cycleId, undefined]])
+    expect(calls).toBe(0)
+
+    const named = {
+      ...oldReview(namedHead, []),
+      manifest: canonicalJson({
+        batches: [],
+        conditions: {
+          inferred: false,
+          omitted: 0,
+          rows: [
+            {
+              conditionId: "c1",
+              text: "One.",
+              proofIds: [],
+              skipped: "past-the-limit",
+            },
+          ],
+        },
+      }),
+    }
+    await seed([named], location)
+    const both = [
+      [named.cycleId, "One."],
+      [plain.cycleId, undefined],
+    ]
+    expect(await Promise.all([listed(), listed()])).toEqual([both, both])
+    expect(calls).toBe(2)
+    expect(runs).toBe(1)
+
+    failure = new Error("the store would not open")
+    expect(await listed()).toEqual([
+      [named.cycleId, undefined],
+      [plain.cycleId, undefined],
+    ])
+    failure = new ClientClosed()
+    await expect(listed()).rejects.toBe(failure)
+  } finally {
+    joined.resolve()
+    spy.mockRestore()
+    warn.mockRestore()
     if (before === undefined) delete process.env[REPOSITORY_VARIABLE]
     else process.env[REPOSITORY_VARIABLE] = before
     rmSync(repo, { recursive: true, force: true })

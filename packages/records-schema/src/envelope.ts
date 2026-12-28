@@ -3,6 +3,9 @@ import { z } from "zod";
 /** Producer-minted, time-sortable identity of an event and of the entities events create. */
 export const Ulid = z.ulid();
 
+/** An identifier a proof record's `requirement.scopeItem` can hold. */
+export const ScopeItemId = z.string().regex(/^[\x21-\x7e]{1,128}$/);
+
 /** A git object ID, SHA-1 or SHA-256. Ranges are fingerprinted by OIDs, never branch names. */
 export const GitOid = z
   .string()

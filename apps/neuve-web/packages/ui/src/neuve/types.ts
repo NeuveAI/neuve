@@ -80,12 +80,7 @@ export interface Checkpoint {
 
 /** A proof record's kind, as Records names it. */
 export type ProofKind =
-  | "static-analysis"
-  | "test-run"
-  | "telemetry"
-  | "log"
-  | "screenshot"
-  | "video"
+  "static-analysis" | "test-run" | "telemetry" | "log" | "screenshot" | "video"
 
 /**
  * A proof record a checkpoint rests on, as the desk shows it. It carries no
@@ -103,8 +98,14 @@ export interface CheckpointRecord {
   revision: string
   /** The recorder's tracked files differed from that commit when it recorded. */
   dirty: boolean
-  /** It counts for the unit at this read: false when stale, null when it could not be checked. */
-  current: boolean | null
+  /**
+   * It counts for the unit at this read: false when stale, null when it could
+   * not be checked. Absent where the record is only there to inspect and no
+   * unit judges it.
+   */
+  current?: boolean | null
+  /** The units whose claims on this record did not stand, by title, and why. */
+  rejections?: Array<{ reason: ClaimRejection; unit: string }>
   /** Where the artefact is served, or null once retention pruned its bytes. */
   artefact: { href: string; mediaType: string; bytes: number } | null
 }
@@ -276,6 +277,8 @@ export interface MarkerSource {
   actions: Array<SourceAction>
   /** Up to four facts. */
   facts: Array<SourceFact>
+  /** Proof records there to inspect, with no proof state of their own. */
+  records?: Array<CheckpointRecord>
   blocks: Array<SourceBlock>
   citedBy: Array<string>
   /** Present when the source belongs to another unit of the batch. */
@@ -1358,9 +1361,61 @@ export interface DigestObligation {
     /** As on `LaneUnit`: said after the title to screen readers, since the digest names no lane. */
     laneWords?: string
     status: "met" | "not-met" | "no-evidence" | "not-required"
-    /** As on the unit page's row for this item: its file has no proof record. */
-    proofState?: "missing"
+    /** The unit's own proof state for this item, where it is unmet. */
+    proofState?: "missing" | "out-of-date"
+    /** Why claims that this unit meets the item did not stand, each reason once. */
+    rejections?: Array<ClaimRejection>
   }>
+}
+
+/** Why a claim that recorded proof shows a condition did not stand. */
+export type ClaimRejection = "refuted" | "unconfirmed" | "not-reached"
+
+/**
+ * Why a review checked a condition on no unit: it lies past the review's
+ * limit, the review left it out, no unit matched it, batches are still to
+ * come, or the review is incomplete with none on the way. `unavailable` is
+ * not knowing: part of the published result can't be read.
+ */
+export type NotCheckedReason =
+  | "past-the-limit"
+  | "left-out"
+  | "no-unit"
+  | "pending"
+  | "incomplete"
+  | "unavailable"
+
+/** One done-when condition over every published batch of a review. */
+export interface ReviewCondition {
+  /** Its stable ID in Records. */
+  id: string
+  text: string
+  /** Over every unit of the review that needs it; absent when none was checked, or it is unknown. */
+  overall?: DigestObligation["overall"]
+  /**
+   * Present when there is no `overall`. Never a proof state. `unavailable`
+   * can stand beside the units that were read.
+   */
+  notChecked?: NotCheckedReason
+  /** The batches with units checked against it, in the review's order; no `overall` where unknown. */
+  batches: Array<
+    Pick<DigestObligation, "overall" | "units"> & { id: string; title: string }
+  >
+  /** Proof attached to it, there to inspect whatever its status. */
+  proof?: { markerKey: string; records: Array<CheckpointRecord> }
+}
+
+/** A review's done-when conditions, each once, in Records' order. */
+export interface ReviewConditions {
+  /** The review inferred the list from the change; no scope states it. */
+  inferred: boolean
+  /** Conditions past the most Records keeps for a review. */
+  omitted: number
+  /** Batches not published: the statuses are of the published ones. */
+  pending: number
+  /** Published units whose answers can't be read. */
+  unread: number
+  rows: Array<ReviewCondition>
 }
 
 export interface BatchOverviewData {
@@ -1383,6 +1438,8 @@ export interface BatchOverviewData {
      * units, as code writes it from their Guided rows.
      */
     obligations?: DigestObligation[]
+    /** The whole review's conditions, this batch's units told apart. */
+    conditions?: ReviewConditions
     markers: Record<string, ContextualMarker>
     limitations: string[]
   }

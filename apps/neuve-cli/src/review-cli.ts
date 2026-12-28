@@ -240,8 +240,10 @@ const describeRecord = (record: RunLog.RunLogRecord) => {
       return `${String(record["agent"])}: turn ${String(record["turn"])} stored`;
     case "stage":
       return `${String(record["agent"] ?? record["stage"])}: ${String(record["status"])} in ${String(record["wallMs"])} ms${record["note"] === undefined ? "" : ` (${String(record["note"])})`}`;
-    case "gap":
-      return `gap: ${String(record["agent"] ?? record["stage"])}: ${String(record["kind"])}`;
+    case "gap": {
+      const condition = Receipt.conditionGapOf(record);
+      return `gap: ${String(record["agent"] ?? record["stage"])}: ${String(record["kind"])}${condition ? ` ${condition.conditionId} (${condition.reason})` : ""}`;
+    }
     case "stage.captured":
       return `${String(record["agent"])}: turns masked into ${(record["captures"] as ReadonlyArray<unknown>).length} capture(s); working copy deleted`;
     case "run.attempt-failed":
@@ -862,6 +864,7 @@ export const follow = async (
   startupReady?: Extract<Starter.StartResult, { status: "spawned" }>["ready"],
 ) => {
   let seen = 0;
+  const distinct = Receipt.distinctConditionGaps();
   let toldHeld = false;
   const path = RunLog.runLogPath(location, runId);
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
@@ -870,7 +873,8 @@ export const follow = async (
     draining = draining.then(async () => {
       const records = RunLog.readRunLog(path);
       for (const record of records.slice(seen))
-        if (FOLLOW_TYPES.has(record.type)) await write(followLine(record));
+        if (FOLLOW_TYPES.has(record.type) && distinct(record))
+          await write(followLine(record));
       seen = records.length;
     });
     return draining;
@@ -1580,6 +1584,7 @@ export const showOutput = async (
         `Run ${runId} has no receipt in Records yet. Its run log so far:`,
         ...records
           .filter((r) => FOLLOW_TYPES.has(r.type))
+          .filter(Receipt.distinctConditionGaps(packet?.conditions))
           .map((r) => `  ${String(r.at ?? "")} ${describeRecord(r)}`),
         ...packetLines,
         ...stageLines,
@@ -1590,7 +1595,12 @@ export const showOutput = async (
   const cycleStats = await cycleReviewStats(repository, receipt.cycleId);
   return {
     lines: [
-      Receipt.formatReceipt(receipt),
+      Receipt.formatReceipt({
+        ...receipt,
+        gaps: receipt.gaps.filter(
+          Receipt.distinctConditionGaps(packet?.conditions),
+        ),
+      }),
       await recordedLine(repository, runId),
       "",
       `day-one counts for cycle ${receipt.cycleId} (from Records' projections)`,

@@ -2,17 +2,20 @@ import type { Decorator, Meta, StoryObj } from "@storybook/react-vite"
 import { createStore } from "jotai"
 import { useMemo } from "react"
 import type * as React from "react"
-import { expect, userEvent, within } from "storybook/test"
+import { expect, userEvent, waitFor, within } from "storybook/test"
 
 import {
   CODE_DIGEST_LIMITATION,
   DIGEST_GAP_NOTE,
   MODEL_DIGEST_OBLIGATIONS,
+  REVIEW_CONDITIONS,
   WRAPPING_DIGEST_LINKS,
   digestGapOverviewFixture,
   generatedDigestOverviewFixture,
+  inferredConditionsOverviewFixture,
   missingProofOverviewFixture,
   modelDigestOverviewFixture,
+  reviewConditionsOverviewFixture,
   wrappingLinksOverviewFixture,
 } from "@workspace/ui/fixtures/redesigned-overview.fixtures"
 import { REDESIGNED_UNITS } from "@workspace/ui/fixtures/redesigned-desk.fixtures"
@@ -116,6 +119,124 @@ export const ObligationMissingProof: Story = {
       false,
     ])
     for (const label of missing) await visible(label)
+  },
+}
+
+/**
+ * The whole review's conditions, each once: failed, unverified and not
+ * checked read apart, and only a unit's own answer is ever Missing. This
+ * batch's units show; the other batch's and the attached proof unfold, and
+ * the proof opens in the sheet with no word on whether it counts.
+ */
+export const ConditionsAcrossReview: Story = {
+  args: { data: reviewConditionsOverviewFixture },
+  play: async ({ canvas, canvasElement }) => {
+    const region = canvas.getByRole("region", {
+      name: "Done when, across this review",
+    })
+    await visible(region)
+    for (const { text } of REVIEW_CONDITIONS.rows)
+      await expect(
+        within(region).getAllByText(text, { exact: false })
+      ).toHaveLength(1)
+    await expect(region).toHaveTextContent("1 batch not included")
+    await expect(region).toHaveTextContent("2 more conditions not checked")
+    await expect(region).toHaveTextContent("run one Git probe · Not done")
+    await expect(region).toHaveTextContent("This batch: Not done")
+    await expect(region).toHaveTextContent("caller retries · No evidence")
+    await expect(region).toHaveTextContent(
+      "its proof didn’t show this; its proof wasn’t checked"
+    )
+    await expect(region).toHaveTextContent("Not checked: no unit matched it")
+    await expect(region).toHaveTextContent(
+      "Not checked: this review left it out"
+    )
+    await expect(region).toHaveTextContent(
+      "Not checked yet: more batches are coming"
+    )
+    await expect(region).toHaveTextContent(
+      "Not checked: past this review’s limit"
+    )
+    await expect(region).toHaveTextContent(
+      "Unknown: part of this review can’t be read"
+    )
+    await expect(region).toHaveTextContent("1 unit can’t be read")
+    await expect(region).toHaveTextContent("This batch: Unknown · Done")
+    // A batch alone in its condition doesn't repeat the condition's status.
+    await expect(region).not.toHaveTextContent("This batch: No evidence")
+    await expect(within(region).getAllByText("Missing")).toHaveLength(1)
+
+    const { RECORDS_TEST, LOCATE } = REDESIGNED_UNITS
+    await userEvent.click(within(region).getByText("Other batches"))
+    await visible(
+      within(region).getByRole("link", { name: RECORDS_TEST.title })
+    )
+    await expect(region).toHaveTextContent("Reader tests: Done")
+
+    const [rejected, attached] = within(region).getAllByText("Attached proof")
+    await userEvent.click(rejected!)
+    await visible(
+      within(region).getByText(`Didn’t show this for ${LOCATE.title}`)
+    )
+    await userEvent.click(attached!)
+    await userEvent.click(
+      within(region).getByRole("button", { name: /the log holds one probe/ })
+    )
+    const sheet = await within(canvasElement.ownerDocument.body).findByRole(
+      "dialog"
+    )
+    await expect(sheet).toHaveTextContent("The artefact is no longer kept.")
+    await expect(
+      within(sheet).queryByText(/Current|Out of date|be checked/)
+    ).toBeNull()
+  },
+}
+
+/**
+ * Conditions the review inferred from the change say so, and read as covered
+ * or not: nobody stated them, so none reads as done.
+ */
+export const InferredConditions: Story = {
+  args: { data: inferredConditionsOverviewFixture },
+  play: async ({ canvas }) => {
+    const region = canvas.getByRole("region", {
+      name: "Done when, across this review",
+    })
+    await visible(within(region).getByText(/^Inferred from the change/))
+    await expect(region).toHaveTextContent("run one Git probe · Not covered")
+    await expect(region).toHaveTextContent("This batch: Not covered · Covered:")
+    await expect(region).toHaveTextContent("caller retries · No evidence")
+    await expect(region).toHaveTextContent("Not checked: no unit matched it")
+    await expect(region).not.toHaveTextContent(/\bDone\b(?! when)|Not done/)
+  },
+}
+
+/**
+ * A settled batch folds its briefing, so the conditions' own rows sit inside
+ * an open one: each chevron turns with its own row and no other.
+ */
+export const ClosedRowsInSettledBatch: Story = {
+  args: { data: { ...reviewConditionsOverviewFixture, needYou: 0 } },
+  play: async ({ canvas }) => {
+    const turned = (label: HTMLElement) =>
+      getComputedStyle(label.closest("summary")!.querySelector("svg")!).rotate
+    const briefing = canvas.getByText("Briefing")
+    await userEvent.click(briefing)
+    // Every chevron turns over the same time, so once this one has, a row
+    // that wrongly followed it has too.
+    await waitFor(() => expect(turned(briefing)).toBe("90deg"))
+    const others = canvas.getByText("Other batches")
+    const [proof, nextProof] = canvas.getAllByText("Attached proof")
+    for (const label of [others, proof!, nextProof!]) {
+      await visible(label)
+      await expect(label.closest("details")).not.toHaveAttribute("open")
+      await expect(turned(label)).toBe("none")
+    }
+
+    await userEvent.click(proof!)
+    await waitFor(() => expect(turned(proof!)).toBe("90deg"))
+    await expect(turned(others)).toBe("none")
+    await expect(turned(nextProof!)).toBe("none")
   },
 }
 

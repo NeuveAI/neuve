@@ -20,6 +20,7 @@ import { Route as ReviewUnitIdRouteImport } from './routes/review/$unitId'
 import { Route as CyclesCycleIndexRouteImport } from './routes/cycles/$cycle/index'
 import { Route as CyclesCycleDeskRouteImport } from './routes/cycles/$cycle/desk'
 import { Route as ApiProofUnitIdHashRouteImport } from './routes/api/proof.$unitId.$hash'
+import { Route as ApiProofReviewPacketIdHashRouteImport } from './routes/api/proof.review.$packetId.$hash'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -76,6 +77,12 @@ const ApiProofUnitIdHashRoute = ApiProofUnitIdHashRouteImport.update({
   path: '/api/proof/$unitId/$hash',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiProofReviewPacketIdHashRoute =
+  ApiProofReviewPacketIdHashRouteImport.update({
+    id: '/api/proof/review/$packetId/$hash',
+    path: '/api/proof/review/$packetId/$hash',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -89,6 +96,7 @@ export interface FileRoutesByFullPath {
   '/cycles/$cycle/desk': typeof CyclesCycleDeskRoute
   '/cycles/$cycle/': typeof CyclesCycleIndexRoute
   '/api/proof/$unitId/$hash': typeof ApiProofUnitIdHashRoute
+  '/api/proof/review/$packetId/$hash': typeof ApiProofReviewPacketIdHashRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -102,6 +110,7 @@ export interface FileRoutesByTo {
   '/cycles/$cycle/desk': typeof CyclesCycleDeskRoute
   '/cycles/$cycle': typeof CyclesCycleIndexRoute
   '/api/proof/$unitId/$hash': typeof ApiProofUnitIdHashRoute
+  '/api/proof/review/$packetId/$hash': typeof ApiProofReviewPacketIdHashRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -116,6 +125,7 @@ export interface FileRoutesById {
   '/cycles/$cycle/desk': typeof CyclesCycleDeskRoute
   '/cycles/$cycle/': typeof CyclesCycleIndexRoute
   '/api/proof/$unitId/$hash': typeof ApiProofUnitIdHashRoute
+  '/api/proof/review/$packetId/$hash': typeof ApiProofReviewPacketIdHashRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -131,6 +141,7 @@ export interface FileRouteTypes {
     | '/cycles/$cycle/desk'
     | '/cycles/$cycle/'
     | '/api/proof/$unitId/$hash'
+    | '/api/proof/review/$packetId/$hash'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -144,6 +155,7 @@ export interface FileRouteTypes {
     | '/cycles/$cycle/desk'
     | '/cycles/$cycle'
     | '/api/proof/$unitId/$hash'
+    | '/api/proof/review/$packetId/$hash'
   id:
     | '__root__'
     | '/'
@@ -157,6 +169,7 @@ export interface FileRouteTypes {
     | '/cycles/$cycle/desk'
     | '/cycles/$cycle/'
     | '/api/proof/$unitId/$hash'
+    | '/api/proof/review/$packetId/$hash'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -171,6 +184,7 @@ export interface RootRouteChildren {
   CyclesCycleDeskRoute: typeof CyclesCycleDeskRoute
   CyclesCycleIndexRoute: typeof CyclesCycleIndexRoute
   ApiProofUnitIdHashRoute: typeof ApiProofUnitIdHashRoute
+  ApiProofReviewPacketIdHashRoute: typeof ApiProofReviewPacketIdHashRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -252,6 +266,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiProofUnitIdHashRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/proof/review/$packetId/$hash': {
+      id: '/api/proof/review/$packetId/$hash'
+      path: '/api/proof/review/$packetId/$hash'
+      fullPath: '/api/proof/review/$packetId/$hash'
+      preLoaderRoute: typeof ApiProofReviewPacketIdHashRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -267,6 +288,7 @@ const rootRouteChildren: RootRouteChildren = {
   CyclesCycleDeskRoute: CyclesCycleDeskRoute,
   CyclesCycleIndexRoute: CyclesCycleIndexRoute,
   ApiProofUnitIdHashRoute: ApiProofUnitIdHashRoute,
+  ApiProofReviewPacketIdHashRoute: ApiProofReviewPacketIdHashRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

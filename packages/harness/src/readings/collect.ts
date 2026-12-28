@@ -50,6 +50,7 @@ import type { RelationsResult } from "../pi/stages/relations-task.ts";
 import {
   ReadingsRunDoc,
   listedProofs,
+  publicationScope,
   readManifest,
   readPlan,
   readingName,
@@ -2505,11 +2506,14 @@ export const readingsPort = (
       proofs: new Set(),
     });
     const nothingToRead = plan.sections.length + plan.unread.length === 0;
-    const listing =
-      plan.groups.length === 0
-        ? undefined
-        : await listedProofs(ctx, run, signal);
     return {
+      ...(await publicationScope(
+        ctx,
+        run,
+        input.frameKey,
+        plan.groups.length > 0,
+        signal,
+      )),
       // A reading the plan listed but no task was made for is waited on by no one: `settle` then
       // finds it failed, as `collect` does.
       batches: list.map((batch) => ({
@@ -2517,9 +2521,6 @@ export const readingsPort = (
         readings: batch.readings.filter((name) => created.has(name)),
       })),
       totals: settled.totals,
-      ...(listing?._tag === "Failure"
-        ? { proofListingGap: listing.failure }
-        : {}),
       gaps:
         dropped !== false && !nothingToRead
           ? [droppedPlanGap(dropped, false), ...settled.gaps]

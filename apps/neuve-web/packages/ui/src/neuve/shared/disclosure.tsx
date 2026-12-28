@@ -28,12 +28,13 @@ const REVEAL = {
   transition: { duration: ms(TIMING.chevron), ease: EASE.emphasizedDecelerate },
 } as const
 
+/** Turns with its own row only: a row can sit inside another's open content. */
 function Chevron() {
   return (
     <ChevronRightIcon
       aria-hidden="true"
       strokeWidth={1.75}
-      className="size-3.5 shrink-0 text-faint transition-transform duration-chevron ease-standard group-open/disclosure:rotate-90 motion-reduce:transition-none"
+      className="size-3.5 shrink-0 text-faint transition-transform duration-chevron ease-standard motion-reduce:transition-none [[open]>summary>&]:rotate-90"
     />
   )
 }
@@ -87,7 +88,7 @@ export function Disclosure({
           reduce ? REDUCED_TRANSITION : REVEAL.transition
         )
       }}
-      className={cn("group/disclosure", className)}
+      className={className}
     >
       <summary
         className={cn(

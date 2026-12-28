@@ -7,11 +7,16 @@ import type {
   HomeLoad,
   HomeReview,
 } from "@workspace/ui/neuve/home/home-data"
-import type { ReviewLane, ReviewSummary } from "@workspace/ui/neuve/types"
+import type {
+  ReviewConditions,
+  ReviewLane,
+  ReviewSummary,
+} from "@workspace/ui/neuve/types"
 
 import { LANE_FACTS } from "./lane-facts"
 import type { LaneFacts } from "./lane-facts"
-import { withoutLocalIds } from "./projection"
+import { reviewConditionsOf, withoutLocalIds } from "./projection"
+import { conditionProofsOf } from "./desk.server"
 import { gitPerson } from "./feedback.server"
 import { sharedRecordsRead, writeRecords } from "./records.server"
 import { ClientClosed } from "./client-closed"
@@ -128,6 +133,66 @@ const packetsOf = (reviews: ReadonlyArray<Listed>) =>
     return reviews.map(() => undefined)
   })
 
+/** A review whose publication names conditions and holds no batch: no overview opens to say them. */
+const saysConditions = ({
+  batches,
+  publication,
+}: Pick<Listed, "batches" | "publication">) =>
+  batches.length === 0 && publication?.manifest?.conditions !== undefined
+
+/** The conditions the home page says for a review; undefined when it says none (`saysConditions`). */
+export const batchlessConditions = (
+  review: Pick<Listed, "batches" | "publication" | "state">
+) =>
+  Effect.gen(function* () {
+    if (!review.publication || !saysConditions(review)) return undefined
+    const packet = yield* PublishedPackets.readExact(
+      review.publication.packetId
+    )
+    if (!packet) return undefined
+    return reviewConditionsOf({
+      packet,
+      runGoing: review.state === "running",
+      conditionProofs: yield* conditionProofsOf(packet),
+    })
+  })
+
+const readConditions = sharedRecordsRead(
+  "web.load.home.conditions",
+  (reviews: ReadonlyArray<Listed>) =>
+    Effect.forEach(reviews, (review) =>
+      batchlessConditions(review).pipe(
+        // As with digests: one unreadable packet leaves the others their conditions.
+        Effect.orElseSucceed(() => undefined),
+        Effect.map((held) => [review.cycleId, held] as const)
+      )
+    )
+)
+
+/**
+ * The conditions of the reviews that say them on the page, by cycle. Their
+ * publications and run states, in order, identify one read; a read that
+ * fails leaves the list without conditions.
+ */
+const conditionsOf = async (
+  reviews: ReadonlyArray<Listed>
+): Promise<ReadonlyMap<string, ReviewConditions | undefined>> => {
+  const saying = reviews.filter(saysConditions)
+  if (saying.length === 0) return new Map()
+  try {
+    return new Map(
+      await readConditions(
+        saying,
+        saying.map(({ publication, state }) => [publication?.packetId, state])
+      )
+    )
+  } catch (error) {
+    if (error instanceof ClientClosed) throw error
+    console.warn("the home page could not read the conditions", error)
+    return new Map()
+  }
+}
+
 /**
  * A review's batches as the home page shows them, in packet order; at a
  * cycle's own address (`requiredFirst`), the batches with a human-required
@@ -192,20 +257,25 @@ export async function homeLoad(options: {
   const packetOf = new Map(
     onEither.map((review, index) => [review.cycleId, packets.at(index)])
   )
+  const conditions = await conditionsOf(onEither)
   const listOf = ({ data, onPage }: typeof all): HomeList => ({
     page: data.page,
     total: data.total,
     ...(data.cleared ? { cleared: data.cleared } : {}),
-    reviews: data.reviews.map((summary, index): HomeReview => ({
-      ...summary,
-      batches: homeBatchesOf(
-        summary,
-        onPage.at(index),
-        packetOf.get(summary.id),
-        read.standing,
-        options.cycle !== undefined
-      ),
-    })),
+    reviews: data.reviews.map((summary, index): HomeReview => {
+      const held = conditions.get(summary.id)
+      return {
+        ...summary,
+        batches: homeBatchesOf(
+          summary,
+          onPage.at(index),
+          packetOf.get(summary.id),
+          read.standing,
+          options.cycle !== undefined
+        ),
+        ...(held ? { conditions: held } : {}),
+      }
+    }),
   })
   // What both lists share: the repository, the counts and what waits.
   const { cycle, repo, pageSize, counts, newestHead } = all.data

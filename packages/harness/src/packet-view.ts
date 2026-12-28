@@ -135,6 +135,7 @@ const describeV1 = (packet: StandingPacket) => {
     `packet (packet.published@1 ${one(packet.eventId)}, manifest blob ${oneHash(packet.manifest)}): ${packet.complete ? "complete" : "INCOMPLETE, gaps disclosed"}${packet.requestedPacket === packet.eventId ? "" : ` (the standing packet; this run's own ${one(packet.requestedPacket)} was superseded by a later packet)`}${packet.supersedes === null ? "" : `; supersedes ${one(packet.supersedes)}`}`,
     `  ${c.batches} batch(es), ${c.units} unit(s), ${c.contextReferences} context reference(s), ${c.assessments} assessment(s), ${c.deliveries} delivery stop(s), ${c.comments} comment(s), ${c.dispositions} disposition(s), ${c.gaps} publish gap(s)`,
   ];
+  if (packet.conditions) lines.push(...conditionLines(packet.conditions));
   for (const batch of packet.batches) {
     const digest = batch.digest;
     lines.push(
@@ -331,6 +332,50 @@ const block = (text: string) =>
 type Range = NonNullable<
   ReadUnit["recorded"]
 >["payload"]["ownedRanges"][number];
+
+const conditionReason = {
+  "past-the-limit": "Not inspected. Beyond this review's reading limit.",
+  "shown-on-no-unit": "Not inspected. No unit was assigned this condition.",
+  "no-frame-row": "Not inspected. The review did not include this condition.",
+  pending: "No published judgment yet. The review is incomplete.",
+  unavailable: "The published judgment could not be read.",
+  missing: "No recorded proof covered this condition on the affected units.",
+  refuted: "The cited proof did not establish the claim.",
+  unconfirmed: "The claim check did not confirm the claim.",
+};
+
+const conditionUnit = (id: string, names?: Names) => {
+  const title = names?.byId(id);
+  return title ? `${title} (${idText(id)})` : idText(id);
+};
+
+const conditionLines = (
+  conditions: PublishedPackets.PublishedConditions,
+  names?: Names,
+) => [
+  "",
+  `${conditions.inferred ? "Inferred" : "Stated"} conditions for cycle ${line(conditions.cycleId)}`,
+  ...(conditions.omitted === 0
+    ? []
+    : [`  Records omitted ${conditions.omitted} condition(s).`]),
+  ...conditions.rows.flatMap((row) => [
+    `  ${line(row.conditionId)} ${quoted(row.text)}`,
+    ...(row.proofIds.length === 0
+      ? []
+      : [`    Proof for inspection: ${row.proofIds.map(line).join(", ")}`]),
+    ...row.gaps.map(
+      ({ reason, unitIds }) =>
+        `    ${conditionReason[reason]}${unitIds.length === 0 ? "" : ` Affected units: ${unitIds.map((id) => conditionUnit(id, names)).join(", ")}`}`,
+    ),
+    ...row.units.flatMap((unit) => [
+      `    ${conditionUnit(unit.unitId, names)}: ${unit.status === "not-met" ? "failed" : unit.status === "no-evidence" ? "unverified" : "met"}`,
+      ...unit.rejections.map(
+        (claim) =>
+          `      Claim ${line(claim.claimId)} ${claim.reason}${claim.proofIds.length === 0 ? "" : ` (${claim.proofIds.map(line).join(", ")})`}`,
+      ),
+    ]),
+  ]),
+];
 
 const rangeText = (r: Range) =>
   r.kind === "lines"
@@ -732,12 +777,19 @@ const describeV2 = (packet: ReadPacketV2) => {
       : [
           `  ${packet.unmatched.length} earlier unit(s) no unit of this review holds a change of`,
         ]),
+    ...(packet.conditions ? conditionLines(packet.conditions, names) : []),
     ...packet.batches.flatMap((batch) => batchLines(batch, names)),
   ];
-  if (packet.gaps.length > 0) {
+  const grouped = new Set(
+    packet.conditions?.rows.flatMap((row) =>
+      row.gaps.flatMap((gap) => gap.eventIds),
+    ),
+  );
+  const remaining = packet.gaps.filter((gap) => !grouped.has(gap.id));
+  if (remaining.length > 0) {
     lines.push("", "gaps this packet names (gap.disclosed@1)");
     // A gap's heading line, then its detail as a block under it.
-    for (const gap of packet.gaps)
+    for (const gap of remaining)
       lines.push(
         `  ${line(gap.attribution.stage ?? "run")}: ${line(gap.payload.kind)}${gap.attribution.unitIds === undefined ? "" : ` (unit ${gap.attribution.unitIds.map((id) => names.byId(id) ?? idText(id)).join(", ")})`}:`,
         ...block(gap.payload.detail),

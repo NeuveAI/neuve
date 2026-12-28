@@ -16,6 +16,7 @@ import {
   Instant,
   Range,
   Reference,
+  ScopeItemId,
   Ulid,
   UnitIds,
   envelopeFields,
@@ -382,9 +383,6 @@ const ConditionSourceRef = z.strictObject({
   section: z.string().nullable(),
   sectionId: z.string().nullable(),
 });
-
-/** An identifier a proof record's `requirement.scopeItem` can hold. */
-const ScopeItemId = z.string().regex(/^[\x21-\x7e]{1,128}$/);
 
 /**
  * One done-when condition of a cycle. `conditionId` is minted when the wording is first written on

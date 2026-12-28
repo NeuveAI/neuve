@@ -15,9 +15,11 @@ import type { FileSystem } from "effect/FileSystem";
 import type { SqlClient } from "effect/sql/SqlClient";
 import {
   Conditions,
+  Computations,
   Identity,
   Log,
   Proofs,
+  PublishedPackets,
   Retention,
   mintUlid,
   Blobs,
@@ -59,12 +61,18 @@ const STATED = [
   "The changelog has an entry.",
 ];
 
-type Records = Context.Context<SqlClient | Blobs.BlobStore | FileSystem>;
+type Records = Context.Context<
+  SqlClient | Blobs.BlobStore | FileSystem | Computations.ComputationStore
+>;
 /** Runs Records work in the review's own store. */
 const runIn =
   (records: Records) =>
   <A, E>(
-    effect: Effect.Effect<A, E, SqlClient | Blobs.BlobStore | FileSystem>,
+    effect: Effect.Effect<
+      A,
+      E,
+      SqlClient | Blobs.BlobStore | FileSystem | Computations.ComputationStore
+    >,
   ) =>
     Effect.runPromise(effect.pipe(Effect.provide(records)));
 const actor = Identity.UNRESOLVED_ACTOR;
@@ -244,6 +252,8 @@ test("a review judges its cycle's recorded conditions by id, and proof counts on
       await prove("name-types", "static-analysis", ids[0]);
       await prove("exit-test", "test-run", ids[1]);
       await prove("listed", "test-run", ids[1]);
+      await prove("readme-test", "test-run", ids[5]);
+      await prove("readme-log", "log", ids[5]);
       for (const name of ["factor", "requirement", "impact", "unnamed"])
         await prove(name, "static-analysis", undefined);
       return input.config;
@@ -394,6 +404,26 @@ test("a review judges its cycle's recorded conditions by id, and proof counts on
   expect(row("D3")?.["proofState"]).toBeUndefined();
   expect(row("D3")?.["proofIds"]).toBeUndefined();
 
+  // Only a published packet can show that proof beyond Frame stays inspectable without another reading.
+  const packet = await runIn(records!)(PublishedPackets.readStanding(cycleId));
+  if (packet?.kind !== "packet.published@2")
+    throw new Error("Missing published review");
+  expect(packet.conditions?.rows.map((entry) => entry.conditionId)).toEqual([
+    ...ids,
+  ]);
+  expect(packet.conditions?.inferred).toBe(false);
+  expect(packet.conditions?.rows[0]?.units).toMatchObject([
+    { status: "met", proofState: "proven" },
+  ]);
+  expect(packet.conditions?.rows[2]?.gaps).toMatchObject([
+    { reason: "missing" },
+  ]);
+  expect(packet.conditions?.rows[5]).toMatchObject({
+    text: STATED[5],
+    proofIds: [proofs["readme-log"], proofs["readme-test"]],
+    units: [],
+    gaps: [{ reason: "past-the-limit", unitIds: [] }],
+  });
   // A reader must still be able to inspect a citation after ordinary captures expire.
   const retained = await runIn(records!)(
     Effect.gen(function* () {
@@ -413,6 +443,8 @@ test("a review judges its cycle's recorded conditions by id, and proof counts on
     requirement: "Present",
     impact: "Present",
     listed: "Pruned",
+    "readme-test": "Pruned",
+    "readme-log": "Pruned",
     unnamed: "Pruned",
   });
 
@@ -451,6 +483,7 @@ test("a review judges its cycle's recorded conditions by id, and proof counts on
     modelCalls: callsOf(result),
     frameResult: frame,
     publishedGuidedRows: rows,
+    publishedConditions: packet.conditions,
     conditionsJudged: judged,
     conditionsRecordedLog: result.log
       .read()
@@ -566,6 +599,61 @@ test("a met row that cites proof recorded for another condition is refused", asy
   });
 }, 120_000);
 
+// A run with a frozen configuration without section readings publishes through the other publisher.
+test("a fallback packet accounts for conditions without claiming any was met", async () => {
+  const cycleId = mintUlid();
+  let records: Records | undefined;
+  const result = await runReview({
+    directory: join(directory, "fallback"),
+    base,
+    head,
+    cycleId,
+    message: "Greet the caller by name",
+    configure: async ({ records: context, config }) => {
+      records = context as unknown as Records;
+      const run = runIn(records);
+      const opening = await run(
+        Conditions.opening({
+          cycleId,
+          branch: undefined,
+          actor,
+          occurredAt: new Date().toISOString(),
+          stated: {
+            conditions: STATED.map((text) => ({
+              text,
+              source: "checklist",
+              sourceRef: null,
+            })),
+            outOfScope: [],
+          },
+        }),
+      );
+      await run(Log.append([opening]));
+      const { readings: _readings, ...withoutReadings } = config;
+      return withoutReadings;
+    },
+    answer: answerer({
+      frame: {
+        goal: "Greet the caller by name",
+        stratum: "nothing",
+        sourceIds: [],
+      },
+      linked: ["D1"],
+      rows: () => [],
+    }),
+  });
+  expect(result.outcome.status).toBe("completed");
+  const packet = await runIn(records!)(PublishedPackets.readStanding(cycleId));
+  expect(packet?.kind).toBe("packet.published@1");
+  expect(packet?.conditions?.rows.map((entry) => entry.text)).toEqual(STATED);
+  expect(packet?.conditions?.rows[0]?.units).toMatchObject([
+    { status: "no-evidence" },
+  ]);
+  expect(packet?.conditions?.rows[5]?.gaps).toMatchObject([
+    { reason: "past-the-limit" },
+  ]);
+}, 120_000);
+
 test("a cycle that opened with no condition records what its first review inferred, once, and a later review keeps it", async () => {
   const cycleId = mintUlid();
   let records: Records | undefined;
@@ -609,6 +697,10 @@ test("a cycle that opened with no condition records what its first review inferr
     answer: inferred("The greeting names the caller."),
   });
   expect(first.outcome.status).toBe("completed");
+  const packet = await runIn(records!)(PublishedPackets.readStanding(cycleId));
+  if (packet?.kind !== "packet.published@2")
+    throw new Error("Missing inferred review");
+  expect(packet.conditions?.inferred).toBe(true);
   const after = await recordedEvents(records!, cycleId);
   const payloads = after.map(({ event }) =>
     event.kind === "cycle.conditions-recorded@1" ? event.payload : undefined,

@@ -22,6 +22,8 @@ import { LoaderCircleIcon } from "lucide-react"
 
 import { Button } from "@workspace/ui/components/button"
 import { cn } from "@workspace/ui/lib/utils"
+import { Conditions } from "@workspace/ui/neuve/batch-overview/batch-hero"
+import { conditionMarkers } from "@workspace/ui/neuve/batch-overview/condition-markers"
 import { NewWorkNotice } from "@workspace/ui/neuve/batch-overview/new-work-notice"
 import { BatchCard } from "@workspace/ui/neuve/home/batch-card"
 import type {
@@ -29,6 +31,7 @@ import type {
   HomeLoad,
   HomeReview,
 } from "@workspace/ui/neuve/home/home-data"
+import { SourceSheet } from "@workspace/ui/neuve/review-desk/source-sheet"
 import {
   LaneCountsInline,
   RunState,
@@ -204,6 +207,12 @@ function ReviewGroup({
           )}
         </>
       )}
+      {review.conditions && (
+        <div className="flex max-w-[760px] flex-col gap-1.5">
+          <h5 className="m-0 text-[13px] leading-5 font-semibold">Done when</h5>
+          <Conditions conditions={review.conditions} />
+        </div>
+      )}
     </section>
   )
 }
@@ -326,6 +335,7 @@ function Home({
   const groups = dayGroups(list.reviews, now, timeZone)
   const first = (list.page - 1) * data.pageSize + 1
   const last = first + list.reviews.length - 1
+  const conditions = list.reviews.flatMap((review) => review.conditions ?? [])
   return (
     <div className="min-h-svh bg-paper font-sans text-sm text-ink">
       <AppHeader
@@ -465,6 +475,14 @@ function Home({
           </div>
         </section>
       </main>
+      {conditions.length > 0 && (
+        <div className="pointer-events-none fixed inset-0 z-40 [&>aside]:pointer-events-auto [&>div]:pointer-events-auto">
+          <SourceSheet
+            markers={conditionMarkers(conditions)}
+            backLabel="Back to reviews"
+          />
+        </div>
+      )}
     </div>
   )
 }

@@ -147,6 +147,7 @@ test("lists past the event's inline caps go by reference and read back whole", a
       stage: "verify",
       kind: "review-gap",
       detail: `u${index}`,
+      condition: { conditionId: String(index), reason: "missing" as const },
     })),
   };
   expect(
@@ -163,6 +164,31 @@ test("lists past the event's inline caps go by reference and read back whole", a
   const { listsByReference, ...restored } = read.receipt;
   expect(listsByReference?.gaps).toBe(320);
   expect(restored).toEqual(receipt);
+});
+
+// Only matching condition IDs and reasons may collapse, even when clipped details look alike.
+test("a receipt counts a condition once per reason across units and preserves unrelated gaps", () => {
+  const gap = {
+    type: "gap",
+    stage: "publish",
+    kind: "review-gap",
+    detail: "same clipped wording",
+  };
+  const receipt = receiptFor(mintUlid(), 1, 60_000, defaultConfig(), [
+    ...["first", "other", "first"].map((unit) => ({
+      ...gap,
+      unitIds: [unit],
+      condition: { conditionId: "one", reason: "missing" },
+    })),
+    { ...gap, condition: { conditionId: "two", reason: "missing" } },
+    { ...gap, condition: { conditionId: "one", reason: "refuted" } },
+    gap,
+    gap,
+  ]);
+  expect(receipt.gaps).toHaveLength(5);
+  const text = formatReceipt(receipt);
+  for (const label of ["one (missing)", "two (missing)", "one (refuted)"])
+    expect(text).toContain(`review-gap ${label}: same clipped wording`);
 });
 
 test("a replayed Publish keeps the receipt already recorded", async () => {

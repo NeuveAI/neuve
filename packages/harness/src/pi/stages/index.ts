@@ -32,7 +32,7 @@ import { childOf, type ReviewStagesPort } from "../review-task.ts";
 import { agentKinds } from "./kinds.ts";
 import { settledStages } from "./batch-waiter-task.ts";
 import { stageRun } from "./run.ts";
-import { readingBinds, readingTask } from "./reading-task.ts";
+import { publicationScope, readingBinds, readingTask } from "./reading-task.ts";
 import { briefingTask } from "./briefing-task.ts";
 import { readingsPort } from "../../readings/collect.ts";
 import type { StageServices } from "./services.ts";
@@ -241,15 +241,26 @@ export const reviewStages = (services: StageServices): ReviewStages => {
             ];
       for (const record of skipped)
         await services.run(recordStage(ctx, record), signal);
+      const { conditions, proofListingGap } = await publicationScope(
+        ctx,
+        services.run,
+        input.stages.findLast((s) => s.agent === "frame" && s.key !== undefined)
+          ?.key,
+        false,
+        signal,
+      );
       const { record, summary } = await services.run(
         publishStage(ctx, {
+          conditions,
           findings: input.findings,
           candidates: input.candidates,
           stages: [...input.stages, ...skipped],
           sources: input.sources,
           strongestStratum: input.strongestStratum,
           reason: input.reason,
-          disclosures: input.disclosures,
+          disclosures: proofListingGap
+            ? [...input.disclosures, proofListingGap]
+            : input.disclosures,
         }),
         signal,
       );

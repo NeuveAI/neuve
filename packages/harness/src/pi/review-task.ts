@@ -1,5 +1,6 @@
 import type { CheckedCrossBatchClaim } from "./cross-batch-claims.ts";
 import { readData } from "@neuve/records-core";
+import type { PacketConditions } from "@neuve/records-schema";
 import type { Context } from "@earendil-works/chord";
 import {
   defineExtension,
@@ -90,6 +91,7 @@ export type ReviewBatch = {
 };
 /** The review's batches, in its batch order, with the totals and the run's gaps `publishSettled` takes. */
 export type ReviewBatches = {
+  readonly conditions?: PacketConditions;
   readonly batches: ReadonlyArray<ReviewBatch>;
   readonly totals: { readonly batches: number; readonly sections: number };
   /** About the run, not one batch: equal on every call of the run, so never repeated per packet. */
@@ -114,6 +116,7 @@ export type Settled =
     };
 /** What `publishSettled` is handed for one call, apart from the run's context. */
 export type SettledPublishInput = {
+  readonly conditions?: PacketConditions | undefined;
   readonly batches: ReadonlyArray<SettledBatch>;
   readonly totals: ReviewBatches["totals"];
   readonly ending: boolean;
@@ -786,6 +789,7 @@ export const reviewTask = (
           s.settled ? [s.batch] : [],
         ),
         totals: settled.batches.totals,
+        conditions: settled.batches.conditions,
         ending: true,
         // What the review disclosed (Precompute, Link and the readings), keyed as
         // the old packet keys them, then the run's gaps and each batch still not settled.

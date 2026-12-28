@@ -5,7 +5,12 @@ import type {
   ReviewOrigin,
 } from "@neuve/records-schema"
 import { Checkpoints, Identity } from "@neuve/records-core"
-import { anchorWithinOwned, pathOfSide, textLines } from "@neuve/review-rules"
+import {
+  anchorWithinOwned,
+  conditionOverall,
+  pathOfSide,
+  textLines,
+} from "@neuve/review-rules"
 import type { Proofs, PublishedPackets } from "@neuve/records-core"
 import { STANCE_LABEL } from "@workspace/ui/neuve/review-desk/reference-tie"
 import { undecidedRow } from "@workspace/ui/neuve/review-desk/briefing-rows"
@@ -51,10 +56,13 @@ import type {
   LineRange,
   MarkerAnchor,
   MarkerTone,
+  NotCheckedReason,
   OverviewUnit,
   OwnedChangedSource,
   RailUnit,
   ReviewBatches,
+  ReviewCondition,
+  ReviewConditions,
   ReviewDeskData,
   ReferenceTie,
   ReviewLane,
@@ -91,12 +99,12 @@ import type {
 
 type Packet = DeskPacket
 type Batch = DeskBatch
-type Unit = DeskUnit & {
-  readonly proofs?: {
-    readonly byId: ReadonlyMap<string, Proofs.ProofRecordView>
-    readonly base: string
-  }
+/** Proof records Records holds, by ID, and the address the app is served under. */
+interface HeldProofs {
+  readonly byId: ReadonlyMap<string, Proofs.ProofRecordView>
+  readonly base: string
 }
+type Unit = DeskUnit & { readonly proofs?: HeldProofs }
 type Citations = PublishedPackets.Citations
 type Of<TKind extends RecordEvent["kind"]> = Extract<
   RecordEvent,
@@ -407,6 +415,8 @@ export interface PacketContext {
   readonly runGoing?: boolean
   /** Git's hunks of the batch's units' files, when the load read them (`unitFiles`). */
   readonly hunks?: HunkHeaders
+  /** The proof the packet's conditions name (`conditionProofIds`), when the load read it. */
+  readonly conditionProofs?: HeldProofs
 }
 
 const LANE: Record<Lane, ReviewLane> = {
@@ -2605,29 +2615,47 @@ const OBLIGATION_STATUS: Partial<
 }
 
 /**
+ * A status over units from code's word for it: met, not met, no evidence, or
+ * "met on n of m units"; none for any other, rather than a guess.
+ */
+const overallOf = (word: string): DigestObligation["overall"] => {
+  const partly = /^met on (\d+) of (\d+) units$/.exec(word)
+  if (partly)
+    return { kind: "partly", met: Number(partly[1]), of: Number(partly[2]) }
+  const known = OBLIGATION_STATUS[word]
+  return known ? { kind: known } : undefined
+}
+
+/**
  * The digest's obligations as the overview lists them, each unit by its
- * title. An older digest has none. The overall status is
- * code's word: met, not met, no evidence, or "met on n of m units"; any
- * other is left out rather than guessed at. A unit the batch doesn't hold
- * is left out: it has no title to give.
+ * title. An older digest has none. A unit the batch doesn't hold
+ * is left out: it has no title to give. So is an item whose condition is in
+ * `shown`, which the overview says elsewhere.
  */
 export const digestObligationsOf = (
-  batch: Pick<Batch, "digest" | "units">
+  batch: Pick<Batch, "digest" | "units">,
+  shown: ReadonlySet<string> = new Set()
 ): Array<DigestObligation> => {
+  const shownRows = new Set(
+    batch.units.flatMap((unit) =>
+      (unit.content.guided?.rows ?? []).flatMap((row) =>
+        row.conditionId !== undefined && shown.has(row.conditionId)
+          ? [row.row]
+          : []
+      )
+    )
+  )
   const byHandle = new Map(
     batch.units.flatMap((unit) => [
       [unit.local, unit] as const,
       [unit.unitId, unit] as const,
     ])
   )
-  return (batch.digest?.obligations ?? []).map((obligation) => {
-    const partly = /^met on (\d+) of (\d+) units$/.exec(obligation.overall)
-    const known = OBLIGATION_STATUS[obligation.overall]
-    const overall: DigestObligation["overall"] = partly
-      ? { kind: "partly", met: Number(partly[1]), of: Number(partly[2]) }
-      : known
-        ? { kind: known }
-        : undefined
+  const listed = (batch.digest?.obligations ?? []).filter(
+    (obligation) => !shownRows.has(obligation.row)
+  )
+  return listed.map((obligation) => {
+    const overall = overallOf(obligation.overall)
     return {
       text: withoutLocalIds(obligation.text),
       basis: BASIS[obligation.basis ?? ""] ?? "gathered",
@@ -2658,6 +2686,195 @@ export const digestObligationsOf = (
   })
 }
 
+type PublishedCondition = PublishedPackets.PublishedCondition
+
+/** Every proof record a condition names: attached to it, serving a unit, or behind a rejected claim. */
+const proofIdsOf = (condition: PublishedCondition) => [
+  ...new Set([
+    ...condition.proofIds,
+    ...condition.units.flatMap((unit) => [
+      ...unit.proofIds,
+      ...unit.rejections.flatMap((claim) => claim.proofIds),
+    ]),
+  ]),
+]
+
+/** The proof records a packet's conditions name, each once: all that packet gives access to. */
+export const conditionProofIds = (packet: Packet): ReadonlyArray<string> => [
+  ...new Set(packet.conditions?.rows.flatMap(proofIdsOf)),
+]
+
+/** A batch's units whose Guided rows can't be read, so what they say of any condition is unknown. */
+const unreadUnits = (packet: Packet, batch: Batch) => {
+  const unread = new Set(
+    packet.undecoded.flatMap((item: PublishedPackets.ReadUndecoded) =>
+      item.part === "guided" && item.batch === batch.local ? [item.unit] : []
+    )
+  )
+  return batch.units.filter((unit) => unread.has(unit.local)).length
+}
+
+/**
+ * The status over units when some others' rows can't be read: only "not met"
+ * holds whatever those say, so any other status is unknown, given as none.
+ */
+const knownOverall = (units: DigestObligation["units"], unread: number) => {
+  const { status, digest } = conditionOverall(
+    units.map((unit) => ({
+      status: unit.status,
+      required: unit.status !== "not-required",
+    }))
+  )
+  const overall =
+    unread === 0 || status === "not-met" ? overallOf(digest) : undefined
+  return overall ? { overall } : {}
+}
+
+/** Why a condition was checked on no unit, from the reasons Records gives. */
+const notCheckedOf = (
+  condition: PublishedCondition,
+  coming: boolean
+): NotCheckedReason => {
+  const reasons = new Set(condition.gaps.map((gap) => gap.reason))
+  if (reasons.has("past-the-limit")) return "past-the-limit"
+  if (reasons.has("no-frame-row")) return "left-out"
+  if (reasons.has("shown-on-no-unit")) return "no-unit"
+  if (reasons.has("pending")) return coming ? "pending" : "incomplete"
+  return "unavailable"
+}
+
+/** A unit's own answer to a condition, as its batch names the unit. */
+const conditionUnit = (
+  batch: Batch,
+  unit: Unit,
+  condition: PublishedCondition,
+  entry: PublishedCondition["units"][number]
+): DigestObligation["units"][number] => {
+  const laneWords = laneWordsOf(batch, unit)
+  const rejections = [...new Set(entry.rejections.map(({ reason }) => reason))]
+  // A row with no proof record stores no state: its gap says Missing.
+  const unproven = condition.gaps.some(
+    (gap) => gap.reason === "missing" && gap.unitIds.includes(entry.unitId)
+  )
+  const proofState = unproven ? "missing" : entry.proofState
+  return {
+    unitId: unit.unitId,
+    title: titleOf(batch, unit),
+    ...(laneWords ? { laneWords } : {}),
+    status: entry.required ? entry.status : "not-required",
+    ...(entry.required &&
+    (proofState === "missing" || proofState === "out-of-date")
+      ? { proofState }
+      : {}),
+    ...(rejections.length > 0 ? { rejections } : {}),
+  }
+}
+
+/**
+ * The review's conditions, each once and in Records' order, whichever batch
+ * is on screen: its status over the whole review, and each batch's units
+ * with their own statuses. A condition checked on no unit gives why, and
+ * takes no status and no proof state. While a unit's rows can't be read, a
+ * condition is unknown unless another unit already fails it. Its proof
+ * carries no currency, since being attached judges nothing; a record behind
+ * a claim that did not stand says so. Undefined for a packet that holds none.
+ */
+export const reviewConditionsOf = (
+  context: Pick<PacketContext, "packet" | "runGoing" | "conditionProofs">,
+  facts: Pick<LaneFacts, "pendingBatches"> = LANE_FACTS
+): ReviewConditions | undefined => {
+  const { packet, conditionProofs } = context
+  if (!packet.conditions) return undefined
+  const { inferred, omitted, rows } = packet.conditions
+  const published: ReadonlyArray<Batch> = packet.batches
+  const pending = facts.pendingBatches(packet)
+  // Batches of a review that stopped are not on their way.
+  const coming = pending > 0 && context.runGoing !== false
+  const unreadBy = new Map(
+    published.map((batch) => [batch.batchId, unreadUnits(packet, batch)])
+  )
+  const unread = [...unreadBy.values()].reduce((sum, count) => sum + count, 0)
+  return {
+    inferred,
+    omitted,
+    pending,
+    unread,
+    rows: rows.map((condition): ReviewCondition => {
+      const judged = new Map(
+        condition.units.map((entry) => [entry.unitId, entry])
+      )
+      const batches = published.flatMap((batch) => {
+        const units = batch.units.flatMap((unit) => {
+          const entry = judged.get(unit.unitId)
+          return entry ? [conditionUnit(batch, unit, condition, entry)] : []
+        })
+        return units.length > 0
+          ? [
+              {
+                id: batch.batchId,
+                title: batch.recorded?.payload.title ?? batch.local,
+                ...knownOverall(units, unreadBy.get(batch.batchId) ?? 0),
+                units,
+              },
+            ]
+          : []
+      })
+      const units = batches.flatMap((batch) => batch.units)
+      const known = units.length > 0 ? knownOverall(units, unread) : {}
+      const titles = new Map(units.map((unit) => [unit.unitId, unit.title]))
+      const rejectionsOf = (proofId: string) =>
+        condition.units.flatMap((unit) => {
+          const title = titles.get(unit.unitId)
+          const reasons = new Set(
+            unit.rejections.flatMap((claim) =>
+              claim.proofIds.includes(proofId) ? [claim.reason] : []
+            )
+          )
+          return title === undefined
+            ? []
+            : [...reasons].map((reason) => ({ reason, unit: title }))
+        })
+      const records = conditionProofs
+        ? proofIdsOf(condition).flatMap((id) => {
+            const proof = conditionProofs.byId.get(id)
+            if (!proof) return []
+            const rejections = rejectionsOf(id)
+            return [
+              {
+                ...proofRecord(
+                  proof,
+                  `${conditionProofs.base}api/proof/review/${packet.eventId}/${proof.artefact.hash}`
+                ),
+                ...(rejections.length > 0 ? { rejections } : {}),
+              },
+            ]
+          })
+        : []
+      return {
+        id: condition.conditionId,
+        text: withoutLocalIds(condition.text),
+        ...(known.overall
+          ? known
+          : {
+              notChecked:
+                units.length > 0
+                  ? ("unavailable" as const)
+                  : notCheckedOf(condition, coming),
+            }),
+        batches,
+        ...(records.length > 0
+          ? {
+              proof: {
+                markerKey: `condition:${packet.eventId}:${condition.conditionId}`,
+                records,
+              },
+            }
+          : {}),
+      }
+    }),
+  }
+}
+
 export const overviewData = (
   context: PacketContext,
   human: OverviewPeople = NO_PEOPLE,
@@ -2681,8 +2898,19 @@ export const overviewData = (
   const toCheck = digest?.verification
     ? linkedSegments(digest.verification, found, targets, true)
     : []
-  // What to check, too: each ticket item across the batch's units, by code.
-  const obligations = digestObligationsOf(batch)
+  const conditions = reviewConditionsOf(context, facts)
+  // What to check, too: each ticket item across the batch's units, by code,
+  // but for those the review's conditions say with this batch's units. A
+  // digest written before a unit's rows became unreadable may hold the only
+  // word on them, so then it is listed whole.
+  const obligations = digestObligationsOf(
+    batch,
+    new Set(
+      unreadUnits(packet, batch) > 0
+        ? []
+        : conditions?.rows.map((row) => row.id)
+    )
+  )
   // What the batch removes, disables or narrows leads: each
   // finding's sentence, linking to the unit it is on.
   const removed = facts
@@ -2885,6 +3113,7 @@ export const overviewData = (
     ...(segments.length > 0 ||
     removed.length > 0 ||
     obligations.length > 0 ||
+    conditions ||
     (isChain(packet) && limitations.length > 0)
       ? {
           contextualBriefing: {
@@ -2892,6 +3121,7 @@ export const overviewData = (
             segments,
             ...(toCheck.length > 0 ? { toCheck } : {}),
             ...(obligations.length > 0 ? { obligations } : {}),
+            ...(conditions ? { conditions } : {}),
             markers: targets.extra,
             limitations,
           },
@@ -3004,6 +3234,23 @@ const recordedBy = ({
   return `${name}, ${role}subagent`
 }
 
+/** A proof record as the desk shows it, its artefact at `href` until its bytes are pruned. */
+const proofRecord = (
+  proof: Proofs.ProofRecordView,
+  href: string
+): CheckpointRecord => {
+  const { mediaType, bytes, prunedAt } = proof.artefact
+  return {
+    kind: proof.kind,
+    claim: withoutLocalIds(proof.claim),
+    revision: proof.revision,
+    dirty: proof.worktree.dirty,
+    recordedBy: recordedBy(proof.recorder),
+    recordedAt: proof.recordedAt,
+    artefact: prunedAt === null ? { href, mediaType, bytes } : null,
+  }
+}
+
 const checkpointView = (unit: Unit, checkpoint: Checkpoint): DeskCheckpoint => {
   const view: DeskCheckpoint = {
     number: checkpoint.number,
@@ -3016,24 +3263,13 @@ const checkpointView = (unit: Unit, checkpoint: Checkpoint): DeskCheckpoint => {
   for (const { eventId, currency } of checkpoint.records) {
     const proof = unit.proofs.byId.get(eventId)
     if (!proof) continue
-    const { hash, mediaType, bytes, prunedAt } = proof.artefact
     const status = currency?.status
     records.push({
-      kind: proof.kind,
-      claim: withoutLocalIds(proof.claim),
-      revision: proof.revision,
-      dirty: proof.worktree.dirty,
+      ...proofRecord(
+        proof,
+        `${unit.proofs.base}api/proof/${unit.unitId}/${proof.artefact.hash}`
+      ),
       current: status === "current" ? true : status === "stale" ? false : null,
-      recordedBy: recordedBy(proof.recorder),
-      recordedAt: proof.recordedAt,
-      artefact:
-        prunedAt === null
-          ? {
-              href: `${unit.proofs.base}api/proof/${unit.unitId}/${hash}`,
-              mediaType,
-              bytes,
-            }
-          : null,
     })
   }
   if (records.length) view.records = records

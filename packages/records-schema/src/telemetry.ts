@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ScopeItemId } from "./envelope.ts";
 
 /**
  * The harness's stage and run telemetry as Records holds it:
@@ -191,12 +192,20 @@ export const StageTelemetry = z.strictObject({
   note: note.optional(),
 });
 
+/** Names the condition independently of the unit and the gap's clipped display text. */
+export const ConditionGap = z.strictObject({
+  conditionId: ScopeItemId,
+  reason: z.enum(["missing", "refuted", "unconfirmed"]),
+});
+export type ConditionGap = z.infer<typeof ConditionGap>;
+
 /** A gap the run recorded, as the receipt lists it; each is also its own `gap.disclosed@1` unless the harness keeps it out of the packet as plumbing. */
 export const ReceiptGap = z.strictObject({
   stage: shortText,
   agent: shortText.optional(),
   kind: shortText,
   detail: note,
+  condition: ConditionGap.optional(),
 });
 
 /**

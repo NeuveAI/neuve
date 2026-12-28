@@ -691,6 +691,11 @@ export function SourceSheet({
                         )}
                       </div>
                     )}
+                    {source.records && (
+                      <div className="px-[22px] pt-4 pb-5">
+                        <ProofRecordsSheet records={source.records} />
+                      </div>
+                    )}
                     <div className="flex flex-col gap-3 px-[22px] pt-4">
                       {source.blocks.map((block, i) => (
                         <SourceBlockView
@@ -705,7 +710,7 @@ export function SourceSheet({
                         units={source.citedBy.slice(1)}
                         goToUnit={source.goToUnit}
                       />
-                    ) : (
+                    ) : source.citedBy.length === 0 ? null : (
                       <div className="mt-auto flex flex-wrap items-center gap-2 px-[22px] py-4 text-xs text-ink-muted">
                         Cited by
                         {source.citedBy.map((unit) => (

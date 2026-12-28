@@ -1,9 +1,11 @@
 import { Effect } from "effect";
-import { Conditions } from "@neuve/records-core";
+import type { PacketConditions } from "@neuve/records-schema";
+import { Conditions, type Proofs } from "@neuve/records-core";
+import { conditionOverall } from "@neuve/review-rules";
 import { DONE_WHEN_LIMIT, type Frame } from "./frame.ts";
 import type { RunLogRecord } from "./run-log.ts";
 import { harnessActor, withRecords, type RunContext } from "./pipeline.ts";
-import { conditionOverall } from "./proof-state.ts";
+import { servesRow } from "./proof-state.ts";
 import type { ScopeSnapshot } from "./scope.ts";
 
 /**
@@ -190,6 +192,45 @@ export const conditionIdsOf = (
     }),
   );
 
+const skippedAt = (position: number) =>
+  position >= DONE_WHEN_LIMIT ? "past-the-limit" : "no-frame-row";
+
+/** The ordered list before any batch publishes. A candidate is a link, never a proof judgment. */
+export const packetConditions = (
+  recorded: Conditions.Recorded,
+  frame: Pick<Frame, "doneWhen">,
+  proofs: ReadonlyArray<Proofs.ProofRecordView>,
+): PacketConditions => {
+  const handles = new Set(conditionIdsOf(frame, recorded).values());
+  const ids = new Set(
+    recorded.conditions.map(({ conditionId }) => conditionId),
+  );
+  return {
+    inferred: Conditions.isProvisional(recorded),
+    omitted: recorded.omitted.conditions,
+    rows: recorded.conditions.map(({ conditionId, text }, position) => ({
+      conditionId,
+      text,
+      ...(!handles.has(conditionId) ? { skipped: skippedAt(position) } : {}),
+      proofIds: proofs
+        .filter(({ id, requirement }) =>
+          servesRow(
+            {
+              id,
+              requirement: requirement.text,
+              scopeItem:
+                requirement.scopeItem && ids.has(requirement.scopeItem)
+                  ? requirement.scopeItem
+                  : null,
+            },
+            { conditionId, text, row: conditionId, requirements: [] },
+          ),
+        )
+        .map(({ id }) => id),
+    })),
+  };
+};
+
 /** The statuses a unit's row takes, and the proof states weakest first, for the overall figure. */
 const STATUS_WORST = ["not-met", "no-evidence", "met"] as const;
 const PROOF_WEAKEST = ["missing", "out-of-date", "thin", "proven"] as const;
@@ -265,12 +306,7 @@ export const conditionsJudged = (input: {
         conditionId,
         row: row ?? null,
         judged: false,
-        why:
-          row !== undefined
-            ? "shown-on-no-unit"
-            : position >= DONE_WHEN_LIMIT
-              ? "past-the-limit"
-              : "no-frame-row",
+        why: row !== undefined ? "shown-on-no-unit" : skippedAt(position),
         units: [],
         overall: null,
         judgedBy: null,

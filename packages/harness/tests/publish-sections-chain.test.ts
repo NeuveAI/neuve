@@ -19,12 +19,18 @@ import {
 } from "../src/publish-sections.ts";
 import {
   atTime,
+  batchOf,
+  lines,
+  section,
+  unit,
   eventsOf,
   inputOf,
   keyedOf,
   scratch,
   threeBatches,
 } from "./publish-sections-fixtures.ts";
+
+import { describePacket } from "../src/packet-view.ts";
 
 type Packet = Extract<RecordEvent, { kind: "packet.published@2" }>;
 
@@ -117,6 +123,281 @@ test("three calls give three packets, each the previous one plus its batch", asy
   expect(kinds[2]).not.toContain("graph-unavailable");
   expect(kinds[2]).toContain("undecided-failed");
   expect(manifests[2]!.gaps).toEqual([]);
+});
+
+// Only cumulative reads reveal whether a replay doubles work or loses an earlier unit's outcome.
+test("conditions follow the published batches through an interruption and a cumulative ending", async () => {
+  const store = scratch();
+  const conditions = {
+    inferred: false,
+    omitted: 0,
+    rows: [
+      { conditionId: "one", text: "Change names.", proofIds: [] },
+      {
+        conditionId: "two",
+        text: "Keep the original order.",
+        proofIds: ["order"],
+      },
+    ],
+  };
+  const batches = ["a", "b", "c", "d", "e", "f"].map((path, index) => {
+    const s = section({
+      label: path,
+      path,
+      name: path,
+      where: { startLine: 1, endLine: 1 },
+      ranges: lines(path, 1, 1),
+      lane: "human-required",
+    });
+    const status =
+      index === 4 ? "not-met" : index === 5 ? "met" : "no-evidence";
+    const reason = index === 3 ? ("refuted" as const) : ("missing" as const);
+    const row = {
+      ...conditions.rows[0],
+      row: "D1",
+      basis: "done-when",
+      status,
+      does: "Read this file.",
+      evidence: [],
+      ...(index === 3
+        ? {
+            rejections: [
+              { claimId: "checked", reason, proofIds: ["rejected"] },
+            ],
+          }
+        : {}),
+    };
+    return {
+      ...batchOf(
+        path,
+        [path],
+        [s],
+        [
+          unit(path, "human-required", [s], {
+            title: "Shared title",
+            guided: { rows: [row] },
+          }),
+        ],
+      ),
+      gaps:
+        status === "no-evidence"
+          ? [
+              {
+                key: "review-gap:" + path,
+                kind: "review-gap",
+                detail: "Notice on " + path,
+                unit: 0,
+                condition: { conditionId: "one", reason },
+              },
+            ]
+          : [],
+    };
+  });
+  const input = (handed: SettledBatch[], ending = false) => ({
+    ...inputOf(handed, { totals: { batches: 6, sections: 6 }, ending }),
+    conditions,
+  });
+  const reads = await store.run(
+    Effect.gen(function* () {
+      const ctx = store.ctx();
+      yield* publishSettled(ctx, input([batches[0]!]));
+      const stopped = yield* Effect.exit(
+        publishSettledForTest(ctx, input([batches[1]!]), "manifest"),
+      );
+      expect(stopped._tag).toBe("Failure");
+      yield* publishSettled(ctx, input([batches[1]!]));
+      yield* publishSettled(ctx, input(batches, true));
+      yield* publishSettled(ctx, input(batches, true));
+      return yield* Effect.forEach(yield* packetsOf(ctx.cycleId), (event) =>
+        PublishedPackets.readExact(event.id),
+      );
+    }),
+  );
+  const packets = reads.flatMap((p) =>
+    p?.kind === "packet.published@2" ? [p] : [],
+  );
+  expect(packets.map((p) => p.batches.length)).toEqual([1, 2, 6]);
+  expect(packets.map((p) => p.conditions?.rows[1]?.gaps[0]?.reason)).toEqual([
+    "pending",
+    "pending",
+    "shown-on-no-unit",
+  ]);
+  const last = packets[2]!;
+  const [changed, unassigned] = last.conditions!.rows;
+  expect(unassigned).toMatchObject({ proofIds: ["order"], units: [] });
+  expect(changed!.units.map((u) => u.status)).toEqual([
+    "no-evidence",
+    "no-evidence",
+    "no-evidence",
+    "no-evidence",
+    "not-met",
+    "met",
+  ]);
+  expect(changed!.units[3]!.rejections).toEqual([
+    { claimId: "checked", reason: "refuted", proofIds: ["rejected"] },
+  ]);
+  expect(changed!.gaps.map((gap) => [gap.reason, gap.unitIds])).toEqual([
+    [
+      "missing",
+      last.batches.slice(0, 3).map((batch) => batch.units[0]!.unitId),
+    ],
+    ["refuted", [last.batches[3]!.units[0]!.unitId]],
+  ]);
+  const text = describePacket(last).join("\n");
+  // Titles can repeat across batches. Each link must still identify its own unit heading.
+  const ids = changed!.units.map(({ unitId }) => `…${unitId.slice(-10)}`);
+  for (const id of ids) expect(text).toContain(`  unit ${id} [`);
+  expect(text).toContain(`"Shared title" (${ids[4]}): failed`);
+  expect(text).toContain(`"Shared title" (${ids[5]}): met`);
+  const missing = text
+    .split("\n")
+    .filter((line) => line.includes("No recorded proof covered"));
+  expect(missing).toHaveLength(1);
+  expect(missing[0]).toContain("on the affected units.");
+  for (const id of ids.slice(0, 3)) expect(missing[0]).toContain(id);
+  for (const id of ids.slice(3)) expect(missing[0]).not.toContain(id);
+  expect(text).toContain("No unit was assigned");
+  expect(text).toContain("unverified");
+  expect(text).toContain("failed");
+  expect(text).toContain("Claim checked refuted");
+});
+
+// A new observation can be the only change after a cut-off, even while recovering an open plan.
+test.each(["interrupted", "open plan", "refused", "complete"])(
+  "an ending call with unchanged batches and additional proof after %s",
+  async (state) => {
+    const store = scratch();
+    const { a, b, c } = threeBatches();
+    const complete = state === "complete";
+    const batches = complete
+      ? [a, b, c]
+      : state === "refused"
+        ? [a, { ...b, units: [{ ...b.units[0]!, briefed: "" }] }]
+        : [a];
+    const submitted = (proofIds: string[]) => ({
+      ...inputOf(batches, {
+        ending: true,
+        ...(complete
+          ? {}
+          : {
+              stages: [{ stage: "link", status: "interrupted" }],
+              gaps: [
+                {
+                  kind: "batches-not-reached",
+                  key: "unreached",
+                  detail: "The review stopped early.",
+                },
+              ],
+            }),
+      }),
+      conditions: {
+        inferred: false,
+        omitted: 0,
+        rows: [
+          ...Array.from({ length: 5 }, (_, i) => ({
+            conditionId: `c${i}`,
+            text: `Condition ${i + 1}`,
+            proofIds: [],
+          })),
+          {
+            conditionId: "six",
+            text: "Change names.",
+            proofIds,
+            skipped: "past-the-limit" as const,
+          },
+        ],
+      },
+    });
+    const result = await store.run(
+      Effect.gen(function* () {
+        const first = store.ctx();
+        const early = yield* testProof(mintUlid(), "early", first.range);
+        yield* Log.append([early]);
+        const input = submitted([early.id]);
+        if (state === "open plan") {
+          const stopped = yield* Effect.exit(
+            publishSettledForTest(first, input, "plan"),
+          );
+          expect(stopped._tag).toBe("Failure");
+        } else yield* publishSettled(first, input);
+        const later = yield* testProof(mintUlid(), "later", first.range);
+        yield* Log.append([later]);
+        const next = submitted(
+          state === "refused" ? [later.id] : [early.id, later.id],
+        );
+        const follow = yield* publishSettled(store.ctx(), next);
+        const repeat = yield* publishSettled(store.ctx(), next);
+        const packets = yield* packetsOf(first.cycleId);
+        const proofs = yield* Effect.forEach(packets, (p) =>
+          Effect.map(
+            PublishedPackets.readExact(p.id),
+            (read) => read?.conditions?.rows[5]?.proofIds,
+          ),
+        );
+        const manifests = yield* Effect.forEach(packets, manifestOf);
+        return {
+          proofs,
+          early: early.id,
+          later: later.id,
+          follow,
+          repeat,
+          manifests,
+        };
+      }),
+    );
+    expect(result.proofs).toEqual(
+      complete
+        ? [[result.early]]
+        : [[result.early], [result.early, result.later]],
+    );
+    expect(result.manifests.at(-1)?.batches).toEqual(
+      result.manifests[0]?.batches,
+    );
+    expect(result.repeat.packetEventId).toBe(result.follow.packetEventId);
+    expect(result.repeat.refused).toEqual(result.follow.refused);
+    if (state === "refused") expect(result.repeat.refused).toHaveLength(1);
+  },
+);
+
+// A refusal and a delivery that cannot decode must not be reported as a final lack of assignment.
+test("pending and unreadable conditions keep earlier proof through a follow-on", async () => {
+  const store = scratch();
+  const { a, b, c } = threeBatches();
+  const conditions = (proofIds: string[]) => ({
+    inferred: false,
+    omitted: 0,
+    rows: [{ conditionId: "one", text: "Change names.", proofIds }],
+  });
+  const result = await store.run(
+    Effect.gen(function* () {
+      const first = store.ctx();
+      const broken = { ...b, units: [{ ...b.units[0]!, briefed: "" }] };
+      const refusal = yield* publishSettled(first, {
+        ...inputOf([a, broken, c], { ending: true }),
+        conditions: conditions(["held"]),
+      });
+      const earlier = yield* PublishedPackets.readStanding(first.cycleId);
+      b.units[0]!.guided = { rows: [{}] };
+      yield* publishSettled(store.ctx(), {
+        ...inputOf([b], { ending: true }),
+        conditions: conditions([]),
+      });
+      return {
+        refusal,
+        earlier,
+        later: yield* PublishedPackets.readStanding(first.cycleId),
+      };
+    }),
+  );
+  expect(result.refusal.refused).toHaveLength(1);
+  expect(result.earlier?.conditions?.rows[0]?.gaps).toMatchObject([
+    { reason: "pending" },
+  ]);
+  expect(result.later?.undecoded).toMatchObject([{ part: "guided" }]);
+  expect(result.later?.conditions?.rows[0]).toMatchObject({
+    proofIds: ["held"],
+    gaps: [{ reason: "unavailable" }],
+  });
 });
 
 /** The whole chain's observable output: packets, their manifests' bytes and every keyed ID. */
@@ -374,7 +655,13 @@ test("a later sequence in the cycle writes no packet until its ending call", asy
         "observed",
         later.range,
       );
-      yield* Log.append([proof]);
+      // A rejected claim can cite proof beyond the bounded reading excerpt.
+      const rejected = yield* testProof(
+        mintUlid(),
+        "second observation",
+        later.range,
+      );
+      yield* Log.append([proof, rejected]);
       a.units[0]!.guided = {
         rows: [
           {
@@ -385,6 +672,9 @@ test("a later sequence in the cycle writes no packet until its ending call", asy
             does: "Testing",
             evidence: [],
             reading: { text: "Observed", cites: [proof.id] },
+            rejections: [
+              { claimId: "other", reason: "refuted", proofIds: [rejected.id] },
+            ],
           },
         ],
       };
@@ -397,6 +687,10 @@ test("a later sequence in the cycle writes no packet until its ending call", asy
         yield* publishSettled(later, inputOf([b])),
       ];
       expect(yield* retention).toBe("raw-capture");
+      expect(
+        (yield* Proofs.byIds([rejected.id])).get(rejected.id)?.artefact
+          .retention,
+      ).toBe("raw-capture");
       const between = yield* PublishedPackets.standingPacketId(first.cycleId);
       const packetsBetween = (yield* packetsOf(first.cycleId)).length;
       const unpublished = yield* unpublishedBatches({
@@ -409,6 +703,10 @@ test("a later sequence in the cycle writes no packet until its ending call", asy
         publishSettled(later, inputOf([c], { ending: true })),
       );
       expect(yield* retention).toBe("durable");
+      expect(
+        (yield* Proofs.byIds([rejected.id])).get(rejected.id)?.artefact
+          .retention,
+      ).toBe("durable");
       const packets = yield* packetsOf(first.cycleId);
       const read = yield* PublishedPackets.readStanding(first.cycleId);
       return {

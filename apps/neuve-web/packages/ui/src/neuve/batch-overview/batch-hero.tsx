@@ -7,6 +7,7 @@ import {
   openSheetAtom,
 } from "@workspace/ui/neuve/review-desk/atoms"
 import { StateLabel } from "@workspace/ui/neuve/review-desk/checkpoint-parts"
+import { ProofRecordList } from "@workspace/ui/neuve/review-desk/proof-records"
 import {
   GitBranchIcon,
   GitCommitHorizontalIcon,
@@ -42,8 +43,12 @@ import type { ReviewStart } from "@workspace/ui/neuve/states/review-start"
 import type {
   BatchOverviewData,
   BriefingSegment,
+  ClaimRejection,
   ContextualMarker,
   DigestObligation,
+  NotCheckedReason,
+  ReviewCondition,
+  ReviewConditions,
 } from "@workspace/ui/neuve/types"
 
 const ICON = "size-[15px] shrink-0"
@@ -256,13 +261,200 @@ const UNIT_STATUS_ORDER = [
   "not-required",
 ] as const
 
-function overallWords(obligation: DigestObligation) {
+const REJECTION_WORDS: Record<ClaimRejection, string> = {
+  refuted: "its proof didn’t show this",
+  unconfirmed: "its proof wasn’t confirmed",
+  "not-reached": "its proof wasn’t checked",
+}
+
+const NOT_CHECKED_WORDS: Record<NotCheckedReason, string> = {
+  "past-the-limit": "Not checked: past this review’s limit",
+  "left-out": "Not checked: this review left it out",
+  "no-unit": "Not checked: no unit matched it",
+  pending: "Not checked yet: more batches are coming",
+  incomplete: "Not checked: this review is incomplete",
+  unavailable: "Unknown: part of this review can’t be read",
+}
+
+function overallWords(obligation: Pick<DigestObligation, "basis" | "overall">) {
   const words = OBLIGATION_WORDS[obligation.basis]
   const overall = obligation.overall
   if (!overall) return undefined
   return overall.kind === "partly"
     ? `${words.met} on ${overall.met} of ${overall.of} units`
     : words[overall.kind]
+}
+
+/** An item's units by their own status, each a link to the unit. */
+function UnitsByStatus({
+  basis,
+  units,
+  lead,
+}: Pick<DigestObligation, "basis" | "units"> & {
+  /** Said before the statuses: whose units these are. */
+  lead?: string
+}) {
+  const words = OBLIGATION_WORDS[basis]
+  const groups = UNIT_STATUS_ORDER.flatMap((status) => {
+    const held = units.filter((unit) => unit.status === status)
+    return held.length > 0 ? [{ status, held }] : []
+  })
+  if (groups.length === 0) return null
+  return (
+    <p className="m-0 text-[13px] leading-5 text-pretty text-ink-muted">
+      {lead && <span className="text-ink">{`${lead} · `}</span>}
+      {groups.map(({ status, held }, i) => (
+        <Fragment key={status}>
+          {i > 0 && <span aria-hidden="true">{" · "}</span>}
+          {`${status === "not-required" ? "Not required" : words[status]}: `}
+          {held.map((unit, j) => (
+            <Fragment key={unit.unitId}>
+              {j > 0 && ", "}
+              <NeuveLink
+                destination={{ to: "unit", unitId: unit.unitId }}
+                className={UNIT_LINK}
+              >
+                {unit.title}
+                {/* The digest names no lane: a title that left
+                its lane words out says them to screen readers. */}
+                {unit.laneWords && (
+                  <span className="sr-only">{` (${unit.laneWords})`}</span>
+                )}
+              </NeuveLink>
+              {unit.proofState && (
+                <StateLabel
+                  proof={unit.proofState}
+                  className="ml-1.5 align-middle leading-4"
+                />
+              )}
+              {unit.rejections && (
+                <span className="text-ink">
+                  {` (${unit.rejections.map((reason) => REJECTION_WORDS[reason]).join("; ")})`}
+                </span>
+              )}
+            </Fragment>
+          ))}
+        </Fragment>
+      ))}
+    </p>
+  )
+}
+
+/**
+ * One condition: its status over the whole review, or why no unit was
+ * checked against it; this batch's units; then the other batches' and any
+ * proof attached to it, folded.
+ */
+function Condition({
+  condition,
+  basis,
+  batchId,
+}: {
+  condition: ReviewCondition
+  basis: DigestObligation["basis"]
+  /** The batch on screen. */
+  batchId: string | undefined
+}) {
+  const status = condition.notChecked
+    ? NOT_CHECKED_WORDS[condition.notChecked]
+    : overallWords({ basis, overall: condition.overall })
+  const here = condition.batches.find((batch) => batch.id === batchId)
+  const others = condition.batches.filter((batch) => batch !== here)
+  const scoped = (name: string, batch: ReviewCondition["batches"][number]) =>
+    `${name}: ${overallWords({ basis, overall: batch.overall }) ?? "Unknown"}`
+  return (
+    <li className="flex flex-col gap-0.5">
+      <p className="m-0 text-[15px] leading-[22px] text-pretty text-ink">
+        {condition.text}
+        {status && ` · ${status}`}
+      </p>
+      {here && (
+        <UnitsByStatus
+          basis={basis}
+          units={here.units}
+          // Alone, a batch's status is the condition's own, said above.
+          {...(others.length > 0 || condition.notChecked
+            ? { lead: scoped("This batch", here) }
+            : {})}
+        />
+      )}
+      {others.length > 0 && (
+        <Disclosure
+          label="Other batches"
+          count={others.length}
+          className="-ml-2.5"
+        >
+          <div className="flex flex-col gap-1.5">
+            {others.map((batch) => (
+              <UnitsByStatus
+                key={batch.id}
+                basis={basis}
+                units={batch.units}
+                lead={scoped(batch.title, batch)}
+              />
+            ))}
+          </div>
+        </Disclosure>
+      )}
+      {condition.proof && (
+        <Disclosure
+          label="Attached proof"
+          count={condition.proof.records.length}
+          className="-ml-2.5"
+        >
+          <ProofRecordList
+            records={condition.proof.records}
+            markerKey={condition.proof.markerKey}
+          />
+        </Disclosure>
+      )}
+    </li>
+  )
+}
+
+/** The whole review's conditions, each once, whichever batch is on screen. */
+export function Conditions({
+  conditions,
+  batchId,
+}: {
+  conditions: ReviewConditions
+  /** The batch on screen, when there is one. */
+  batchId?: string | undefined
+}) {
+  const { inferred, omitted, pending, unread, rows } = conditions
+  const facts = [
+    ...(inferred ? ["Inferred from the change"] : []),
+    ...(pending > 0
+      ? [`${pending} ${pending === 1 ? "batch" : "batches"} not included`]
+      : []),
+    ...(unread > 0
+      ? [`${unread} ${unread === 1 ? "unit" : "units"} can’t be read`]
+      : []),
+    ...(omitted > 0
+      ? [
+          `${omitted} more ${omitted === 1 ? "condition" : "conditions"} not checked: past the most a review records`,
+        ]
+      : []),
+  ]
+  return (
+    <>
+      {facts.length > 0 && (
+        <p className="m-0 text-[13px] leading-5 text-pretty text-ink">
+          {facts.join(" · ")}
+        </p>
+      )}
+      <ol className="m-0 mt-1 flex list-none flex-col gap-3 p-0">
+        {rows.map((condition) => (
+          <Condition
+            key={condition.id}
+            condition={condition}
+            basis={inferred ? "gathered" : "done-when"}
+            batchId={batchId}
+          />
+        ))}
+      </ol>
+    </>
+  )
 }
 
 /**
@@ -278,14 +470,7 @@ function Obligations({
   return (
     <ul className="m-0 mt-1 flex list-none flex-col gap-3 p-0">
       {obligations.map((obligation, index) => {
-        const words = OBLIGATION_WORDS[obligation.basis]
         const overall = overallWords(obligation)
-        const groups = UNIT_STATUS_ORDER.flatMap((status) => {
-          const units = obligation.units.filter(
-            (unit) => unit.status === status
-          )
-          return units.length > 0 ? [{ status, units }] : []
-        })
         return (
           <li key={index} className="flex flex-col gap-0.5">
             <p className="m-0 text-[15px] leading-[22px] text-pretty text-ink-2">
@@ -294,39 +479,7 @@ function Obligations({
                 <span className="text-ink-muted">{` · ${overall}`}</span>
               )}
             </p>
-            {groups.length > 0 && (
-              <p className="m-0 text-[13px] leading-5 text-pretty text-ink-muted">
-                {groups.map(({ status, units }, i) => (
-                  <Fragment key={status}>
-                    {i > 0 && <span aria-hidden="true">{" · "}</span>}
-                    {`${status === "not-required" ? "Not required" : words[status]}: `}
-                    {units.map((unit, j) => (
-                      <Fragment key={unit.unitId}>
-                        {j > 0 && ", "}
-                        <NeuveLink
-                          destination={{ to: "unit", unitId: unit.unitId }}
-                          className={UNIT_LINK}
-                        >
-                          {unit.title}
-                          {/* The digest names no lane: a title that left
-                          its lane words out says them to screen readers. */}
-                          {unit.laneWords && (
-                            <span className="sr-only">{` (${unit.laneWords})`}</span>
-                          )}
-                        </NeuveLink>
-                        {/* As the unit page's row says it: no proof is recorded. */}
-                        {unit.proofState === "missing" && (
-                          <StateLabel
-                            proof="missing"
-                            className="ml-1.5 align-middle leading-4"
-                          />
-                        )}
-                      </Fragment>
-                    ))}
-                  </Fragment>
-                ))}
-              </p>
-            )}
+            <UnitsByStatus basis={obligation.basis} units={obligation.units} />
           </li>
         )
       })}
@@ -393,6 +546,14 @@ export function BatchHero({
           ) : null}
         </DigestSection>
       ) : null}
+      {contextual?.conditions && (
+        <DigestSection heading="Done when, across this review">
+          <Conditions
+            conditions={contextual.conditions}
+            batchId={data.batches?.current}
+          />
+        </DigestSection>
+      )}
       {contextual?.limitations.length ? (
         <Disclosure
           label="Limitations"

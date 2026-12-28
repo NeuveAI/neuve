@@ -13,12 +13,14 @@ import {
   Blobs,
   Identity,
   type IdempotencyConflict,
+  type PublishedPackets,
   Log,
   canonicalJson,
   mintUlid,
   sha256Hex,
 } from "@neuve/records-core";
 import {
+  ConditionGap,
   countTokens,
   hasTokenCounts,
   matchesCompletedCalls,
@@ -474,6 +476,34 @@ const unitCountsOf = (records: ReadonlyArray<RunLogRecord>) => {
   return { at10: sum("at10"), at20: sum("at20"), at40: sum("at40") };
 };
 
+/** Only a gap with an explicit condition ID and reason can be grouped across units. */
+export const conditionGapOf = (
+  record: RunLogRecord | Receipt["gaps"][number],
+) =>
+  (!("type" in record) || record.type === "gap") &&
+  record["kind"] === "review-gap"
+    ? ConditionGap.safeParse(record["condition"]).data
+    : undefined;
+
+/** For a single run, keep one notice per condition and reason, including across resumed attempts. */
+export const distinctConditionGaps = (
+  shown?: PublishedPackets.PublishedConditions,
+) => {
+  const seen = new Set(
+    shown?.rows.flatMap(({ conditionId, gaps }) =>
+      gaps.map(({ reason }) => canonicalJson({ conditionId, reason })),
+    ),
+  );
+  return (record: RunLogRecord | Receipt["gaps"][number]) => {
+    const condition = conditionGapOf(record);
+    if (!condition) return true;
+    const key = canonicalJson(condition);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  };
+};
+
 export const buildReceipt = (input: ReceiptInput): Receipt => {
   const { config, records } = input;
   const observed = records
@@ -496,7 +526,9 @@ export const buildReceipt = (input: ReceiptInput): Receipt => {
   const preflight = [...records]
     .reverse()
     .find((record) => record.type === "preflight");
-  const gaps = records.filter((record) => record.type === "gap");
+  const gaps = records
+    .filter((record) => record.type === "gap")
+    .filter(distinctConditionGaps());
   const cutoff = effectiveCutoffAt(input.startedAt, config.budgets);
   const cutShort = (stage: StageRecord) =>
     stage.status === "interrupted" || stage.status === "skipped";
@@ -610,12 +642,16 @@ export const buildReceipt = (input: ReceiptInput): Receipt => {
           0,
         ),
     },
-    gaps: gaps.map((gap) => ({
-      stage: text(gap["stage"], "run"),
-      ...(typeof gap["agent"] === "string" ? { agent: gap["agent"] } : {}),
-      kind: text(gap["kind"], "unnamed"),
-      detail: text(gap["detail"], "no detail recorded"),
-    })),
+    gaps: gaps.map((gap) => {
+      const condition = conditionGapOf(gap);
+      return {
+        ...(condition && { condition }),
+        stage: text(gap["stage"], "run"),
+        ...(typeof gap["agent"] === "string" ? { agent: gap["agent"] } : {}),
+        kind: text(gap["kind"], "unnamed"),
+        detail: text(gap["detail"], "no detail recorded"),
+      };
+    }),
     disclosures: [
       HISTORY_DISCLOSURE,
       ...(findersLine === undefined ? [] : [findersLine]),
@@ -1004,7 +1040,9 @@ export const formatReceipt = (receipt: Receipt) => {
   if (receipt.gaps.length > 0) {
     lines.push("", "gaps");
     for (const gap of receipt.gaps)
-      lines.push(`  ${gap.agent ?? gap.stage}: ${gap.kind}: ${gap.detail}`);
+      lines.push(
+        `  ${gap.agent ?? gap.stage}: ${gap.kind}${gap.condition ? ` ${gap.condition.conditionId} (${gap.condition.reason})` : ""}: ${gap.detail}`,
+      );
   }
   lines.push("", "disclosed", ...receipt.disclosures.map((d) => `  ${d}`));
   lines.push(

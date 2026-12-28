@@ -19,6 +19,7 @@ import {
   UNDECIDED_GAP_PREFIX,
   canCiteEvent,
   type AssembledUnit,
+  type ConditionGap,
   type OwnedRange,
   type RecordEvent,
   type StoredEvent,
@@ -198,6 +199,7 @@ interface Plan {
   readonly refused: ReadonlyArray<RefusedBatch>;
   readonly gaps: ReadonlyArray<RunGap>;
   readonly totals: SettledInput["totals"];
+  readonly conditions?: SettledInput["conditions"];
   readonly ending: boolean;
   readonly stagesOk: boolean;
   /** The call the plan was made for, so that call knows its ending and gaps are in. */
@@ -1117,6 +1119,7 @@ const LANE_WORDS: Readonly<Record<string, string>> = {
 
 /** A gap as the publisher writes it: a reader's sentence, its units, and the run log's cause. */
 interface Gap {
+  readonly condition?: ConditionGap | undefined;
   readonly base: string;
   readonly kind: string;
   readonly detail: string;
@@ -1266,6 +1269,9 @@ const writePublication = (
         stage: "publish",
         agent: "publish",
         kind: gap.kind,
+        ...(gap.condition === undefined
+          ? {}
+          : { condition: gap.condition, unitIds: gap.unitIds }),
         detail: gap.detail,
         ...(gap.cause === undefined ? {} : { cause: gap.cause }),
       });
@@ -1313,6 +1319,7 @@ const writePublication = (
           gap.unit === undefined ? undefined : callerUnitKey[gap.unit];
         gaps.push({
           base: `${bh}:gap:${short(gap.key)}`,
+          condition: gap.condition,
           kind: gap.kind,
           detail: gap.detail,
           ...(unitKey === undefined
@@ -1844,12 +1851,15 @@ const writePublication = (
         }
       fates.push(...withheldFates);
       const batchGaps = [
-        ...gapEvents.flatMap((built) => {
+        ...gapEvents.flatMap((built, index) => {
           const id = idOf.get(built.idempotencyKey);
           return typeof id === "string"
             ? [
                 {
                   id,
+                  ...(gaps[index]?.condition === undefined
+                    ? {}
+                    : { condition: gaps[index].condition }),
                   kind: String((built["payload"] as { kind: string }).kind),
                 },
               ]
@@ -1979,6 +1989,7 @@ const writePublication = (
       : [];
     const manifest = {
       version: MANIFEST_VERSION,
+      ...(plan.conditions === undefined ? {} : { conditions: plan.conditions }),
       run: {
         runId: plan.run.runId,
         runKey: ctx.runKey,
@@ -2193,7 +2204,27 @@ export interface SectionsPublishSummary {
   };
 }
 
-/** The call's own signature: its batches by key, totals, ending and gaps. */
+/** A follow-on may list additional proof, or fail to list proof already offered. */
+const continuedConditions = (
+  earlier: SettledInput["conditions"],
+  current: SettledInput["conditions"],
+) => {
+  if (!earlier || !current) return current ?? earlier;
+  const seen = new Map(
+    earlier.rows.map(({ conditionId, proofIds }) => [conditionId, proofIds]),
+  );
+  return {
+    ...current,
+    rows: current.rows.map((row) => ({
+      ...row,
+      proofIds: [
+        ...new Set([...(seen.get(row.conditionId) ?? []), ...row.proofIds]),
+      ],
+    })),
+  };
+};
+
+/** The call's own signature: its batches by key, totals, ending, gaps and condition snapshot. */
 const callSignature = (input: SettledInput) =>
   sha256Hex(
     canonicalJson({
@@ -2201,6 +2232,7 @@ const callSignature = (input: SettledInput) =>
       totals: input.totals,
       ending: input.ending,
       gaps: input.gaps,
+      conditions: input.conditions,
     }),
   );
 
@@ -2355,7 +2387,7 @@ const publishCall = (
       const pendingHeld = yield* heldPending(ctx, published);
       // An ending call that adds no batch writes a packet only when it would say something the
       // last packet does not: its completeness, the refusals it names, its run gaps, what is
-      // pending, or that the review ended. Equal means nothing is written, so a repeat is quiet.
+      // pending, its condition evidence, or that the review ended. Equal means a repeat is quiet.
       const pending = countsOf(
         [...chain.packetBatches, ...chain.stagedBatches],
         [],
@@ -2364,6 +2396,10 @@ const publishCall = (
       const lastPlan = [...chain.publications]
         .reverse()
         .find(({ written }) => written.kind === "packet")?.plan;
+      const conditions = continuedConditions(
+        chain.publications.at(-1)?.plan.conditions,
+        input.conditions,
+      );
       const says = (state: {
         complete: boolean;
         held: ReadonlyArray<string>;
@@ -2375,6 +2411,9 @@ const publishCall = (
         input.ending &&
         (!ownPacket ||
           chain.stagedBatches.length > 0 ||
+          (!chain.lastPacket!.complete &&
+            canonicalJson(conditions ?? null) !==
+              canonicalJson(lastPlan?.conditions ?? null)) ||
           says({
             complete: isComplete({
               ending: true,
@@ -2458,6 +2497,7 @@ const publishCall = (
               config: publishedConfig(ctx.config),
             },
             batches: fresh,
+            conditions,
             refused,
             gaps: input.gaps,
             totals: input.totals,

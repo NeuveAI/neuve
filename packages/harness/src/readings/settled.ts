@@ -3,6 +3,8 @@ import { sha256Hex } from "@neuve/records-core";
 import {
   AssembledReference,
   Citation,
+  ConditionGap,
+  RejectedClaim,
   OwnedRange,
   PHRASE_LINK,
   canCiteEvent,
@@ -152,6 +154,7 @@ export interface SettledBatch {
     readonly kind: string;
     readonly detail: string;
     readonly unit?: number;
+    readonly condition?: ConditionGap;
   }>;
   /**
    * The comments left out of the batch, each with why; disclosed by a `comments-withheld` gap with
@@ -261,6 +264,7 @@ export interface SettledGuidedRow {
   readonly conditionId?: string;
   /** The listed proof records that serve the row for this file, by ID; absent with none. */
   readonly proofIds?: ReadonlyArray<string>;
+  readonly rejections?: ReadonlyArray<RejectedClaim>;
   /**
    * What the Lane review read the changed code as doing about the row, never a status: every
    * section's reading, whatever its status, in section order and once each; plain, at most 300
@@ -449,6 +453,7 @@ const SettledGuidedRowSchema = z.strictObject({
   /** Absent on a decision stored before rows named their condition, and on a row with none. */
   conditionId: z.string().optional(),
   proofIds: z.array(z.string()).optional(),
+  rejections: z.array(RejectedClaim).optional(),
   /** Absent on a decision stored before rows had a reading, and on a row with none. */
   reading: z
     .strictObject({
@@ -617,6 +622,7 @@ export const SettledBatchSchema = z.strictObject({
         kind: z.string(),
         detail: z.string(),
         unit: z.int().min(0).optional(),
+        condition: ConditionGap.optional(),
       }),
     )
     .optional(),
@@ -1973,6 +1979,7 @@ const guidedOf = (input: {
 }): SettledGuided => {
   const { unit } = input;
   const downgradedRows = new Set<string>();
+  const rejected = new Map<string, Map<string, RejectedClaim>>();
   const reviews = unit.sectionKeys.map<LaneReviewJudgement | undefined>(
     (key) => {
       const section = input.collected.get(key);
@@ -1982,11 +1989,16 @@ const guidedOf = (input: {
         ...judgement,
         rows: judgement.rows.map((answer) => {
           if (answer.status === "met") {
-            const { key } = metClaim(unit.path, answer, judgement);
-            const verify = shownVerify(
-              section.claims.find((claim) => claim.id === key)?.verify,
-            );
-            if (verify === "confirmed") return answer;
+            const { key, proofIds } = metClaim(unit.path, answer, judgement);
+            const reason =
+              section.claims.find((claim) => claim.id === key)?.verify ??
+              "unconfirmed";
+            if (reason === "confirmed") return answer;
+            const claims =
+              rejected.get(answer.row) ?? new Map<string, RejectedClaim>();
+            claims.set(`${key}:${reason}`, { claimId: key, reason, proofIds });
+            rejected.set(answer.row, claims);
+            const verify = reason === "not-reached" ? "unconfirmed" : reason;
             if (verify === "refuted" || !input.uncovered.has(answer.row))
               input.uncovered.set(answer.row, verify);
           } else if (
@@ -2060,6 +2072,7 @@ const guidedOf = (input: {
       const proofIds = unattached
         ? []
         : [...new Set(serving.flatMap((proof) => proof.proofIds))].sort();
+      const rejections = rejected.get(row.id);
       const unanswered = status === "no-evidence" && given.length === 0;
       // Answered no-evidence with one kind recorded: the sentence says what is short, not that
       // nothing was found.
@@ -2105,6 +2118,9 @@ const guidedOf = (input: {
         ...(proofState === undefined ? {} : { proofState }),
         ...(conditionId === undefined ? {} : { conditionId }),
         ...(proofIds.length === 0 ? {} : { proofIds }),
+        ...(rejections === undefined
+          ? {}
+          : { rejections: [...rejections.values()] }),
         ...(text.length === 0
           ? {}
           : { reading: { text: withoutCodes(text), cites: readingCites } }),
@@ -3000,6 +3016,9 @@ export const settledBatches = (input: SettledInput): SettledOutput => {
         gaps.push({
           key: `review-gap:${unitTag(unit)}:${id}`,
           kind: "review-gap",
+          ...(row.conditionId === undefined
+            ? {}
+            : { condition: { conditionId: row.conditionId, reason } }),
           unit: at,
           detail: prefix + text + suffix,
         });

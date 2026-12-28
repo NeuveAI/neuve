@@ -7,6 +7,7 @@ import {
   HOME_TIME_ZONE,
   realHome,
 } from "@workspace/ui/fixtures/real-home.fixtures"
+import { REVIEW_CONDITIONS } from "@workspace/ui/fixtures/redesigned-overview.fixtures"
 import {
   startAfterFailureFixture,
   startPreviewFixture,
@@ -168,6 +169,35 @@ export const Failed: Story = {
   },
   play: async ({ canvas }) => {
     await visible(canvas.getByText("This review published no batch."))
+  },
+}
+
+/** A review that ended with no batch still says its conditions, and opens their proof. */
+export const NoBatchConditions: Story = {
+  args: {
+    data: withFirst(realHome, {
+      state: "completed",
+      lanes: [],
+      gate: [],
+      batches: [],
+      conditions: {
+        ...REVIEW_CONDITIONS,
+        pending: 0,
+        unread: 0,
+        rows: REVIEW_CONDITIONS.rows.filter((row) => row.batches.length === 0),
+      },
+    }),
+  },
+  play: async ({ canvas, canvasElement }) => {
+    await visible(canvas.getByText("This review published no batch."))
+    await visible(canvas.getByText(/Not checked: past this review’s limit/))
+    await userEvent.click(canvas.getByText("Attached proof"))
+    await userEvent.click(
+      canvas.getByRole("button", { name: /the log holds one probe/ })
+    )
+    await visible(
+      await within(canvasElement.ownerDocument.body).findByRole("dialog")
+    )
   },
 }
 

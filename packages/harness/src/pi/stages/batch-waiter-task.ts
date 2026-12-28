@@ -445,6 +445,9 @@ export const batchWaiterTask = (
                   input: {
                     batches: selected.map(({ batch }) => batch),
                     totals: view.batches.totals,
+                    ...(view.batches.conditions === undefined
+                      ? {}
+                      : { conditions: view.batches.conditions }),
                     ending: false,
                     gaps: [
                       ...disclosureGaps(view.disclosures),
@@ -529,6 +532,7 @@ export const settledStages = (
         const started = yield* Clock.currentTimeMillis;
         const summary = yield* publishSettled(ctx, {
           batches: [...input.batches],
+          conditions: input.conditions,
           totals: input.totals,
           ending: input.ending,
           gaps: [...input.gaps],
