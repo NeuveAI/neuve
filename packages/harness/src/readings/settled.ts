@@ -2078,6 +2078,11 @@ const rowsWithDefectsOf = (collected: SettledInput["collected"]) => {
   return rows;
 };
 
+type CheckpointRequirement = Pick<
+  StoredRequirement,
+  "requirement" | "clippedConditionId" | "proof" | "kinds" | "proofState"
+>;
+
 /**
  * One unit's Guided stop, by code from what the readings stored. Rows: the Frame's
  * done-when rows the Lane review was given for the unit's file, on the strongest basis present,
@@ -2097,7 +2102,7 @@ const guidedOf = (input: {
   readonly unit: SectionUnit;
   readonly generated: boolean;
   readonly rows: ReadonlyArray<GuidedFrame["doneWhen"][number]>;
-  readonly checkpoints: ReadonlyArray<StoredRequirement>;
+  readonly checkpoints: ReadonlyArray<CheckpointRequirement>;
   readonly requirements: RowBasis["requirements"];
   readonly records: ReadonlyMap<string, RowProof> | undefined;
   readonly stratum: string;
@@ -2706,7 +2711,7 @@ export const settledBatches = (input: SettledInput): SettledOutput => {
     string,
     RowBasis["requirements"][number][]
   >();
-  const sectionRequirements = new Map<string, StoredRequirement[]>();
+  const sectionRequirements = new Map<string, CheckpointRequirement[]>();
   const reports = new Map(
     assessed.map(({ entry, path }, i) => {
       const assess = entry.assess!;

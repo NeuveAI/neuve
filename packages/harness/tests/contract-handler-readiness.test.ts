@@ -14,8 +14,14 @@ import { fakeRuntime, route } from "./pi/stages/contract-fixture.ts";
 import { world } from "./pi/stages/fixture.ts";
 import { reviewRepository } from "./fixtures/review-repository.ts";
 
-for (const point of ["capabilities", "continuation"] as const) {
-  test(`Claude runtime lost at ${point} holds at run start`, async () => {
+// Pipeline 13 froze a different Verify tool for met claims. Restoring those
+// tasks with the current declarations would misread a saved review.
+for (const point of ["capabilities", "continuation", "pipeline"] as const) {
+  const title =
+    point === "pipeline"
+      ? "a pipeline 13 job stops before runtime setup or task restore"
+      : `Claude runtime lost at ${point} holds at run start`;
+  test(title, async () => {
     const run = await world(`contract-start-${point}`);
     const repository = run.ctx.repository;
     const git = reviewRepository(repository);
@@ -63,7 +69,7 @@ for (const point of ["capabilities", "continuation"] as const) {
               runKey: run.ctx.runKey,
               generation: 0,
               pipeline: {
-                version: PIPELINE_VERSION,
+                version: point === "pipeline" ? 13 : PIPELINE_VERSION,
                 config: defaultConfig(undefined, route),
               },
             },
@@ -84,9 +90,19 @@ for (const point of ["capabilities", "continuation"] as const) {
           Effect.provide(run.ctx.records),
         ),
       );
-      expect(
-        Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined,
-      ).toMatchObject({
+      const error = Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined;
+      if (point === "pipeline") {
+        expect(error).toMatchObject({
+          _tag: "UnsupportedReviewPipeline",
+          retryable: false,
+          message: expect.stringContaining("Request the range again"),
+        });
+        expect(registrySpy).not.toHaveBeenCalled();
+        expect(integrationSpy).not.toHaveBeenCalled();
+        expect(providerSpy).not.toHaveBeenCalled();
+        return;
+      }
+      expect(error).toMatchObject({
         _tag: "JobHeld",
         hold: true,
         message:

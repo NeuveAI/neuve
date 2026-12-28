@@ -154,8 +154,16 @@ test("agreement comes from the placing section without borrowing it from a copy"
   for (const anchors of [[a], []]) {
     const placed = (own: boolean | null, other: boolean | null) =>
       Checkpoints.placeRequirements([
-        [section("b", b, [requirement(TEXTS[0]!, [], { agree: other })])],
-        [section("a", a, [requirement(TEXTS[0]!, anchors, { agree: own })])],
+        [
+          section("b", b, [
+            requirement(TEXTS[0]!, [], Checkpoints.storedAgreement(other)),
+          ]),
+        ],
+        [
+          section("a", a, [
+            requirement(TEXTS[0]!, anchors, Checkpoints.storedAgreement(own)),
+          ]),
+        ],
       ]).map((unit) => unit.map(({ requirement }) => requirement.agree));
     expect(placed(true, null)).toEqual([[], [true]]);
     expect(placed(null, true)).toEqual([[], [null]]);
@@ -371,12 +379,20 @@ test("only the older unverified marker withholds agreement across copies", () =>
   ];
   const owner = copy("a", { agree: true });
   const marked = copy("b", { agree: false, agreementUnverified: true });
+  const local = copy("b", {
+    agree: false,
+    agreementUnverified: true,
+    unverifiedHere: true,
+  });
   const agreement = (...units: Array<Section[]>) =>
     Checkpoints.placeRequirements(units).flat()[0]!.requirement.agree;
   expect(agreement(owner, marked)).toBeNull();
   expect(agreement(marked, owner)).toBeNull();
   expect(agreement(owner, copy("b", { agree: true }))).toBe(true);
-  expect(agreement(owner, copy("b", { agree: null }))).toBe(true);
+  expect(agreement(owner, local)).toBe(true);
+  expect(agreement(local, owner)).toBe(true);
+  expect(agreement(local)).toBeNull();
+  expect(agreement(owner, local, copy("c", { agree: false }))).toBe(false);
   expect(agreement(owner, marked, copy("c", { agree: false }))).toBe(false);
 });
 
