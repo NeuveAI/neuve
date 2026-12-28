@@ -298,7 +298,9 @@ const sameProof = (
   proof.length === checked.length && proof.every((id) => checked.includes(id));
 
 export interface RowSupport {
-  readonly condition: Pick<RowBasis, "text" | "conditionId"> | undefined;
+  readonly condition: Pick<RowBasis, "text" | "conditionId">;
+  /** A file without a placed requirement can still dispute a shared checkpoint. */
+  readonly hasRequirement: boolean;
   readonly checks: ReadonlyArray<RequirementProof>;
   readonly records: ReadonlyMap<string, RowProof>;
 }
@@ -340,10 +342,8 @@ export const rowProofState = (
   const required: RowSupport = {
     checks,
     records: proofs,
-    condition:
-      row.requirements.length === 0
-        ? undefined
-        : { text: row.text, conditionId: row.conditionId },
+    condition: { text: row.text, conditionId: row.conditionId },
+    hasRequirement: row.requirements.length > 0,
   };
   // A contradiction can concern more records than any one assessment. Judge it
   // alongside those requirements, preserving their own missing and stale records.
@@ -357,7 +357,7 @@ export const rowProofState = (
     )
       resolved = [...checks, conditionCheck(credited, false)];
   } else if (
-    !required.condition &&
+    !required.hasRequirement &&
     observation?.agree &&
     sufficient(required, observation)
   ) {
@@ -388,13 +388,16 @@ export const rowProofState = (
 /** A requirement needs its full set. Otherwise Verify must be offered every
  * current candidate, but only the observed kinds can establish agreement. */
 export const sufficient = (
-  { checks, records, condition }: RowSupport,
+  { checks, records, hasRequirement }: RowSupport,
   { proofIds, credited, unavailable }: Omit<Observation, "agree">,
 ) =>
-  sameProof(proofIds, condition ? credited : [...credited, ...unavailable]) &&
+  sameProof(
+    proofIds,
+    hasRequirement ? credited : [...credited, ...unavailable],
+  ) &&
   checks.every(
     (check) =>
-      (condition
+      (hasRequirement
         ? check.proof.every((id) => credited.includes(id))
         : sameProof(check.proof, proofIds)) &&
       checkRequirement(
