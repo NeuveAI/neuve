@@ -115,7 +115,12 @@ export const proofState = (input: StateInput): StateReason => {
   if (!input.applicable.agree) return { state: "conflicting", kinds: combined };
   const result = supportOf(combined, input.applicable);
   if (result.state !== "proven") return result;
-  const groups = Map.groupBy(input.records, (record) => record.conditionId);
+  const groups = new Map<string | undefined, StateInput["records"][number][]>();
+  for (const record of input.records) {
+    const group = groups.get(record.conditionId);
+    if (group === undefined) groups.set(record.conditionId, [record]);
+    else group.push(record);
+  }
   if (groups.size === 1) return result;
   for (const [conditionId, records] of groups) {
     if (conditionId === undefined) continue;
