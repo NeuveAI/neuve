@@ -175,6 +175,38 @@ for (const provider of ["claude", "openai"] as const)
     expect((await inspect(next.job.seq)).note).toContain(
       "held before start. Start a newer Neuve worker.",
     );
+    // A live refusal describes an account check, even on a direct route. Its file can contain a private path.
+    writeFileSync(
+      path,
+      JSON.stringify([
+        {
+          ...held,
+          seq: next.job.seq,
+          credential: "/private/fixture/accounts could not be read.",
+        },
+      ]),
+    );
+    status.holds = [
+      { seq: next.job.seq, phase: "admission", reason: "account-unreadable" },
+    ];
+    expect((await inspect(next.job.seq)).note).toBe(
+      "held before start. The worker could not check the account. Run neuve auth status.",
+    );
+    output.length = 0;
+    expect(await runJobsCli(["--repo", repo])).toBe(0);
+    expect(output.join("")).toContain(
+      "The worker could not check the account. Run neuve auth status.",
+    );
+    expect(output.join("")).not.toContain("/private/fixture");
+    writeFileSync(path, JSON.stringify([{ ...held, seq: next.job.seq }]));
+    status.holds = [
+      {
+        seq: next.job.seq,
+        phase: "admission",
+        reason: provider === "claude" ? "sign-in" : "credential",
+      },
+    ];
+    expect((await inspect(next.job.seq)).note).toContain(credential);
     status.pid++;
     expect((await inspect(next.job.seq)).note).toContain("reason unknown");
   });

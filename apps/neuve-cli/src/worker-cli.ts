@@ -312,7 +312,8 @@ const holdAction: Record<Worker.HoldReason, string> = {
     "The worker could not read the full review cycle. Check Records with neuve records fsck.",
   "route-policy": "Check the routing policy for the requested route.",
   credential: "Start a worker with the requested route’s credential.",
-  "account-unreadable": "Check account access with neuve auth status.",
+  "account-unreadable":
+    "The worker could not check the account. Run neuve auth status.",
   "account-check": "Waiting for the shared account check.",
   "sign-in": "Sign in to the requested account with neuve auth login.",
   runtime: "Start a worker with the requested runtime available.",
@@ -362,9 +363,9 @@ export const reviewWait = (location: StoreLocation) =>
         held &&
         (status.holds === undefined ||
           (hold?.phase === "admission" &&
-            !["newer-build", "cycle-unreadable", "route-policy"].includes(
-              hold.reason,
-            )))
+            (heldForAccount(held)
+              ? ["sign-in", "account-check", "runtime"].includes(hold.reason)
+              : hold.reason === "credential")))
       ) {
         if (follow)
           return heldForAccount(held)

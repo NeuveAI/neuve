@@ -799,11 +799,13 @@ export const run = (options: WorkerOptions) =>
     let lastProgress = "started";
     let held: WorkerBinding | undefined;
 
+    let externalWake = 0;
     const onCommand: OnWorkerCommand = (command) => {
       switch (command) {
         case "wake": {
           const exit = missingBuild();
           if (exit !== undefined) return () => requestStop(exit);
+          externalWake++;
           Queue.offerUnsafe(wake, undefined);
           return "ok";
         }
@@ -1029,7 +1031,13 @@ export const run = (options: WorkerOptions) =>
     );
 
     /** Jobs this worker holds, by sequence, with when to ask about each again. */
-    const heldJobs = new Map<number, { until: number; hold: JobHold }>();
+    const heldJobs = new Map<
+      number,
+      { until: number; hold: JobHold; checkedWake: number }
+    >();
+    // A socket wake promises the next scheduled check before idle exit, never an early check.
+    const recheckPending = (except: readonly number[]) =>
+      except.some((seq) => heldJobs.get(seq)?.checkedWake !== externalWake);
     const heldSeqs = Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis;
       const except: number[] = [];
@@ -1098,7 +1106,7 @@ export const run = (options: WorkerOptions) =>
           );
 
     /** Only a handler hold has an active attempt to release. */
-    const hold = (job: Job, reason: unknown) =>
+    const hold = (job: Job, reason: unknown, checkedWake = externalWake) =>
       Effect.gen(function* () {
         const phase = job.state === "active" ? "handler" : "admission";
         if (phase === "handler")
@@ -1119,6 +1127,7 @@ export const run = (options: WorkerOptions) =>
         const prior = heldJobs.get(job.seq)?.hold;
         heldJobs.set(job.seq, {
           hold,
+          checkedWake,
           until:
             (yield* Clock.currentTimeMillis) + Duration.toMillis(HOLD_RECHECK),
         });
@@ -1374,12 +1383,13 @@ export const run = (options: WorkerOptions) =>
               }
               const exit = missingBuild();
               if (exit !== undefined) return exit;
+              const checkedWake = externalWake;
               const decision = yield* admitted(next.value);
               if (decision !== true) {
                 // A drop can finish while readiness is being checked outside the writer.
                 const current = yield* queue.inspect(next.value.seq);
                 if (Option.isSome(current) && current.value.state === "waiting")
-                  yield* hold(next.value, decision);
+                  yield* hold(next.value, decision, checkedWake);
                 continue;
               }
               selected = next.value;
@@ -1434,7 +1444,10 @@ export const run = (options: WorkerOptions) =>
               (yield* queue.outstanding(kinds, [...heldJobs.keys()])).queued > 0
             )
               idleSince = now;
-          } else if (now - idleSince >= idleTimeout) {
+          } else if (
+            now - idleSince >= idleTimeout &&
+            !recheckPending(except)
+          ) {
             if (options.beforeIdleExit && !(yield* options.beforeIdleExit)) {
               idleSince = now;
               continue;
@@ -1445,9 +1458,13 @@ export const run = (options: WorkerOptions) =>
               `idle for ${Duration.format(Duration.millis(idleTimeout))}: socket released under the write lock; rescanning spool and jobs`,
             );
             const spool = yield* pendingSpoolFiles(options.location);
-            const queued = (yield* queue.outstanding(kinds, yield* heldSeqs))
-              .queued;
-            if (spool.length === 0 && queued === 0) {
+            const stillHeld = yield* heldSeqs;
+            const queued = (yield* queue.outstanding(kinds, stillHeld)).queued;
+            if (
+              spool.length === 0 &&
+              queued === 0 &&
+              !recheckPending(stillHeld)
+            ) {
               const exit: WorkerExit = { reason: "idle" };
               return exit;
             }

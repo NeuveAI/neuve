@@ -7,7 +7,7 @@
 import { afterAll, expect, test } from "bun:test";
 import { mkdirSync } from "node:fs";
 import * as BunFileSystem from "@effect/platform-bun/BunFileSystem";
-import { Data, Effect, Layer, Logger, Option } from "effect";
+import { Clock, Data, Effect, Layer, Logger, Option } from "effect";
 import * as TestClock from "effect/testing/TestClock";
 import { SqlClient } from "effect/sql/SqlClient";
 import {
@@ -211,6 +211,50 @@ test.skipIf(!canBind)(
     expect(checked).toEqual([...keys, ...keys, ...keys]);
     expect(changes).toEqual([]);
     expect(exit.reason).toBe("idle");
+  },
+);
+
+// A late wake can arrive before a hold is due again, even though its next check falls after idle.
+test.skipIf(!canBind).each([true, false])(
+  "wakes near idle preserve the next recheck without extra admissions (ready: %p)",
+  async (recovered) => {
+    const location = freshLocation();
+    const checks: number[] = [];
+    const replies: string[] = [];
+    let ready = false;
+    let turns = 0;
+    let runs = 0;
+    const { exit, after, changes } = await runWorker(
+      location,
+      {
+        handlers: { "review.run": () => Effect.sync(() => runs++) },
+        admit: () =>
+          Effect.gen(function* () {
+            checks.push(yield* Clock.currentTimeMillis);
+            return ready;
+          }),
+        eachTurn: Effect.gen(function* () {
+          turns++;
+          if (turns === 1) return yield* TestClock.adjust(30300);
+          if (turns === 2) ready = recovered;
+          if (turns <= 4) {
+            yield* TestClock.adjust(
+              turns === 2 ? 29600 : turns === 3 ? 100 : 300,
+            );
+            const { reach } = yield* Worker.reachStoreWorker(location, "wake");
+            replies.push(reach._tag === "Answered" ? reach.reply : reach._tag);
+          } else if (ready) yield* TestClock.adjust("60 seconds");
+        }),
+      },
+      ["one"],
+      "controlled",
+    );
+    expect(checks).toEqual([0, 30300, 60300]);
+    expect(replies).toEqual(["ok", "ok", "ok"]);
+    expect(exit.reason).toBe("idle");
+    expect(runs).toBe(Number(recovered));
+    expect(after.state).toBe(recovered ? "completed" : "waiting");
+    expect(changes).toHaveLength(recovered ? 2 : 0);
   },
 );
 
