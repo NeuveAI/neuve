@@ -263,10 +263,11 @@ function FloatingToolbar(
 
 	let right = align === "right";
 	let height = TOOLBAR_FRAME + controlHeight(24);
-	// Above its message it would cover what a finger can press there, so for one it goes over the end
-	// of a reply, or in the space kept beside a message, centred on a message that is lower than it.
+	// A finger's bar is too tall to fit above its message, where the row would cut it off, and would hide a
+	// short message it lay over. So it goes over the end of a reply, or in the space kept beside a message,
+	// raised where the message is lower than it so that it ends with the row.
 	let finger = !!touchScreen()?.matches;
-	let rise = finger ? Math.min(0, (tall - height) / 2) : 0;
+	let rise = finger ? Math.min(0, tall + CONTENT_GAP - height) : 0;
 	let transform = [
 		shift ? `translateX(${shift}px)` : "",
 		sticky && !finger ? `translateY(calc(-100% + ${OVERLAP}px))` : "",
