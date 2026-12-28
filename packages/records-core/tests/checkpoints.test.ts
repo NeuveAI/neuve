@@ -87,6 +87,49 @@ test("a disagreement names only the checked outcomes after checking every record
   expect(state([]).state).toBe("missing");
 });
 
+// A hidden body cannot supply a missing kind. Dropping its whole condition would let
+// an unrelated pair prove a compound requirement, or erase a stale or conflicting record.
+test("unavailable observations keep their condition and currency but give no positive support", () => {
+  const state = (
+    records: Checkpoints.StateInput["records"],
+    agree: boolean | null = true,
+  ) =>
+    Checkpoints.proofState({
+      records,
+      sources: [],
+      applicable: { kinds: [], testable: true, agree },
+    });
+  const run = {
+    kind: "test-run",
+    currency: current,
+    conditionId: "a",
+  } as const;
+  const log = { ...run, kind: "log" } as const;
+  const video = { ...run, kind: "video", unavailable: true } as const;
+  const pair = state([run, video]);
+  expect(pair).toMatchObject({ state: "thin", why: "unverified" });
+  expect(Checkpoints.canVerify(pair)).toBe(true);
+  expect(state([run, log, video])).toEqual(state([run, log]));
+  expect(state([run, log, video], null).state).toBe("thin");
+  expect(state([run, video], false).state).toBe("conflicting");
+  expect(state([run, { ...video, currency: rebased }]).state).toBe(
+    "out-of-date",
+  );
+  expect(
+    state([
+      run,
+      log,
+      { ...video, conditionId: "b" },
+      { ...run, conditionId: "b", unavailable: true },
+    ]).state,
+  ).toBe("thin");
+  expect(
+    Checkpoints.canVerify(state([run, { ...video, conditionId: "b" }])),
+  ).toBe(false);
+  // A historical judgment never recorded which contents Verify could inspect.
+  expect(state([run, { ...run, kind: "video" }]).state).toBe("proven");
+});
+
 test("the proof state follows its order: missing, out of date, conflicting, proven, thin", () => {
   const applicable = {
     kinds: ["test-run", "screenshot"] as Array<
