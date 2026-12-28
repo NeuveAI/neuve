@@ -23,6 +23,13 @@ function createTextEditor(view: EditorView, offered: () => boolean) {
 		for (let listener of listeners) listener(change);
 	}
 
+	/** Has the menu read the typed text at the caret. A list left open as the window was left closes if its text is gone. */
+	function read() {
+		let at = view.state.selection.to;
+		emit({ type: "input", range: { start: at, end: at }, inserted: "", user: true });
+		if (controller.isOpen() && !controller.getMatch()) controller.close();
+	}
+
 	let adapter: TextEditorAdapter = {
 		element: view.dom,
 		tokens: true,
@@ -83,11 +90,11 @@ function createTextEditor(view: EditorView, offered: () => boolean) {
 					})
 				);
 			}
-			let last = edits.pop() ?? { type: "selection" };
+			if (!edits.length) return emit({ type: "selection" });
 			changing = true;
 			for (let edit of edits) emit(edit);
 			changing = false;
-			emit(last);
+			read();
 		},
 		/**
 		 * Has the menu read the typed text again, after what there is to list for it changed. A list
@@ -97,8 +104,7 @@ function createTextEditor(view: EditorView, offered: () => boolean) {
 			let text = adapter.textBefore(0)?.text;
 			if (controller.getMatch() && text === listed && current !== null) return;
 			listed = text;
-			let at = view.state.selection.to;
-			emit({ type: "input", range: { start: at, end: at }, inserted: "", user: true });
+			read();
 		},
 	};
 }

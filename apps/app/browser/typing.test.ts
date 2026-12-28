@@ -7,6 +7,8 @@ import type { Page } from "./page";
 import { describeAce } from "./setup";
 
 const ALT = 1;
+/** Command on a Mac, and Control elsewhere. */
+const MOD = process.platform === "darwin" ? 4 : 2;
 const SHIFT = 8;
 const BOX = `document.querySelector('[role=textbox][aria-label="Message"]')`;
 
@@ -193,6 +195,40 @@ describeAce("Lists while typing", (use) => {
 		await current(page, "reviewer-api");
 		await page.key("Enter");
 		await becomes(page, "ask reviewer-api");
+	}));
+
+	// Quoting puts a part before the line and one after it, and the menu ends a list at a change its text is not in.
+	test("the agent the arrows reached stays current as its line is quoted", use(async (page) => {
+		await agents(page);
+		await page.key("ArrowDown");
+		await current(page, "reviewer-ui");
+		await page.tab.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: ".", code: "Period", windowsVirtualKeyCode: 190, modifiers: MOD | SHIFT });
+		await page.wait("the quote", () => page.tab.evaluate(`!!document.querySelector("[contenteditable=true] blockquote")`));
+		await page.rest();
+		await page.key("Enter");
+		await becomes(page, "ask reviewer-ui");
+	}));
+
+	// A list stays open as the window is left, and the menu closes only a list it has text for.
+	test("the next message is sent after a draft with a list open was sent from another tab", use(async (page) => {
+		// The other tests open the short channel, and this one is left with an agent at work.
+		await page.press("button", "Channel other");
+		await empty(page);
+		await page.type("hello @");
+		await page.find("listbox");
+		await use(async (other) => {
+			await other.press("button", "Channel other");
+			// A chat's mode can come before the words of its draft.
+			await other.wait("the draft", async () => (await draft(other)).endsWith("hello @"));
+			await other.press("button", "Send");
+			await becomes(page, "");
+		})();
+		await page.tab.front();
+		await page.gone("listbox");
+		await page.type("next one");
+		await page.key("Enter");
+		await becomes(page, "");
+		await page.text("next one");
 	}));
 
 	// The menu closes for another window and for a canvas's frame alike, and a list that opens anew would name another agent.
