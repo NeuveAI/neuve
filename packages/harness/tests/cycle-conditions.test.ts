@@ -24,10 +24,10 @@ import {
 } from "@neuve/records-core";
 import { MAX_CYCLE_CONDITIONS_BYTES } from "@neuve/records-schema";
 import {
-  checklistContext,
   doneWhenItems,
   isRequestDigest,
   outOfScopeItems,
+  suppliedList,
 } from "../src/checklist.ts";
 import { conditionsJudged, overallFigure } from "../src/conditions.ts";
 import { defaultConfig } from "../src/config.ts";
@@ -168,10 +168,20 @@ test("the checklist finder gives each line whole, and what the plan leaves out",
   expect(outOfScopeItems(plan).map((item) => item.text)).toEqual([
     "Localising.",
   ]);
-  // Only actual list lines and their heading paths are spoken for. A later
-  // section can still qualify the subject, even when it contains a list.
-  expect(checklistContext(plan)).toBe(
-    "Prose is no item.\n\n\n\n## Notes\n\n- Not a condition.",
+  // Only an exact, complete list is redundant. A qualification or a change of order matters.
+  const lists = {
+    conditions: doneWhenItems(plan),
+    outOfScope: outOfScopeItems(plan),
+  };
+  expect(suppliedList(plan, lists)).toBeUndefined();
+  expect(
+    suppliedList(`## Done when\n- [ ] First line.\n- ${LONG}`, lists),
+  ).toBe("conditions");
+  expect(
+    suppliedList(`## Done when\n- ${LONG}\n- First line.`, lists),
+  ).toBeUndefined();
+  expect(suppliedList("## Out of scope\n- Localising.", lists)).toBe(
+    "out-of-scope",
   );
 });
 
@@ -255,9 +265,12 @@ test("the finder leaves out what a sub-heading marks out of scope and what a cod
       ["Not C.", "Callers · Done when · Out of scope · Hosted"],
       ["Not E.", "Out of scope"],
     ]);
-    expect(checklistContext(text)).toBe(
-      "```md\n- An example, not a condition.\n```\n\n~~~\n## Done when\n- Nor this.\n~~~",
-    );
+    expect(
+      suppliedList(text, {
+        conditions: doneWhenItems(text),
+        outOfScope: outOfScopeItems(text),
+      }),
+    ).toBeUndefined();
   }
 });
 
@@ -1399,9 +1412,67 @@ test("a named file whose first heading is Request digest is recorded as the requ
     new Map([
       [
         "request.md",
-        "## Deployment\nLet a caller greet someone by name.\nOnly for local callers.\nLeave hosted callers alone. Contact <email>.",
+        digest
+          .split("\r\n")
+          .slice(1, -2)
+          .join("\r\n")
+          .replace("owner@example.com", "<email>"),
       ],
       ["plan.md", ""],
     ]),
   );
+  expect(
+    await run(
+      conditionIntroductions(repository, location, {
+        ...held,
+        writtenAt: "later-read",
+      }),
+    ),
+  ).toEqual(new Map());
+});
+
+// The same two sentences can describe opposite callers when just the neighbouring
+// checklist items switch places, with or without a heading between them.
+test("a pinned plan keeps each condition beside the words that qualify it", async () => {
+  const { repository, location, run, base } = fixture();
+  const command = { heading: "Command", text: "Reject an empty name." };
+  const library = { heading: "Library", text: "Greet empty names as guests." };
+  for (const headings of [true, false]) {
+    for (const swap of [true, false]) {
+      const pair = swap ? [library, command] : [command, library];
+      const details = pair
+        .flatMap(({ heading, text }, i) => [
+          ...(headings ? ["### " + heading] : []),
+          i === 0 ? "For local callers only." : "For hosted callers only.",
+          "- " + text,
+        ])
+        .join("\n");
+      const body = "## Done when\n" + details;
+      writeFileSync(join(repository, "plan.md"), body);
+      const read = await run(readLocalScope(repository, base, ["plan.md"]));
+      const opened = await run(
+        Cycles.openOrJoinCycle(
+          {
+            baseOid: base,
+            baseRef: base,
+            branch: `feature-${headings}-${swap}`,
+            branchTipOid: base,
+          },
+          Identity.UNRESOLVED_ACTOR,
+          (cycleId) => keepLocalScope({ location, cycleId }, read, () => {}),
+          statedScope(read),
+        ),
+      );
+      const held = await run(Conditions.inForce(opened.cycleId));
+      expect(held.conditions.map((row) => row.sourceRef?.section)).toEqual(
+        pair.map(({ heading }) =>
+          headings ? "Done when · " + heading : "Done when",
+        ),
+      );
+      const context = await run(
+        conditionIntroductions(repository, location, held),
+      );
+      expect(context.get("plan.md")).toBe(headings ? details : body);
+    }
+  }
 });

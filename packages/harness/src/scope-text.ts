@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 import type { CycleCondition } from "@neuve/records-schema";
 import { estimateTokens } from "./budget.ts";
-import { doneWhenItems, outOfScopeItems } from "./checklist.ts";
+import { doneWhenItems, suppliedList } from "./checklist.ts";
 import {
   dataBlock,
   sectionBody,
@@ -85,24 +85,6 @@ export type FrameLine = Pick<CycleCondition, "text" | "sourceRef">;
 export type FrameLists = {
   conditions?: readonly FrameLine[] | undefined;
   outOfScope?: readonly FrameLine[] | undefined;
-};
-
-/** Only a heading and a complete list already printed in this order can be replaced by a reference. */
-const suppliedList = (text: string, lists: FrameLists) => {
-  if (!lists.conditions && !lists.outOfScope?.length) return;
-  const lines = text.split("\n").filter((line) => line.trim()).length;
-  for (const [label, rows, read] of [
-    ["conditions", lists.conditions, doneWhenItems],
-    ["out-of-scope", lists.outOfScope, outOfScopeItems],
-  ] as const) {
-    if (!rows?.length || lines !== rows.length + 1) continue;
-    const items = read(text);
-    if (
-      items.length === rows.length &&
-      items.every((item, i) => item.text === rows[i]?.text)
-    )
-      return label;
-  }
 };
 
 /**

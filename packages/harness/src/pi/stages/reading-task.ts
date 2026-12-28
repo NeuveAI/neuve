@@ -69,6 +69,7 @@ import {
   cycleConditions,
   qualifiedRows,
   selectedSource,
+  type ReviewConditions,
 } from "../../conditions.ts";
 import { requirementsForRow, type RowBasis } from "../../proof-state.ts";
 import {
@@ -561,6 +562,27 @@ export const remembered = async <V>(
 };
 
 type Run = StageServices["run"];
+
+/** Frame and Verify share the original pinned words of a carried plan. */
+export const readConditionContext = (
+  ctx: Ctx,
+  run: Run,
+  request: ReviewConditions,
+  signal?: AbortSignal,
+) =>
+  remembered(
+    ctx,
+    "condition-introductions",
+    (shared) =>
+      run(
+        withRecords(
+          ctx,
+          conditionIntroductions(ctx.repository, ctx.location, request),
+        ),
+        shared,
+      ),
+    signal,
+  );
 
 export const readPlan = (
   ctx: Ctx,
@@ -1590,20 +1612,7 @@ export const readingStep = async (
     const frame =
       request && p.frame !== undefined ? await frameOf(p.frame) : undefined;
     const introductions =
-      request &&
-      (await remembered(
-        ctx,
-        "condition-introductions",
-        (shared) =>
-          run(
-            withRecords(
-              ctx,
-              conditionIntroductions(ctx.repository, ctx.location, request),
-            ),
-            shared,
-          ),
-        signal,
-      ));
+      request && (await readConditionContext(ctx, run, request, signal));
     return { request, frame, introductions };
   };
   const verifyClaim = async (

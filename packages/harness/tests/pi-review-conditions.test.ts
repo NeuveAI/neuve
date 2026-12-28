@@ -1002,6 +1002,8 @@ test("a cycle that opened with no condition records what its first review inferr
 
 const BRANCH = "feature/greeting";
 
+const planSource = { stratum: "plan-or-ticket-at-base", sourceIds: ["S1"] };
+
 const checklist = (lines: readonly string[]) => ({
   "plan.md": ["## Done when", ...lines.map((line) => "- " + line)].join("\n"),
 });
@@ -1109,6 +1111,7 @@ const openOnBranch = async (
  * file a `met` entry names, no evidence otherwise.
  */
 const carryAnswerer = (script: {
+  readonly namedPlan?: boolean;
   readonly inferred?: string | ReadonlyArray<string>;
   readonly assessment?: () => Args;
   readonly frameTasks?: Array<string>;
@@ -1134,8 +1137,9 @@ const carryAnswerer = (script: {
       script.frameTasks?.push(JSON.stringify(messages));
       return submit("submit_frame", {
         goal: "Greet the caller by name",
-        stratum: "nothing",
-        sourceIds: [],
+        ...(script.namedPlan
+          ? planSource
+          : { stratum: "nothing", sourceIds: [] }),
         ...(script.inferred === undefined
           ? { selected: [1, 2], outside: [] }
           : {
@@ -1316,9 +1320,11 @@ const greetingAssessment = () => ({
 });
 
 // A later priority can displace an early row. Only a full review shows whose proof and
-// judgment survive when its position in the plan differs from its handle in the review.
+// judgment survive when a later cycle must recover that priority from the original plan.
 test("the seventh stated condition carries its own proof to Verify and publication", async () => {
+  const origin = mintUlid();
   const cycleId = mintUlid();
+  const priority = "Keep the seventh check even if the fifth has to wait.";
   const lines = [...STATED.slice(1), STATED[0]!];
   let records: Records | undefined;
   let ids: ReadonlyArray<string> = [];
@@ -1331,7 +1337,11 @@ test("the seventh stated condition carries its own proof to Verify and publicati
     cycleId,
     configure: async (input) => {
       records = input.records as unknown as Records;
-      ids = await openOnBranch(records, cycleId, input, lines);
+      const stated = await pinPlans(records, origin, input, {
+        "plan.md": priority + "\n" + checklist(lines)["plan.md"],
+      });
+      ids = await openOnBranch(records, origin, input, stated);
+      await openOnBranch(records, cycleId, input, []);
       for (const kind of ["test-run", "static-analysis"] as const)
         cites.push(
           await recordProof(
@@ -1348,8 +1358,8 @@ test("the seventh stated condition carries its own proof to Verify and publicati
     answer: answerer({
       frame: {
         goal: "Greet the caller by name",
-        stratum: "plan-or-ticket-at-base",
-        sourceIds: ["S1"],
+        stratum: "nothing",
+        sourceIds: [],
         selected: [7, 1, 2, 3, 4],
         outside: [6],
       },
@@ -1377,6 +1387,11 @@ test("the seventh stated condition carries its own proof to Verify and publicati
     linesOf(
       result.sent.find((call) => call.agent.startsWith(agent))!.messages,
     ).join("\n");
+  expect(task("frame")).toContain(priority);
+  expect(task("frame")).toContain(
+    'kind=\\"carried-scope\\" plan=\\"plan.md\\"',
+  );
+  expect(task("frame")).not.toContain("S1 working-file");
   expect(task("frame")).toContain(lines[6]!);
   expect(task("map")).toContain(lines[6]!);
   expect(task("assess.")).not.toContain(lines[6]!);
@@ -1385,6 +1400,7 @@ test("the seventh stated condition carries its own proof to Verify and publicati
   expect(task("verify.claim.")).toContain(
     "src/greet.ts\nD5 [plan.md] " + lines[6],
   );
+  expect(task("verify.claim.")).toContain(priority);
   expect(task("verify.claim.")).not.toContain(lines[4]!);
   for (const kind of ["test-run", "static-analysis"])
     expect(task("verify.claim.")).toContain(
@@ -2073,8 +2089,7 @@ test.each(["keep", "drop"] as const)(
       answer: answerer({
         frame: {
           goal: "Greet the caller by name",
-          stratum: "nothing",
-          sourceIds: [],
+          ...planSource,
           selected: [1, 2, 3, 4, 5],
           outside: [],
         },
@@ -2238,6 +2253,7 @@ test("after a fix with no read, the plan's conditions stay in force under the sa
       return input.config;
     },
     answer: carryAnswerer({
+      namedPlan: true,
       links: { [GREET]: ["D1", "D2"] },
       met: [{ text: L1, path: GREET, cites: () => before.slice(0, 2) }],
     }),
@@ -2440,6 +2456,7 @@ test("after a fix with no read, the plan's conditions stay in force under the sa
       return input.config;
     },
     answer: carryAnswerer({
+      namedPlan: true,
       links: { "NOTES.md": ["D1", "D2"] },
       met: [{ text: L1, path: GREET, cites: () => after }],
     }),
@@ -2507,8 +2524,7 @@ for (const fixed of [true, false])
     const answer = answerer({
       frame: {
         goal: "Name the caller",
-        stratum: "nothing",
-        sourceIds: [],
+        ...(fixed ? planSource : { stratum: "nothing", sourceIds: [] }),
         ...(fixed
           ? { selected: [1], outside: [] }
           : { doneWhen: [{ text, candidateId: null, sectionId: null }] }),
@@ -2671,8 +2687,7 @@ test("Assess respects condition IDs and test exemptions, and Verify receives eve
   const answer = answerer({
     frame: {
       goal: "Name the caller",
-      stratum: "nothing",
-      sourceIds: [],
+      ...planSource,
       selected: [1, 2, 3, 4],
       outside: [],
     },
@@ -2930,8 +2945,7 @@ const exactConditions = async (
     answer: answerer({
       frame: {
         goal: "Name the caller",
-        stratum: "nothing",
-        sourceIds: [],
+        ...planSource,
         selected: stated.slice(0, 5).map((_, i) => i + 1),
         outside: [],
       },
@@ -3083,8 +3097,7 @@ test("one Lane review verifies a source defect and a met condition together", as
     answer: answerer({
       frame: {
         goal: "Name the caller",
-        stratum: "nothing",
-        sourceIds: [],
+        ...planSource,
         selected: [1, 2],
         outside: [],
       },
@@ -3820,8 +3833,7 @@ const sharedClass = async (
     answer: answerer({
       frame: {
         goal: "Name the caller",
-        stratum: "nothing",
-        sourceIds: [],
+        ...planSource,
         selected: [1],
         outside: [],
       },
@@ -4022,8 +4034,7 @@ test.each([
       answer: answerer({
         frame: {
           goal: "Name the caller",
-          stratum: "nothing",
-          sourceIds: [],
+          ...planSource,
           selected: [1],
           outside: [],
         },
@@ -4252,8 +4263,7 @@ const twoFiles = async (
       decision: disputed(first) ? "conflict" : "keep",
       frame: {
         goal: "Name the caller",
-        stratum: "nothing",
-        sourceIds: [],
+        ...planSource,
         selected: stated.map((_, i) => i + 1),
         outside: [],
       },
@@ -5110,6 +5120,7 @@ test("on a branch of several files, a fix to one keeps its condition in force an
       return input.config;
     },
     answer: carryAnswerer({
+      namedPlan: true,
       links: { "src/a.ts": ["D1"], "src/b.ts": ["D2"] },
       met: [
         { text: L1, path: "src/a.ts", cites: () => proofs.slice(0, 2) },

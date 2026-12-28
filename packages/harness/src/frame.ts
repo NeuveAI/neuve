@@ -413,6 +413,7 @@ export const frameTask = (
   o: FrameLists & {
     ctx: LookupContext;
     candidates: CandidateObligation[];
+    carried?: ReadonlyMap<string, string> | undefined;
     /**
      * Conditions an earlier review of the branch inferred from the change's own text, offered with
      * the candidates: a line that still holds, kept in the same words, keeps its id.
@@ -422,7 +423,27 @@ export const frameTask = (
 ) =>
   Effect.gen(function* () {
     const { ctx } = o;
-    const scope = yield* scopeBlock(ctx, FRAME_SCOPE_TOKENS, o);
+    let room = FRAME_SCOPE_TOKENS;
+    const carried: string[] = [];
+    if (o.carried) {
+      const qualify = sourceQualifier(o);
+      for (const [path, text] of o.carried) {
+        if (!text) continue;
+        const plan = qualify({
+          text,
+          sourceRef: { path, section: null, sectionId: null },
+        });
+        const block = dataBlock("carried-scope", { plan }, text);
+        const cost = estimateTokens(Buffer.byteLength(block));
+        if (cost > room) {
+          carried.push("An earlier plan's context did not fit.");
+          continue;
+        }
+        room -= cost;
+        carried.push(block);
+      }
+    }
+    const scope = yield* scopeBlock(ctx, room, o);
     const sectionsByCommit = new Map<string, { id: string; source: string }>();
     for (const source of ctx.snapshot?.sources ?? []) {
       if (source.kind !== "commit-text") continue;
@@ -527,6 +548,7 @@ export const frameTask = (
             ),
           ]
         : []),
+      ...carried,
       scope,
       dataBlock(
         "commits",

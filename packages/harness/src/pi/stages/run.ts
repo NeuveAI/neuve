@@ -39,7 +39,7 @@ import { Frame } from "../../frame.ts";
 import { MapManifest } from "../../review-map.ts";
 import { erased } from "./agent.ts";
 import { stageOfKind, type ResolvedAgent } from "./tools.ts";
-import { readingStep } from "./reading-task.ts";
+import { readConditionContext, readingStep } from "./reading-task.ts";
 import { briefingAgent } from "./briefing-task.ts";
 
 /**
@@ -363,13 +363,20 @@ export const stageRun = (
           { precompute: setup.precompute, setup },
           signal,
         );
+        const recorded = await run(cycleConditions(ctx), signal);
+        const carried =
+          recorded.writtenAt === "cycle-open" &&
+          recorded.statedIn !== ctx.cycleId
+            ? await readConditionContext(ctx, run, recorded, signal)
+            : undefined;
         const step = await run(
           frameStep(
             ctx,
             setup.precompute,
             view,
             await candidatesOf(view, signal),
-            await run(cycleConditions(ctx), signal),
+            recorded,
+            carried,
           ),
           signal,
         );

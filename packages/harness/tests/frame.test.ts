@@ -558,13 +558,14 @@ test("Frame keeps carried conditions and exclusions under their own headings and
         path,
         sectionId: null,
       });
-      const step = (recorded: ReviewConditions) =>
+      const step = (recorded: ReviewConditions, priority?: string) =>
         frameStep(
           ctx,
           "precomputed",
           { ...range, commits: [commit] },
           [],
           recorded,
+          priority ? new Map([["/private/local.md", priority]]) : undefined,
         );
       const request = (
         first: string,
@@ -607,6 +608,31 @@ test("Frame keeps carried conditions and exclusions under their own headings and
       expect(single).toContain("[local.md]\nUpload drafts");
       expect(single).not.toContain("/private/");
       expect((yield* step(held)).spec.task).not.toContain("local.md");
+      // Keep priorities from the opening plan intact, without inventing a current source to cite.
+      const pinned = {
+        ...held,
+        conditions: held.conditions.map((row) => ({
+          ...row,
+          sourceRef: ref("Done when"),
+        })),
+      };
+      const priority = "Put history first.";
+      const carried = yield* step(pinned, priority);
+      expect(carried.spec.task).toContain(
+        'kind="carried-scope" plan="local.md"',
+      );
+      expect(carried.spec.task).toContain(priority);
+      expect(carried.spec.task).not.toContain("/private/");
+      expect(carried.inputs).toEqual((yield* step(pinned, priority)).inputs);
+      expect(carried.inputs).not.toEqual(
+        (yield* step(pinned, "Put drafts first.")).inputs,
+      );
+      const unfit = yield* step(pinned, priority + "界".repeat(24000));
+      expect(unfit.spec.task).toContain(
+        "An earlier plan's context did not fit.",
+      );
+      expect(unfit.spec.task).not.toContain(priority);
+      expect(unfit.spec.task).toContain("1 Keep drafts");
       const { spec } = yield* plain("/private/hosted.md");
       expect(spec.task).toContain("local.md · Done when]\n1 Keep drafts");
       expect(spec.task).toContain("hosted.md · Done when]\n3 Discard drafts");

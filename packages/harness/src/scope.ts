@@ -34,10 +34,10 @@ import {
   type Range,
 } from "@neuve/records-schema";
 import {
-  checklistContext,
   doneWhenItems,
   isRequestDigest,
   outOfScopeItems,
+  suppliedList,
 } from "./checklist.ts";
 import { git, resolveCommit } from "./git.ts";
 import { maskText } from "./masking.ts";
@@ -1127,7 +1127,33 @@ export const conditionIntroductions = (
           ? heldLocalText({ location, cycleId }, pin.sourceId, pin.sha256)
           : gitBlobText(pin.blob, blobs.get(pin.blob));
       if (text === undefined) continue;
-      introductions.set(pin.path, maskText(checklistContext(text)));
+      const lists = {
+        conditions: held.conditions.filter(
+          (row) => row.sourceRef?.path === pin.path,
+        ),
+        outOfScope: held.outOfScope.filter(
+          (row) => row.sourceRef?.path === pin.path,
+        ),
+      };
+      const lines = text.split("\n");
+      const context = sectionsOf("S1", text).flatMap(
+        ({ startLine, endLine, title }, i) => {
+          const part = lines.slice(startLine - 1, endLine);
+          if (suppliedList(part.join("\n"), lists)) return [];
+          // A mixed section links each qualification to the item it describes.
+          if (
+            i === 0 &&
+            title &&
+            (isRequestDigest(text) ||
+              [...lists.conditions, ...lists.outOfScope].every((row) =>
+                row.sourceRef?.section?.startsWith(title + " · "),
+              ))
+          )
+            return part.slice(1);
+          return part;
+        },
+      );
+      introductions.set(pin.path, maskText(context.join("\n").trim()));
     }
     return introductions;
   });

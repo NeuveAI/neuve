@@ -65,6 +65,7 @@ export const frameStep = (
   view: RangeView,
   items: CandidateObligation[],
   recorded?: ReviewConditions | undefined,
+  carried?: ReadonlyMap<string, string> | undefined,
 ) =>
   Effect.gen(function* () {
     const provisional =
@@ -90,6 +91,7 @@ export const frameStep = (
       ctx: lookups,
       candidates,
       conditions: atOpening ? held : undefined,
+      carried,
       outOfScope: recorded?.outOfScope,
       earlier,
     });
