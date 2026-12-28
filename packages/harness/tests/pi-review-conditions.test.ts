@@ -2865,11 +2865,13 @@ const exactConditions = async (
   const checks = result.sent.filter(({ agent }) =>
     agent.startsWith("verify.claim."),
   ).length;
+  const gapDetails = packet.batches[0]!.gaps.map((gap) => gap.payload.detail);
   keep(`${name}.json`, {
     checks,
     cited,
     rows,
     unit,
+    gapDetails,
     digest: packet.batches[0]!.digest,
     judged: judgedRows(result),
   });
@@ -2877,6 +2879,7 @@ const exactConditions = async (
     checks,
     rows,
     unit,
+    gapDetails,
     cited,
     result,
     records: records!,
@@ -3075,6 +3078,7 @@ test.each([
       unit,
       rows,
       cited,
+      gapDetails,
       result: run,
     } = await exactConditions(`agreement-${name}`, stated, {
       declaredTest: true,
@@ -3113,6 +3117,10 @@ test.each([
     ]);
     if (agree === null)
       expect(unit.checkpoints[0]!.note).toContain("unverified");
+    if (result === null)
+      expect(gapDetails).toContain(
+        `The check could not confirm the condition "${stated[0]}", so it reads no evidence.`,
+      );
     if (inspected && !agree)
       expect(rows[0]!.units).toMatchObject([
         {
@@ -3134,7 +3142,7 @@ test.each([
 // set, even two good results cannot speak for a third candidate left out of Verify.
 test("a condition with no matching requirement cannot credit an unoffered record", async () => {
   const text = "The greeting names Ada.";
-  const { rows, cited, checks } = await exactConditions(
+  const { rows, cited, checks, gapDetails } = await exactConditions(
     "unoffered-telemetry",
     [text, "A separate condition."],
     {
@@ -3145,6 +3153,10 @@ test("a condition with no matching requirement cannot credit an unoffered record
     },
   );
   expect(checks).toBe(1);
+  expect(rows[0]!.gaps).toMatchObject([{ reason: "unconfirmed" }]);
+  expect(gapDetails).toContain(
+    `The check could not confirm the condition "${text}", so it reads no evidence. Some linked records have no inspection result.`,
+  );
   expect(rows[0]!.units[0]).toMatchObject({
     status: "no-evidence",
     proofState: "thin",
@@ -3194,7 +3206,7 @@ test.each(["required", "optional"] as const)(
   async (third) => {
     const text = "The greeting names Ada.";
     const required = third === "required";
-    const { rows, unit, cited, checks } = await exactConditions(
+    const { rows, unit, cited, checks, gapDetails } = await exactConditions(
       `truncated-${third}`,
       [text, "A separate condition."],
       {
@@ -3226,6 +3238,9 @@ test.each(["required", "optional"] as const)(
       rejections: required ? [{ reason: "unconfirmed", proofIds }] : [],
     });
     if (required) {
+      expect(gapDetails).toContain(
+        `The check could not confirm the condition "${text}", so it reads no evidence.`,
+      );
       expect(unit.checkpoints).toMatchObject([
         { proof: "thin", note: row.proofNote },
       ]);
