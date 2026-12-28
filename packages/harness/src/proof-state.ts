@@ -230,6 +230,17 @@ export const agreementFor = (
     : requirement.agree;
 };
 
+const conditionCheck = (
+  proof: ReadonlyArray<string>,
+  agree: false | null,
+): RequirementProof => ({
+  proof,
+  kinds: [],
+  agree,
+  testable: true,
+  untested: "",
+});
+
 /** A later observation may replace a stale candidate, never a record an assessment still relies on. */
 const rowChecks = (row: RowBasis, proofs: ReadonlyMap<string, RowProof>) => {
   const served = new Map(
@@ -251,13 +262,9 @@ const rowChecks = (row: RowBasis, proofs: ReadonlyMap<string, RowProof>) => {
     };
   });
   if (checks.length === 0)
-    checks.push({
-      proof: current.length > 0 ? current : [...served.keys()],
-      kinds: [],
-      agree: null,
-      testable: true,
-      untested: "",
-    });
+    checks.push(
+      conditionCheck(current.length > 0 ? current : [...served.keys()], null),
+    );
   return { checks, served };
 };
 
@@ -327,17 +334,24 @@ export const rowProofState = (
         ? undefined
         : { text: row.text, conditionId: row.conditionId },
   };
-  // Only an unbound row can stand on the observed kinds alone. Keep the whole
-  // listing for its links and for rechecking any later placement.
-  const resolved =
-    observation?.agree != null &&
-    (!observation.agree || sufficient(required, observation))
-      ? checks.map((r) =>
-          observation.agree && !required.condition
-            ? { ...r, agree: true }
-            : withObservation(r, observation),
-        )
-      : checks;
+  // A contradiction can concern more records than any one assessment. Judge it
+  // alongside those requirements, preserving their own missing and stale records.
+  let resolved = checks;
+  if (observation?.agree === false) {
+    const { credited } = observation;
+    if (
+      credited.every(
+        (id) => cited?.includes(id) && served.get(id)?.currency === "current",
+      )
+    )
+      resolved = [...checks, conditionCheck(credited, false)];
+  } else if (observation?.agree && sufficient(required, observation)) {
+    resolved = checks.map((r) =>
+      required.condition
+        ? withObservation(r, observation)
+        : { ...r, agree: true },
+    );
+  }
   const { weakest: reason } = support(
     resolved,
     served,

@@ -85,7 +85,7 @@ type Args = Parameters<typeof toolTurn>[0][number]["args"];
 // The scripted observations are one line each, in the order Verify receives them.
 const resultsOf = (
   messages: Parameters<Answer>[1],
-  decision: "keep" | "drop" | "conflict" = "keep",
+  decision: "keep" | "drop" | "conflict" | "third-refutes" = "keep",
   withoutResult?: string,
 ) =>
   linesOf(messages)
@@ -104,7 +104,9 @@ const resultsOf = (
       outcome:
         !excerpt || excerpt === withoutResult
           ? "unobserved"
-          : decision === "drop" || (decision === "conflict" && i === 1)
+          : decision === "drop" ||
+              (decision === "conflict" && i === 1) ||
+              (decision === "third-refutes" && i === 2)
             ? "refutes"
             : "supports",
     }));
@@ -119,6 +121,7 @@ const answerer = (script: {
     | "keep"
     | "drop"
     | "conflict"
+    | "third-refutes"
     | ((task: string) => "keep" | "drop" | "conflict");
   readonly withoutResult?: string | undefined;
 }): Answer => {
@@ -2344,6 +2347,59 @@ test.each(["required", "optional"] as const)(
       expect(row.proofNote).toContain("a test run and logs");
       expect(row.proofNote).not.toContain("telemetry");
     }
+  },
+  120_000,
+);
+
+// The claim covers all three observations. Its contradiction must not disappear
+// or be assigned to an assessment that names only the two supporting records.
+test.each(["narrow", "inferred", "full"] as const)(
+  "a third observation refutes the condition independently of the %s assessment",
+  async (scope) => {
+    const text = "The greeting names Ada.";
+    const full = scope === "full";
+    const { rows, unit, cited, checks } = await exactConditions(
+      `extra-conflict-${scope}`,
+      [text, "A separate condition."],
+      {
+        requirements: [
+          scope === "inferred" ? "The given name appears in the output." : text,
+        ],
+        linked: ["D1"],
+        citations: [full ? [0, 1, 2] : [0, 1]],
+        unnamed: { 2: text },
+        telemetryAt: 2,
+        third: "optional",
+        observations: [
+          "PASS greet(Ada) returned Hi Ada",
+          "greet(Ada) returned Hi Ada",
+          "greet(Ada) returned Hi Bob",
+        ],
+        decision: "third-refutes",
+      },
+    );
+    expect(checks).toBe(1);
+    const all = [...cited[0]!, cited[1]![0]!].sort();
+    const row = rows[0]!.units[0]!;
+    expect(row).toMatchObject({
+      status: "no-evidence",
+      proofState: "conflicting",
+      proofIds: all,
+      inspections: all.map((proofId) => ({ proofId, status: "inspected" })),
+      rejections: [{ reason: "refuted", proofIds: all }],
+    });
+    expect(row.proofNote).toContain("telemetry");
+    const state = full ? "conflicting" : "thin";
+    expect(unit.checkpoints).toMatchObject([{ proof: state }]);
+    expect(
+      unit.sections[0]!.assess!.easeOfValidation.requirements,
+    ).toMatchObject([
+      {
+        agree: full ? false : null,
+        proof: full ? all : cited[0],
+        proofState: state,
+      },
+    ]);
   },
   120_000,
 );
