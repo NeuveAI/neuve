@@ -89,12 +89,32 @@ export class BlobWriteFailed extends Data.TaggedError("BlobWriteFailed")<{
 
 export class BlobPruned extends Data.TaggedError("BlobPruned")<{
   readonly hash: string;
-  readonly prunedAt: string;
+  readonly prunedAt?: string;
 }> {
   override get message() {
-    return `raw capture pruned on ${this.prunedAt}`;
+    return this.prunedAt === undefined
+      ? "raw capture was pruned"
+      : `raw capture pruned on ${this.prunedAt}`;
   }
 }
+
+/** Restored data can act as a source only after its own new filing. */
+export const captureSource = (hash: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient;
+    const [row] = yield* sql<{
+      capturedAt: string;
+      prunedAt: string | null;
+    }>`SELECT captured_at,pruned_at FROM blobs
+      WHERE hash=${hash} AND (restored_after_seq = 0 OR EXISTS (
+        SELECT 1 FROM events WHERE seq > blobs.restored_after_seq AND kind='capture.filed@1'
+          AND json_extract(envelope,'$.payload.rawCapture')=blobs.hash
+      ))`;
+    if (!row) return yield* new BlobPruned({ hash });
+    if (row.prunedAt !== null)
+      return yield* new BlobPruned({ hash, prunedAt: row.prunedAt });
+    return row.capturedAt;
+  });
 
 export interface PutRequest {
   /** A capture part may be stored again only for a live source, using that source's age. */
@@ -335,21 +355,11 @@ export const layerOnStorage = (location: StoreLocation) =>
               yield* assertCompatible;
               let at = now;
               if (source !== undefined) {
-                const raw = yield* inspect(source);
-                if (
-                  Option.isNone(raw) ||
-                  source === hash ||
-                  request.retention !== "raw-capture"
-                )
+                if (source === hash || request.retention !== "raw-capture")
                   return yield* new CorruptRecord({
                     message: "invalid capture part source",
                   });
-                if (raw.value.prunedAt !== null)
-                  return yield* new BlobPruned({
-                    hash: source,
-                    prunedAt: raw.value.prunedAt,
-                  });
-                at = raw.value.capturedAt;
+                at = yield* captureSource(source);
               }
               const held = yield* inspect(hash);
               if (

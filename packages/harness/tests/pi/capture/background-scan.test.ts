@@ -22,10 +22,14 @@ import {
 import {
   captureRunDump,
   exportCapturedDump,
+  inspectRawCapture,
   readCapturedDump,
   readSessionDump,
 } from "../../../src/pi/capture/export.ts";
-import { readRawCapture } from "../../../src/pi/capture/raw.ts";
+import {
+  readRawCapture,
+  readRawManifest,
+} from "../../../src/pi/capture/raw.ts";
 import * as CaptureRecords from "../../../src/pi/capture/records.ts";
 import { auditCapture } from "../../../src/pi/capture/audit.ts";
 import { ScanMachineBudget } from "../../../src/pi/capture/process.ts";
@@ -748,7 +752,7 @@ test("the scan child refuses a sealed manifest re-presented as a legacy raw capt
 
 for (const order of ["before", "after"] as const) {
   test(`shared output survives when A expires ${order} B is filed`, async () => {
-    const { Blobs } = await import("@neuve/records-core");
+    const { Blobs, Retention } = await import("@neuve/records-core");
     const TestClock = await import("effect/testing/TestClock");
     const location = storeLocationIn(join(root, order));
     const run = runIn(location);
@@ -764,10 +768,13 @@ for (const order of ["before", "after"] as const) {
           Effect.gen(function* () {
             yield* TestClock.setTime(cutoff + 30 * 86400000);
             const blobs = yield* Blobs.BlobStore;
-            return yield* blobs.prune({
+            const preview = yield* Retention.plan;
+            const removed = yield* blobs.prune({
               cutoff: new Date(cutoff).toISOString(),
               limit: 128,
             });
+            expect(removed).toHaveLength(preview.due.blobs);
+            return removed;
           }).pipe(Effect.provide(TestClock.layer())),
         ),
       );
@@ -791,10 +798,16 @@ for (const order of ["before", "after"] as const) {
     const a = await file(order + "-a");
     value(await run(scanCaptures(location)));
     const original = await open(a);
-    const raw = value(
-      await run(Effect.flatMap(Blobs.BlobStore, (store) => store.get(a))),
+    const get = async (hash: string) =>
+      value(
+        await run(Effect.flatMap(Blobs.BlobStore, (store) => store.get(hash))),
+      );
+    const raw = await get(a);
+    const output = await get(
+      original.find((file) => file.name === "run.json")!.sha256,
     );
-    if (raw._tag !== "Present") throw new Error("missing original source");
+    if (raw._tag !== "Present" || output._tag !== "Present")
+      throw new Error("missing original capture");
     const cutoff = Date.now();
     if (order === "before") await prune(cutoff);
     const b = await file(order + "-b");
@@ -818,13 +831,30 @@ for (const order of ["before", "after"] as const) {
     expect(value(await run(CaptureRecords.scanStatus(a))).status).toBe(
       "refused",
     );
+    const stale = await run(
+      Effect.flatMap(Blobs.BlobStore, (store) =>
+        store.put({
+          bytes: output.bytes,
+          mediaType: output.blob.mediaType,
+          retention: "raw-capture",
+          restore: { rawCapture: a },
+        }),
+      ),
+    );
+    expect(Exit.isFailure(stale)).toBe(true);
+    expect((await get(output.blob.hash))._tag).toBe("Pruned");
+    expect(Exit.isFailure(await run(readRawManifest(a)))).toBe(true);
     const shared = current.filter((file) =>
       original.some((prior) => prior.sha256 === file.sha256),
     );
     expect(shared.map((file) => file.name)).toEqual(
       expect.arrayContaining(["source/projection.json", "calls/unjoined.json"]),
     );
-    const removed = await prune(Date.now() + 1);
+    const end = Date.now();
+    const before = await get(b);
+    value(await run(inspectRawCapture(location, b, () => {})));
+    expect((await get(b)).blob.capturedAt).toBe(before.blob.capturedAt);
+    const removed = await prune(end);
     for (const file of shared)
       expect(removed.some((row) => row.hash === file.sha256)).toBe(true);
     expect(Exit.isFailure(await run(readCapturedDump(b)))).toBe(true);

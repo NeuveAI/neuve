@@ -532,6 +532,11 @@ export const readRawManifest = (identity: string, limits = DEFAULT_LIMITS) =>
           reason: `raw capture pruned on ${blob.blob.prunedAt}`,
         }),
       );
+    yield* Blobs.captureSource(identity).pipe(
+      Effect.catchTag("BlobPruned", (error) =>
+        Effect.fail(new RawCapturePruned({ reason: error.message })),
+      ),
+    );
     if (
       blob.blob.mediaType !== RAW_CAPTURE_MEDIA_TYPE ||
       blob.bytes.byteLength > limits.manifestBytes ||
