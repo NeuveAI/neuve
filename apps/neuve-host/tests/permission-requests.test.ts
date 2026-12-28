@@ -29,6 +29,8 @@ test("a newer channel's permission requests keep the connection, and one this ve
 	const servers: Server[] = [];
 	const sockets: Socket[] = [];
 	let connections = 0;
+	let sendLive: () => void;
+	const later = Promise.withResolvers<Event>();
 	const answers: unknown[] = [];
 	let host: Host | undefined, client: GatewayClient | undefined, second: GatewayClient | undefined;
 	try {
@@ -48,7 +50,10 @@ test("a newer channel's permission requests keep the connection, and one this ve
 					const send = (value: object) => socket.write(`${JSON.stringify({ id: frame, ...value })}\n`);
 					if (body.op === "approval-answer") answers.push(body);
 					send({ ok: true, value: null });
-					if (body.op === "watch") send({ event: { kind: "approval-requests", chat: 1, requests } });
+					if (body.op === "watch") {
+						send({ event: { kind: "approval-requests", chat: body.channelApprovals ? 3 : 1, requests } });
+						if (!body.channelApprovals) sendLive = () => send({ event: { kind: "live", chat: 1 } });
+					}
 				});
 			});
 			servers.push(server);
@@ -66,10 +71,13 @@ test("a newer channel's permission requests keep the connection, and one this ve
 		const other = await channel([request("unknown", { kind: "open" })]);
 		const window = client = new GatewayClient(host.url, host.token);
 		await new Promise<void>((resolve) => { window.onOpen = resolve; });
-		const watch = async (id: string) => {
+		const watch = async (id: string, all = false) => {
 			const { promise, resolve, reject } = Promise.withResolvers<ApprovalRequest[]>();
-			await window.channel(id, { op: "watch", chat: 1, approvals: true }, {
-				event: (event: Event) => { if (event.kind === "approval-requests") resolve(event.requests); },
+			await window.channel(id, all ? { op: "watch", channelApprovals: true } : { op: "watch", chat: 1, approvals: true }, {
+				event: event => {
+					if (event.kind === "approval-requests") resolve(event.requests);
+					if (event.kind === "live") later.resolve(event);
+				},
 				closed: (error) => reject(new Error(error)),
 			});
 			return promise;
@@ -78,6 +86,12 @@ test("a newer channel's permission requests keep the connection, and one this ve
 			window.channel(id, { op: "approval-answer", chat: 1, author: "owner", requestId, decision });
 
 		const requests = await watch(newer);
+		// An older host must refuse only the unknown watch by its id and keep the first watch streaming.
+		const future = { op: "watch", futureApprovals: true } as const;
+		const refusedWatch = await window.channel(newer, future).catch((error: Error) => error.message);
+		expect(refusedWatch).toContain("futureApprovals");
+		sendLive!();
+		expect(await later.promise).toEqual({ kind: "live", chat: 1 });
 		await watch(other);
 		expect<unknown>(requests.slice(0, settled.length)).toEqual(settled);
 		expect<unknown>(requests.slice(settled.length)).toEqual([
@@ -109,6 +123,13 @@ test("a newer channel's permission requests keep the connection, and one this ve
 			{ requestId: "readable", decision: "allow" },
 			{ requestId: "unknown", decision: "allow" },
 		]);
+		expect(await watch(newer, true)).toEqual(requests);
+		const allow = (requestId: string) => window.channel(newer, { op: "approval-answer", chat: 3, author: "owner", requestId, decision: "allow" });
+		const refused = await allow("unknown").catch((error: Error) => error.message);
+		expect(refused).toBe("This version hasn’t read the whole request, so it can’t be allowed.");
+		await allow("readable");
+		expect(answers.at(-1)).toMatchObject({ chat: 3, requestId: "readable", decision: "allow" });
+		expect(answers).toHaveLength(4);
 		expect(connections).toBe(2);
 	} finally {
 		second?.close();

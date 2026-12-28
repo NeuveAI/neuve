@@ -316,7 +316,19 @@ export const EventSchema = z.discriminatedUnion("kind", [
 	}),
 	z.object({ kind: z.literal("live"), ...base, older: z.literal(true).optional(), before: id.optional() }),
 	z.object({ kind: z.literal("typing"), ...base, author: text }),
-	z.object({ kind: z.literal("approval-requests"), ...base, requests: z.array(ApprovalRequestSchema) }),
+	z.object({
+		kind: z.literal("approval-requests"), ...base, requests: z.array(ApprovalRequestSchema),
+		history: z.object({
+			messages: z.array(z.object({
+				entry: id, at: z.number(), author: text, label, text, system,
+				deleted: z.boolean().optional(), edited: z.number().optional(),
+			})),
+			origins: z.record(text, z.object({
+				message: id.optional(),
+				step: z.object({ entry: id, call: text, result: id.optional(), failed: z.literal(true).optional() }).optional(),
+			})),
+		}).optional(),
+	}),
 	z.object({ kind: z.literal("turn-retry-status"), ...base, status: TurnRetryStatusSchema.optional() }),
 ]) satisfies z.ZodType<Event>;
 

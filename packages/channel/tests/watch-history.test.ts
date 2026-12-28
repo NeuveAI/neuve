@@ -262,3 +262,28 @@ test("a replayed message shows its latest edit even with actions disabled", asyn
 	const page = await channel.request<HistoryPage>({ op: "history", chat: 1, before: original.entry, turns: 1, actions: false });
 	expect(page.events).toEqual([expect.objectContaining({ kind: "message", entry: older.entry, text: "Older edited" })]);
 });
+
+test("history needs exactly one inclusive or exclusive end", () => {
+	const page = { op: "history", turns: 1 };
+	expect(RequestSchema.safeParse(page).success).toBe(false);
+	expect(RequestSchema.safeParse({ ...page, before: 2, through: 2 }).success).toBe(false);
+	expect(RequestSchema.parse({ ...page, through: 2 })).toEqual({ ...page, through: 2 });
+});
+
+test("through includes the chosen result even when other calls finished first", async () => {
+	const calls = ["slow", "fast"];
+	const channel = await seed({ items: [
+		message("Read both"), reply(calls.map(id => fauxToolCall("read", {}, { id }))),
+		...calls.toReversed().map(call => ({ agent: {
+			kind: "pi.tool-result", data: { diagnostics: [] },
+			model: [{ role: "toolResult" as const, toolCallId: call, toolName: "read", content: [fauxText(call)], isError: false, timestamp: 0 }],
+		} })),
+		reply("Finished"),
+	] });
+	const watch = await channel.watch();
+	await watch.stop();
+	const through = watch.of("reply").at(-1)!.entry - 1;
+	const page = (through: number) => channel.request<HistoryPage>({ op: "history", through, turns: 1 });
+	expect((await page(through)).events.at(-1)).toMatchObject({ kind: "result", call: "slow", text: "slow" });
+	expect(await page(through + 100)).toEqual({ events: [] });
+});
