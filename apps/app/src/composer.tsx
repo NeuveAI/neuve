@@ -144,6 +144,8 @@ type Props = {
 	members: { name: string; avatar?: string }[];
 	/** The channel's builds, whose agents are suggested after @ wherever @neuve is. */
 	builds: Build[];
+	/** Whether files can be added. Defaults to `true`. */
+	canAttach?: boolean;
 };
 
 /** Below the composer: its attachment tray rises over the space above it and takes clicks there. */
@@ -193,6 +195,7 @@ export function Composer(
 		plan,
 		members,
 		builds,
+		canAttach,
 	}: Props,
 ) {
 	const composer = useRef<ChatComposerHandle>(null);
@@ -436,6 +439,7 @@ export function Composer(
 				efforts={efforts}
 				effort={effort}
 				onEffortChange={owner ? (value) => void pick(model, value as Effort) : undefined}
+				canAttach={canAttach}
 				attachments={attached}
 				onAttachmentsChange={attach}
 				busy={busy}

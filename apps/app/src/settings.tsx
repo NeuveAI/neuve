@@ -15,6 +15,7 @@ import {
 	IconGlobe,
 	IconKey,
 	IconPointer,
+	IconReview,
 	IconRows,
 	type IconProps,
 	IconServer,
@@ -35,6 +36,7 @@ import { hosted } from "./hosted";
 import { HostStatus } from "./host-settings";
 import { NativeStatus } from "./native-settings";
 import { Plugin } from "./plugin-settings";
+import { ReviewOptions } from "./review-settings";
 import { routeLabel, serverName } from "./route-label";
 import { RoutingSettings } from "./routing-settings";
 import { StorageSettings } from "./sandbox-settings";
@@ -52,7 +54,17 @@ import {
 } from "./settings-layout";
 import { UpdateSettings } from "./updates";
 
-export type Section = "general" | "providers" | "routing" | "plugins" | "team" | "beta" | "host" | "computer" | "updates";
+export type Section =
+	| "general"
+	| "neuve"
+	| "providers"
+	| "routing"
+	| "plugins"
+	| "team"
+	| "beta"
+	| "host"
+	| "computer"
+	| "updates";
 
 type Info = { id: Section; label: string; icon: ComponentType<IconProps>; desktop?: boolean };
 
@@ -65,6 +77,7 @@ const groups: { label?: string; sections: Info[] }[] = hosted ? [{ sections: [ge
 	{
 		sections: [
 			general,
+			{ id: "neuve", label: "Neuve", icon: IconReview },
 			{ id: "providers", label: "Providers", icon: IconKey },
 			{ id: "routing", label: "Usage & routing", icon: IconRows },
 			{ id: "plugins", label: "Plugins", icon: IconWrench },
@@ -319,9 +332,10 @@ export function Settings(
 		return () => window.removeEventListener("ace:team", team);
 	}, []);
 
-	// Reading provider settings touches Keychain, so pages that don't show it never request it.
+	// Reading provider settings touches Keychain, so only pages that show them, or Neuve, which needs to
+	// know whether this is the host's owner, request them.
 	const needed = !hosted
-		&& (visited.has("general") || visited.has("providers") || visited.has("plugins"));
+		&& (visited.has("general") || visited.has("neuve") || visited.has("providers") || visited.has("plugins"));
 	useEffect(() => {
 		if (status !== "open" || !needed) return;
 		let active = true;
@@ -497,6 +511,15 @@ export function Settings(
 										/>
 									</Group>
 									{!hosted && problems}
+									{result.error && <div>{refresh("Try again")}</div>}
+								</Page>
+							</div>
+						)}
+						{!hosted && visited.has("neuve") && (
+							<div hidden={section !== "neuve"}>
+								<Page>
+									<ReviewOptions settings={result.settings} active={section === "neuve"} offline={offline} />
+									{problems}
 									{result.error && <div>{refresh("Try again")}</div>}
 								</Page>
 							</div>

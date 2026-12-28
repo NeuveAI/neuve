@@ -2,7 +2,7 @@
 
 A person or an agent asks for a review of a commit range and gets a current review batch, or several: each batch has one focus and a digest, and holds review units. Each unit sits in a review lane, and carries an agent's disposition where its lane lets an agent decide.
 
-**Parts it touches:** Command, Web app, Graph.
+**Parts it touches:** Command, Ace, Web app, Graph.
 
 ## Sub-features
 
@@ -15,6 +15,8 @@ A person or an agent asks for a review of a commit range and gets a current revi
 
 ## How a person reaches it
 
+- In Ace, open **Settings → Neuve** as the local owner. Choose whether this machine prepares hybrid search results for captured commits and, independently, whether new reviews use [prepared excerpts](../../state-flows/neuve/graph-and-search.md). Both choices start off. Preparation can include commits already in the queue. It runs local models and can take minutes to hours. A review that requests excerpts never waits for preparation. If the range has searchable changes, at least one must have prepared results.
+- Set a review deadline of 10 to 30 minutes there. It starts at 10 minutes. These choices apply across repositories using this person's Neuve settings. Hosted teammates cannot read or change the host's preferences.
 - Choose "Start a review" on the Reviews list of the review desk. It offers the branch's work past its base, and is there only when the repository has no review yet, when the checked-out head has moved past the repository's newest finished review, or when the newest review failed.
 - Run `neuve review <base>..<head>` in a repository that is set up, and `neuve review show <base>..<head>` to read the result.
 

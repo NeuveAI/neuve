@@ -93,6 +93,10 @@ export const inferredEarlier = (
   conditions.statedIn !== cycleId &&
   Conditions.isProvisional(conditions);
 
+/** Whether Frame must keep the list in force, including IDs an earlier cycle stated. */
+export const conditionsFixed = (cycleId: string, held: Conditions.InForce) =>
+  held.conditions.length > 0 && !inferredEarlier(cycleId, held);
+
 const draftsOf = (
   frame: Frame,
   snapshot: ScopeSnapshot | undefined,
@@ -133,10 +137,7 @@ export const settleConditions = (
 ) =>
   Effect.gen(function* () {
     const held = yield* cycleConditions(ctx);
-    if (
-      (held.conditions.length > 0 && !inferredEarlier(ctx.cycleId, held)) ||
-      frame.source === "fallback"
-    )
+    if (conditionsFixed(ctx.cycleId, held) || frame.source === "fallback")
       return held;
     const recorded = yield* withRecords(
       ctx,

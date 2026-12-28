@@ -84,12 +84,26 @@ const actor = Identity.UNRESOLVED_ACTOR;
 /** The scripted model: Frame as given, a Map linking the given rows, and the given row answers. */
 type Args = Parameters<typeof toolTurn>[0][number]["args"];
 // The scripted observations are one line each, in the order Verify receives them.
-const resultsOf = (messages: Parameters<Answer>[1]) =>
-  linesOf(messages).flatMap((line, i, lines) => {
-    if (line !== "Artefact:") return [];
-    const result = lines[i + 1]!;
-    return [result.startsWith("Unavailable.") ? "" : result];
-  });
+const resultsOf = (
+  messages: Parameters<Answer>[1],
+  decision: "keep" | "drop" | "conflict" = "keep",
+  withoutResult?: string,
+) =>
+  linesOf(messages)
+    .flatMap((line, i, lines) => {
+      if (line !== "Artefact:") return [];
+      const result = lines[i + 1]!;
+      return [result.startsWith("Unavailable.") ? "" : result];
+    })
+    .map((excerpt, i) => ({
+      excerpt,
+      outcome:
+        !excerpt || excerpt === withoutResult
+          ? "unobserved"
+          : decision === "drop" || (decision === "conflict" && i === 1)
+            ? "refutes"
+            : "supports",
+    }));
 const answerer = (script: {
   readonly frame: Args;
   readonly linked: ReadonlyArray<string>;
@@ -175,12 +189,12 @@ const answerer = (script: {
       });
     if (agent.startsWith("verify.claim."))
       return submit("submit_verify", {
-        decision:
+        results: resultsOf(
+          _messages,
           typeof script.decision === "function"
             ? script.decision(textOf(_messages))
-            : (script.decision ?? "keep"),
-        results: resultsOf(_messages).map((text) =>
-          text === script.withoutResult ? "" : text,
+            : script.decision,
+          script.withoutResult,
         ),
       });
     if (agent.startsWith("brief.") || agent.startsWith("digest."))
@@ -407,7 +421,11 @@ test("a review judges its cycle's recorded conditions by id, and proof counts on
   const task = checks[0]!.messages.find(({ role }) => role === "user")?.content;
   if (typeof task !== "string") throw new Error("Missing claim text");
   expect(task).toContain(STATED[0]!);
-  expect(task).toContain("The function returns the name in the greeting.");
+  // Verify sees each observation once. The proposal and recorder's conclusions stay
+  // with the reading and the recorded proof, outside the question it must decide.
+  const reading = "The function returns the name in the greeting.";
+  expect(task).toContain(JSON.stringify({ path: "src/greet.ts", row: "D1" }));
+  expect(task).not.toContain(reading);
   for (const [name, kind] of [
     ["name-test", "test-run"],
     ["name-types", "static-analysis"],
@@ -417,38 +435,34 @@ test("a review judges its cycle's recorded conditions by id, and proof counts on
     expect(task).toContain(proofs[name]!);
     expect(task).toContain(`"kind":"${kind}"`);
     expect(task).toContain(`Check ${name}`);
-    expect(task).toContain(`${name}: the check passed.`);
+    expect(task).not.toContain(`${name}: the check passed.`);
     expect(task).toContain(
       name === "name-log" || name === "name-screen"
         ? "Unavailable."
         : `${name} ok`,
     );
   }
-  expect(task).toContain(
-    JSON.stringify([
-      proofs["name-test"],
-      proofs["name-types"],
-      proofs["name-log"],
-      proofs["name-screen"],
-    ]),
-  );
+  const offered = ["name-test", "name-types", "name-log", "name-screen"]
+    .map((name) => proofs[name]!)
+    .sort();
+  const positions = offered.map((id) => task.indexOf(id));
+  expect(positions).toEqual(positions.toSorted((a, b) => a - b));
+  for (const id of offered) expect(task.split(id)).toHaveLength(2);
   expect(task).not.toContain("name-log ok");
   expect(task).not.toContain("name-screen ok");
   expect(task).not.toContain(proofs["exit-test"]!);
   keep("met-check.json", checks);
   const rows = await publishedRows(result);
   const row = (handle: string) => rows.find((entry) => entry["row"] === handle);
-  // Verify confirms the records that name this condition.
+  // No assessment requires the expired log or the screenshot. Only the two
+  // inspected kinds can be named as agreeing, while all four stay linked.
   expect(row("D1")).toMatchObject({
     status: "met",
     proofState: "proven",
+    proofNote: expect.stringMatching(/a test run and a static check\.$/),
     conditionId: ids[0],
-    proofIds: [
-      proofs["name-test"],
-      proofs["name-types"],
-      proofs["name-log"],
-      proofs["name-screen"],
-    ].sort(),
+    reading: { text: reading },
+    proofIds: offered,
   });
   // One kind names the condition, and no review has attached it to any file yet: it is judged on
   // the file showing the row, so the record that names it shows, as Thin.
@@ -480,6 +494,8 @@ test("a review judges its cycle's recorded conditions by id, and proof counts on
     {
       status: "met",
       proofState: "proven",
+      proofNote: row("D1")?.["proofNote"],
+      proofIds: offered,
       inspections: expect.arrayContaining([
         { proofId: proofs["name-test"], status: "inspected" },
         { proofId: proofs["name-types"], status: "inspected" },
@@ -1061,7 +1077,6 @@ const carryAnswerer = (script: {
     }
     if (agent.startsWith("verify.claim."))
       return submit("submit_verify", {
-        decision: "keep",
         results: resultsOf(messages),
       });
     if (agent.startsWith("brief.") || agent.startsWith("digest."))
@@ -2050,6 +2065,123 @@ test("after a fix with no read, the plan's conditions stay in force under the sa
   });
 }, 480_000);
 
+// A retired ID can change Assess's agreement before later filtering removes it. A provisional
+// list, however, can still regain an earlier condition when Frame reads the same words again.
+for (const fixed of [true, false])
+  test(`Assess respects a ${fixed ? "fixed" : "provisional"} condition list`, async () => {
+    const first = mintUlid();
+    const second = mintUlid();
+    const cycleId = mintUlid();
+    const text = "Greeting prints the name";
+    const where = join(directory, fixed ? "fixed" : "provisional");
+    let records: Records | undefined;
+    let active = "";
+    let retired = "";
+    let offered: string[] = [];
+    const pair: string[] = [];
+    const answer = answerer({
+      frame: {
+        goal: "Name the caller",
+        stratum: "nothing",
+        sourceIds: [],
+        ...(fixed
+          ? { selected: [1], outside: [] }
+          : { doneWhen: [{ text, candidateId: null, sectionId: null }] }),
+      },
+      linked: ["D1"],
+      assessment: () => ({
+        classes: [
+          { S: [1], c: "l", v: "e", F: [], R: [0], person: null, gaps: null },
+        ],
+        factors: [],
+        impact: [],
+        requirements: [
+          {
+            t: text,
+            kinds: ["test-run", "log"],
+            cites: ["1n1"],
+            testedBy: [],
+            testable: true,
+            untested: "",
+            proof: offered,
+            agree: !offered.includes(retired),
+          },
+        ],
+      }),
+      rows: () => [
+        {
+          row: "D1",
+          reading: "The greeting names the caller.",
+          status: "met",
+          cites: pair,
+        },
+      ],
+    });
+    const result = await runReview({
+      directory: where,
+      base,
+      head,
+      cycleId,
+      message: "Greet the caller by name",
+      configure: async (input) => {
+        records = input.records as unknown as Records;
+        const infer = async (id: string, wording: string) => {
+          await openOnBranch(records!, id, input, []);
+          const held = await runIn(records!)(
+            Conditions.recordFirstReview({
+              cycleId: id,
+              actor,
+              conditions: [
+                { text: wording, source: "commit-text", sourceRef: null },
+              ],
+            }),
+          );
+          return held.conditions[0]!.conditionId;
+        };
+        active = await infer(first, text);
+        const other = await infer(second, "Blank names are refused.");
+        await openOnBranch(records, cycleId, input, fixed ? [text] : []);
+        const prove = (kind: "test-run" | "log" | "telemetry", id: string) =>
+          recordProof(records!, input, input.headOid, kind, id, "src/greet.ts");
+        pair.push(await prove("test-run", active), await prove("log", active));
+        retired = await prove("telemetry", other);
+        return input.config;
+      },
+      answer: (agent, messages, hunks) => {
+        if (agent.startsWith("assess.")) {
+          offered = [...pair, retired].filter((id) =>
+            textOf(messages).includes(id),
+          );
+        }
+        return answer(agent, messages, hunks);
+      },
+    });
+    expect(result.outcome.status).toBe("completed");
+    expect(offered).toEqual(pair);
+    const checked = result.sent.filter(({ agent }) =>
+      agent.startsWith("verify.claim."),
+    );
+    expect(checked).toHaveLength(1);
+    for (const id of pair) expect(textOf(checked[0]!.messages)).toContain(id);
+    expect(textOf(checked[0]!.messages)).not.toContain(retired);
+    const packet = await runIn(records!)(
+      PublishedPackets.readStanding(cycleId, {
+        repository: join(where, "repo"),
+      }),
+    );
+    expect(packet?.conditions?.rows).toMatchObject([
+      { conditionId: active, units: [{ status: "met", proofState: "proven" }] },
+    ]);
+    expect(packet?.conditions?.unmatched).toEqual([
+      { proofId: retired, reason: "names-no-condition-in-force" },
+    ]);
+    expect(
+      result.log.read().find(({ type }) => type === "conditions.set-aside")?.[
+        "proofIds"
+      ],
+    ).toEqual([retired]);
+  }, 120_000);
+
 // A real branch can have the same head and wording. Check the stored checkpoint and what
 // Verify actually saw, not just the available proof IDs in the packet.
 test("Assess respects condition IDs and test exemptions, and Verify receives every cited observation", async () => {
@@ -2172,8 +2304,7 @@ test("Assess respects condition IDs and test exemptions, and Verify receives eve
             name: "submit_verify",
             id: mintUlid(),
             args: {
-              decision: "drop",
-              results: resultsOf(messages),
+              results: resultsOf(messages, "drop"),
             },
           },
         ]);
@@ -2236,10 +2367,12 @@ const exactConditions = async (
     unnamed?: Record<number, string>;
     citations?: number[][];
     observations?: [string, string];
-    decision?: "keep" | "drop" | "conflict";
+    decision?: Parameters<typeof answerer>[0]["decision"];
     noEvidence?: boolean;
     declaredTest?: boolean;
     withoutResult?: string | undefined;
+    telemetryAt?: number;
+    third?: "required" | "optional";
   } = {},
 ) => {
   const {
@@ -2277,11 +2410,15 @@ const exactConditions = async (
             records!,
             input,
             input.headOid,
-            kinds[index],
+            options.telemetryAt === cited.length * 2 + index
+              ? "telemetry"
+              : kinds[index],
             id,
             path,
             options.unnamed?.[cited.length * 2 + index],
-            options.observations?.[index],
+            options.third && cited.length === 1 && index === 0
+              ? "Tracing enabled"
+              : options.observations?.[index],
           );
         cited.push([await prove(0), await prove(1)]);
       }
@@ -2314,7 +2451,8 @@ const exactConditions = async (
         impact: [],
         requirements: requirements.map((t, i) => ({
           t,
-          kinds: [...kinds],
+          kinds:
+            options.third === "required" ? [...kinds, "telemetry"] : [...kinds],
           cites: ["1n1"],
           testedBy: [],
           testable: untested === undefined,
@@ -2329,7 +2467,11 @@ const exactConditions = async (
           row,
           reading: "The message names the caller.",
           status: options.noEvidence ? "no-evidence" : "met",
-          cites: options.noEvidence ? ["1n1"] : cited[i]!,
+          cites: options.noEvidence
+            ? ["1n1"]
+            : options.third
+              ? [...cited[i]!, cited[1]![0]!]
+              : cited[i]!,
         })),
     }),
   });
@@ -2364,7 +2506,7 @@ const exactConditions = async (
 };
 
 // The same listing can mean agreement, disagreement or an unknown outcome. One supported
-// result remains insufficient even if Verify says keep or claims to have found a conflict.
+// observed result remains insufficient whether it supports or refutes the condition.
 test.each([
   ["agree", "keep", "Printed Hi Ada", true, "proven"],
   ["disagree", "conflict", "Printed Hi Bob", false, "conflicting"],
@@ -2431,6 +2573,163 @@ test.each([
           proofNote: unit.checkpoints[0]!.note,
         },
       ]);
+  },
+  120_000,
+);
+
+// An unoffered current record could disagree. Without an assessment naming the
+// set, even two good results cannot speak for a third candidate left out of Verify.
+test("a condition with no matching requirement cannot credit an unoffered record", async () => {
+  const text = "The greeting names Ada.";
+  const { rows, cited, checks } = await exactConditions(
+    "unoffered-telemetry",
+    [text, "A separate condition."],
+    {
+      requirements: [],
+      linked: ["D1"],
+      unnamed: { 2: text },
+      telemetryAt: 2,
+    },
+  );
+  expect(checks).toBe(1);
+  expect(rows[0]!.units[0]).toMatchObject({
+    status: "no-evidence",
+    proofState: "thin",
+    proofIds: [...cited[0]!, cited[1]![0]!].sort(),
+    inspections: cited[0]!.map((proofId) => ({ proofId, status: "inspected" })),
+    rejections: [{ reason: "unconfirmed", proofIds: [...cited[0]!].sort() }],
+  });
+}, 120_000);
+
+// A pair of outcomes can contradict each other even when the remaining record has
+// no outcome. Keep every link and inspection without blaming that record for the conflict.
+test.each(["required", "optional"] as const)(
+  "a conflicting pair keeps its attribution with a third %s record",
+  async (third) => {
+    const text = "The greeting names Ada.";
+    const { rows, unit, cited } = await exactConditions(
+      `conflict-${third}`,
+      [text, "A separate condition."],
+      {
+        requirements: [text],
+        linked: ["D1"],
+        citations: [[0, 1, 2]],
+        unnamed: { 2: text },
+        telemetryAt: 2,
+        third,
+        observations: [
+          "PASS greet(Ada) returned Hi Ada",
+          "greet(Ada) returned Hi Bob",
+        ],
+        decision: "conflict",
+        withoutResult: "Tracing enabled",
+      },
+    );
+    const pair = [...cited[0]!].sort();
+    const all = [...pair, cited[1]![0]!].sort();
+    const row = rows[0]!.units[0]!;
+    expect(row).toMatchObject({
+      status: "no-evidence",
+      proofState: "conflicting",
+      proofIds: all,
+      rejections: [{ reason: "refuted", proofIds: pair }],
+    });
+    expect(
+      row.inspections?.map((inspection) => inspection.proofId).sort(),
+    ).toEqual(all);
+    expect(unit.checkpoints).toMatchObject([
+      { proof: "conflicting", note: row.proofNote },
+    ]);
+    expect(row.proofNote).toContain("a test run and logs");
+    expect(row.proofNote).not.toContain("telemetry");
+    expect(
+      unit.checkpoints[0]!.records.map((record) => record.eventId).sort(),
+    ).toEqual(all);
+    expect(
+      unit.sections[0]!.assess!.easeOfValidation.requirements,
+    ).toMatchObject([
+      {
+        agree: false,
+        proofState: "conflicting",
+        proof: all,
+        disagreement: pair,
+      },
+    ]);
+  },
+  120_000,
+);
+
+// Removing another condition’s record leaves only the exact pair to check. A direct
+// disagreement can refute that row, but a check of one part cannot settle a larger set.
+test.each(["keep", "drop"] as const)(
+  "a reduced proof set needs its own check (%s)",
+  async (decision) => {
+    const stated = STATED.filter((text) => text !== LONG).slice(0, 5);
+    const { rows, unit, cited, checks } = await exactConditions(
+      `filtered-${decision}`,
+      stated,
+      {
+        linked: ["D1", "D2", "D3", "D4"],
+        requirements: [
+          stated[0]!,
+          stated[1]!,
+          "Both formatting rules hold.",
+          stated[3]!,
+        ],
+        citations: [
+          [0, 1, 2],
+          [2, 3],
+          [4, 5, 6, 7],
+          [6, 7, 8, 2],
+        ],
+        // The last condition's third matching observation is absent from Lane's citations.
+        unnamed: { 8: stated[3]! },
+        telemetryAt: 8,
+        decision: (task) => (task.includes(stated[1]!) ? "conflict" : decision),
+      },
+    );
+    const kept = decision === "keep";
+    expect(checks).toBe(4);
+    expect(
+      unit.sections[0]!.assess!.easeOfValidation.requirements,
+    ).toMatchObject([
+      {
+        agree: kept ? true : null,
+        proof: cited[0],
+      },
+      { agree: false, proof: cited[1] },
+      { agree: null, proof: [...cited[2]!, ...cited[3]!] },
+      {
+        agree: null,
+        proof: [...cited[3]!, cited[4]![0]],
+      },
+    ]);
+    expect(unit.checkpoints.map((c) => c.proof)).toEqual([
+      kept ? "proven" : "thin",
+      "conflicting",
+      "thin",
+      "thin",
+    ]);
+    for (const i of [0, 2]) {
+      expect(rows[i]!.units[0]).toMatchObject({
+        status: kept ? "met" : "no-evidence",
+        proofState: kept ? "proven" : "thin",
+        rejections: kept ? [] : [{ reason: "refuted" }],
+      });
+    }
+    expect(rows[1]!.units[0]).toMatchObject({
+      status: "no-evidence",
+      proofState: "conflicting",
+    });
+    expect(rows[3]!.units[0]).toMatchObject({
+      status: "no-evidence",
+      proofState: "thin",
+      proofIds: [...cited[3]!, cited[4]![0]!].sort(),
+      inspections: cited[3]!.map((proofId) => ({
+        proofId,
+        status: "inspected",
+      })),
+    });
   },
   120_000,
 );
@@ -2757,6 +3056,120 @@ test("a shared Assess class places each file’s requirements with its checkpoin
   }
 }, 120_000);
 
+// The whole class is recorded on both files. Only the section with the line anchor
+// can earn static automation from this requirement, even when both files propose met.
+test.each(["owner", "copy", "both"] as const)(
+  "a shared requirement stays on its anchored file with evidence from %s",
+  async (offered) => {
+    const cycleId = mintUlid();
+    const where = join(directory, `shared-anchor-${offered}`);
+    const text = "The greeting names the caller.";
+    const a = "tests/greet.test.ts";
+    const b = "tests/part.test.ts";
+    let records: Records | undefined;
+    const ids: string[] = [];
+    const result = await runReview({
+      directory: where,
+      cycleId,
+      message: "Greet and part by name",
+      readingMaxFiles: 2,
+      base: {
+        [a]: two.base["src/a.ts"],
+        [b]: two.base["src/b.ts"],
+        "package.json": JSON.stringify({ scripts: { test: "bun test" } }),
+        "bun.lock": '{ "lockfileVersion": 1 }\n',
+      },
+      head: { [a]: two.head["src/a.ts"], [b]: two.head["src/b.ts"] },
+      configure: async (input) => {
+        records = input.records as unknown as Records;
+        const [id] = await openOnBranch(records, cycleId, input, [text]);
+        for (const kind of ["test-run", "log"] as const)
+          ids.push(
+            await recordProof(records, input, input.headOid, kind, id!, a),
+          );
+        return input.config;
+      },
+      answer: answerer({
+        frame: {
+          goal: "Name the caller",
+          stratum: "nothing",
+          sourceIds: [],
+          selected: [1],
+          outside: [],
+        },
+        linked: ["D1"],
+        files: 2,
+        assessment: () => ({
+          classes: [
+            {
+              S: [1, 2],
+              c: "l",
+              v: "e",
+              F: [],
+              R: [0],
+              person: null,
+              gaps: null,
+            },
+          ],
+          factors: [],
+          impact: [],
+          requirements: [
+            {
+              t: text,
+              kinds: ["test-run", "log"],
+              cites: ["1n1"],
+              testedBy: [],
+              testable: true,
+              untested: "",
+              proof: ids,
+            },
+          ],
+        }),
+        rows: (i) => {
+          const met =
+            offered === "both" || offered === (i === 0 ? "owner" : "copy");
+          return [
+            {
+              row: "D1",
+              reading: "The function uses the supplied name.",
+              status: met ? "met" : "no-evidence",
+              cites: met ? ids : [`${i + 1}n1`],
+            },
+          ];
+        },
+      }),
+    });
+    expect(result.outcome.status).toBe("completed");
+    const packet = await runIn(records!)(
+      PublishedPackets.readStanding(cycleId, {
+        repository: join(where, "repo"),
+      }),
+    );
+    if (packet?.kind !== "packet.published@2")
+      throw new Error("Missing published review");
+    const [owner, copy] = packet.batches[0]!.units;
+    const confirmed = offered !== "copy";
+    const state = confirmed ? "proven" : "thin";
+    expect(owner!.checkpoints).toMatchObject([
+      { proof: state, anchors: [{ path: a }] },
+    ]);
+    expect(owner!.content.guided?.rows).toMatchObject([{ proofState: state }]);
+    expect(owner!.sections[0]!.lane?.applied).toBe(
+      confirmed ? "static-automation" : "agentic",
+    );
+    expect(copy!.checkpoints).toEqual([]);
+    expect(
+      copy!.sections[0]!.assess!.easeOfValidation.requirements,
+    ).toMatchObject([{ agree: null, proofState: "thin", anchors: [] }]);
+    expect(copy!.sections[0]!.lane?.applied).toBe("agentic");
+    expect(copy!.content.guided?.rows).toMatchObject([
+      { status: offered === "owner" ? "no-evidence" : "met" },
+    ]);
+    expect(packet.batches[0]!.digest?.verification).toContain(`1 ${state}`);
+  },
+  120_000,
+);
+
 /** Two readings name the same records without a line anchor. Only one considers them sufficient. */
 const twoReadings = async (
   state: "conflicting" | "thin",
@@ -2776,6 +3189,7 @@ const twoReadings = async (
   );
   const first = firstBatch ?? (exemptB ? "src/b.ts" : "src/a.ts");
   const published = Promise.withResolvers<void>();
+  const lanes = new Set<boolean>();
   const text = "Both messages name the caller.";
   let records: Records | undefined;
   const ids: string[] = [];
@@ -2874,15 +3288,22 @@ const twoReadings = async (
             },
           },
         ]);
+      // Each reading owns one file. The other file also appears later as context.
+      const assigned = linesOf(messages).find((line) =>
+        line.startsWith("path: "),
+      );
       const readsFirst =
-        textOf(messages).includes(`path: ${first}`) ||
+        assigned === `path: ${first}` ||
         (agent.startsWith("verify.claim.") && textOf(messages).includes(first));
-      if (firstBatch && agent.startsWith("lane-review.") && !readsFirst)
-        await published.promise;
+      if (firstBatch && agent.startsWith("lane-review.")) {
+        lanes.add(readsFirst);
+        if (!readsFirst) await published.promise;
+      }
       return (!readsFirst ? dispute : agree)(agent, messages, hunks);
     },
   });
   expect(result.outcome.status).toBe("completed");
+  if (firstBatch) expect(lanes).toEqual(new Set([true, false]));
   const packet = await runIn(records!)(
     PublishedPackets.readStanding(cycleId, {
       repository: join(where, "repo"),

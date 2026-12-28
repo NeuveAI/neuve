@@ -24,6 +24,7 @@ import {
   requirementsForRow,
   rowProofState,
   sufficient,
+  withObservation,
   type NamedProof,
   type RowProof,
 } from "../proof-state.ts";
@@ -43,6 +44,7 @@ import {
   claimKey,
   commentKey,
   metClaim,
+  unavailableAttachments,
 } from "./claims.ts";
 import {
   decideSection,
@@ -1164,26 +1166,33 @@ const metChecks = (
           ? [result.proofId]
           : [],
       );
+      const observations = {
+        proofIds,
+        credited,
+        unavailable: unavailableAttachments(checked?.inspections ?? []),
+      };
       const support = judgement.rowProofs?.find(
         (check) => check.row === answer.row,
       )?.support;
       const agree =
-        support && sufficient(support.checks, support.records, credited)
-          ? checked?.verify === "confirmed"
+        checked?.verify === "refuted" &&
+        checked.conflict &&
+        new Set(credited).size >= 2 &&
+        credited.every((id) => support?.records.get(id)?.currency === "current")
+          ? false
+          : checked?.verify === "confirmed" &&
+              support &&
+              sufficient(support, observations)
             ? true
-            : checked?.verify === "refuted" && checked.conflict
-              ? false
-              : null
-          : null;
+            : null;
       return [
         [
           answer.row,
           {
             answer,
             key,
-            proofIds,
             checked,
-            credited,
+            ...observations,
             agree,
             condition: support?.condition,
           },
@@ -1192,9 +1201,12 @@ const metChecks = (
     }),
   );
 
-/** A checked condition can establish an assessment only for the same assertion and the
- * same complete set of observations. Preserve recorded answers, including earlier booleans. */
-const observedAssessment = (path: string, held: CollectedSection) => {
+/** A check can settle only the same assertion. Keep earlier recorded answers intact. */
+const observedAssessment = (
+  path: string,
+  held: CollectedSection,
+  assigned: AssessJudgement["easeOfValidation"]["requirements"],
+) => {
   if (!held.assess.judged || !held.review.judged) return held.assess;
   const checks = [
     ...metChecks(path, held.review.judgement, held.claims).values(),
@@ -1204,14 +1216,19 @@ const observedAssessment = (path: string, held: CollectedSection) => {
   const requirements = easeOfValidation.requirements.map((r) => {
     if (r.agree !== null) return r;
     const match = checks.find(
-      ({ condition, agree, proofIds, credited }) =>
+      ({ condition, agree }) =>
         agree !== null &&
         condition &&
         Checkpoints.namesCondition(r, condition) &&
-        r.proof.length === proofIds.length &&
-        r.proof.every((id) => credited.includes(id)),
+        (!agree ||
+          assigned.some(
+            (own) =>
+              Checkpoints.namesCondition(own, condition) &&
+              Checkpoints.requirementIdentity(own) ===
+                Checkpoints.requirementIdentity(r),
+          )),
     );
-    return match ? { ...r, agree: match.agree } : r;
+    return withObservation(r, match);
   });
   return {
     judged: true as const,
@@ -1232,6 +1249,7 @@ const observedAssessment = (path: string, held: CollectedSection) => {
 export const decideSections = (input: {
   readonly plan: ReadingPlan;
   readonly hunks: ReadonlyMap<string, ManifestHunk>;
+  readonly conditions?: Checkpoints.PlacedSection["conditions"];
   readonly groups: ReadonlyArray<Pick<MapGroup, "id" | "hunkIds">>;
   readonly incoming?: ReadonlyMap<string, ReadonlyArray<CrossBatchReport>>;
   readonly collected: ReadonlyMap<string, CollectedSection>;
@@ -1337,13 +1355,35 @@ export const decideSections = (input: {
         });
     return [...claims.values()];
   };
+  // A file can propose a claim even when the class's requirement belongs to a
+  // different section. Apply the same placement as the final checkpoint before routing.
+  const assigned = Checkpoints.placeRequirements(
+    plan.sections.map((section) => {
+      const assess = input.collected.get(section.key)?.assess;
+      return [
+        {
+          entry: {
+            key: section.key,
+            assess: assess?.judged ? assess.judgement : null,
+          },
+          checkpointBatch: mapGroupOf.get(section.hunkIds[0] ?? ""),
+          conditions: input.conditions,
+          ownedRanges: ownedRangesOf(section, hunks),
+        },
+      ];
+    }),
+  );
   const sections: Array<DecidedSection> = [];
-  for (const section of plan.sections) {
+  for (const [i, section] of plan.sections.entries()) {
     const held = input.collected.get(section.key);
     const claims = claimsOf(section.key);
     const outcomes = {
       assess: held
-        ? observedAssessment(section.path, held)
+        ? observedAssessment(
+            section.path,
+            held,
+            assigned[i]!.map((p) => p.requirement),
+          )
         : {
             judged: false as const,
             cause: "failed" as const,
@@ -2125,9 +2165,8 @@ const guidedOf = (input: {
         rowProofs,
         rows: judgement.rows.map((answer) => {
           if (answer.status === "met") {
-            const { key, proofIds, checked, credited } = checks.get(
-              answer.row,
-            )!;
+            const observations = checks.get(answer.row)!;
+            const { key, proofIds, checked, credited, agree } = observations;
             let reason = checked?.verify ?? "unconfirmed";
             const proof = rowProofs?.find((proof) => proof.row === answer.row);
             if (checked?.inspections) {
@@ -2140,7 +2179,9 @@ const guidedOf = (input: {
               const support = proof?.support;
               if (
                 !support ||
-                !sufficient(support.checks, support.records, credited)
+                (checked.conflict
+                  ? agree !== false || proof?.state !== "conflicting"
+                  : !sufficient(support, observations))
               )
                 reason = "unconfirmed";
             }
@@ -2149,7 +2190,12 @@ const guidedOf = (input: {
             if (reason === "confirmed") return answer;
             const claims =
               rejected.get(answer.row) ?? new Map<string, RejectedClaim>();
-            claims.set(`${key}:${reason}`, { claimId: key, reason, proofIds });
+            claims.set(`${key}:${reason}`, {
+              claimId: key,
+              reason,
+              proofIds:
+                agree === false && reason === "refuted" ? credited : proofIds,
+            });
             rejected.set(answer.row, claims);
             const verify = reason === "not-reached" ? "unconfirmed" : reason;
             if (verify === "refuted" || !input.uncovered.has(answer.row))

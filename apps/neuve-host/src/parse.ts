@@ -147,6 +147,13 @@ z.strictObject({ op: z.literal("release"), channel })
 export const NativeOperations = new Set<unknown>(NativeHostRequestSchema.options.map((option) => option.shape.op.value));
 
 const ExtensionHostRequestSchema = z.discriminatedUnion("op", [
+z.strictObject({
+	op: z.literal("review-settings"),
+	change: z.union([
+		z.strictObject({ key: z.literal(["search.hybrid.prepare", "review.hybridSearch"]), value: z.boolean() }),
+		z.strictObject({ key: z.literal("review.deadline"), value: z.int() }),
+	]).optional(),
+}),
 z.strictObject({ op: z.literal("folders"), path: folderPath.optional() }),
 z.strictObject({ op: z.literal("folder-pick"), path: folderPath.optional() }),
 z.strictObject({ op: z.literal("directory-storage"), folder: folderPath.nullable() }),

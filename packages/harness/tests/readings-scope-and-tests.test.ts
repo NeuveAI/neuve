@@ -320,7 +320,7 @@ test("every setting admits comprehensive readings while historical answers and p
       [
         review,
         {
-          opVersion: 32,
+          opVersion: 34,
           answer: 6,
           system: laneReviewSystem,
           schema: LaneReviewAnswer,
@@ -1133,6 +1133,8 @@ test("the readers get a proof index and only the cited current pair for this row
       expect(spec.system).toMatch(/proof records.+index/i);
       expect(spec.system).toMatch(/never infer.+result/i);
     }
+    // Guided keeps this reading alongside the later result, even if the claim succeeds.
+    expect(review.spec.system).not.toContain("unverified");
     expect(assess.spec.task).not.toContain("D1");
     expect(review.spec.task).toContain(
       "fresh log: Count parsed items. (recorded for row D1)",
@@ -1237,7 +1239,7 @@ test("on, neither prompt nor reading shows the lane, the lane rule, or that an a
     on.review.opVersion,
     on.review.inputs["answer"],
     on.review.inputs["recipe"],
-  ]).toEqual([33, 8, READING_RECIPE_SCOPE_AND_TESTS]);
+  ]).toEqual([35, 8, READING_RECIPE_SCOPE_AND_TESTS]);
   expect(keyOf(on.assess)).not.toBe(keyOf(assessOf(src.id)));
   expect(keyOf(on.review)).not.toBe(keyOf(reviewOf(src.id)));
 });

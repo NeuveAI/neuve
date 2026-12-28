@@ -150,6 +150,7 @@ export interface StoredRequirement {
   readonly proof: ReadonlyArray<string>;
   readonly kinds: AssessJudgement["easeOfValidation"]["requirements"][number]["kinds"];
   readonly agree: boolean | null;
+  readonly disagreement?: ReadonlyArray<string>;
   readonly testable: boolean;
   readonly untested: string;
   readonly proofState: CheckpointState;
@@ -391,6 +392,7 @@ const storedAssess = (
           proof: r.proof,
           kinds: r.kinds,
           agree: r.agree,
+          ...(r.disagreement && { disagreement: r.disagreement }),
           testable: testableRequirement(r),
           untested: r.untested,
           proofState: proof.proofState,

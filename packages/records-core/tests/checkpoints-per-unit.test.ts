@@ -146,6 +146,24 @@ test("one class across units: each unit holds the requirement once with its own 
   expect(c!.checkpoints).toEqual([]);
 });
 
+// Only the owning file can establish agreement. A historical disagreement still applies
+// regardless of section order, including for an unanchored requirement placed once.
+test("agreement comes from the placing section without borrowing it from a copy", () => {
+  const a = lines("src/a.ts", 1, 3);
+  const b = lines("src/b.ts", 1, 3);
+  for (const anchors of [[a], []]) {
+    const placed = (own: boolean | null, other: boolean | null) =>
+      Checkpoints.placeRequirements([
+        [section("b", b, [requirement(TEXTS[0]!, [], { agree: other })])],
+        [section("a", a, [requirement(TEXTS[0]!, anchors, { agree: own })])],
+      ]).map((unit) => unit.map(({ requirement }) => requirement.agree));
+    expect(placed(true, null)).toEqual([[], [true]]);
+    expect(placed(null, true)).toEqual([[], [null]]);
+    expect(placed(true, false)).toEqual([[], [false]]);
+    expect(placed(false, true)).toEqual([[], [false]]);
+  }
+});
+
 test("a requirement no section ties to a line is one checkpoint, on the unit holding the class's first section by path then line, tied to no line", async () => {
   const text = TEXTS[2]!;
   const [x, y, z] = await read([

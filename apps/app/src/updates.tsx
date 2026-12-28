@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, useSyncExternalStore } from "react";
 
-import { Button, Switch, toast } from "@ace/ui";
+import { Button, Progress, Switch, toast } from "@ace/ui";
 import { recordTime } from "@ace/ui/time";
 import type { UpdateAction, UpdateState } from "@ace/desktop/protocol";
 import { useLocalAtom } from "@ace/ui/local-atom";
@@ -116,12 +116,7 @@ export function UpdateSettings() {
 					footer={
 						<>
 							{update.phase === "downloading" && (
-								<progress
-									className="h-1 w-full accent-primary"
-									max={1}
-									value={update.progress}
-									aria-label="Downloading update"
-								/>
+								<Progress max={1} value={update.progress ?? null} aria-label="Downloading update" />
 							)}
 							{(error || update.error) && <Problem>{error || update.error}</Problem>}
 						</>

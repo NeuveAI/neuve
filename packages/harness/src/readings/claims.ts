@@ -273,15 +273,13 @@ export const claimTask = (
 
 type MetExcerpt = Excerpt & { readonly inspection: ProofInspection };
 
-/** The recorder's assertion is separate from the masked artefact text Verify can inspect. */
+/** Give Verify the masked observation and any distinct requirement, without the recorder's conclusion. */
 export const metEvidence = (
   id: string,
   records: ReadonlyArray<
-    Pick<
-      Proofs.ProofRecordView,
-      "id" | "kind" | "requirement" | "claim" | "artefact"
-    >
+    Pick<Proofs.ProofRecordView, "id" | "kind" | "requirement" | "artefact">
   >,
+  condition: string,
 ) =>
   Effect.gen(function* () {
     const proof = records.find((proof) => proof.id === id);
@@ -289,8 +287,10 @@ export const metEvidence = (
       JSON.stringify({
         id,
         kind: proof?.kind,
-        requirement: proof && maskText(proof.requirement.text),
-        recorderClaim: proof && maskText(proof.claim),
+        requirement:
+          proof && proof.requirement.text !== condition
+            ? maskText(proof.requirement.text)
+            : undefined,
       }) + "\nArtefact:\n";
     const excerpt = (
       status: ProofInspection["status"],
@@ -337,6 +337,14 @@ export const metEvidence = (
       : excerpt("inspected", maskText(text));
   });
 
+/** These records can be linked even when Verify cannot be shown their contents. */
+export const unavailableAttachments = (
+  inspections: ReadonlyArray<ProofInspection>,
+) =>
+  inspections.flatMap(({ proofId, status }) =>
+    status === "pruned" || status === "unsupported" ? [proofId] : [],
+  );
+
 interface MetEvidence {
   readonly met: ReturnType<typeof metClaim>;
   readonly condition: string;
@@ -346,13 +354,7 @@ interface MetEvidence {
 const metClaimTask = ({ met, condition, excerpts }: MetEvidence) =>
   verificationTask(
     [
-      "Claim: the cited proof records observed what the done-when condition asks.",
-      JSON.stringify({
-        path: met.path,
-        row: met.answer.row,
-        reading: met.answer.reading,
-        cites: met.answer.cites,
-      }),
+      JSON.stringify({ path: met.path, row: met.answer.row }),
       `Done-when condition: ${oneLine(condition)}`,
       "",
     ].join("\n"),
@@ -439,7 +441,7 @@ export const claimVerifyStep = (
   const fallback = (): VerifySubmission | VerifyMetSubmission =>
     inspections === undefined
       ? { decision: "drop", reason: "The claim was not checked." }
-      : { decision: "drop", results: [] };
+      : { results: [] };
   return withOffered<VerifySubmission | VerifyMetSubmission, ClaimStored>({
     spec: {
       stage: "verify",
@@ -456,14 +458,17 @@ export const claimVerifyStep = (
       task,
       tools: [],
       submit: {
-        description: "Decide whether the cited evidence supports this claim.",
+        description:
+          inspections === undefined
+            ? "Decide whether the cited evidence supports this claim."
+            : "Report what each artefact independently shows about this condition.",
         schema:
           inspections === undefined ? VerifySubmission : VerifyMetSubmission,
       },
       backstop: fallback,
     },
     op: "harness.verify-claim",
-    opVersion: 2,
+    opVersion: inspections === undefined ? 2 : 3,
     inputs: {
       claim: p.key,
       section: p.section,
@@ -481,8 +486,14 @@ export const claimVerifyStep = (
             : "backstop";
       const output = r.output ?? fallback();
       const base = { claim: p.key, section: p.section, source } as const;
-      if ("reason" in output) return { ...base, ...output };
-      if (!("met" in p) || !inspections || source === "backstop" || !r.output)
+      if (!("met" in p) && "reason" in output) return { ...base, ...output };
+      if (
+        !("met" in p) ||
+        !("results" in output) ||
+        !inspections ||
+        source === "backstop" ||
+        !r.output
+      )
         return {
           ...base,
           decision: "drop",
@@ -494,20 +505,30 @@ export const claimVerifyStep = (
         output.results.length !== inspections.length
           ? []
           : inspections.flatMap(({ proofId, status }, i) => {
-              const excerpt = output.results[i]!.trim();
-              return status === "inspected" &&
-                excerpt &&
-                p.excerpts[i]!.text.includes(excerpt)
-                ? [proofId]
+              const { excerpt, outcome } = output.results[i]!;
+              const text = excerpt.trim();
+              return outcome !== "unobserved" &&
+                status === "inspected" &&
+                text &&
+                p.excerpts[i]!.text.includes(text)
+                ? [{ proofId, outcome }]
                 : [];
             });
+      const supports = observed.some((r) => r.outcome === "supports");
+      const refutes = observed.some((r) => r.outcome === "refutes");
       return {
         ...base,
-        decision: output.decision === "keep" ? "keep" : "drop",
+        decision:
+          supports &&
+          !refutes &&
+          observed.length + unavailableAttachments(inspections).length ===
+            inspections.length
+            ? "keep"
+            : "drop",
         reason: "Check of the cited observations.",
-        ...(output.decision === "conflict" ? { conflict: true as const } : {}),
+        ...(supports && refutes ? { conflict: true as const } : {}),
         inspections,
-        observed,
+        observed: observed.map((r) => r.proofId),
         characters: JSON.stringify(output).length,
       };
     },

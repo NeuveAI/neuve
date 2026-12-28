@@ -69,6 +69,7 @@ export type SourceStatus = "current" | "changed" | "unchecked" | "unknown";
 export interface StateInput {
   /** The records the requirement names that Records holds, each with its currency for the unit. */
   readonly records: ReadonlyArray<{
+    readonly eventId?: string;
     readonly kind: ProofKind;
     readonly currency: RecordCurrency;
     readonly conditionId?: string | undefined;
@@ -77,6 +78,7 @@ export interface StateInput {
   readonly applicable: {
     readonly kinds: ReadonlyArray<ProofKind>;
     readonly agree: boolean | null;
+    readonly disagreement?: ReadonlyArray<string> | undefined;
     /**
      * Whether a test can check the behaviour; when it can't, `untested` is the agent's
      * reason, when it is known.
@@ -112,9 +114,16 @@ export const proofState = (input: StateInput): StateReason => {
       records: staleRecords,
       sources: staleSources,
     };
+  if (input.applicable.agree === false) {
+    const { disagreement } = input.applicable;
+    const records = disagreement
+      ? input.records.filter(
+          (r) => r.eventId && disagreement.includes(r.eventId),
+        )
+      : input.records;
+    return { state: "conflicting", kinds: kindsOf(records) };
+  }
   const combined = kindsOf(input.records);
-  if (input.applicable.agree === false)
-    return { state: "conflicting", kinds: combined };
   const result = supportOf(combined, input.applicable);
   if (result.state !== "proven") return result;
   const complete: StateReason =
@@ -434,6 +443,7 @@ const checkpointsOf = (
             record.held
               ? [
                   {
+                    eventId: record.eventId,
                     kind: record.kind!,
                     currency: record.currency!,
                     conditionId: conditionByProof?.get(record.eventId),
@@ -534,8 +544,14 @@ type JudgedRequirement = NonNullable<
 /** Placement needs the same fields before and after the proof state is written. */
 type Requirement = Pick<
   JudgedRequirement,
-  "requirement" | "clippedConditionId" | "agree" | "testable" | "untested"
+  | "requirement"
+  | "clippedConditionId"
+  | "agree"
+  | "agreementUnverified"
+  | "testable"
+  | "untested"
 > & {
+  readonly disagreement?: ReadonlyArray<string> | undefined;
   readonly cites: ReadonlyArray<string>;
   readonly kinds: ReadonlyArray<ProofKind>;
   readonly proof: ReadonlyArray<string>;
@@ -624,9 +640,9 @@ const byLines = (a: AnchorLines, b: AnchorLines) =>
  * on the first section that holds it in the order units are listed in (path, then the new side's
  * start line; a tie keeps the earlier). Sections without a checkpoint batch are placed together:
  * earlier Assess classes could span batches. A unit's requirements keep the order
- * of their first appearance in its sections. Copies of one requirement are folded strictest first:
- * it agrees only when every copy agrees, is testable when any copy is, and its reason no test
- * applies is the first copy's that gives one; the placing section's copy gives the rest.
+ * of their first appearance in its sections. Only the placing section can confirm agreement.
+ * A disagreement or a need for a test on any copy still applies. The first reason given
+ * for not testing supplies the explanation.
  */
 export const placeRequirements = <R extends Requirement>(
   units: ReadonlyArray<ReadonlyArray<PlacedSection<R>>>,
@@ -651,18 +667,17 @@ export const placeRequirements = <R extends Requirement>(
   const tied = new Set<string>();
   const folded = new Map<
     string,
-    { agree: boolean | null; testable: boolean; untested: string | undefined }
+    { dispute: R | undefined; testable: boolean; untested: string | undefined }
   >();
   for (const o of occurrences.flat()) {
     if (o.requirement.anchors.length > 0) tied.add(o.id);
     const was = folded.get(o.id);
     folded.set(o.id, {
-      agree:
-        was?.agree === false || o.requirement.agree === false
-          ? false
-          : was?.agree === null
-            ? null
-            : o.requirement.agree,
+      dispute:
+        was?.dispute ??
+        (o.requirement.agree === false && !o.requirement.agreementUnverified
+          ? o.requirement
+          : undefined),
       testable: (was?.testable ?? false) || o.requirement.testable,
       untested: was?.untested || o.requirement.untested || undefined,
     });
@@ -687,7 +702,14 @@ export const placeRequirements = <R extends Requirement>(
     const fold = folded.get(id)!;
     return {
       ...requirement,
-      agree: fold.agree,
+      ...(fold.dispute?.disagreement && {
+        disagreement: fold.dispute.disagreement,
+      }),
+      agree: fold.dispute
+        ? false
+        : requirement.agreementUnverified
+          ? null
+          : requirement.agree,
       testable: fold.testable,
       ...(fold.untested === undefined ? {} : { untested: fold.untested }),
     };
@@ -763,6 +785,7 @@ export const sectionCheckpoints = (options: {
           applicable: {
             kinds: r.kinds,
             agree: r.agree,
+            disagreement: r.disagreement,
             testable: r.testable,
             untested: r.untested || undefined,
           },

@@ -346,6 +346,73 @@ test("a repaired Assess answer checks a long requirement against its original co
   ]);
 });
 
+// Earlier Assess answers could dispute the original set or carry a record of repair.
+// Neither form can turn a disagreement about a larger set into a dispute about the pair.
+test("an earlier Assess disagreement stays scoped to the original proof set", () => {
+  const base = build();
+  const t = "The parser counts items.";
+  const pair = ["p1", "p2"];
+  const assess = assessOf(
+    base,
+    pair.map((id, i) => ({
+      id,
+      kind: i === 0 ? "log" : "test-run",
+      requirement: t,
+      currency: { "src/parse.ts": "current" },
+    })),
+  );
+  const check = {
+    t,
+    kinds: [],
+    cites: [],
+    testable: true,
+    untested: "",
+    proof: pair,
+    agree: false,
+  };
+  const lost = { ...check, proof: [...pair, "unknown"] };
+  const answer = {
+    classes: [
+      {
+        S: [1],
+        c: "l",
+        v: "e",
+        F: [],
+        R: [0, 1, 2, 3, 4],
+        person: null,
+        gaps: null,
+      },
+    ],
+    factors: [],
+    impact: [],
+    requirements: [
+      lost,
+      { ...lost, agree: true },
+      { ...check, proof: [...pair, " ", "p2"] },
+      { ...check, cites: ["unknown"] },
+      { ...check, agreementUnverified: true },
+    ],
+  };
+  const stored = AssessStored.parse({
+    ...assess.compose(result("backstop")),
+    answer,
+    unanswered: [],
+  });
+  expect(stored.answer.requirements[4]).toMatchObject({
+    agree: false,
+    agreementUnverified: true,
+    proof: pair,
+  });
+  const [first] = assessOutcomes(stored, base.plan);
+  if (!first?.outcome.judged) throw new Error("Missing first assessment");
+  expect(
+    first.outcome.judgement.easeOfValidation.requirements.map((r) => r.agree),
+  ).toEqual([null, true, false, false, null]);
+  expect(
+    first.outcome.judgement.easeOfValidation.requirements[0]!.proof,
+  ).toEqual(pair);
+});
+
 // A failed reading must end as "not judged", never as an approval.
 test("a backstop leaves every section not judged, and an answer missing one section leaves exactly that one", () => {
   const base = build();
