@@ -10,6 +10,7 @@ import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import {
   Blobs,
+  HumanCommands,
   Identity,
   Log,
   Proofs,
@@ -508,6 +509,270 @@ test("a review that ends with no batch gives its card the conditions, in either 
       packet: first as unknown as PublishedPackets.StandingPacket,
     })?.rows.map((entry) => entry.notChecked)
   ).toEqual(reasons)
+})
+
+/** Publishes one review of two units, with the proof their rows name and one no condition matches. */
+const reviewOf = async (
+  rowsA: ReadonlyArray<ReturnType<typeof row>>,
+  rowsB: ReadonlyArray<ReturnType<typeof row>>,
+  options: {
+    readonly missing?: string
+    readonly unmatched?: string
+    readonly listingFailed?: true
+  } = {}
+) => {
+  const store = scratch()
+  const read = () =>
+    store.run(
+      Effect.gen(function* () {
+        const packet = yield* PublishedPackets.readStanding(store.cycleId)
+        if (packet?.kind !== "packet.published@2")
+          throw new Error("Expected a published packet")
+        return packet
+      })
+    )
+  await store.run(
+    Effect.gen(function* () {
+      yield* Log.append([
+        recorder,
+        // A person's decision names the head of the unit's opened cycle.
+        envelope(
+          "cycle.opened@1",
+          `cycle:${store.cycleId}`,
+          recorder.actor,
+          { cycleId: store.cycleId, range },
+          {}
+        ),
+      ])
+      yield* proof(attached, "attached")
+      yield* proof(rejected, "rejected")
+      if (options.unmatched) yield* proof(options.unmatched, "unmatched")
+      const { missing } = options
+      yield* publishSettled(store.ctx(), {
+        ...inputOf(
+          [
+            batch("a.ts", rowsA, []),
+            batch(
+              "b.ts",
+              rowsB,
+              missing ? [{ conditionId: missing, reason: "missing" }] : []
+            ),
+          ],
+          {
+            totals: { batches: 2, sections: 2 },
+            ending: true,
+            ...(options.listingFailed
+              ? {
+                  gaps: [
+                    {
+                      key: "proof-listing-failed",
+                      kind: "proof-listing-failed",
+                      detail: "Records could not list proof for this range.",
+                    },
+                  ],
+                }
+              : {}),
+          }
+        ),
+        conditions: {
+          ...CONDITIONS,
+          ...(options.unmatched
+            ? {
+                unmatched: [
+                  {
+                    proofId: options.unmatched,
+                    reason: "names-no-condition-in-force" as const,
+                  },
+                ],
+              }
+            : {}),
+        },
+      })
+    })
+  )
+  const packet = await read()
+  const conditionProofs = await store.run(
+    Effect.map(Proofs.byIds(conditionProofIds(packet)), (byId) => ({
+      byId,
+      base: "/",
+    }))
+  )
+  return { store, packet, conditionProofs, read }
+}
+
+const claim = (reason: string, proofIds: ReadonlyArray<string>) => ({
+  claimId: `claim-${reason}`,
+  reason,
+  proofIds,
+})
+const inspected = (proofId: string, status = "inspected") => ({
+  proofId,
+  status,
+})
+
+// Each of these leaves a condition open for a different reason, and each asks something else of the
+// reader: read as one, a proof nobody could open looks like a proof that failed.
+test("a unit's proof says how it falls short, apart from what the claim check was given", async () => {
+  const both = [attached, rejected]
+  const { packet, conditionProofs } = await reviewOf(
+    [
+      row(1, "no-evidence", { proofState: "conflicting", proofNote: "Split." }),
+      row(2, "no-evidence", { proofState: "thin", proofNote: "No test run." }),
+      row(3, "no-evidence", {
+        rejections: [claim("unconfirmed", both)],
+        inspections: [inspected(attached), inspected(rejected, "unsupported")],
+      }),
+      row(4, "met", {
+        proofState: "proven",
+        proofNote: "They agree.",
+        inspections: [inspected(attached), inspected(rejected, "pruned")],
+      }),
+    ],
+    [
+      row(1, "no-evidence", {
+        proofState: "out-of-date",
+        proofNote: "Out of date: the files changed.",
+      }),
+      // A Thin row with no reason is an older review's, by another rule.
+      row(2, "no-evidence", { proofState: "thin" }),
+      row(3, "no-evidence", {
+        rejections: [claim("unconfirmed", both)],
+        inspections: both.map((id) => inspected(id)),
+      }),
+      row(4, "no-evidence", {
+        rejections: [claim("refuted", [attached])],
+        inspections: [inspected(attached)],
+      }),
+    ]
+  )
+  const conditions = reviewConditionsOf({ packet, conditionProofs })
+  const rows = conditions?.rows.slice(0, 4) ?? []
+  expect(
+    rows.map((entry) =>
+      entry.batches.flatMap((of) =>
+        of.units.map((at) => [at.proofState, at.proofNote, at.rejections])
+      )
+    )
+  ).toEqual([
+    [
+      ["conflicting", "Split.", undefined],
+      ["out-of-date", undefined, undefined],
+    ],
+    [
+      ["thin", "No test run.", undefined],
+      [undefined, undefined, undefined],
+    ],
+    [
+      [undefined, undefined, ["uninspected"]],
+      [undefined, undefined, ["unconfirmed"]],
+    ],
+    [
+      [undefined, undefined, undefined],
+      [undefined, undefined, ["refuted"]],
+    ],
+  ])
+  // A record says what was given of it on a unit that met the condition too.
+  const [a, b] = rows[3].batches.flatMap((of) => of.units.map((at) => at.title))
+  expect(
+    rows[2].proof?.records.map((record) => [
+      record.claim,
+      record.inspections?.map(({ status }) => status),
+      record.rejections,
+    ])
+  ).toEqual([
+    [
+      "attached proof.",
+      ["inspected", "inspected"],
+      [{ reason: "unconfirmed", unit: b }],
+    ],
+    [
+      "rejected proof.",
+      ["unsupported", "inspected"],
+      [{ reason: "unconfirmed", unit: b }],
+    ],
+  ])
+  // The record one unit's claim fell on was inspected for both.
+  expect(rows[3].proof?.records.map((record) => record.inspections)).toEqual([
+    [
+      { status: "inspected", unit: a },
+      { status: "inspected", unit: b },
+    ],
+  ])
+})
+
+// Records that couldn't be listed are not records that don't exist: Missing would send someone to
+// record proof they already have.
+test("proof that couldn't be listed is never Missing", async () => {
+  const rows = [row(1, "no-evidence", { proofState: "missing" })]
+  const listed = await reviewOf([], rows, { missing: "c1" })
+  const failed = await reviewOf([], rows, {
+    missing: "c1",
+    listingFailed: true,
+  })
+  const read = ({ packet }: typeof listed) => {
+    const conditions = reviewConditionsOf({ packet })
+    return {
+      unlisted: conditions?.proofUnlisted,
+      states: conditions?.rows[0].batches.flatMap((of) =>
+        of.units.map((at) => at.proofState)
+      ),
+    }
+  }
+  expect(read(listed)).toEqual({ unlisted: undefined, states: ["missing"] })
+  expect(read(failed)).toEqual({ unlisted: true, states: [undefined] })
+})
+
+// The unmatched record may belong to other work on the branch: the reader learns why it did not
+// count, and gets no way to its words or bytes.
+test("a record matched to no condition gives its ID and why, and opens nothing", async () => {
+  const unmatched = mintUlid()
+  const { packet, conditionProofs } = await reviewOf([row(1, "met")], [], {
+    unmatched,
+  })
+  const conditions = reviewConditionsOf({ packet, conditionProofs })
+  expect(conditions?.unmatched).toEqual([
+    { proofId: unmatched, reason: "names-no-condition-in-force" },
+  ])
+  expect(conditionProofIds(packet)).not.toContain(unmatched)
+  expect(JSON.stringify(conditions)).not.toContain("unmatched proof.")
+  expect(JSON.stringify(conditions)).not.toContain(sha256Hex("unmatched"))
+})
+
+// A met condition approves nothing: a person must still decide its human-required units, and only
+// their own decision, never the proof's state, may take one off the count.
+test("a condition counts the units waiting on a person until each is decided", async () => {
+  const { store, packet, read } = await reviewOf(
+    [row(1, "met", { proofState: "proven", proofNote: "They agree." })],
+    [row(1, "no-evidence")]
+  )
+  const waiting = (of: typeof packet) =>
+    reviewConditionsOf({ packet: of }, undefined, true)
+  const before = waiting(packet)
+  if (!before) throw new Error("Expected the review's conditions")
+  expect(before.rows[0]).toMatchObject({
+    overall: { kind: "partly", met: 1, of: 2 },
+    undecided: 2,
+  })
+  expect(
+    renderToStaticMarkup(createElement(Conditions, { conditions: before }))
+  ).toContain("Done on 1 of 2 units · 2 units need your decision")
+  // The batch as the review published it shows no person's work.
+  expect(reviewConditionsOf({ packet })?.rows[0]).not.toHaveProperty(
+    "undecided"
+  )
+  for (const [at, left] of [
+    [0, 1],
+    [1, undefined],
+  ] as const) {
+    await store.run(
+      HumanCommands.recordDisposition({
+        person: { email: "owner@example.com", displayName: "Owner" },
+        unitId: packet.batches[at].units[0].unitId,
+        verdict: "approve",
+      })
+    )
+    expect(waiting(await read())?.rows[0].undecided).toBe(left)
+  }
 })
 
 test("a batch's overview keeps the digest rows the review's conditions don't say", async () => {

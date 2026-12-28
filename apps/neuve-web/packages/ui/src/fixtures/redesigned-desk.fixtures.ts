@@ -801,6 +801,68 @@ export const guidedProofRecordedDeskFixture: ReviewDeskData = {
   },
 }
 
+/**
+ * Rows whose recorded proof falls short: records that disagree, a record
+ * out of date, and a claim whose proof the check wasn't given in full.
+ */
+export const guidedProofStatesDeskFixture: ReviewDeskData = {
+  ...humanRequiredDecidedDeskFixture,
+  delivery: {
+    stops: ["facts", "guided"],
+    facts: text(PROBE_FACTS),
+    check: scopeCheck([
+      {
+        id: "D1",
+        criterion: SCOPE_ROWS.D1,
+        status: "no-evidence",
+        does: DOES["no-evidence"],
+        evidence: [PROBE_LINES],
+        proofState: "conflicting",
+        proofNote: "Its records disagree: a test run and logs.",
+      },
+      {
+        id: "D2",
+        criterion: SCOPE_ROWS.D2,
+        status: "no-evidence",
+        does: DOES["no-evidence"],
+        evidence: [PROBE_LINES],
+        proofState: "out-of-date",
+        proofNote:
+          "Out of date: the files it covers changed after a proof record it rests on was taken.",
+      },
+      {
+        id: "D3",
+        criterion: SCOPE_ROWS.D3,
+        status: "no-evidence",
+        does: DOES["no-evidence"],
+        evidence: [PROBE_LINES],
+        rejections: ["uninspected"],
+      },
+    ]),
+  },
+}
+
+/** Records couldn't list the proof, so the row's lack of evidence is not Missing. */
+export const guidedProofUnlistedDeskFixture: ReviewDeskData = {
+  ...humanRequiredDecidedDeskFixture,
+  delivery: {
+    stops: ["facts", "guided"],
+    facts: text(PROBE_FACTS),
+    check: {
+      ...scopeCheck([
+        {
+          id: "D1",
+          criterion: SCOPE_ROWS.D1,
+          status: "no-evidence",
+          does: DOES["no-evidence"],
+          evidence: [PROBE_LINES],
+        },
+      ]),
+      proofUnlisted: true,
+    },
+  },
+}
+
 /* ── Briefed and Explained from the briefing step ──────────
  * The readers lane's briefing writes a Briefed where a change has no text
  * of its own and an Explained for every change it read, one plain sentence

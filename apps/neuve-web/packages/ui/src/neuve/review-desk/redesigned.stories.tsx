@@ -30,6 +30,8 @@ import {
   explainedOneSectionDeskFixture,
   guidedAllMissingDeskFixture,
   guidedProofRecordedDeskFixture,
+  guidedProofStatesDeskFixture,
+  guidedProofUnlistedDeskFixture,
   guidedUnansweredMissingDeskFixture,
   humanRequiredDecidedDeskFixture,
   mixedApprovesDeskFixture,
@@ -258,6 +260,47 @@ export const GuidedProofRecorded: Story = {
     await visible(within(notMet!).getByText("Not covered"))
     await visible(within(notMet!).getByText(RECORDS_TEST_READINGS.notMet))
     await expect(pinsOf(notMet!)).toHaveLength(2)
+  },
+}
+
+/**
+ * Rows whose proof falls short, each with its reason under its own item:
+ * records that disagree, a record out of date, and a claim whose proof the
+ * check wasn't given in full, which takes no proof state.
+ */
+export const GuidedProofStates: Story = {
+  args: deskAt(guidedProofStatesDeskFixture, { stop: "guided" }),
+  play: async ({ canvasElement }) => {
+    const card = within(canvasElement).getByRole("region", { name: SCOPE })
+    await visible(card)
+    const [conflicting, stale, uninspected] = rowsOf(card)
+    await visible(within(conflicting!).getByText("Conflicting"))
+    await visible(
+      within(conflicting!).getByText(
+        "Its records disagree: a test run and logs."
+      )
+    )
+    await visible(within(stale!).getByText("Out of date"))
+    await visible(within(stale!).getByText(/the files it covers changed/))
+    await visible(
+      within(uninspected!).getByText("Its proof couldn’t be inspected in full.")
+    )
+    await expect(
+      within(uninspected!).queryByText(/^(Missing|Conflicting|Out of date)$/)
+    ).toBeNull()
+    for (const row of [conflicting, stale, uninspected])
+      await visible(within(row!).getByText("No evidence"))
+  },
+}
+
+/** Proof Records couldn't list: the card says so once, and no row is Missing. */
+export const GuidedProofUnlisted: Story = {
+  args: deskAt(guidedProofUnlistedDeskFixture, { stop: "guided" }),
+  play: async ({ canvasElement }) => {
+    const card = within(canvasElement).getByRole("region", { name: SCOPE })
+    await visible(within(card).getByText("Recorded proof couldn’t be listed"))
+    await visible(within(card).getByText("No evidence"))
+    await expect(within(card).queryByText("Missing")).toBeNull()
   },
 }
 

@@ -29,7 +29,10 @@ import {
   StateLabel,
   proofFamily,
 } from "@workspace/ui/neuve/review-desk/checkpoint-parts"
-import { ProofRecordList } from "@workspace/ui/neuve/review-desk/proof-records"
+import {
+  ProofRecordList,
+  REJECTION_WORDS,
+} from "@workspace/ui/neuve/review-desk/proof-records"
 import { Disclosure } from "@workspace/ui/neuve/shared/disclosure"
 import { ReviewMark, VerdictIcon } from "@workspace/ui/neuve/shared/review-mark"
 import type { ReviewVerdict } from "@workspace/ui/neuve/shared/review-mark"
@@ -330,6 +333,14 @@ function CriterionRow({
   const unmet = (criterion.checkpoints ?? []).filter((c) => c.unmet)
   const label = BASIS[basis].labels[criterion.status]
   const pins = rowPins(criterion)
+  const proofWords = [
+    criterion.proofNote,
+    ...(criterion.rejections ?? []).map(
+      (reason) => `Its proof ${REJECTION_WORDS[reason]}.`
+    ),
+  ]
+    .filter(Boolean)
+    .join(" ")
   const openIndex = pins.findIndex(
     (_, i) => openExcerpt === `${criterion.id}:${i}`
   )
@@ -350,10 +361,10 @@ function CriterionRow({
             {label}
           </span>
         )}
-        {/* No proof is recorded for the item's file: the checkpoints' word. */}
-        {criterion.proofState === "missing" && (
+        {/* The checkpoints' word for the item's proof. */}
+        {criterion.proofState && (
           <StateLabel
-            proof="missing"
+            proof={criterion.proofState}
             className="ml-2 align-middle leading-4 font-medium"
           />
         )}
@@ -361,6 +372,14 @@ function CriterionRow({
       <p className="col-start-2 m-0 max-w-[720px] text-[13.5px] leading-5 text-ink-2">
         {criterion.does}
       </p>
+      {proofWords && (
+        <p
+          data-proof-note=""
+          className="col-start-2 m-0 max-w-[720px] text-[13.5px] leading-5 text-ink"
+        >
+          {proofWords}
+        </p>
+      )}
       {/* The agent's words, as its review card says them; never a status. */}
       {criterion.reading && (
         <p
@@ -880,6 +899,11 @@ function CheckHeading({
           </span>
         )}
       </p>
+      {check.proofUnlisted && (
+        <p className="m-0 text-[13.5px] leading-5 text-ink">
+          Recorded proof couldn’t be listed
+        </p>
+      )}
       {showsUnlinked(check) && (
         <p
           data-unlinked=""

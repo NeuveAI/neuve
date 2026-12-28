@@ -78,6 +78,15 @@ export interface Checkpoint {
   records?: Array<CheckpointRecord>
 }
 
+/** How much of a proof record's contents a claim check was given. */
+export type InspectionStatus =
+  | "inspected"
+  | "truncated"
+  | "unsupported"
+  | "pruned"
+  | "missing"
+  | "unreadable"
+
 /** A proof record's kind, as Records names it. */
 export type ProofKind =
   "static-analysis" | "test-run" | "telemetry" | "log" | "screenshot" | "video"
@@ -106,6 +115,11 @@ export interface CheckpointRecord {
   current?: boolean | null
   /** The units whose claims on this record did not stand, by title, and why. */
   rejections?: Array<{ reason: ClaimRejection; unit: string }>
+  /**
+   * What the claim check was given of its contents, by unit, apart from what
+   * it decided. Absent where no check reported it.
+   */
+  inspections?: Array<{ status: InspectionStatus; unit: string }>
   /** Where the artefact is served, or null once retention pruned its bytes. */
   artefact: { href: string; mediaType: string; bytes: number } | null
 }
@@ -1361,15 +1375,25 @@ export interface DigestObligation {
     /** As on `LaneUnit`: said after the title to screen readers, since the digest names no lane. */
     laneWords?: string
     status: "met" | "not-met" | "no-evidence" | "not-required"
-    /** The unit's own proof state for this item, where it is unmet. */
-    proofState?: "missing" | "out-of-date"
+    /** The unit's own proof state for this item, where it is short of Proven. */
+    proofState?: Exclude<CheckpointProof, "proven">
+    /** Records' reason for a Thin or Conflicting state. */
+    proofNote?: string
     /** Why claims that this unit meets the item did not stand, each reason once. */
     rejections?: Array<ClaimRejection>
   }>
 }
 
-/** Why a claim that recorded proof shows a condition did not stand. */
-export type ClaimRejection = "refuted" | "unconfirmed" | "not-reached"
+/**
+ * Why a claim that recorded proof shows a condition did not stand.
+ * `uninspected` is a claim left unconfirmed whose check was not given all of
+ * the proof's contents: no word on what they show.
+ */
+export type ClaimRejection =
+  "refuted" | "unconfirmed" | "uninspected" | "not-reached"
+
+/** Why a proof record was matched to no condition. */
+export type UnmatchedReason = "names-no-condition-in-force" | "wording-differs"
 
 /**
  * Why a review checked a condition on no unit: it lies past the review's
@@ -1401,6 +1425,11 @@ export interface ReviewCondition {
   batches: Array<
     Pick<DigestObligation, "overall" | "units"> & { id: string; title: string }
   >
+  /**
+   * How many of the human-required units it needs no person has decided;
+   * absent for none, or where no person's work is shown.
+   */
+  undecided?: number
   /** Proof attached to it, there to inspect whatever its status. */
   proof?: { markerKey: string; records: Array<CheckpointRecord> }
 }
@@ -1415,6 +1444,10 @@ export interface ReviewConditions {
   pending: number
   /** Published units whose answers can't be read. */
   unread: number
+  /** Records couldn't list the proof, so none of it is known to be missing. */
+  proofUnlisted?: true
+  /** Records matched to no condition: their IDs and why, never their contents. */
+  unmatched?: Array<{ proofId: string; reason: UnmatchedReason }>
   rows: Array<ReviewCondition>
 }
 

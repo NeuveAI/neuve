@@ -22,6 +22,7 @@ import { FAMILY_STYLE } from "@workspace/ui/neuve/shared/marker-kind"
 import type {
   CheckpointRecord,
   ClaimRejection,
+  InspectionStatus,
   ProofKind,
 } from "@workspace/ui/neuve/types"
 
@@ -86,25 +87,62 @@ function Currency({ current }: { current: boolean | null }) {
   )
 }
 
-const REJECTION_WORDS: Record<ClaimRejection, string> = {
-  refuted: "Didn’t show this",
-  unconfirmed: "Wasn’t confirmed",
-  "not-reached": "Wasn’t checked",
+/** Why a claim on recorded proof did not stand, as a sentence about the proof. */
+export const REJECTION_WORDS: Record<ClaimRejection, string> = {
+  refuted: "didn’t show this",
+  unconfirmed: "wasn’t confirmed",
+  uninspected: "couldn’t be inspected in full",
+  "not-reached": "wasn’t checked",
 }
 
-/** The claims on a record that did not stand, each with its unit. */
-function Rejections({
-  rejections,
-}: {
-  rejections: NonNullable<CheckpointRecord["rejections"]>
-}) {
-  return (
-    <span className="text-[12.5px] leading-[18px] wrap-anywhere text-ink">
-      {rejections
-        .map(({ reason, unit }) => `${REJECTION_WORDS[reason]} for ${unit}`)
-        .join("; ")}
+const INSPECTION_WORDS: Record<InspectionStatus, string> = {
+  inspected: "Contents inspected",
+  truncated: "Contents inspected only in part",
+  unsupported: "Contents not inspected: the check can’t read this kind",
+  pruned: "Contents not inspected: no longer kept",
+  missing: "Contents not inspected: not found",
+  unreadable: "Contents not inspected: couldn’t be read",
+}
+
+/** What the check was given: said once where every unit's agrees, else for each. */
+function inspectionWords(
+  inspections: NonNullable<CheckpointRecord["inspections"]>
+) {
+  const agreed = new Set(inspections.map(({ status }) => status)).size === 1
+  return (agreed ? inspections.slice(0, 1) : inspections)
+    .map(
+      ({ status, unit }) =>
+        `${INSPECTION_WORDS[status]}${agreed ? "" : `, for ${unit}`}`
+    )
+    .join("; ")
+}
+
+const capitalised = (words: string) =>
+  `${words.charAt(0).toUpperCase()}${words.slice(1)}`
+
+/** What the claim check was given of a record, then the claims on it that did not stand. */
+function ClaimChecks({ record }: { record: CheckpointRecord }) {
+  const lines = [
+    ...(record.inspections ? [inspectionWords(record.inspections)] : []),
+    ...(record.rejections
+      ? [
+          record.rejections
+            .map(
+              ({ reason, unit }) =>
+                `${capitalised(REJECTION_WORDS[reason])} for ${unit}`
+            )
+            .join("; "),
+        ]
+      : []),
+  ]
+  return lines.map((line) => (
+    <span
+      key={line}
+      className="text-[12.5px] leading-[18px] wrap-anywhere text-ink"
+    >
+      {line}
     </span>
-  )
+  ))
 }
 
 /** The commit it observed, and whether the recorder's files differed from it. */
@@ -147,7 +185,7 @@ export function ProofRecordList({
             <span className="line-clamp-3 text-[12.5px] leading-[18px] wrap-anywhere text-ink">
               {record.claim}
             </span>
-            {record.rejections && <Rejections rejections={record.rejections} />}
+            <ClaimChecks record={record} />
             <span className="font-mono text-[11px] leading-4 wrap-anywhere text-ink">
               {record.recordedBy} · {relativeTime(record.recordedAt)} ·{" "}
               {revisionWords(record)}
@@ -220,7 +258,7 @@ export function ProofRecordsSheet({
           <p className="m-0 max-w-[62ch] text-[15px] leading-[22px] wrap-anywhere text-ink">
             {record.claim}
           </p>
-          {record.rejections && <Rejections rejections={record.rejections} />}
+          <ClaimChecks record={record} />
           <dl className="m-0 grid grid-cols-3 gap-x-[18px] gap-y-2.5 @max-[28rem]:grid-cols-1">
             {[
               { label: "Recorded by", value: record.recordedBy, mono: false },

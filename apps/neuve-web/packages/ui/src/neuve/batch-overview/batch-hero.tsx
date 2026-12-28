@@ -7,7 +7,10 @@ import {
   openSheetAtom,
 } from "@workspace/ui/neuve/review-desk/atoms"
 import { StateLabel } from "@workspace/ui/neuve/review-desk/checkpoint-parts"
-import { ProofRecordList } from "@workspace/ui/neuve/review-desk/proof-records"
+import {
+  ProofRecordList,
+  REJECTION_WORDS,
+} from "@workspace/ui/neuve/review-desk/proof-records"
 import {
   GitBranchIcon,
   GitCommitHorizontalIcon,
@@ -43,12 +46,12 @@ import type { ReviewStart } from "@workspace/ui/neuve/states/review-start"
 import type {
   BatchOverviewData,
   BriefingSegment,
-  ClaimRejection,
   ContextualMarker,
   DigestObligation,
   NotCheckedReason,
   ReviewCondition,
   ReviewConditions,
+  UnmatchedReason,
 } from "@workspace/ui/neuve/types"
 
 const ICON = "size-[15px] shrink-0"
@@ -261,11 +264,21 @@ const UNIT_STATUS_ORDER = [
   "not-required",
 ] as const
 
-const REJECTION_WORDS: Record<ClaimRejection, string> = {
-  refuted: "its proof didn’t show this",
-  unconfirmed: "its proof wasn’t confirmed",
-  "not-reached": "its proof wasn’t checked",
+const UNMATCHED_WORDS: Record<UnmatchedReason, string> = {
+  "names-no-condition-in-force": "names a condition not in force",
+  "wording-differs": "its wording matches no condition",
 }
+
+/** Why a unit's proof falls short: Records' reason, then each claim that did not stand. */
+const proofWords = (unit: DigestObligation["units"][number]) =>
+  [
+    unit.proofNote?.replace(/\.$/, ""),
+    ...(unit.rejections ?? []).map(
+      (reason) => `its proof ${REJECTION_WORDS[reason]}`
+    ),
+  ]
+    .filter(Boolean)
+    .join("; ")
 
 const NOT_CHECKED_WORDS: Record<NotCheckedReason, string> = {
   "past-the-limit": "Not checked: past this review’s limit",
@@ -327,10 +340,8 @@ function UnitsByStatus({
                   className="ml-1.5 align-middle leading-4"
                 />
               )}
-              {unit.rejections && (
-                <span className="text-ink">
-                  {` (${unit.rejections.map((reason) => REJECTION_WORDS[reason]).join("; ")})`}
-                </span>
+              {proofWords(unit) && (
+                <span className="text-ink">{` (${proofWords(unit)})`}</span>
               )}
             </Fragment>
           ))}
@@ -342,8 +353,9 @@ function UnitsByStatus({
 
 /**
  * One condition: its status over the whole review, or why no unit was
- * checked against it; this batch's units; then the other batches' and any
- * proof attached to it, folded.
+ * checked against it, with how many of its units wait on a person; this
+ * batch's units; then the other batches' and any proof attached to it,
+ * folded.
  */
 function Condition({
   condition,
@@ -367,6 +379,8 @@ function Condition({
       <p className="m-0 text-[15px] leading-[22px] text-pretty text-ink">
         {condition.text}
         {status && ` · ${status}`}
+        {condition.undecided !== undefined &&
+          ` · ${condition.undecided} ${condition.undecided === 1 ? "unit needs" : "units need"} your decision`}
       </p>
       {here && (
         <UnitsByStatus
@@ -421,7 +435,8 @@ export function Conditions({
   /** The batch on screen, when there is one. */
   batchId?: string | undefined
 }) {
-  const { inferred, omitted, pending, unread, rows } = conditions
+  const { inferred, omitted, pending, unread, proofUnlisted, unmatched, rows } =
+    conditions
   const facts = [
     ...(inferred ? ["Inferred from the change"] : []),
     ...(pending > 0
@@ -430,6 +445,7 @@ export function Conditions({
     ...(unread > 0
       ? [`${unread} ${unread === 1 ? "unit" : "units"} can’t be read`]
       : []),
+    ...(proofUnlisted ? ["Recorded proof couldn’t be listed"] : []),
     ...(omitted > 0
       ? [
           `${omitted} more ${omitted === 1 ? "condition" : "conditions"} not checked: past the most a review records`,
@@ -453,6 +469,25 @@ export function Conditions({
           />
         ))}
       </ol>
+      {unmatched && (
+        <Disclosure
+          label="Unmatched proof"
+          count={unmatched.length}
+          className="-ml-2.5"
+        >
+          <ul
+            aria-label="Unmatched proof"
+            className="m-0 flex list-none flex-col gap-1.5 p-0 text-[13px] leading-5 text-ink"
+          >
+            {unmatched.map(({ proofId, reason }) => (
+              <li key={proofId} className="wrap-anywhere">
+                <span className="font-mono text-[11px]">{proofId}</span>
+                {` · ${UNMATCHED_WORDS[reason]}`}
+              </li>
+            ))}
+          </ul>
+        </Disclosure>
+      )}
     </>
   )
 }

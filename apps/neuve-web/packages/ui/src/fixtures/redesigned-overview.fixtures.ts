@@ -254,6 +254,7 @@ export const REVIEW_CONDITIONS: ReviewConditions = {
       id: "failed",
       text: "Concurrent cold checkouts of one folder run one Git probe",
       overall: { kind: "not-met" },
+      undecided: 2,
       batches: [
         {
           id: SHOWN_BATCH,
@@ -382,6 +383,153 @@ export const reviewConditionsOverviewFixture: BatchOverviewData = {
         needYou: 0,
       },
     ],
+  },
+}
+
+/** Two records behind one claim: the check read the log, and can't read a screenshot. */
+const PARTLY_INSPECTED: Array<CheckpointRecord> = ATTACHED_PROOF.flatMap(
+  (record) => [
+    {
+      ...record,
+      claim: "The log holds one retry after a failed discovery.",
+      inspections: [{ status: "inspected" as const, unit: LOCATE.title }],
+    },
+    {
+      ...record,
+      kind: "screenshot" as const,
+      claim: "The folder opens on the second try.",
+      inspections: [{ status: "unsupported" as const, unit: LOCATE.title }],
+    },
+  ]
+)
+
+/**
+ * Conditions whose proof falls short in different ways: records that
+ * disagree, no test run beside a unit that met it, and a claim whose proof
+ * the check wasn't given in full; and records no condition matched.
+ */
+export const PROOF_SHORTFALLS: ReviewConditions = {
+  inferred: false,
+  omitted: 0,
+  pending: 0,
+  unread: 0,
+  unmatched: [
+    {
+      proofId: "01M7C5G7NR000D79S1ZJCY4XB0",
+      reason: "names-no-condition-in-force",
+    },
+    { proofId: "01M7C5G7NR000D79S1ZJCY4XB1", reason: "wording-differs" },
+  ],
+  rows: [
+    {
+      id: "conflicting",
+      text: "Concurrent cold checkouts of one folder run one Git probe",
+      overall: { kind: "no-evidence" },
+      undecided: 1,
+      batches: [
+        {
+          id: SHOWN_BATCH,
+          title: REDESIGNED_BATCH_TITLE,
+          overall: { kind: "no-evidence" },
+          units: [
+            {
+              unitId: CHECKOUT.id,
+              title: CHECKOUT.title,
+              status: "no-evidence",
+              proofState: "conflicting",
+              proofNote: "Its records disagree: a test run and logs.",
+            },
+          ],
+        },
+      ],
+    },
+    {
+      id: "mixed",
+      text: "An empty folder is probed again",
+      overall: { kind: "partly", met: 1, of: 2 },
+      undecided: 2,
+      batches: [
+        {
+          id: SHOWN_BATCH,
+          title: REDESIGNED_BATCH_TITLE,
+          overall: { kind: "partly", met: 1, of: 2 },
+          units: [
+            { unitId: CHECKOUT.id, title: CHECKOUT.title, status: "met" },
+            {
+              unitId: PROBE.id,
+              title: PROBE.title,
+              status: "no-evidence",
+              proofState: "thin",
+              proofNote:
+                "No current test run is recorded, and a test can check it.",
+            },
+          ],
+        },
+      ],
+    },
+    {
+      id: "uninspected",
+      text: "A failed discovery is not cached; the next caller retries",
+      overall: { kind: "no-evidence" },
+      undecided: 1,
+      batches: [
+        {
+          id: SHOWN_BATCH,
+          title: REDESIGNED_BATCH_TITLE,
+          overall: { kind: "no-evidence" },
+          units: [
+            {
+              unitId: LOCATE.id,
+              title: LOCATE.title,
+              status: "no-evidence",
+              rejections: ["uninspected"],
+            },
+          ],
+        },
+      ],
+      proof: { markerKey: "condition:uninspected", records: PARTLY_INSPECTED },
+    },
+  ],
+}
+
+export const proofShortfallsOverviewFixture: BatchOverviewData = {
+  ...reviewConditionsOverviewFixture,
+  contextualBriefing: {
+    ...reviewConditionsOverviewFixture.contextualBriefing!,
+    conditions: PROOF_SHORTFALLS,
+  },
+}
+
+/** Records couldn't list the proof: the unit has no evidence, and nothing is Missing. */
+export const proofUnlistedOverviewFixture: BatchOverviewData = {
+  ...reviewConditionsOverviewFixture,
+  contextualBriefing: {
+    ...reviewConditionsOverviewFixture.contextualBriefing!,
+    conditions: {
+      inferred: false,
+      omitted: 0,
+      pending: 0,
+      unread: 0,
+      proofUnlisted: true,
+      rows: [
+        {
+          id: "unlisted",
+          text: "An empty folder is probed again",
+          overall: { kind: "no-evidence" },
+          undecided: 1,
+          batches: [
+            {
+              id: SHOWN_BATCH,
+              title: REDESIGNED_BATCH_TITLE,
+              overall: { kind: "no-evidence" },
+              units: [
+                { unitId: PROBE.id, title: PROBE.title, status: "no-evidence" },
+              ],
+            },
+          ],
+        },
+      ],
+    },
   },
 }
 

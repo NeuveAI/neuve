@@ -6,7 +6,10 @@
 // `evidence` or left unresolved, the reader sees bare IDs or pins the agent didn't cite. These pin
 // the boundary: both fields pass, the text without local IDs, the cites resolved as `evidence` is
 // and kept apart from it; an older row, or a field the desk doesn't know, gives nothing; and the
-// overview says Missing for a unit exactly where that unit's row for the item is Missing.
+// overview says Missing for a unit exactly where that unit's row for the item is Missing. A row
+// written by the checkpoints' rule brings Records' reason with its state: without it Conflicting
+// would read as a plain "No evidence", and an older rule's Proven or Thin must never be shown as
+// this one's. Proof that couldn't be listed is not Missing.
 import { describe, expect, test } from "bun:test"
 
 import { LANE_FACTS } from "./lane-facts"
@@ -121,13 +124,32 @@ const facts: LaneFacts = {
   excluded: () => undefined,
 }
 
-const criteriaOf = (rows: ReadonlyArray<Record<string, unknown>>) => {
+const checkOf = (
+  rows: ReadonlyArray<Record<string, unknown>>,
+  gaps: ReadonlyArray<string> = []
+) => {
   const of = unit("probe", rows)
-  return (
-    deskData(contextOf([of]), of, "human-required", sources, human, facts)
-      .delivery?.check?.criteria ?? []
-  )
+  const context = contextOf([of])
+  const packet = {
+    ...context.packet,
+    gaps: gaps.map((kind) => ({
+      id: kind,
+      attribution: {},
+      payload: { kind, detail: "A gap of the whole review." },
+    })),
+  } as unknown as PacketContext["packet"]
+  return deskData(
+    { ...context, packet },
+    of,
+    "human-required",
+    sources,
+    human,
+    facts
+  ).delivery?.check
 }
+
+const criteriaOf = (rows: ReadonlyArray<Record<string, unknown>>) =>
+  checkOf(rows)?.criteria ?? []
 
 /** Each pin's target; `toEqual` would let an extra pin with none pass unseen. */
 const targets = (pins: ReadonlyArray<{ target?: string }> | undefined) =>
@@ -176,6 +198,73 @@ describe("a Guided row's proof state and reading", () => {
       expect(criterion).not.toHaveProperty("reading")
       expect(targets(criterion.evidence)).toEqual(["lines 3–4"])
     }
+  })
+
+  test("an unmet state passes with Records' reason; Thin, Proven and an older rule's don't", () => {
+    const states = [
+      ["conflicting", "Its records disagree."],
+      ["out-of-date", "Out of date: the files changed."],
+      ["thin", "No current test run is recorded."],
+      ["proven", "Its kinds of proof agree."],
+      ["thin", undefined],
+      ["proven", undefined],
+    ] as const
+    expect(
+      criteriaOf(
+        states.map(([proofState, proofNote], at) => ({
+          ...ROW,
+          row: `D${at}`,
+          proofState,
+          ...(proofNote ? { proofNote } : {}),
+        }))
+      ).map((criterion) => [criterion.proofState, criterion.proofNote])
+    ).toEqual([
+      ["conflicting", "Its records disagree."],
+      ["out-of-date", "Out of date: the files changed."],
+      [undefined, undefined],
+      [undefined, undefined],
+      [undefined, undefined],
+      [undefined, undefined],
+    ])
+  })
+
+  test("a claim whose proof wasn't given in full is uninspected, never rejected", () => {
+    const row = (reason: string, statuses: ReadonlyArray<string>) => ({
+      ...ROW,
+      rejections: [{ claimId: "claim", reason, proofIds: ["p0", "p1"] }],
+      inspections: statuses.map((status, at) => ({
+        proofId: `p${at}`,
+        status,
+      })),
+    })
+    expect(
+      criteriaOf([
+        row("unconfirmed", ["inspected", "unsupported"]),
+        row("unconfirmed", ["inspected", "truncated"]),
+        row("unconfirmed", ["inspected", "inspected"]),
+        row("unconfirmed", []),
+        // What the check decided stands, whatever it was given.
+        row("refuted", ["inspected", "pruned"]),
+        row("not-reached", []),
+      ]).map((criterion) => criterion.rejections)
+    ).toEqual([
+      ["uninspected"],
+      ["uninspected"],
+      ["unconfirmed"],
+      ["unconfirmed"],
+      ["refuted"],
+      ["not-reached"],
+    ])
+  })
+
+  test("a review whose proof couldn't be listed says so and calls no row Missing", () => {
+    const rows = [{ ...ROW, proofState: "missing" }]
+    const failed = checkOf(rows, ["proof-listing-failed"])
+    expect(failed?.proofUnlisted).toBe(true)
+    expect(failed?.criteria[0]).not.toHaveProperty("proofState")
+    const other = checkOf(rows, ["another-gap"])
+    expect(other).not.toHaveProperty("proofUnlisted")
+    expect(other?.criteria[0].proofState).toBe("missing")
   })
 
   test("the overview says Missing for a unit where its row for the item is Missing", () => {
