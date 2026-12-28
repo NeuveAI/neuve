@@ -2,8 +2,10 @@ import type { CrossBatchReport } from "../pi/cross-batch-claims.ts";
 import { sha256Hex } from "@neuve/records-core";
 import {
   AssembledReference,
+  CheckpointState,
   Citation,
   ConditionGap,
+  ProofInspection,
   RejectedClaim,
   OwnedRange,
   PHRASE_LINK,
@@ -15,7 +17,7 @@ import { z } from "zod";
 import { overlaps, requirementsProof } from "../disposition.ts";
 import { addedLines, LANE_RULE_VERSION } from "../lane-rule.ts";
 import type { ManifestHunk } from "../manifest.ts";
-import type { NamedProof } from "../proof-state.ts";
+import { PROOF_WEAKEST, type NamedProof } from "../proof-state.ts";
 import { clipText } from "../publish.ts";
 import { unitKeyOf } from "../publish-sections-input.ts";
 import {
@@ -240,23 +242,14 @@ export interface SettledGuidedRow {
   readonly scope: "this file";
   readonly required: true;
   readonly status: RowStatus;
-  /**
-   * Code's sentence for the status, saying in words that it was judged for the whole file; on a
-   * no-evidence row with one kind recorded, that one kind is not enough (`DOES.thin`). It never
-   * says that proof is absent: a row no record serves reads as the Lane review found it.
-   */
+  /** The Lane review's finding for the whole file, separate from the record check. */
   readonly does: string;
   /** Hunk IDs a line cite falls in, and proof record IDs as cited; at most 8. */
   readonly evidence: ReadonlyArray<string>;
-  /**
-   * What is recorded as proof for the row, never whether the change meets it. From the records
-   * that serve the row for this file (`rowProofState`), the current ones when any: Thin with one
-   * kind alone, Proven with two or more current kinds, Out of date when every one is stale; the
-   * weakest across the unit's sections.
-   * Absent when no record serves the row: a reader is shown a state only where a record stands
-   * behind it. `missing` is read from a stored decision that holds it and is never written.
-   */
-  readonly proofState?: "missing" | "out-of-date" | "thin" | "proven";
+  /** The weakest checkpoint state on this file, distinct from what Verify inspected and decided. */
+  readonly proofState?: CheckpointState;
+  readonly proofNote?: string;
+  readonly inspections?: ReadonlyArray<ProofInspection>;
   /**
    * The row's condition in the list in force for its cycle, which a proof record names to serve
    * it. Absent where no condition in force has the row's words.
@@ -449,7 +442,9 @@ const SettledGuidedRowSchema = z.strictObject({
   does: z.string(),
   evidence: z.array(z.string()).max(8),
   /** Absent on a decision stored before rows had a proof state. */
-  proofState: z.enum(["missing", "out-of-date", "thin", "proven"]).optional(),
+  proofState: CheckpointState.optional(),
+  proofNote: z.string().optional(),
+  inspections: z.array(ProofInspection).optional(),
   /** Absent on a decision stored before rows named their condition, and on a row with none. */
   conditionId: z.string().optional(),
   proofIds: z.array(z.string()).optional(),
@@ -667,7 +662,12 @@ export interface CollectedSection {
   readonly assess: ReadingOutcome<AssessJudgement>;
   readonly review: ReadingOutcome<LaneReviewJudgement>;
   /** Met claims settle Guided rows only. Only defects may support a request for changes. */
-  readonly claims: ReadonlyArray<Claim & { readonly met?: true }>;
+  readonly claims: ReadonlyArray<
+    Claim & {
+      readonly met?: true;
+      readonly inspections?: ReadonlyArray<ProofInspection>;
+    }
+  >;
   /** The stored step whose judgement it holds, per reading: what a line cite of it names. */
   readonly steps: {
     readonly assess: string | null;
@@ -1604,9 +1604,6 @@ const LEVELS = ["done-when", "scope", "gathered"] as const;
 /** Worst first: a row is shown as the worst settled status across the unit's sections. */
 const WORST: ReadonlyArray<RowStatus> = ["not-met", "no-evidence", "met"];
 
-/** Weakest first: a row's proof state is the weakest across the unit's sections. */
-const PROOF_WEAKEST = ["out-of-date", "thin", "proven"] as const;
-
 /** At most this many evidence IDs on one row. */
 const ROW_EVIDENCE = 8;
 
@@ -1620,7 +1617,6 @@ const DOES = {
   refused:
     "The Lane review's finding on this condition was not confirmed, judged for the whole file.",
   unanswered: "No reading of this file established this condition's outcome.",
-  thin: "One kind of proof is recorded for this condition; it is shown met only on two or more kinds that agree.",
 } as const;
 
 /**
@@ -1902,8 +1898,8 @@ const CONDITION_GAP = {
     '", so it reads no evidence.',
   ],
   unconfirmed: [
-    'The recorded proof for the condition "',
-    '" was not checked, so it reads no evidence.',
+    'The check could not confirm the condition "',
+    '", so it reads no evidence.',
   ],
 } as const;
 
@@ -1980,6 +1976,7 @@ const guidedOf = (input: {
   const { unit } = input;
   const downgradedRows = new Set<string>();
   const rejected = new Map<string, Map<string, RejectedClaim>>();
+  const inspections = new Map<string, Map<string, ProofInspection>>();
   const reviews = unit.sectionKeys.map<LaneReviewJudgement | undefined>(
     (key) => {
       const section = input.collected.get(key);
@@ -1990,9 +1987,16 @@ const guidedOf = (input: {
         rows: judgement.rows.map((answer) => {
           if (answer.status === "met") {
             const { key, proofIds } = metClaim(unit.path, answer, judgement);
-            const reason =
-              section.claims.find((claim) => claim.id === key)?.verify ??
-              "unconfirmed";
+            const checked = section.claims.find((claim) => claim.id === key);
+            const reason = checked?.verify ?? "unconfirmed";
+            if (checked?.inspections) {
+              const results =
+                inspections.get(answer.row) ??
+                new Map<string, ProofInspection>();
+              for (const result of checked.inspections)
+                results.set(`${result.proofId}:${result.status}`, result);
+              inspections.set(answer.row, results);
+            }
             if (reason === "confirmed") return answer;
             const claims =
               rejected.get(answer.row) ?? new Map<string, RejectedClaim>();
@@ -2051,8 +2055,6 @@ const guidedOf = (input: {
         (reviews.some((review) => review?.fileProofs === 0) ||
           (conditionId !== undefined &&
             reviews.some((review) => review?.rowProofs !== undefined)));
-      // A met row passed the met rule on the records it cites, so it is Proven whatever else
-      // names its condition; otherwise the weakest state among what serves it.
       if (missing) input.unserved.add(row.id);
       const unattached =
         conditionId !== undefined &&
@@ -2061,23 +2063,20 @@ const guidedOf = (input: {
         input.attachedAnywhere?.has(conditionId) === true;
       if (missing && !unattached) input.uncovered.set(row.id, "missing");
       else if (status === "not-met") input.uncovered.delete(row.id);
-      const proofState =
-        missing || unattached
-          ? undefined
-          : status === "met" && serving.length > 0
-            ? ("proven" as const)
-            : PROOF_WEAKEST.find((state) =>
-                serving.some((proof) => proof.state === state),
-              );
+      const proofState = unattached
+        ? undefined
+        : PROOF_WEAKEST.find((state) =>
+            serving.some((proof) => proof.state === state),
+          );
+      const proofNote = serving.find(
+        (proof) => proof.state === proofState,
+      )?.proofNote;
+      const inspected = inspections.get(row.id);
       const proofIds = unattached
         ? []
         : [...new Set(serving.flatMap((proof) => proof.proofIds))].sort();
       const rejections = rejected.get(row.id);
       const unanswered = status === "no-evidence" && given.length === 0;
-      // Answered no-evidence with one kind recorded: the sentence says what is short, not that
-      // nothing was found.
-      const thin =
-        status === "no-evidence" && !downgraded && proofState === "thin";
       const refused =
         status === "no-evidence" &&
         (downgraded ||
@@ -2111,11 +2110,13 @@ const guidedOf = (input: {
         status,
         does: unanswered
           ? DOES.unanswered
-          : thin
-            ? DOES.thin
-            : withoutCodes(DOES[refused ? "refused" : status]),
+          : withoutCodes(DOES[refused ? "refused" : status]),
         evidence,
         ...(proofState === undefined ? {} : { proofState }),
+        ...(proofNote === undefined ? {} : { proofNote }),
+        ...(inspected === undefined
+          ? {}
+          : { inspections: [...inspected.values()] }),
         ...(conditionId === undefined ? {} : { conditionId }),
         ...(proofIds.length === 0 ? {} : { proofIds }),
         ...(rejections === undefined

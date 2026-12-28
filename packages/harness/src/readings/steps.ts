@@ -89,7 +89,7 @@ export const READING_RETRIES = 1;
  * `LaneReviewStored`): one of both steps' key inputs (`stored`), so an output stored under an older
  * meaning is never reused as this one.
  */
-export const READING_STORED_VERSION = 3;
+export const READING_STORED_VERSION = 4;
 
 /**
  * The review that produced a stored reading: its run key (what a packet calls its review), the run,

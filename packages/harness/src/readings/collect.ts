@@ -33,7 +33,7 @@ import { type Move, type RecordedEntry } from "../lane-rule.ts";
 import type { RangeManifest } from "../manifest.ts";
 import type { RunLogRecord } from "../run-log.ts";
 import { storedOutput, withRecords, type StageRecord } from "../pipeline.ts";
-import type { NamedProof } from "../proof-state.ts";
+import { sufficient, type NamedProof } from "../proof-state.ts";
 import { MAP_LOCKFILES, ReviewMap, buildMapManifest } from "../review-map.ts";
 import { SECTION_IDENTITY_RECIPE } from "../section-identity.ts";
 import {
@@ -1667,6 +1667,7 @@ export const readingsPort = (
           {
             readonly verify: Claim["verify"];
             readonly verifyKey: string | null;
+            readonly inspections: ClaimStored["inspections"];
           }
         >();
         for (const claim of result.claims) {
@@ -1687,6 +1688,10 @@ export const readingsPort = (
                       : undefined,
                   ),
             verifyKey: claim.verifyKey,
+            inspections:
+              stored?.claim === claim.key && claim.reached !== false
+                ? stored.inspections
+                : undefined,
           });
         }
         for (const section of group.keys) {
@@ -1701,10 +1706,30 @@ export const readingsPort = (
             if (check === undefined || held.claims.some((c) => c.id === id))
               continue;
             if (check.verifyKey !== null) endedOn(section, [check.verifyKey]);
+            let verify = check.verify;
+            if ("answer" in claim && check.inspections !== undefined) {
+              const support = held.review.judgement.rowProofs?.find(
+                (row) => row.row === claim.answer.row,
+              )?.support;
+              const inspected = check.inspections
+                .filter(
+                  ({ proofId, status }) =>
+                    status === "inspected" && claim.proofIds.includes(proofId),
+                )
+                .map(({ proofId }) => proofId);
+              if (
+                !support ||
+                !sufficient(support.checks, support.records, inspected)
+              )
+                verify = "unconfirmed";
+            }
             held.claims.push({
               id,
               source: "lane-review",
-              verify: check.verify,
+              verify,
+              ...(check.inspections === undefined
+                ? {}
+                : { inspections: check.inspections }),
               ...("answer" in claim ? { met: true as const } : {}),
             });
           }
@@ -2383,7 +2408,10 @@ export const readingsPort = (
       // A dropped plan's one gap is the run's when it publishes per batch (`batches`; Link leaves
       // this out then); in the old packet, which no batch reached, it says no reading ran.
       disclosures: [
-        ...(proofListingGap === undefined ? [] : [proofListingGap]),
+        // A per-batch publication already has the listing failure in its run gaps.
+        ...(proofListingGap === undefined || input.proofListingGap !== undefined
+          ? []
+          : [proofListingGap]),
         ...(dropped !== false
           ? plan.sections.length + plan.unread.length === 0
             ? []
@@ -2494,6 +2522,13 @@ export const readingsPort = (
       groups,
       sections: decided.sections,
     });
+    const scope = await publicationScope(
+      ctx,
+      run,
+      input.frameKey,
+      plan.groups.length > 0,
+      signal,
+    );
     const settled = settledBatches({
       planKey,
       manifestKey: input.manifestKey,
@@ -2504,16 +2539,11 @@ export const readingsPort = (
       sections: decided.sections,
       collected: collectedNone,
       proofs: new Set(),
+      proofListingGap: scope.proofListingGap,
     });
     const nothingToRead = plan.sections.length + plan.unread.length === 0;
     return {
-      ...(await publicationScope(
-        ctx,
-        run,
-        input.frameKey,
-        plan.groups.length > 0,
-        signal,
-      )),
+      ...scope,
       // A reading the plan listed but no task was made for is waited on by no one: `settle` then
       // finds it failed, as `collect` does.
       batches: list.map((batch) => ({

@@ -2317,7 +2317,7 @@ test("a refuted met gives one gap saying what the claim check found", () => {
 });
 
 test.each(["unconfirmed", "not-reached", "no stored claim"] as const)(
-  "a met claim with outcome %s gives one gap saying the proof was not checked",
+  "a met claim with outcome %s leaves one unconfirmed gap",
   (verify) => {
     const collected = checkedRows(
       verify === "no stored claim" ? undefined : verify,
@@ -2331,7 +2331,7 @@ test.each(["unconfirmed", "not-reached", "no stored claim"] as const)(
     expect(gaps).toEqual([
       countGap(
         "unconfirmed",
-        'The recorded proof for the condition "Count returns the number of parsed items." was not checked, so it reads no evidence.',
+        'The check could not confirm the condition "Count returns the number of parsed items.", so it reads no evidence.',
       ),
     ]);
   },

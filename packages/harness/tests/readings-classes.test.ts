@@ -173,7 +173,14 @@ test("verdict lists share file proof and keep comments and uncertainty on the ri
       },
     ],
     fileProofs: 1,
-    rowProofs: [{ row: "r1", state: "thin", proofIds: ["p1"] }],
+    rowProofs: [
+      {
+        row: "r1",
+        state: "thin",
+        proofIds: ["p1"],
+        proofNote: "One kind of proof alone: a test run.",
+      },
+    ],
     verdict: "approve",
     comments: [],
     unsure: [],

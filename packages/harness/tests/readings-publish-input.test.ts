@@ -727,8 +727,15 @@ const review = async (name: string, options: Options = {}) => {
       context,
       signal,
     );
-  const collect = () =>
-    port.collect({ ...keys, readings }, harness, context, signal);
+  const collect = (
+    proofListingGap?: Parameters<typeof port.collect>[0]["proofListingGap"],
+  ) =>
+    port.collect(
+      { ...keys, readings, proofListingGap },
+      harness,
+      context,
+      signal,
+    );
   return {
     ctx,
     run,
@@ -778,7 +785,13 @@ test.skipIf(graph.skip)(
     try {
       const { listed, batches } = await allSettled(world);
       expect(JSON.stringify(batches)).toContain(frame.doneWhen[0]!.text);
-      const { disclosures } = await world.collect();
+      // The first waiter needs the run gap before the ending collection is available.
+      expect(listed.gaps).toContainEqual({
+        kind: "proof-listing-failed",
+        key: "proof-listing-failed",
+        detail: expect.stringMatching(/cannot change to .*missing/),
+      });
+      const { disclosures } = await world.collect(listed.proofListingGap);
       const store = scratch({ cycleId: world.ctx.cycleId });
       const details = await store.run(
         Effect.gen(function* () {
@@ -795,7 +808,7 @@ test.skipIf(graph.skip)(
             inputOf([], {
               ending: true,
               totals: listed.totals,
-              gaps: disclosureGaps(disclosures),
+              gaps: [...listed.gaps, ...disclosureGaps(disclosures)],
             }),
           );
           const events = yield* eventsOf(ctx.cycleId, "gap.disclosed@1");

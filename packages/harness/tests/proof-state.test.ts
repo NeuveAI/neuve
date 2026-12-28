@@ -201,3 +201,52 @@ test("a record that names a condition serves that condition's row alone, and the
     states([proof("a", "test-run", "c2"), proof("b", "static-analysis", "c2")]),
   ).toEqual(["missing", false]);
 });
+
+// Two available kinds cannot cure a conflicting, incomplete or stale checkpoint. Both
+// the row and the check of a proposed met answer must apply the checkpoint's own inputs.
+test("the row and its cited subset must support every matching requirement independently", () => {
+  const held = new Map(
+    [
+      ...records,
+      ["log", { kind: "log" as const, currency: "current" }] as const,
+    ].map(([id, proof]) => [
+      id,
+      { ...proof, id, scopeItem: "condition", requirement: "Other words" },
+    ]),
+  );
+  const check = (
+    requirements: ReturnType<typeof requirement>[],
+    cites = ["run", "lint"],
+  ) => {
+    const row = {
+      row: "D1",
+      conditionId: "condition",
+      text: "It works",
+      requirements: requirements.map((r) => ({
+        ...r,
+        requirement: "It works",
+      })),
+    };
+    const state = rowProofState(row, held);
+    return [state.state, !metProblem({ row: row.row, cites }, row, held)];
+  };
+  expect(check([requirement([])])).toEqual(["missing", false]);
+  expect(check([requirement(["run"]), requirement(["lint"])])).toEqual([
+    "thin",
+    false,
+  ]);
+  expect(check([requirement(["run", "lint"], { agree: false })])).toEqual([
+    "conflicting",
+    false,
+  ]);
+  expect(check([requirement(["run", "lint", "old-run"])])).toEqual([
+    "out-of-date",
+    false,
+  ]);
+  expect(check([requirement(["run", "lint"])])).toEqual(["proven", true]);
+  expect(check([requirement(["run", "lint"])], ["run", "log"])).toEqual([
+    "proven",
+    false,
+  ]);
+  expect(check([], ["lint", "log"])).toEqual(["proven", false]);
+});

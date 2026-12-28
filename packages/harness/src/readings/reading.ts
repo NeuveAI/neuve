@@ -144,8 +144,11 @@ const RowBasisSchema = z.strictObject({
   requirements: z.array(
     z.strictObject({
       requirement: z.string(),
-      kinds: z.array(z.string()),
+      kinds: z.array(ProofKind),
       proof: z.array(z.string()),
+      agree: z.boolean().optional(),
+      testable: z.boolean().optional(),
+      untested: z.string().optional(),
     }),
   ),
 });
@@ -963,6 +966,9 @@ export function renderReading(
                   requirement: r.requirement,
                   kinds: [...r.kinds],
                   proof: [...r.proof],
+                  ...(r.agree === undefined ? {} : { agree: r.agree }),
+                  ...(r.testable === undefined ? {} : { testable: r.testable }),
+                  ...(r.untested === undefined ? {} : { untested: r.untested }),
                 })),
               })),
             },

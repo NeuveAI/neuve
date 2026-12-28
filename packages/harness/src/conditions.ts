@@ -5,7 +5,7 @@ import { conditionOverall } from "@neuve/review-rules";
 import { DONE_WHEN_LIMIT, type Frame } from "./frame.ts";
 import type { RunLogRecord } from "./run-log.ts";
 import { harnessActor, withRecords, type RunContext } from "./pipeline.ts";
-import { servesRow } from "./proof-state.ts";
+import { PROOF_WEAKEST, servesRow } from "./proof-state.ts";
 import type { ScopeSnapshot } from "./scope.ts";
 
 /**
@@ -244,7 +244,6 @@ export const packetConditions = (
 
 /** The statuses a unit's row takes, and the proof states weakest first, for the overall figure. */
 const STATUS_WORST = ["not-met", "no-evidence", "met"] as const;
-const PROOF_WEAKEST = ["missing", "out-of-date", "thin", "proven"] as const;
 
 /** One unit's published row for a condition, in IDs and labels only. */
 export interface JudgedOnUnit {

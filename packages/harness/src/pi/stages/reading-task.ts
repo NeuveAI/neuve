@@ -65,7 +65,7 @@ import {
   packetConditions,
   cycleConditions,
 } from "../../conditions.ts";
-import type { RowBasis } from "../../proof-state.ts";
+import { servesRow, type RowBasis } from "../../proof-state.ts";
 import {
   isRelationsGap,
   relationCallerPaths,
@@ -1386,26 +1386,43 @@ const proofsFor = async (
  * The done-when rows each file of the range may be judged on: a Map group's done-when links, then
  * the in-force conditions an earlier review attached on the file (`attached`, by path) that no
  * group of the file links, in the Frame's order, whether or not the file changed since. Each row
- * has its id and text from the Frame. A Lane review judges no requirement: nothing of an Assess
- * answer ever reaches it.
+ * has its id and text from the Frame. The checks kept with a row are for code alone.
  */
 const rowsOf = (
   frame: Frame,
   map: ReviewMap,
   conditionIds: ReadonlyMap<string, string>,
   attached: ReadonlyMap<string, ReadonlySet<string>>,
+  requirements: ReadonlyMap<string, RowBasis["requirements"]>,
+  proofs: ReadonlyArray<ReadingProof>,
 ) => {
   const rows = new Map<string, Array<RowBasis>>();
+  const listed = new Map(proofs.map((p) => [p.id, p]));
   const add = (path: string, row: Frame["doneWhen"][number]) => {
     const held = rows.get(path) ?? [];
     const conditionId = conditionIds.get(row.id);
-    if (!held.some((entry) => entry.row === row.id))
-      held.push({
-        row: row.id,
-        text: row.text,
-        ...(conditionId === undefined ? {} : { conditionId }),
-        requirements: [],
-      });
+    if (held.some((entry) => entry.row === row.id)) return;
+    const basis = {
+      row: row.id,
+      text: row.text,
+      conditionId,
+      requirements: [],
+    };
+    held.push({
+      ...basis,
+      requirements: (requirements.get(path) ?? []).filter(
+        (r) =>
+          r.requirement === row.text ||
+          r.proof.some((id) => {
+            const proof = listed.get(id);
+            return (
+              proof !== undefined &&
+              proof.currency[path] !== undefined &&
+              servesRow(proof, basis)
+            );
+          }),
+      ),
+    });
     rows.set(path, held);
   };
   for (const group of map.groups)
@@ -1458,7 +1475,7 @@ export const assessOf = async (
   return out;
 };
 
-/** What a Lane review is shown of its group's Assess, per section, from the stored outputs named. */
+/** Keep the requirements for code's file checks separate from the text shown to Lane review. */
 export const assessedOf = async (
   ctx: Ctx,
   run: Run,
@@ -1466,15 +1483,20 @@ export const assessedOf = async (
   hunks: ReadonlyMap<string, ManifestHunk>,
   keys: ReadonlyArray<string>,
   signal?: AbortSignal,
-): Promise<Map<string, AssessText>> => {
+) => {
   const sections = new Map(plan.sections.map((s) => [s.key, s]));
-  const out = new Map<string, AssessText>();
+  const assessed = new Map<string, AssessText>();
+  const requirements = new Map<string, RowBasis["requirements"]>();
   for (const [key, judgement] of await assessOf(ctx, run, plan, keys, signal)) {
     const section = sections.get(key);
-    if (judgement !== undefined && section !== undefined)
-      out.set(key, assessTextOf(judgement, { section, hunks }));
+    if (judgement === undefined || section === undefined) continue;
+    assessed.set(key, assessTextOf(judgement, { section, hunks }));
+    requirements.set(section.path, [
+      ...(requirements.get(section.path) ?? []),
+      ...judgement.easeOfValidation.requirements,
+    ]);
   }
-  return out;
+  return { assessed, requirements };
 };
 
 /**
@@ -1724,7 +1746,7 @@ export const readingStep = async (
     signal,
   );
   const lookups = lookupContext(ctx, await view());
-  const assessed = await assessedOf(
+  const { assessed, requirements } = await assessedOf(
     ctx,
     run,
     plan,
@@ -1759,6 +1781,8 @@ export const readingStep = async (
               map,
               conditionIdsOf(frame, inForce),
               attachedByPath(inForce),
+              requirements,
+              proofs,
             ),
             assessed,
             only,

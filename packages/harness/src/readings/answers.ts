@@ -1,9 +1,10 @@
 import { z } from "zod";
-import { ProofKind } from "@neuve/records-schema";
+import { ProofKind, type CheckpointState } from "@neuve/records-schema";
 import { MAX_ROWS, overlaps } from "../disposition.ts";
 import {
   metProblem,
   rowProofState,
+  type RequirementProof,
   type RowBasis,
   type RowProof,
 } from "../proof-state.ts";
@@ -1565,16 +1566,18 @@ const fallsIn = (
 /** The proof records a file's rows may cite, with their currency for that file. */
 const fileProofs = (index: ReadingIndex, path: string) =>
   new Map<string, RowProof>(
-    index.proofs.map((proof) => [
-      proof.id,
-      {
-        id: proof.id,
-        kind: proof.kind,
-        requirement: proof.requirement,
-        scopeItem: proof.scopeItem,
-        currency: proof.currency[path],
-      },
-    ]),
+    index.proofs
+      .filter((proof) => proof.currency[path] !== undefined)
+      .map((proof) => [
+        proof.id,
+        {
+          id: proof.id,
+          kind: proof.kind,
+          requirement: proof.requirement,
+          scopeItem: proof.scopeItem,
+          currency: proof.currency[path],
+        },
+      ]),
   );
 
 const proofCites = (index: ReadingIndex, cites: ReadonlyArray<string>) =>
@@ -2212,8 +2215,14 @@ export interface LaneReviewJudgement {
   readonly rowProofs?:
     | ReadonlyArray<{
         readonly row: string;
-        readonly state: "out-of-date" | "thin" | "proven";
+        readonly state: CheckpointState;
         readonly proofIds: ReadonlyArray<string>;
+        readonly proofNote?: string;
+        /** The inputs needed to recheck a met claim against inspected contents alone. */
+        readonly support?: {
+          readonly checks: ReadonlyArray<RequirementProof>;
+          readonly records: ReadonlyMap<string, RowProof>;
+        };
       }>
     | undefined;
   /** Why the reading was unsure of this section, where it said. */
@@ -2273,6 +2282,7 @@ export const laneReviewExpand = (
     const section = sections.get(s)!;
     const path = files.get(section.file)?.path ?? "";
     const entry = answer.files.find((file) => file.f === section.file);
+    const records = fileProofs(index, path);
     return [
       {
         section: s,
@@ -2303,17 +2313,23 @@ export const laneReviewExpand = (
             cites: stableOf(index, row.cites),
             reading: row.reading,
           })),
-          fileProofs: index.proofs.filter(
-            (proof) => proof.currency[path] !== undefined,
-          ).length,
+          fileProofs: records.size,
           rowProofs: (files.get(section.file)?.rows ?? []).flatMap((row) => {
-            const { state, proofIds } = rowProofState(
-              row,
-              fileProofs(index, path),
+            const { state, proofIds, proofNote, available, checks } =
+              rowProofState(row, records);
+            if (!available) return [];
+            const met = entry?.rows?.some(
+              (answer) => answer.row === row.row && answer.status === "met",
             );
-            return state === "missing"
-              ? []
-              : [{ row: row.row, state, proofIds }];
+            return [
+              {
+                row: row.row,
+                state,
+                proofIds,
+                proofNote,
+                ...(met ? { support: { checks, records } } : {}),
+              },
+            ];
           }),
           unsure: answer.unsure
             .filter((entry) => entry.s === s)

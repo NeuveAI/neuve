@@ -84,6 +84,7 @@ const answerer = (script: {
   readonly linked: ReadonlyArray<string>;
   readonly rows: () => Array<Args>;
   readonly assessment?: () => Args;
+  readonly decision?: "keep" | "drop";
 }): Answer => {
   const turns = new Map<string, number>();
   return (agent, _messages, hunks) => {
@@ -127,7 +128,7 @@ const answerer = (script: {
       });
     if (agent.startsWith("verify.claim."))
       return submit("submit_verify", {
-        decision: "keep",
+        decision: script.decision ?? "keep",
         reason: "The records show the greeting check.",
       });
     if (agent.startsWith("brief.") || agent.startsWith("digest."))
@@ -222,7 +223,7 @@ test("a review judges its cycle's recorded conditions by id, and proof counts on
       ids = opening.payload.conditions.map((entry) => entry.conditionId);
       const prove = async (
         name: string,
-        kind: "test-run" | "static-analysis" | "log",
+        kind: "test-run" | "static-analysis" | "log" | "screenshot",
         scopeItem: string | undefined,
       ) => {
         const recorded = await run(
@@ -238,6 +239,7 @@ test("a review judges its cycle's recorded conditions by id, and proof counts on
               requirement: `Check ${name}`,
               ...(scopeItem === undefined ? {} : { scopeItem }),
               text: `${name} ok`,
+              ...(kind === "screenshot" ? { mediaType: "image/png" } : {}),
               ownedPaths: ["src/greet.ts"],
             },
           }),
@@ -250,6 +252,7 @@ test("a review judges its cycle's recorded conditions by id, and proof counts on
       await run(expire);
       await prove("name-test", "test-run", ids[0]);
       await prove("name-types", "static-analysis", ids[0]);
+      await prove("name-screen", "screenshot", ids[0]);
       await prove("exit-test", "test-run", ids[1]);
       await prove("listed", "test-run", ids[1]);
       await prove("readme-test", "test-run", ids[5]);
@@ -308,6 +311,7 @@ test("a review judges its cycle's recorded conditions by id, and proof counts on
             proofs["name-test"]!,
             proofs["name-types"]!,
             proofs["name-log"]!,
+            proofs["name-screen"]!,
           ],
         },
         {
@@ -356,21 +360,28 @@ test("a review judges its cycle's recorded conditions by id, and proof counts on
     ["name-test", "test-run"],
     ["name-types", "static-analysis"],
     ["name-log", "log"],
+    ["name-screen", "screenshot"],
   ] as const) {
     expect(task).toContain(proofs[name]!);
     expect(task).toContain(`"kind":"${kind}"`);
     expect(task).toContain(`Check ${name}`);
     expect(task).toContain(`${name}: the check passed.`);
-    expect(task).toContain(name === "name-log" ? "Unavailable." : `${name} ok`);
+    expect(task).toContain(
+      name === "name-log" || name === "name-screen"
+        ? "Unavailable."
+        : `${name} ok`,
+    );
   }
   expect(task).toContain(
     JSON.stringify([
       proofs["name-test"],
       proofs["name-types"],
       proofs["name-log"],
+      proofs["name-screen"],
     ]),
   );
   expect(task).not.toContain("name-log ok");
+  expect(task).not.toContain("name-screen ok");
   expect(task).not.toContain(proofs["exit-test"]!);
   keep("met-check.json", checks);
   const rows = await publishedRows(result);
@@ -384,6 +395,7 @@ test("a review judges its cycle's recorded conditions by id, and proof counts on
       proofs["name-test"],
       proofs["name-types"],
       proofs["name-log"],
+      proofs["name-screen"],
     ].sort(),
   });
   // One kind names the condition, and no review has attached it to any file yet: it is judged on
@@ -413,7 +425,16 @@ test("a review judges its cycle's recorded conditions by id, and proof counts on
   ]);
   expect(packet.conditions?.inferred).toBe(false);
   expect(packet.conditions?.rows[0]?.units).toMatchObject([
-    { status: "met", proofState: "proven" },
+    {
+      status: "met",
+      proofState: "proven",
+      inspections: expect.arrayContaining([
+        { proofId: proofs["name-test"], status: "inspected" },
+        { proofId: proofs["name-types"], status: "inspected" },
+        { proofId: proofs["name-log"], status: "pruned" },
+        { proofId: proofs["name-screen"], status: "unsupported" },
+      ]),
+    },
   ]);
   expect(packet.conditions?.rows[2]?.gaps).toMatchObject([
     { reason: "missing" },
@@ -438,6 +459,7 @@ test("a review judges its cycle's recorded conditions by id, and proof counts on
     "name-test": "Present",
     "name-types": "Present",
     "name-log": "Pruned",
+    "name-screen": "Present",
     "exit-test": "Present",
     factor: "Present",
     requirement: "Present",
@@ -1020,7 +1042,7 @@ const recordProof = async (
   records: Records,
   input: { readonly repository: string; readonly baseOid: string },
   headOid: string,
-  kind: "test-run" | "static-analysis",
+  kind: "test-run" | "static-analysis" | "log" | "screenshot",
   scopeItem: string,
   path: string,
 ) =>
@@ -1038,11 +1060,137 @@ const recordProof = async (
           requirement: "Greeting prints the name",
           scopeItem,
           text: `${kind} ok at ${headOid} for ${scopeItem}`,
+          ...(kind === "screenshot" ? { mediaType: "image/png" } : {}),
           ownedPaths: [path],
         },
       }),
     )
   ).id;
+
+// A whole review must keep each file's checkpoint requirements through the stored readings.
+// Neither a checker's keep nor its drop can settle a claim resting on unseen media.
+test.each(["keep", "drop"] as const)(
+  "the published rows use their own requirements and preserve an inconclusive %s on unsupported media",
+  async (decision) => {
+    const cycleId = mintUlid();
+    const conditions = STATED.slice(0, 5);
+    const linked = conditions.map((_, i) => `D${i + 1}`);
+    const recordsByRow: string[][] = [];
+    let records: Records | undefined;
+    const result = await runReview({
+      directory: join(directory, `requirements-${decision}`),
+      base,
+      head,
+      message: "Greet the caller by name",
+      cycleId,
+      configure: async (input) => {
+        records = input.records as unknown as Records;
+        const ids = await openOnBranch(records, cycleId, input, conditions);
+        for (const [i, id] of ids.entries()) {
+          const prove = (kind: Parameters<typeof recordProof>[3]) =>
+            recordProof(
+              records!,
+              input,
+              input.headOid,
+              kind,
+              id,
+              "src/greet.ts",
+            );
+          recordsByRow.push([
+            await prove(i === 3 ? "log" : "test-run"),
+            await prove(i === 4 ? "screenshot" : "static-analysis"),
+            // Two inspected kinds cannot stand in for a required screenshot.
+            ...(i === 4 && decision === "drop" ? [await prove("log")] : []),
+          ]);
+        }
+        return input.config;
+      },
+      answer: answerer({
+        frame: {
+          goal: "Greet the caller by name",
+          stratum: "nothing",
+          sourceIds: [],
+        },
+        linked,
+        decision,
+        assessment: () => ({
+          classes: [
+            {
+              S: [1],
+              c: "l",
+              v: "e",
+              F: [],
+              R: [0, 1, 2, 3],
+              person: null,
+              gaps: null,
+            },
+          ],
+          factors: [],
+          requirements: [0, 1, 2, 4].map((i) => ({
+            t:
+              i === 0
+                ? "These observations disagree about the greeting."
+                : conditions[i]!,
+            kinds: i === 1 ? ["telemetry"] : i === 4 ? ["screenshot"] : [],
+            cites: [recordsByRow[i]![0]!],
+            testedBy: [],
+            testable: true,
+            untested: "",
+            proof: i === 2 ? [] : recordsByRow[i]!,
+            agree: i !== 0,
+          })),
+          impact: [],
+        }),
+        rows: () =>
+          linked.map((row, i) => ({
+            row,
+            reading: "The changed function meets this condition.",
+            status: "met",
+            cites: recordsByRow[i]!,
+          })),
+      }),
+    });
+    expect(result.outcome.status).toBe("completed");
+    const packet = await runIn(records!)(
+      PublishedPackets.readStanding(cycleId),
+    );
+    if (packet?.kind !== "packet.published@2")
+      throw new Error("Missing published review");
+    const rows = packet.conditions!.rows;
+    keep(`requirements-${decision}.json`, rows);
+    expect(rows.map((row) => row.units[0]?.proofState)).toEqual([
+      "conflicting",
+      "thin",
+      "missing",
+      "thin",
+      "proven",
+    ]);
+    expect(rows.map((row) => row.units[0]?.status)).toEqual(
+      Array(5).fill("no-evidence"),
+    );
+    expect(rows[1]!.units[0]?.proofNote).toContain("telemetry");
+    expect(new Set(rows[2]?.proofIds)).toEqual(new Set(recordsByRow[2]));
+    expect(rows[2]?.units[0]?.proofIds).toEqual([]);
+    expect(rows[3]!.units[0]?.proofNote).toContain("a test run");
+    expect(rows[4]!.units[0]).toMatchObject({
+      inspections: expect.arrayContaining([
+        { proofId: recordsByRow[4]![0], status: "inspected" },
+        { proofId: recordsByRow[4]![1], status: "unsupported" },
+        ...(decision === "drop"
+          ? [{ proofId: recordsByRow[4]![2], status: "inspected" }]
+          : []),
+      ]),
+      rejections: [{ reason: "unconfirmed" }],
+    });
+    expect(rows[4]!.gaps).toMatchObject([{ reason: "unconfirmed" }]);
+    const checks = result.sent.filter(({ agent }) =>
+      agent.startsWith("verify.claim."),
+    );
+    expect(checks).toHaveLength(1);
+    expect(JSON.stringify(checks)).not.toContain("screenshot ok at");
+  },
+  120_000,
+);
 
 // The fix round: review, fix the reviewed file, record proof naming the plan's
 // condition, ask for review again with no read. The plan's conditions must stay in force under the

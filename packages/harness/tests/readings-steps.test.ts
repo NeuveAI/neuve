@@ -4,6 +4,7 @@
 // section it did not answer, never as a judgement nobody made.
 import { expect, test } from "bun:test";
 import { Computations, sha256Hex } from "@neuve/records-core";
+import type { ProofKind } from "@neuve/records-schema";
 import { defaultConfig } from "../src/config.ts";
 import { agentStageSpec } from "../src/pipeline.ts";
 import {
@@ -137,7 +138,7 @@ test("the Assess key holds only what was read; the Lane review key also holds th
 
   // A done-when row whose requirement names other kinds of proof: the task text shows only the
   // row's ID and text, so it is unchanged, but code's check of a met row reads the kinds.
-  const rowsWith = (kinds: ReadonlyArray<string>) =>
+  const rowsWith = (kinds: ReadonlyArray<ProofKind>, agree = true) =>
     new Map([
       [
         "src/parse.ts",
@@ -146,7 +147,12 @@ test("the Assess key holds only what was read; the Lane review key also holds th
             row: "D1",
             text: "Counting returns the number of items.",
             requirements: [
-              { requirement: "count returns the length", kinds, proof: [] },
+              {
+                requirement: "count returns the length",
+                kinds,
+                proof: [],
+                agree,
+              },
             ],
           },
         ],
@@ -166,6 +172,15 @@ test("the Assess key holds only what was read; the Lane review key also holds th
   );
   expect(threeKinds.spec.task).toBe(twoKinds.spec.task);
   expect(keyOf(threeKinds)).not.toBe(keyOf(twoKinds));
+  // Agreement affects proof checks but is private to the assessment.
+  const disagree = reviewOf(
+    base,
+    "Let callers count parsed items.",
+    "manifest-a",
+    rowsWith(["test-run", "static-analysis"], false),
+  );
+  expect(disagree.spec.task).toBe(twoKinds.spec.task);
+  expect(keyOf(disagree)).not.toBe(keyOf(twoKinds));
 
   // A changed row.
   const row = build({ parseAfter: PARSE_AFTER.replace("x + 2", "x + 3") });
