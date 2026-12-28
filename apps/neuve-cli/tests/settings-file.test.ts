@@ -1,3 +1,4 @@
+import { workspaceReviewSettings } from "../src/workspace-review-settings.ts";
 import { afterAll, expect, test } from "bun:test";
 import {
   chmod,
@@ -334,4 +335,126 @@ test("settings hides an OTLP URL with a token in its path", async () => {
     stdout: "<redacted>\n",
     stderr: "",
   });
+});
+
+test("Ace changes only the requested option and returns no local paths or credentials", async () => {
+  const { home, path } = await scratchHome(
+    JSON.stringify({
+      version: 1,
+      telemetry: {
+        otlp: {
+          baseUrl: "https://example.com",
+          headers: { authorization: "secret" },
+        },
+      },
+      search: {
+        hybrid: {
+          device: "cpu",
+          python: "/bin/sh",
+          graph: { executable: "/bin/sh" },
+          e0: { snapshot: import.meta.dir },
+          reranker: { snapshot: import.meta.dir },
+        },
+      },
+    }),
+  );
+  const original = JSON.parse(await readFile(path, "utf8"));
+  const initial = {
+    prepare: false,
+    hybridSearch: false,
+    deadline: 10,
+    hybridAvailable: true,
+  };
+  expect(await workspaceReviewSettings(undefined, home)).toEqual(initial);
+  expect(
+    await workspaceReviewSettings(
+      { key: "search.hybrid.prepare", value: true },
+      home,
+    ),
+  ).toEqual({ ...initial, prepare: true });
+  await workspaceReviewSettings(
+    { key: "review.hybridSearch", value: true },
+    home,
+  );
+  await workspaceReviewSettings({ key: "review.deadline", value: 16 }, home);
+  expect(await workspaceReviewSettings(undefined, home)).toEqual({
+    ...initial,
+    prepare: true,
+    hybridSearch: true,
+    deadline: 16,
+  });
+  original.search.hybrid.prepare = true;
+  expect(JSON.parse(await readFile(path, "utf8"))).toEqual({
+    ...original,
+    review: { hybridSearch: true, deadline: 16 },
+  });
+  await writeSetting("search.hybrid.python", join(home, "missing"), home);
+  expect(
+    await workspaceReviewSettings(
+      { key: "review.hybridSearch", value: false },
+      home,
+    ),
+  ).toEqual({
+    ...initial,
+    prepare: true,
+    deadline: 16,
+    hybridAvailable: false,
+  });
+  expect(
+    (
+      await workspaceReviewSettings(
+        { key: "search.hybrid.prepare", value: false },
+        home,
+      )
+    ).prepare,
+  ).toBe(false);
+});
+
+test("missing setup and invalid values cannot enable hybrid work or damage a settings file", async () => {
+  const { home, path } = await scratchHome();
+  expect(await workspaceReviewSettings(undefined, home)).toEqual({
+    prepare: false,
+    hybridSearch: false,
+    deadline: 10,
+    hybridAvailable: false,
+  });
+  for (const key of ["search.hybrid.prepare", "review.hybridSearch"] as const)
+    await expect(
+      workspaceReviewSettings({ key, value: true }, home),
+    ).rejects.toThrow("Configure search.hybrid");
+  for (const value of [9, 31, 10.5])
+    await expect(
+      workspaceReviewSettings({ key: "review.deadline", value }, home),
+    ).rejects.toThrow("10 to 30");
+  expect(await Bun.file(path).exists()).toBe(false);
+  await writeSetting("review.deadline", 20, home);
+  await writeFile(path, "private malformed data");
+  await expect(workspaceReviewSettings(undefined, home)).rejects.toThrow(
+    /^Check your Neuve settings file and its permissions with neuve settings review.deadline, then try again\.$/,
+  );
+  await expect(
+    workspaceReviewSettings({ key: "review.deadline", value: 15 }, home),
+  ).rejects.toThrow("Check your Neuve settings");
+  expect(await readFile(path, "utf8")).toBe("private malformed data");
+});
+
+test("concurrent Ace saves retain both changes and a refusal leaves later saves usable", async () => {
+  const { home } = await scratchHome(
+    '{"version":1,"review":{"hybridSearch":true}}',
+  );
+  await Promise.all([
+    workspaceReviewSettings({ key: "review.deadline", value: 23 }, home),
+    workspaceReviewSettings({ key: "review.hybridSearch", value: false }, home),
+  ]);
+  expect(await workspaceReviewSettings(undefined, home)).toMatchObject({
+    deadline: 23,
+    hybridSearch: false,
+  });
+  await expect(
+    workspaceReviewSettings({ key: "review.deadline", value: 9 }, home),
+  ).rejects.toThrow("10 to 30");
+  expect(
+    (await workspaceReviewSettings({ key: "review.deadline", value: 16 }, home))
+      .deadline,
+  ).toBe(16);
 });

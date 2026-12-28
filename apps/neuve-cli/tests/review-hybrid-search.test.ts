@@ -92,7 +92,7 @@ test("a review with hybrid search says what was prepared for it", async () => {
       hybrid: {
         device: "cpu",
         python: "/bin/sh",
-        e0: { snapshot: root, worker: "/encoder.py" },
+        e0: { snapshot: root, worker: join(dirname(reranker), "worker.py") },
         reranker: { snapshot: root, worker: reranker },
         graph: { executable: await fakeExecutable("prepared-valid") },
       },
@@ -100,7 +100,7 @@ test("a review with hybrid search says what was prepared for it", async () => {
   };
   mkdirSync(dirname(Settings.settingsPath(home)), { recursive: true });
   await writeFile(Settings.settingsPath(home), JSON.stringify(settings));
-  const neuve = (...args: Array<string>) => {
+  const invoke = (...args: Array<string>) => {
     const env: Record<string, string | undefined> = {
       ...process.env,
       HOME: home,
@@ -112,16 +112,19 @@ test("a review with hybrid search says what was prepared for it", async () => {
       "XDG_CONFIG_HOME",
     ])
       delete env[name];
-    const result = Bun.spawnSync(
-      [process.execPath, CLI, "review", ...args, "--repo", repo],
-      { env, stdout: "pipe", stderr: "pipe" },
-    );
+    const result = Bun.spawnSync([process.execPath, ...args], {
+      env,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
     return {
       code: result.exitCode,
       stdout: result.stdout.toString(),
       stderr: result.stderr.toString(),
     };
   };
+  const neuve = (...args: Array<string>) =>
+    invoke(CLI, "review", ...args, "--repo", repo);
   const request = () => neuve("HEAD~1..HEAD", "--hybrid-search", "--detach");
 
   const refused = request();
@@ -215,4 +218,30 @@ test("a review with hybrid search says what was prepared for it", async () => {
   expect(shown()).toContain(
     "excerpts shown: 3; results could not be read for 1 group(s)",
   );
+
+  // A saved choice applies without the flag, and one explicit opt-out must leave it saved.
+  await writeFile(
+    Settings.settingsPath(home),
+    JSON.stringify({ ...settings, review: { hybridSearch: true } }),
+  );
+  const bypass = neuve("HEAD~1..HEAD", "--detach", "--no-hybrid-search");
+  expect(bypass.code, bypass.stderr).toBe(0);
+  expect(bypass.stdout).not.toContain("Hybrid search:");
+  const byDefault = neuve("HEAD~1..HEAD", "--detach");
+  expect(byDefault.code, byDefault.stderr).toBe(0);
+  expect(byDefault.stdout).toContain("Hybrid search: 1 of 2 hunk(s)");
+  expect(
+    neuve("HEAD~1..HEAD", "--hybrid-search", "--no-hybrid-search", "--detach")
+      .stderr,
+  ).toContain("Choose either");
+
+  // Ace must freeze its choice at handoff and recover the same Records request without live search.
+  await writeFile(Settings.settingsPath(home), JSON.stringify(settings));
+  const ace = invoke(
+    join(import.meta.dir, "fixtures/review-settings.ts"),
+    root,
+    range.baseOid,
+    range.headOid,
+  );
+  expect(ace.code, ace.stderr).toBe(0);
 }, 120_000);

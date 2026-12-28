@@ -139,3 +139,19 @@ test("an approval snapshot requires and preserves its description", () => {
 	}
 	expect(EventSchema.safeParse({ ...event, requests: [{ ...record, asked: { kind: "file-change", changes: [] } }] }).success).toBe(false);
 });
+
+test("the channel list takes its own watch and preserves history outside each request", () => {
+	const watch = { op: "watch", channelApprovals: true };
+	expect(parseRequest(watch, "owner")).toEqual(watch);
+	for (const extra of [{ chat: 1 }, { approvals: false }, { after: 2 }, { actions: true }, { channelApprovals: false }]) {
+		expect(() => parseRequest({ ...watch, ...extra }, "owner")).toThrow();
+	}
+	const event = {
+		kind: "approval-requests", chat: 1, requests: [],
+		history: {
+			messages: [{ entry: 1, at: 2, author: "owner", text: "Read", edited: 3 }],
+			origins: { one: { message: 1, step: { entry: 2, call: "read", result: 3, failed: true } } },
+		},
+	};
+	expect(EventSchema.parse(event)).toEqual(event);
+});

@@ -7,6 +7,7 @@ import { join, resolve } from "node:path";
 import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import { routeCandidate } from "@neuve/runtime/routing";
 import { previewReviewRoute, reviewRoutingInput } from "@neuve/harness/request";
+import { workspaceReviewSettings } from "./workspace-review-settings";
 import { nativeReviewCallbacks } from "./workspace-native-review";
 import { rearmWaitingReviews } from "./review-worker";
 import { RELEASE_BUILD } from "./cli-version.ts";
@@ -554,6 +555,7 @@ async function workspace(args: readonly string[]): Promise<number> {
     if (installed) native.command = "neuve ace";
     host = await startHost({
       loopback: values.loopback ?? false,
+      reviewSettings: workspaceReviewSettings,
       ...nativeReviewCallbacks(
         async (project, reference) => {
           const web = await ensureReviewWeb(project);
