@@ -3,6 +3,8 @@
 // between the interface library, Ace's own code and the browser. Tests without a browser have no
 // layout, no real focus and no touch, so only these notice when a change of library breaks one.
 import { expect, test } from "bun:test";
+import { execFileSync } from "node:child_process";
+import { dirname, join } from "node:path";
 
 import { GatewayClient } from "@ace/host/gateway-client";
 
@@ -27,6 +29,14 @@ const answer = (page: Page, answers: Record<string, unknown>) =>
 			setTimeout(() => this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ id, ...answers[op] }) })));
 		};
 	})()`);
+
+/** Ace's own client, connected to the host at the address a page opens. */
+const connect = async (url: string) => {
+	const { host, hash } = new URL(url);
+	const client = new GatewayClient(`ws://${host}/ws`, hash.slice("#token=".length));
+	await new Promise<void>((open) => (client.onOpen = open));
+	return client;
+};
 
 /** The text of the item the open list has selected. */
 const selected = (page: Page) => page.tab.evaluate<string>(`document.querySelector("[role=option][aria-selected=true]").textContent`);
@@ -302,10 +312,8 @@ describeAce("Ace's layers", (use, ace) => {
 
 	// The channel's new name is a better match for the search than the item it had selected.
 	test("a channel renamed during a search in the command palette leaves the selected item selected", use(async (page) => {
-		const { host, hash } = new URL(ace().url);
-		const client = new GatewayClient(`ws://${host}/ws`, hash.slice("#token=".length));
+		const client = await connect(ace().url);
 		try {
-			await new Promise<void>((open) => (client.onOpen = open));
 			const { id } = (await client.request<{ id: string; name: string }[]>({ op: "channels" })).find(({ name }) => name === "other")!;
 			const rename = (name: string) => client.request({ op: "channel", channel: id, request: { op: "rename", author: "owner", name } });
 			await page.palette();
@@ -323,6 +331,49 @@ describeAce("Ace's layers", (use, ace) => {
 				await rename("other");
 			}
 		} finally {
+			client.close();
+		}
+	}));
+
+	// The project's name sorts before every other group, so each of these channels goes to the top of the list.
+	test("channels that come and go before any key is pressed leave the command palette's selected item selected", use(async (page) => {
+		const client = await connect(ace().url);
+		const project = join(dirname(ace().project), "acme");
+		const channels: Record<string, string> = {};
+		const create = async (name: string) => {
+			channels[name] = (await client.request<{ id: string }>({ op: "create", project, name })).id;
+		};
+		const remove = async (name: string) => {
+			await client.request({ op: "delete", channel: channels[name]! });
+			delete channels[name];
+		};
+		execFileSync("git", ["clone", "--quiet", ace().project, project]);
+		try {
+			await client.request({ op: "project-open", path: project });
+			await create("beta");
+			await page.tab.navigate(ace().url.replace("#", `?project=${encodeURIComponent(project)}#`));
+			await page.find("button", "Channel beta");
+			await page.palette();
+			await page.focuses("combobox", "Command Palette");
+			expect(await selected(page)).toContain("acme: beta");
+			await create("alpha");
+			await page.find("option", "acme: alpha");
+			await page.rest();
+			expect(await selected(page)).toContain("acme: beta");
+			await remove("beta");
+			await page.gone("option", "acme: beta");
+			await page.rest();
+			expect(await selected(page)).toContain("acme: alpha");
+			await create("aardvark");
+			await page.find("option", "acme: aardvark");
+			await page.rest();
+			expect(await selected(page)).toContain("acme: alpha");
+			await page.key("Enter");
+			await page.gone("dialog", "Command Palette");
+			await page.find("tab", "alpha");
+		} finally {
+			for (const name of Object.keys(channels)) await remove(name);
+			await client.request({ op: "project-remove", path: project });
 			client.close();
 		}
 	}));

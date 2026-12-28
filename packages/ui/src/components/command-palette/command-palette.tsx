@@ -1,4 +1,4 @@
-import { useMemo, useRef } from "react";
+import { useLayoutEffect, useMemo, useRef } from "react";
 import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from "@ui-sdk/react/command";
 import { formatShortcut } from "@ui-sdk/react/shortcuts";
 
@@ -17,6 +17,12 @@ function chip(item: CommandPaletteItem) {
 	if (item.status === "mention") return "Mention";
 	if (item.status === "unread") return "Unread";
 	if (item.status === "busy") return "Busy";
+}
+
+/** The id of the item a search selects before the person moves to another. */
+function firstMatch(items: CommandPaletteItem[], query: string) {
+	let results = filterCommandPaletteItems(items, query);
+	return results[firstEnabled(results)]?.item.id ?? null;
 }
 
 /** A dialog that finds an item and runs it, open for as long as it is mounted. */
@@ -39,10 +45,13 @@ export function CommandPalette({
 	description?: string;
 }) {
 	let [query, setQuery] = useLocalAtom(() => "");
-	let [selected, setSelected] = useLocalAtom<string | null>(() => null);
+	let [selected, setSelected] = useLocalAtom<string | null>(() => firstMatch(items, query));
 	let list = useRef<HTMLDivElement>(null);
 	let results = useMemo(() => filterCommandPaletteItems(items, query), [items, query]);
 	let current = results.find(({ item }) => item.id === selected && !item.disabled) ?? results[firstEnabled(results)];
+	let currentId = current?.item.id ?? null;
+	// An item that takes the place of one that went away stays selected in its turn.
+	useLayoutEffect(() => setSelected(currentId), [currentId]);
 
 	/** The same elements until the results change, so selecting an item runs none of them again. */
 	let rows = useMemo(() => results.map(({ item }) => {
@@ -80,9 +89,8 @@ export function CommandPalette({
 
 	/** Selects the first match by its id, so items that change afterwards leave it selected. */
 	function search(value: string) {
-		let matches = filterCommandPaletteItems(items, value);
 		setQuery(value);
-		setSelected(matches[firstEnabled(matches)]?.item.id ?? null);
+		setSelected(firstMatch(items, value));
 		list.current?.scrollTo({ top: 0 });
 	}
 
@@ -99,7 +107,7 @@ export function CommandPalette({
 				<Command
 					filter={false}
 					autoHighlight={false}
-					value={current?.item.id ?? null}
+					value={currentId}
 					onValueChange={setSelected}
 					query={query}
 					onQueryChange={(value, details) => {
