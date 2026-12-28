@@ -1639,6 +1639,7 @@ export const readingsPort = (
             for (const { key: section, outcome: judged } of assessOutcomes(
               stored,
               plan,
+              recorded.conditions,
             ))
               if (judged.judged) set(section, "assess", judged, key);
           } else {
@@ -1937,6 +1938,7 @@ export const readingsPort = (
       incoming,
       collected,
       proofs: proofIds,
+      proofRecords: proofs,
       proofListingGap,
       ...(dropped === false ? {} : { dropped: true }),
       ...(briefings === undefined ? {} : { briefings }),

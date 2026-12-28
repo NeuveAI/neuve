@@ -34,25 +34,24 @@ const recordsOf = (
     return proof === undefined ? [] : [proof];
   });
 
+/** Only an explicit reason can exempt a requirement from a test. */
+export const testableRequirement = (
+  requirement: Pick<RequirementProof, "testable" | "untested">,
+) => requirement.testable || requirement.untested.trim() === "";
+
 const checkRequirement = (
   requirement: RequirementProof,
   named: ReadonlyArray<NamedProof>,
   sources: ReadonlyArray<Checkpoints.SourceStatus> = [],
 ) => {
-  const testable = requirement.testable || requirement.untested.trim() === "";
+  const testable = testableRequirement(requirement);
   return Checkpoints.proofState({
     records: named.map((proof) => ({
       kind: proof.kind,
       currency: Proofs.currencyFromDescription(proof.currency),
     })),
     applicable: {
-      // Where a test can check it, a test run is among the applicable kinds.
-      kinds: [
-        ...new Set([
-          ...requirement.kinds,
-          ...(testable ? ["test-run" as const] : []),
-        ]),
-      ],
+      kinds: requirement.kinds,
       agree: requirement.agree,
       testable,
       untested: testable ? undefined : requirement.untested.trim(),
@@ -145,7 +144,7 @@ export interface RowBasis {
 /** A named record serves only its condition. An unnamed one needs the condition's exact words. */
 export const servesRow = (
   proof: Pick<RowProof, "id" | "requirement" | "scopeItem">,
-  row: RowBasis | undefined,
+  row: Pick<RowBasis, "text" | "conditionId"> | RowBasis | undefined,
 ) =>
   row !== undefined &&
   (proof.scopeItem == null
@@ -184,8 +183,7 @@ const rowChecks = (row: RowBasis, proofs: ReadonlyMap<string, RowProof>) => {
       testable: true,
       untested: "",
     });
-  const proofIds = [...new Set(checks.flatMap((r) => r.proof))].sort();
-  return { checks, proofIds, served };
+  return { checks, served };
 };
 
 /** Each requirement stands on its own records, including when a claim cites only some of them. */
@@ -202,9 +200,17 @@ const weakest = (
 export const rowProofState = (
   row: RowBasis,
   proofs: ReadonlyMap<string, RowProof>,
+  cited: ReadonlyArray<string> = [],
 ) => {
-  const { checks, proofIds, served } = rowChecks(row, proofs);
+  const { checks, served } = rowChecks(row, proofs);
   const reason = weakest(checks, served);
+  // Verify reads every observation Lane cited, including ones an assessment did not rely on.
+  const proofIds = [
+    ...new Set([
+      ...checks.flatMap((r) => r.proof),
+      ...cited.filter((id) => served.has(id)),
+    ]),
+  ].sort();
   return {
     state: reason.state,
     proofIds,

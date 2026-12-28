@@ -41,6 +41,7 @@ import {
   type ReadingIndex,
 } from "./answers.ts";
 import type { ReadingOutcome } from "./decide.ts";
+import { servesRow, testableRequirement } from "../proof-state.ts";
 import {
   READING_RECIPE,
   READING_RECIPE_SCOPE_AND_TESTS,
@@ -568,12 +569,50 @@ const outcomesOf = <J>(
   });
 };
 
-/** Each section's Assess outcome from a stored step output and the plan: an unanswered section is not judged (`failed`). */
+/**
+ * Assess can finish before Frame. Its original answer stays independent. When consuming it
+ * after Frame, only current condition IDs and records serving an explicitly named row are eligible.
+ */
 export const assessOutcomes = (
   stored: AssessStored,
   plan: ReadingPlan,
-): ReadonlyArray<SectionOutcome<AssessJudgement>> =>
-  outcomesOf(stored, assessExpand(stored.answer, storedIndex(stored, plan)));
+  conditions: ReadonlyArray<{
+    readonly conditionId: string;
+    readonly text: string;
+  }> = [],
+): ReadonlyArray<SectionOutcome<AssessJudgement>> => {
+  const ids = new Set(conditions.map((c) => c.conditionId));
+  const proofs = stored.listed.proofs.filter(
+    (proof) => proof.scopeItem == null || ids.has(proof.scopeItem),
+  );
+  const index = storedIndex(
+    { ...stored, listed: { ...stored.listed, proofs } },
+    plan,
+  );
+  const listed = new Map(proofs.map((p) => [p.id, p]));
+  const answer = {
+    ...stored.answer,
+    requirements: stored.answer.requirements.map((requirement) => {
+      // Fold copies only after each one has established any exemption from testing.
+      const applicable = {
+        ...requirement,
+        testable: testableRequirement(requirement),
+      };
+      const row = conditions.find((c) => c.text === requirement.t);
+      if (!row) return applicable;
+      const eligible = (id: string) => {
+        const proof = listed.get(id);
+        return proof === undefined || servesRow(proof, row);
+      };
+      return {
+        ...applicable,
+        proof: requirement.proof.filter(eligible),
+        cites: requirement.cites.filter(eligible),
+      };
+    }),
+  };
+  return outcomesOf(stored, assessExpand(answer, index));
+};
 
 /** Each section's Lane review outcome from a stored step output and the plan: an unanswered section is not judged (`failed`). */
 export const laneReviewOutcomes = (

@@ -2315,12 +2315,12 @@ export const laneReviewExpand = (
           })),
           fileProofs: records.size,
           rowProofs: (files.get(section.file)?.rows ?? []).flatMap((row) => {
-            const { state, proofIds, proofNote, available, checks } =
-              rowProofState(row, records);
-            if (!available) return [];
-            const met = entry?.rows?.some(
+            const met = entry?.rows?.find(
               (answer) => answer.row === row.row && answer.status === "met",
             );
+            const { state, proofIds, proofNote, available, checks } =
+              rowProofState(row, records, met?.cites);
+            if (!available) return [];
             return [
               {
                 row: row.row,

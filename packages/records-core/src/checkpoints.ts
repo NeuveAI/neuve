@@ -308,6 +308,7 @@ const checkpointsOf = (
   ownedPaths: ReadonlyArray<string>,
   pinList: ReadonlyArray<PinView>,
   check: Checker,
+  attached?: ReadonlyMap<string, ReadonlyArray<string>>,
 ) =>
   Effect.gen(function* () {
     const currencyOf = new Map<
@@ -329,10 +330,17 @@ const checkpointsOf = (
         continue;
       }
       const proof = held.value.event;
+      const conditionId = proof.payload.requirement.scopeItem;
+      const earlier =
+        conditionId == null ? undefined : attached?.get(conditionId);
+      const paths =
+        earlier === undefined
+          ? ownedPaths
+          : [...new Set([...ownedPaths, ...earlier])].sort();
       const currency: RecordCurrency =
         check === undefined || ownedPaths.length === 0
           ? { status: "unchecked" }
-          : yield* check(proof.payload.revision, ownedPaths).pipe(
+          : yield* check(proof.payload.revision, paths).pipe(
               Effect.orElseSucceed((): RecordCurrency => ({
                 status: "unchecked",
               })),
@@ -458,9 +466,25 @@ type JudgedRequirement = NonNullable<
   AssessedSection["assess"]
 >["easeOfValidation"]["requirements"][number];
 
-/** A section as the placement reads it: its judgement entry and its owned ranges, for line order. */
-export interface PlacedSection {
-  readonly entry: AssessedSection;
+/** Placement needs the same fields before and after the proof state is written. */
+type Requirement = Pick<
+  JudgedRequirement,
+  "requirement" | "agree" | "testable" | "untested"
+> & {
+  readonly cites: ReadonlyArray<string>;
+  readonly kinds: ReadonlyArray<ProofKind>;
+  readonly proof: ReadonlyArray<string>;
+  readonly anchors: ReadonlyArray<AnchorLines>;
+};
+
+/** A section as the placement reads it: its requirements and owned ranges, for line order. */
+export interface PlacedSection<R extends Requirement = JudgedRequirement> {
+  readonly entry: {
+    readonly key: string;
+    readonly assess: {
+      readonly easeOfValidation: { readonly requirements: ReadonlyArray<R> };
+    } | null;
+  };
   readonly ownedRanges: ReadonlyArray<{
     readonly path: string;
     readonly side: string;
@@ -491,7 +515,7 @@ export const requirementIdentity = (r: {
   ]);
 
 /** A section's place in the order units are listed in: its path, then its first new-side line. */
-const lineOrder = (section: PlacedSection) => {
+const lineOrder = (section: Pick<PlacedSection, "ownedRanges">) => {
   const first = section.ownedRanges
     .filter((range) => range.side === "new" && range.startLine !== undefined)
     .sort((a, b) => compare(a.path, b.path) || a.startLine! - b.startLine!)[0];
@@ -520,8 +544,8 @@ const byLines = (a: AnchorLines, b: AnchorLines) =>
  * it agrees only when every copy agrees, is testable when any copy is, and its reason no test
  * applies is the first copy's that gives one; the placing section's copy gives the rest.
  */
-export const placeRequirements = (
-  units: ReadonlyArray<ReadonlyArray<PlacedSection>>,
+export const placeRequirements = <R extends Requirement>(
+  units: ReadonlyArray<ReadonlyArray<PlacedSection<R>>>,
 ) => {
   const occurrences = units.map((sections) =>
     sections.flatMap((section, at) =>
@@ -565,7 +589,7 @@ export const placeRequirements = (
       if (order < 0) home.set(o.id, here);
     }
   });
-  const withFold = (id: string, requirement: JudgedRequirement) => {
+  const withFold = (id: string, requirement: R) => {
     const fold = folded.get(id)!;
     return {
       ...requirement,
@@ -622,6 +646,7 @@ export const placeRequirements = (
  * `ownedPaths` are its own, from its sections blob; none leaves every record's currency unchecked.
  */
 export const sectionCheckpoints = (options: {
+  readonly attached?: ReadonlyMap<string, ReadonlyArray<string>>;
   readonly units: ReadonlyArray<{
     readonly sections: ReadonlyArray<PlacedSection>;
     readonly ownedPaths: ReadonlyArray<string>;
@@ -651,6 +676,7 @@ export const sectionCheckpoints = (options: {
         [...new Set(unit.ownedPaths)],
         unit.pins,
         options.check,
+        options.attached,
       );
       return {
         checkpoints: checkpoints.map((checkpoint, at): SectionCheckpoint => ({

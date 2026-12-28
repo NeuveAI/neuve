@@ -195,17 +195,32 @@ export const conditionIdsOf = (
 const skippedAt = (position: number): "past-the-limit" | "no-frame-row" =>
   position >= DONE_WHEN_LIMIT ? "past-the-limit" : "no-frame-row";
 
+/** The files a record naming this condition must remain current on across reviews. */
+export const attachedPathsByCondition = (
+  conditions: Pick<ReviewConditions, "attached">,
+) => {
+  const paths = new Map<string, Set<string>>();
+  for (const { conditionId, path } of conditions.attached)
+    paths.set(conditionId, (paths.get(conditionId) ?? new Set()).add(path));
+  return paths;
+};
+
 /** The ordered list before any batch publishes. A candidate is a link, never a proof judgment. */
 export const packetConditions = (
-  recorded: Conditions.Recorded,
+  recorded: ReviewConditions,
   frame: Pick<Frame, "doneWhen">,
   proofs: ReadonlyArray<Proofs.ProofRecordView>,
 ): PacketConditions => {
   const handles = new Set(conditionIdsOf(frame, recorded).values());
+  const attached = attachedPathsByCondition(recorded);
+  const named = new Set(proofs.map((p) => p.requirement.scopeItem));
   const unmatched = new Set(proofs);
   const rows = recorded.conditions.map(({ conditionId, text }, position) => ({
     conditionId,
     text,
+    ...(named.has(conditionId) && attached.has(conditionId)
+      ? { attachedPaths: [...attached.get(conditionId)!].sort() }
+      : {}),
     ...(!handles.has(conditionId) ? { skipped: skippedAt(position) } : {}),
     proofIds: proofs.flatMap((proof) => {
       const { id, requirement } = proof;

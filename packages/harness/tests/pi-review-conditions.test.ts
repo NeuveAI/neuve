@@ -82,7 +82,8 @@ type Args = Parameters<typeof toolTurn>[0][number]["args"];
 const answerer = (script: {
   readonly frame: Args;
   readonly linked: ReadonlyArray<string>;
-  readonly rows: () => Array<Args>;
+  readonly rows: (file: number) => Array<Args>;
+  readonly files?: number;
   readonly assessment?: () => Args;
   readonly decision?: "keep" | "drop";
 }): Answer => {
@@ -117,10 +118,16 @@ const answerer = (script: {
       );
     if (agent.startsWith("lane-review."))
       return submit("submit_review", {
-        files: [
-          { f: 1, checked: "Read the changed function.", rows: script.rows() },
-        ],
-        sections: { a: [1], r: [], u: [] },
+        files: Array.from({ length: script.files ?? 1 }, (_, i) => ({
+          f: i + 1,
+          checked: "Read the changed function.",
+          rows: script.rows(i),
+        })),
+        sections: {
+          a: Array.from({ length: script.files ?? 1 }, (_, i) => i + 1),
+          r: [],
+          u: [],
+        },
         comments: [],
         unsure: [],
         notAsked: [],
@@ -843,13 +850,14 @@ const openOnBranch = async (
   cycleId: string,
   at: { readonly baseOid: string; readonly headOid: string },
   stated: ReadonlyArray<string>,
+  branch = BRANCH,
 ) => {
   const run = runIn(records);
   const occurredAt = new Date().toISOString();
   const opening = await run(
     Conditions.opening({
       cycleId,
-      branch: BRANCH,
+      branch,
       actor,
       occurredAt,
       stated: {
@@ -874,7 +882,7 @@ const openOnBranch = async (
         payload: {
           baseRef: "refs/heads/main",
           baseOid: at.baseOid,
-          branch: BRANCH,
+          branch,
           branchTipOid: at.headOid,
         },
       },
@@ -893,6 +901,7 @@ const openOnBranch = async (
  */
 const carryAnswerer = (script: {
   readonly inferred?: string | ReadonlyArray<string>;
+  readonly assessment?: () => Args;
   readonly frameTasks?: Array<string>;
   /** Rows a file's Lane review finds not met, citing the file's first changed line. */
   readonly notMet?: ReadonlyArray<{
@@ -943,12 +952,15 @@ const carryAnswerer = (script: {
       });
     }
     if (agent.startsWith("assess."))
-      return submit("submit_assess", {
-        classes: [],
-        factors: [],
-        requirements: [],
-        impact: [],
-      });
+      return submit(
+        "submit_assess",
+        script.assessment?.() ?? {
+          classes: [],
+          factors: [],
+          requirements: [],
+          impact: [],
+        },
+      );
     if (agent.startsWith("lane-review.")) {
       const text = JSON.stringify(messages);
       // The file under review, not one the reading names among the change's other files.
@@ -1171,7 +1183,9 @@ test.each(["keep", "drop"] as const)(
     expect(rows[1]!.units[0]?.proofNote).toContain("telemetry");
     expect(new Set(rows[2]?.proofIds)).toEqual(new Set(recordsByRow[2]));
     expect(rows[2]?.units[0]?.proofIds).toEqual([]);
-    expect(rows[3]!.units[0]?.proofNote).toContain("a test run");
+    expect(rows[3]!.units[0]?.proofNote).toBe(
+      "No current test run is recorded, and a test can check it.",
+    );
     expect(rows[4]!.units[0]).toMatchObject({
       inspections: expect.arrayContaining([
         { proofId: recordsByRow[4]![0], status: "inspected" },
@@ -1499,6 +1513,306 @@ test("after a fix with no read, the plan's conditions stay in force under the sa
   });
 }, 480_000);
 
+// A real branch can have the same head and wording. Check the stored checkpoint and what
+// Verify actually saw, not just the available proof IDs in the packet.
+test("Assess respects condition IDs and test exemptions, and Verify receives every cited observation", async () => {
+  const cycleId = mintUlid();
+  const where = join(directory, "checkpoints");
+  const stated = [
+    "The greeting names the caller.",
+    "The greeting is short.",
+    "It reads the name.",
+    "It prints once.",
+  ];
+  const cited: string[][] = [];
+  let records: Records | undefined;
+  const answer = answerer({
+    frame: { goal: "Name the caller", stratum: "nothing", sourceIds: [] },
+    linked: stated.map((_, i) => `D${i + 1}`),
+    assessment: () => ({
+      classes: [
+        {
+          S: [1],
+          c: "l",
+          v: "e",
+          F: [],
+          R: [0, 1, 2, 3],
+          person: null,
+          gaps: null,
+        },
+      ],
+      factors: [],
+      impact: [],
+      requirements: stated.map((t, i) => ({
+        t,
+        kinds: ["log"],
+        cites: ["1n1"],
+        testedBy: [],
+        testable: i !== 3,
+        untested: i === 3 ? " " : "",
+        proof: cited[i]!.slice(0, 2),
+        agree: true,
+      })),
+    }),
+    rows: () =>
+      cited.map((cites, i) => ({
+        row: `D${i + 1}`,
+        reading: "The function meets this condition.",
+        status: "met",
+        cites,
+      })),
+  });
+  const result = await runReview({
+    directory: where,
+    base,
+    head,
+    cycleId,
+    message: "Name the caller",
+    configure: async (input) => {
+      records = input.records as unknown as Records;
+      const [other] = await openOnBranch(
+        records,
+        mintUlid(),
+        input,
+        [stated[0]!],
+        "feature/other",
+      );
+      const ids = await openOnBranch(records, cycleId, input, stated);
+      expect(ids[0]).not.toBe(other);
+      const prove = async (
+        kind: "test-run" | "log" | "telemetry",
+        index: number,
+        scopeItem?: string,
+      ) =>
+        (
+          await runIn(records!)(
+            Proofs.record({
+              repository: input.repository,
+              mask: (s) => s,
+              actorId: actor,
+              sessionId: "conditions-fixture",
+              input: {
+                kind,
+                range: `${input.baseOid}..${input.headOid}`,
+                claim: "Greeting observed.",
+                requirement: stated[index]!,
+                ...(scopeItem === undefined ? {} : { scopeItem }),
+                text:
+                  kind === "telemetry"
+                    ? "Observed greeting without a name."
+                    : "Hi Ada.",
+                ownedPaths: ["src/greet.ts"],
+              },
+            }),
+          )
+        ).id;
+      // Another branch's ID, then a different live ID with this row's words.
+      cited.push([
+        await prove("test-run", 0, other),
+        await prove("log", 0, other),
+      ]);
+      cited.push([
+        await prove("test-run", 1, ids[2]),
+        await prove("log", 1, ids[2]),
+      ]);
+      cited.push([...cited[1]!, await prove("telemetry", 2, ids[2])]);
+      // Unnamed proof matches by exact wording. A blank explanation never excuses the test.
+      cited.push([await prove("log", 3), await prove("telemetry", 3)]);
+      return input.config;
+    },
+    answer: (agent, messages, hunks) => {
+      if (
+        agent.startsWith("verify.claim.") &&
+        textOf(messages).includes("Observed greeting without a name.")
+      )
+        return toolTurn([
+          {
+            name: "submit_verify",
+            id: mintUlid(),
+            args: {
+              decision: "drop",
+              reason: "The third observation contradicts the others.",
+            },
+          },
+        ]);
+      return answer(agent, messages, hunks);
+    },
+  });
+  expect(result.outcome.status).toBe("completed");
+  const packet = await runIn(records!)(
+    PublishedPackets.readStanding(cycleId, { repository: join(where, "repo") }),
+  );
+  if (packet?.kind !== "packet.published@2")
+    throw new Error("Missing published review");
+  const unit = packet.batches[0]!.units[0]!;
+  const rows = packet.conditions!.rows;
+  const checks = result.sent.filter(({ agent }) =>
+    agent.startsWith("verify.claim."),
+  );
+  keep("eligible-checkpoints.json", {
+    cited,
+    rows,
+    checks,
+    checkpoints: unit.checkpoints,
+  });
+  expect(unit.checkpoints.map((c) => c.proof)).toEqual([
+    "missing",
+    "missing",
+    "proven",
+    "thin",
+  ]);
+  expect(
+    packet.conditions!.unmatched?.map((record) => record.proofId).sort(),
+  ).toEqual([...cited[0]!].sort());
+  expect(checks).toHaveLength(1);
+  expect(textOf(checks[0]!.messages)).toContain(
+    "Observed greeting without a name.",
+  );
+  expect(rows[2]?.units[0]).toMatchObject({
+    status: "no-evidence",
+    proofIds: [...cited[2]!].sort(),
+    rejections: [{ reason: "refuted", proofIds: [...cited[2]!].sort() }],
+  });
+  expect(
+    rows[2]!.units[0]!.inspections?.map((item) => item.proofId).sort(),
+  ).toEqual([...cited[2]!].sort());
+  expect(rows[3]?.units[0]).toMatchObject({
+    proofState: "thin",
+    proofNote: unit.checkpoints[3]?.note,
+  });
+}, 120_000);
+
+const two = {
+  base: {
+    "src/a.ts": "export const a = (name: string) => `Hi`;\n",
+    "src/b.ts": "export const b = (name: string) => `Bye`;\n",
+  },
+  head: {
+    "src/a.ts": "export const a = (name: string) => `Hi ${name}`;\n",
+    "src/b.ts": "export const b = (name: string) => `Bye ${name}`;\n",
+  },
+};
+// Class membership alone cannot make one file responsible for the other file's observations.
+test("a shared Assess class places each file’s requirements with its checkpoints", async () => {
+  const cycleId = mintUlid();
+  const where = join(directory, "shared-checkpoints");
+  const byFile: string[][] = [];
+  let records: Records | undefined;
+  const requirements = [
+    "Show greeting telemetry.",
+    "Log the farewell.",
+    "Verify the output once.",
+  ];
+  const result = await runReview({
+    directory: where,
+    ...two,
+    message: "Greet and part by name",
+    cycleId,
+    readingMaxFiles: 2,
+    configure: async (input) => {
+      records = input.records as unknown as Records;
+      const [id] = await openOnBranch(records, cycleId, input, [
+        "Both messages name the caller.",
+      ]);
+      for (const path of ["src/a.ts", "src/b.ts"])
+        byFile.push([
+          await recordProof(
+            records,
+            input,
+            input.headOid,
+            "test-run",
+            id!,
+            path,
+          ),
+          await recordProof(
+            records,
+            input,
+            input.headOid,
+            path === "src/a.ts" ? "static-analysis" : "log",
+            id!,
+            path,
+          ),
+        ]);
+      return input.config;
+    },
+    answer: answerer({
+      frame: { goal: "Name the caller", stratum: "nothing", sourceIds: [] },
+      linked: ["D1"],
+      files: 2,
+      assessment: () => ({
+        classes: [
+          {
+            S: [1, 2],
+            c: "l",
+            v: "e",
+            F: [],
+            R: [0, 1, 2],
+            person: null,
+            gaps: null,
+          },
+        ],
+        factors: [],
+        impact: [],
+        requirements: requirements.map((t, i) => ({
+          t,
+          kinds: i === 0 ? ["telemetry"] : i === 1 ? ["log"] : [],
+          // A proof citation has no line. Records gives that requirement a single home.
+          cites: i === 2 ? [byFile[0]![0]!] : [`${i + 1}n1`],
+          testedBy: [],
+          testable: true,
+          untested: "",
+          proof: byFile[i === 2 ? 0 : i]!,
+          agree: true,
+        })),
+      }),
+      rows: (i) => [
+        {
+          row: "D1",
+          reading: "The function names the caller.",
+          status: "met",
+          cites: byFile[i]!,
+        },
+      ],
+    }),
+  });
+  expect(result.outcome.status).toBe("completed");
+  const packet = await runIn(records!)(
+    PublishedPackets.readStanding(cycleId, { repository: join(where, "repo") }),
+  );
+  if (packet?.kind !== "packet.published@2")
+    throw new Error("Missing published review");
+  const units = packet.batches.flatMap((batch) => batch.units);
+  keep("shared-checkpoints.json", {
+    byFile,
+    units,
+    rows: packet.conditions?.rows,
+  });
+  expect(judgedRows(result)[0]!["units"]).toMatchObject([
+    {
+      path: "src/a.ts",
+      status: "no-evidence",
+      proofState: "thin",
+      proofIds: [...byFile[0]!].sort(),
+    },
+    {
+      path: "src/b.ts",
+      status: "met",
+      proofState: "proven",
+      proofIds: [...byFile[1]!].sort(),
+    },
+  ]);
+  for (const [i, unit] of units.entries()) {
+    expect(unit.checkpoints).toMatchObject([
+      { requirement: requirements[i], proof: i === 0 ? "thin" : "proven" },
+      ...(i === 0
+        ? [{ requirement: requirements[2], proof: "proven", anchors: [] }]
+        : []),
+    ]);
+    expect(unit.content.guided?.proof).toContain(requirements[i]!);
+    expect(unit.content.guided?.proof).not.toContain(requirements[1 - i]!);
+  }
+}, 120_000);
+
 // With several files, a fix to one of them must not drop the condition judged on it: the line
 // judged on a.ts stays in force after a.ts changes, and is judged on the new a.ts unit. Proof that
 // names it, recorded before the fix, is out of date for it on every file, b.ts included, which did
@@ -1506,16 +1820,6 @@ test("after a fix with no read, the plan's conditions stay in force under the sa
 test("on a branch of several files, a fix to one keeps its condition in force and judged on it", async () => {
   const L1 = "The greeting names the caller.";
   const L2 = "The farewell names the caller.";
-  const two = {
-    base: {
-      "src/a.ts": "export const a = (name: string) => `Hi`;\n",
-      "src/b.ts": "export const b = (name: string) => `Bye`;\n",
-    },
-    head: {
-      "src/a.ts": "export const a = (name: string) => `Hi ${name}`;\n",
-      "src/b.ts": "export const b = (name: string) => `Bye ${name}`;\n",
-    },
-  };
   const cycles = [mintUlid(), mintUlid()] as const;
   let records: Records | undefined;
   let ids: ReadonlyArray<string> = [];
@@ -1611,6 +1915,31 @@ test("on a branch of several files, a fix to one keeps its condition in force an
     // b.ts's Lane review tries to call the greeting met on the proof made before the fix.
     answer: carryAnswerer({
       links: { "src/b.ts": ["D1", "D2"] },
+      assessment: () => ({
+        classes: [
+          {
+            S: [1],
+            c: "l",
+            v: "e",
+            F: [],
+            R: [0, 1],
+            person: null,
+            gaps: null,
+          },
+        ],
+        factors: [],
+        impact: [],
+        requirements: [L1, L2].map((t, i) => ({
+          t,
+          kinds: ["test-run"],
+          cites: ["1n1"],
+          testedBy: [],
+          testable: true,
+          untested: "",
+          proof: proofs.slice(i * 2, i * 2 + 2),
+          agree: true,
+        })),
+      }),
       met: [
         { text: L1, path: "src/b.ts", cites: () => proofs.slice(0, 2) },
         { text: L2, path: "src/b.ts", cites: () => proofs.slice(2) },
@@ -1668,7 +1997,23 @@ test("on a branch of several files, a fix to one keeps its condition in force an
     ),
   ).toEqual(["src/b.ts"]);
   expect((await recordedEvents(records!, cycles[1])).length).toBe(1);
+  // The checkpoint on b.ts checks a.ts only for the greeting, which was attached there.
+  const packet = await runIn(records!)(
+    PublishedPackets.readStanding(cycles[1], { repository }),
+  );
+  if (packet?.kind !== "packet.published@2")
+    throw new Error("Missing published review");
+  const checkpoints = packet.batches
+    .flatMap((batch) => batch.units)
+    .find((unit) =>
+      unit.sections.some((section) => section.parts.path === "src/b.ts"),
+    )?.checkpoints;
+  expect(checkpoints).toMatchObject([
+    { requirement: L1, proof: "out-of-date" },
+    { requirement: L2, proof: "proven" },
+  ]);
   keep("two-files.json", {
+    checkpoints,
     ids,
     proofs,
     first: judgedRow(first),

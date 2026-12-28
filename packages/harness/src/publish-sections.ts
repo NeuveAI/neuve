@@ -1901,13 +1901,30 @@ const writePublication = (
     // The publication's own gaps: the run's, keyed by its base, and, for a packet, the newest held
     // refusal of each batch its manifest does not hold, as its plan fixed them.
     const planBase = planBaseOf(plan.base, plan.staged);
+    // The listing is shared by the run. Keep its failure with that run's frozen batches
+    // across later publications, including a follow-on run that could list proof.
+    const listingFailures = new Map(
+      chain.publications.flatMap(({ plan: earlier, written }) =>
+        earlier.batches.length === 0
+          ? []
+          : written.gaps
+              .filter((gap) => gap.kind === "proof-listing-failed")
+              .map((gap) => [earlier.run.runId, gap] as const),
+      ),
+    );
     const ownGaps: Array<Gap> = [
-      ...plan.gaps.map((gap) => ({
-        base: `gap:${planBase}:run:${short(gap.key)}`,
-        kind: gap.kind,
-        detail: gap.detail,
-        cause: gap.cause,
-      })),
+      ...plan.gaps
+        .filter(
+          (gap) =>
+            gap.kind !== "proof-listing-failed" ||
+            !listingFailures.has(plan.run.runId),
+        )
+        .map((gap) => ({
+          base: `gap:${planBase}:run:${short(gap.key)}`,
+          kind: gap.kind,
+          detail: gap.detail,
+          cause: gap.cause,
+        })),
     ];
     const ownBuilt = ownGaps.map(gapEvent);
     const ownIds: Array<{ id: string; kind: string }> = (
@@ -1957,7 +1974,13 @@ const writePublication = (
       ...chain.stagedBatches,
       ...entries,
     ];
-    const gaps = [...chain.stagedGaps, ...ownIds];
+    const gaps = [
+      ...new Map(
+        [...listingFailures.values(), ...chain.stagedGaps, ...ownIds].map(
+          (gap) => [gap.id, gap],
+        ),
+      ).values(),
+    ];
     const counts = countsOf(batches, gaps, plan.totals);
     const stagedAdded = countsOf(chain.stagedBatches, [], {
       batches: 0,
@@ -2210,9 +2233,7 @@ const continuedConditions = (
   current: SettledInput["conditions"],
 ) => {
   if (!earlier || !current) return current ?? earlier;
-  const seen = new Map(
-    earlier.rows.map(({ conditionId, proofIds }) => [conditionId, proofIds]),
-  );
+  const seen = new Map(earlier.rows.map((row) => [row.conditionId, row]));
   const unmatched = new Map(
     [...(earlier.unmatched ?? []), ...(current.unmatched ?? [])].map(
       (proof) => [proof.proofId, proof],
@@ -2221,12 +2242,16 @@ const continuedConditions = (
   return {
     ...current,
     ...(unmatched.size === 0 ? {} : { unmatched: [...unmatched.values()] }),
-    rows: current.rows.map((row) => ({
-      ...row,
-      proofIds: [
-        ...new Set([...(seen.get(row.conditionId) ?? []), ...row.proofIds]),
-      ],
-    })),
+    rows: current.rows.map((row) => {
+      const before = seen.get(row.conditionId);
+      return {
+        ...row,
+        ...(before?.attachedPaths === undefined
+          ? {}
+          : { attachedPaths: before.attachedPaths }),
+        proofIds: [...new Set([...(before?.proofIds ?? []), ...row.proofIds])],
+      };
+    }),
   };
 };
 

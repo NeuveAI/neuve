@@ -447,14 +447,35 @@ const review = async (name: string, options: Options = {}) => {
     const isCount = group.keys.some(
       (key) => sectionPath(key) === "src/count.ts",
     );
+    const checkpoint = isCount && options.linkCondition;
     const assessAnswer: AssessAnswer = {
       factors: [],
-      requirements: [],
+      requirements: checkpoint
+        ? [
+            {
+              t: frame.doneWhen[0]!.text,
+              kinds: ["test-run"],
+              cites: [at(1).cite],
+              testable: true,
+              untested: "",
+              proof: [],
+              agree: true,
+            },
+          ]
+        : [],
       impact: isCount
         ? [{ s: 1, effect: "narrowed", t: MARKS.impact, cites: [at(1).cite] }]
         : [],
       classes: [
-        { S: numbers, c: "l", v: "e", F: [], R: [], person: null, gaps: null },
+        {
+          S: numbers,
+          c: "l",
+          v: "e",
+          F: [],
+          R: checkpoint ? [0] : [],
+          person: null,
+          gaps: null,
+        },
       ],
     };
     expect(assess.spec.check!(assessAnswer)).toEqual([]);
@@ -785,6 +806,9 @@ test.skipIf(graph.skip)(
     try {
       const { listed, batches } = await allSettled(world);
       expect(JSON.stringify(batches)).toContain(frame.doneWhen[0]!.text);
+      expect(batches[0]?.digest.verification).toBe(
+        "1 checkpoint across this batch's units. Records could not list proof.",
+      );
       // The first waiter needs the run gap before the ending collection is available.
       expect(listed.gaps).toContainEqual({
         kind: "proof-listing-failed",
@@ -801,7 +825,7 @@ test.skipIf(graph.skip)(
           });
           yield* publishSettled(
             ctx,
-            inputOf(batches, { totals: listed.totals }),
+            inputOf(batches, { totals: listed.totals, gaps: [...listed.gaps] }),
           );
           yield* publishSettled(
             ctx,

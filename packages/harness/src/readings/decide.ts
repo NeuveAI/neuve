@@ -14,7 +14,11 @@ import {
   type FloorOptions,
   type Move,
 } from "../lane-rule.ts";
-import { coverageOf, type NamedProof } from "../proof-state.ts";
+import {
+  coverageOf,
+  testableRequirement,
+  type NamedProof,
+} from "../proof-state.ts";
 import type {
   Anchor,
   AssessJudgement,
@@ -377,7 +381,7 @@ const storedAssess = (
           proof: r.proof,
           kinds: r.kinds,
           agree: r.agree,
-          testable: r.testable,
+          testable: testableRequirement(r),
           untested: r.untested,
           proofState: proof.proofState,
           coverageNote: proof.note,

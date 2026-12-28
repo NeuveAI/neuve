@@ -1,5 +1,5 @@
 import type { CrossBatchReport } from "../pi/cross-batch-claims.ts";
-import { sha256Hex } from "@neuve/records-core";
+import { Checkpoints, sha256Hex } from "@neuve/records-core";
 import {
   AssembledReference,
   CheckpointState,
@@ -17,7 +17,7 @@ import { z } from "zod";
 import { overlaps, requirementsProof } from "../disposition.ts";
 import { addedLines, LANE_RULE_VERSION } from "../lane-rule.ts";
 import type { ManifestHunk } from "../manifest.ts";
-import { PROOF_WEAKEST, type NamedProof } from "../proof-state.ts";
+import { coverageOf, PROOF_WEAKEST, type NamedProof } from "../proof-state.ts";
 import { clipText } from "../publish.ts";
 import { unitKeyOf } from "../publish-sections-input.ts";
 import {
@@ -1458,6 +1458,8 @@ export interface SettledInput {
   readonly collected: ReadonlyMap<string, CollectedSection>;
   /** The proof record IDs the readings listed. */
   readonly proofs: ReadonlySet<string>;
+  /** Currency by file when Records folds different copies of the same requirement. */
+  readonly proofRecords?: ReadonlyMap<string, ReadonlyMap<string, NamedProof>>;
   readonly proofListingGap?: RunGap | undefined;
   /**
    * The readings' plan was dropped, so no reading was made and the run's gap says why
@@ -2463,6 +2465,44 @@ export const settledBatches = (input: SettledInput): SettledOutput => {
     (s) => s.cause === "excluded" && s.decision === null,
   );
   const placed = input.sections.filter((s) => !unnamed.includes(s));
+  // Keep the full class for the recorded lane trail. The proof text, citations and digest
+  // speak only for requirements Records places here, including across Map groups.
+  const assessed = placed.flatMap(({ section, decision }) =>
+    decision?.settled && decision.entry.assess !== null
+      ? [
+          {
+            entry: decision.entry,
+            ownedRanges: ownedRangesOf(section, hunks),
+            path: section.path,
+          },
+        ]
+      : [],
+  );
+  const checkpoints = Checkpoints.placeRequirements(
+    assessed.map((section) => [section]),
+  );
+  const reports = new Map(
+    assessed.map(({ entry, path }, i) => {
+      const assess = entry.assess!;
+      const records = input.proofRecords?.get(path);
+      const requirements = checkpoints[i]!.map(({ requirement: r }) => {
+        if (!records) return r;
+        const { coverage, proofState } = coverageOf(r, records);
+        return { ...r, coverage, proofState };
+      });
+      return [
+        entry.key,
+        {
+          ...entry,
+          assess: {
+            ...assess,
+            easeOfValidation: { ...assess.easeOfValidation, requirements },
+          },
+        },
+      ] as const;
+    }),
+  );
+  const reporting = (entry: SectionEntry) => reports.get(entry.key) ?? entry;
   const groups = batchGroups(input.groups, input.sections);
   const order = [
     ...groups.map((group) => group.id),
@@ -2655,7 +2695,9 @@ export const settledBatches = (input: SettledInput): SettledOutput => {
       members.map((m) => ({
         path: m.section.path,
         order: m.section.first,
-        decision: m.decision!,
+        decision: m.decision?.settled
+          ? { ...m.decision, entry: reporting(m.decision.entry) }
+          : m.decision!,
       })),
     );
     const byKey = new Map(members.map((m) => [m.section.key, m]));
@@ -2971,7 +3013,7 @@ export const settledBatches = (input: SettledInput): SettledOutput => {
         stratum: input.frame.stratum,
         entries: unit.sectionKeys.flatMap((key) => {
           const decision = byKey.get(key)?.decision;
-          return decision?.settled === true ? [decision.entry] : [];
+          return decision?.settled === true ? [reporting(decision.entry)] : [];
         }),
         titles: new Map(
           unit.sectionKeys.map((key) => [
@@ -3179,13 +3221,15 @@ export const settledBatches = (input: SettledInput): SettledOutput => {
         members.flatMap((m) =>
           m.decision?.settled === true
             ? (
-                m.decision.entry.assess?.easeOfValidation.requirements ?? []
+                reporting(m.decision.entry).assess?.easeOfValidation
+                  .requirements ?? []
               ).map((r) => ({
                 requirement: r.requirement,
                 state: r.proofState,
               }))
             : [],
         ),
+        input.proofListingGap !== undefined,
       ),
       obligations: obligationsOf(unitsOut),
       unitOf: (hunk) => unitOfHunk.get(hunk),

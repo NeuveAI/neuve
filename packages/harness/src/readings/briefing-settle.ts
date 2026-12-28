@@ -352,12 +352,15 @@ export const verificationOf = (
     readonly requirement: string;
     readonly state: string;
   }>,
+  proofListingFailed = false,
 ): string => {
   const distinct = new Map(
     checkpoints.map((c) => [JSON.stringify([c.requirement, c.state]), c.state]),
   );
   const states = [...distinct.values()];
   if (states.length === 0) return "No unit of this batch names a checkpoint.";
+  if (proofListingFailed)
+    return `${states.length} ${states.length === 1 ? "checkpoint" : "checkpoints"} across this batch's units. Records could not list proof.`;
   const parts = STATE_WORDS.flatMap(([state, words]) => {
     const n = states.filter((s) => s === state).length;
     return n === 0 ? [] : [`${n} ${words}`];

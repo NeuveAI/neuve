@@ -45,6 +45,7 @@ const manifestOf = (packet: Packet) =>
     const read = yield* blobs.get(packet.refs[0].ref.slice("blob:".length));
     if (read._tag === "Pruned") throw new Error("pruned");
     return JSON.parse(new TextDecoder().decode(read.bytes)) as {
+      conditions?: { rows: Array<{ attachedPaths?: string[] }> };
       batches: Array<Record<string, unknown>>;
       gaps: Array<{ id: string; kind: string }>;
       sequence: { ordinal: number; base: string | null };
@@ -372,7 +373,14 @@ test("pending and unreadable conditions keep earlier proof through a follow-on",
         ? [{ proofId: "other", reason: "wording-differs" as const }]
         : []),
     ],
-    rows: [{ conditionId: "one", text: "Change names.", proofIds }],
+    rows: [
+      {
+        conditionId: "one",
+        text: "Change names.",
+        proofIds,
+        ...(proofIds.length ? { attachedPaths: ["src/original.ts"] } : {}),
+      },
+    ],
   });
   const result = await store.run(
     Effect.gen(function* () {
@@ -391,6 +399,7 @@ test("pending and unreadable conditions keep earlier proof through a follow-on",
       return {
         refusal,
         earlier,
+        manifest: yield* manifestOf((yield* packetsOf(first.cycleId)).at(-1)!),
         later: yield* PublishedPackets.readStanding(first.cycleId),
       };
     }),
@@ -400,6 +409,9 @@ test("pending and unreadable conditions keep earlier proof through a follow-on",
     { reason: "pending" },
   ]);
   expect(result.later?.undecoded).toMatchObject([{ part: "guided" }]);
+  expect(result.manifest.conditions?.rows[0]?.attachedPaths).toEqual([
+    "src/original.ts",
+  ]);
   expect(result.later?.conditions?.rows[0]).toMatchObject({
     proofIds: ["held"],
     gaps: [{ reason: "unavailable" }],
@@ -749,6 +761,60 @@ test("a later sequence in the cycle writes no packet until its ending call", asy
   expect(result.ending.packetEventId).toBe(last.id);
   expect(result.read?.eventId).toBe(last.id);
   expect(result.read?.complete).toBe(true);
+});
+
+// Listing failed in one run only. A later successful listing cannot tell what its batches saw.
+test("one listing failure stays with the original run’s batches after a follow-on", async () => {
+  const store = scratch();
+  const { a, b, c } = threeBatches();
+  const result = await store.run(
+    Effect.gen(function* () {
+      const first = store.ctx();
+      const gaps = [
+        {
+          key: "proof-listing-failed",
+          kind: "proof-listing-failed",
+          detail: "Records could not list proof.",
+        },
+      ];
+      yield* publishSettled(first, inputOf([a], { gaps }));
+      yield* publishSettled(first, inputOf([b], { gaps }));
+      const next = store.ctx();
+      yield* publishSettled(next, inputOf([c], { ending: true }));
+      return {
+        first: first.runId,
+        next: next.runId,
+        logs: first.log
+          .read()
+          .filter(
+            (row) =>
+              row.type === "gap" && row["kind"] === "proof-listing-failed",
+          ),
+        packets: yield* Effect.forEach(
+          yield* packetsOf(first.cycleId),
+          manifestOf,
+        ),
+        packet: yield* PublishedPackets.readStanding(first.cycleId),
+      };
+    }),
+  );
+  expect(result.logs).toHaveLength(1);
+  expect(result.packets).toHaveLength(3);
+  const listed = result.packets.map((packet) =>
+    packet.gaps.filter((gap) => gap.kind === "proof-listing-failed"),
+  );
+  expect(listed[0]).toHaveLength(1);
+  expect(listed).toEqual([listed[0]!, listed[0]!, listed[0]!]);
+  if (result.packet?.kind !== "packet.published@2")
+    throw new Error("Missing published review");
+  expect(
+    result.packet.gaps
+      .filter((gap) => gap.payload.kind === "proof-listing-failed")
+      .map((gap) => gap.attribution.runId),
+  ).toEqual([result.first]);
+  expect(
+    result.packet.batches.map((batch) => batch.publishedBy?.runId),
+  ).toEqual([result.first, result.first, result.next]);
 });
 
 // A follow-on run continues its sequence: its first packet starts with the earlier run's

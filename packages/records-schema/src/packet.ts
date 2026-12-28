@@ -705,6 +705,8 @@ export const PacketConditions = z.strictObject({
       conditionId: z.string(),
       text: z.string(),
       proofIds: z.array(z.string()),
+      /** Earlier files checked for currency when a proof explicitly names this condition. */
+      attachedPaths: z.array(z.string()).optional(),
       skipped: z.enum(["past-the-limit", "no-frame-row"]).optional(),
     }),
   ),

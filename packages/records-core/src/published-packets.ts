@@ -2640,7 +2640,17 @@ const readPacketV2 = (
       });
     }
     // Once over the whole packet, written back to each unit by its batch and place.
-    const placed = yield* sectionCheckpoints({ units: placing, check });
+    const placed = yield* sectionCheckpoints({
+      units: placing,
+      check,
+      attached: new Map(
+        manifest?.conditions?.rows.flatMap(({ conditionId, attachedPaths }) =>
+          attachedPaths === undefined
+            ? []
+            : [[conditionId, attachedPaths] as const],
+        ),
+      ),
+    });
     placing.forEach(({ units, at }, index) => {
       units[at] = { ...units[at]!, ...placed[index]! };
     });

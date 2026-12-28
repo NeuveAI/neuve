@@ -13,7 +13,7 @@ import {
   type TaskOutcome,
   type TaskRuntime,
 } from "@earendil-works/pi-durable";
-import { Computations, Proofs } from "@neuve/records-core";
+import { Checkpoints, Computations, Proofs } from "@neuve/records-core";
 import { SharedWork } from "@neuve/records-core/shared-work";
 import { Effect, Option } from "effect";
 import { blobStructures, structureKeyOf } from "../../blob-structure.ts";
@@ -61,6 +61,7 @@ import {
 } from "../../pipeline.ts";
 import {
   attachedByPath,
+  attachedPathsByCondition,
   conditionIdsOf,
   packetConditions,
   cycleConditions,
@@ -1290,6 +1291,7 @@ const proofsFor = async (
   ctx: Ctx,
   run: Run,
   paths: ReadonlyArray<string>,
+  afterFrame: boolean,
   signal?: AbortSignal,
 ): Promise<ReadonlyArray<ReadingProof>> => {
   const listing = await listedProofs(ctx, run, signal);
@@ -1305,11 +1307,11 @@ const proofsFor = async (
       }),
     signal,
   );
-  // Keep the original ID even when it names no condition in force. Only unnamed proof can
-  // match by wording.
+  // Assess can run before Frame settles inferred conditions. Its snapshot must never supply
+  // the list in force for Lane review or for the publication.
   const inForce = await remembered(
     ctx,
-    "conditions",
+    afterFrame ? "conditions" : "conditions-before-frame",
     (shared) => run(cycleConditions(ctx), shared),
     signal,
   );
@@ -1317,14 +1319,7 @@ const proofsFor = async (
     inForce.conditions.map((condition) => condition.conditionId),
   );
   // The files each condition in force is attached to, by an earlier review.
-  const attachedPaths = new Map<string, Set<string>>();
-  for (const attachment of inForce.attached)
-    attachedPaths.set(
-      attachment.conditionId,
-      (attachedPaths.get(attachment.conditionId) ?? new Set()).add(
-        attachment.path,
-      ),
-    );
+  const attachedPaths = attachedPathsByCondition(inForce);
   const setAside = listed
     .filter(
       (proof) =>
@@ -1339,7 +1334,7 @@ const proofsFor = async (
       .filter((row) => row.type === "conditions.set-aside")
       .flatMap((row) => row["proofIds"] as ReadonlyArray<string>),
   );
-  if (setAside.some((id) => !logged.has(id)))
+  if (afterFrame && setAside.some((id) => !logged.has(id)))
     ctx.log.write({
       type: "conditions.set-aside",
       cycleId: ctx.cycleId,
@@ -1350,6 +1345,7 @@ const proofsFor = async (
   for (const proof of listed) {
     const byPath: Record<string, string> = {};
     const scopeItem = proof.requirement.scopeItem;
+    if (afterFrame && scopeItem != null && !conditions.has(scopeItem)) continue;
     const alsoAttached = [
       ...(scopeItem == null ? [] : (attachedPaths.get(scopeItem) ?? [])),
     ];
@@ -1467,9 +1463,19 @@ export const assessOf = async (
   signal?: AbortSignal,
 ): Promise<Map<string, AssessJudgement | undefined>> => {
   const out = new Map<string, AssessJudgement | undefined>();
+  const inForce = await remembered(
+    ctx,
+    "conditions",
+    (shared) => run(cycleConditions(ctx), shared),
+    signal,
+  );
   for (const key of keys) {
     const stored = await run(storedOutput(ctx, key, AssessStored), signal);
-    for (const { key: section, outcome } of assessOutcomes(stored, plan))
+    for (const { key: section, outcome } of assessOutcomes(
+      stored,
+      plan,
+      inForce.conditions,
+    ))
       if (outcome.judged) out.set(section, outcome.judgement);
   }
   return out;
@@ -1486,16 +1492,30 @@ export const assessedOf = async (
 ) => {
   const sections = new Map(plan.sections.map((s) => [s.key, s]));
   const assessed = new Map<string, AssessText>();
-  const requirements = new Map<string, RowBasis["requirements"]>();
+  const files = new Map<
+    string,
+    Checkpoints.PlacedSection<
+      AssessJudgement["easeOfValidation"]["requirements"][number]
+    >[]
+  >();
   for (const [key, judgement] of await assessOf(ctx, run, plan, keys, signal)) {
     const section = sections.get(key);
     if (judgement === undefined || section === undefined) continue;
     assessed.set(key, assessTextOf(judgement, { section, hunks }));
-    requirements.set(section.path, [
-      ...(requirements.get(section.path) ?? []),
-      ...judgement.easeOfValidation.requirements,
-    ]);
+    const held = files.get(section.path) ?? [];
+    held.push({
+      entry: { key, assess: judgement },
+      ownedRanges: ownedRangesOf(section, hunks),
+    });
+    files.set(section.path, held);
   }
+  const placed = Checkpoints.placeRequirements([...files.values()]);
+  const requirements = new Map(
+    [...files.keys()].map((path, i) => [
+      path,
+      placed[i]!.map((p) => p.requirement),
+    ]),
+  );
   return { assessed, requirements };
 };
 
@@ -1689,7 +1709,13 @@ export const readingStep = async (
       doneWhen,
     );
   }
-  const proofs = await proofsFor(ctx, run, group.paths, signal);
+  const proofs = await proofsFor(
+    ctx,
+    run,
+    group.paths,
+    input.kind === "lane-review",
+    signal,
+  );
   const only = input.params.part === "reread" ? input.params.only : undefined;
   // Scope and tests, as the run's configuration froze it: the two readings' own steps (a read and
   // its re-read) render and answer with it; a claim check above never does.
