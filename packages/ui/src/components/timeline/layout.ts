@@ -20,6 +20,7 @@ import {
 } from "../blocks";
 import { fonts, parseSegments, VERSION } from "../blocks/parse";
 import { detailsId, heightBelow, ROW_HEIGHT as TOOL_ROW_HEIGHT } from "../blocks/tool-layout";
+import { touchScreen } from "../../lib/control-height";
 import { SMALL_FONT } from "../blocks/constants";
 import { measureReactions } from "../reactions/measure";
 import { TURN_SUMMARY_CARD_GAP, turnSummaryHeight } from "../turn-summary/layout";
@@ -78,9 +79,10 @@ let stream = new Map<string, Promise<Block[]>>();
 // measured while a web font is still loading keeps fallback widths until every cache drops them.
 let fontEpoch = 0;
 let fontStale = false;
-let fontListeners = new Set<() => void>();
+let measureListeners = new Set<() => void>();
 
-function refont() {
+/** Drops every height worked out so far, for when text or controls start to draw at another size. */
+function remeasure() {
 	clearCache();
 	cache.clear();
 	parsed.clear();
@@ -88,19 +90,24 @@ function refont() {
 	measureCache = new WeakMap();
 	fontEpoch++;
 	fontStale = false;
-	for (let listener of fontListeners) listener();
+	for (let listener of measureListeners) listener();
 }
 
-function onFonts(listener: () => void): () => void {
-	if (!fontListeners.size) document.fonts.addEventListener("loadingdone", refont);
-	fontListeners.add(listener);
+function onRemeasure(listener: () => void): () => void {
+	if (!measureListeners.size) {
+		document.fonts.addEventListener("loadingdone", remeasure);
+		touchScreen()?.addEventListener("change", remeasure);
+	}
+	measureListeners.add(listener);
 	// A font that the render requested can finish loading before this subscription sees its event.
 	void document.fonts.ready.then(() => {
-		if (fontStale && document.fonts.check(fonts().font)) refont();
+		if (fontStale && document.fonts.check(fonts().font)) remeasure();
 	});
 	return () => {
-		fontListeners.delete(listener);
-		if (!fontListeners.size) document.fonts.removeEventListener("loadingdone", refont);
+		measureListeners.delete(listener);
+		if (measureListeners.size) return;
+		document.fonts.removeEventListener("loadingdone", remeasure);
+		touchScreen()?.removeEventListener("change", remeasure);
 	};
 }
 
@@ -570,7 +577,7 @@ function useBlockMap(
 	}, [memo]);
 
 	useEffect(() =>
-		onFonts(() => {
+		onRemeasure(() => {
 			prev.current = new Map();
 			setTick(tick => tick + 1);
 		}), []);

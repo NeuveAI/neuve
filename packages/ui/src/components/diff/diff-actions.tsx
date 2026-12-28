@@ -90,8 +90,6 @@ function PrAction({
 				type="button"
 				variant="outline"
 				size="sm"
-				primaryClassName="disabled:opacity-100"
-				triggerClassName="disabled:opacity-100"
 				contentClassName="inline-[max-content]"
 				disabled={creatingPr || !onCreatePr}
 				onClick={onCreatePr}
@@ -112,7 +110,6 @@ function PrAction({
 			type="button"
 			variant="outline"
 			size="sm"
-			className="disabled:opacity-100"
 			disabled={creatingPr || !onCreatePr}
 			onClick={onCreatePr}
 		>

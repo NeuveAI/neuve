@@ -49,7 +49,6 @@ export function GitActionButton({ action, variant, className, primaryClassName }
 			)}
 		</>
 	);
-	const primary = cn("disabled:opacity-100", primaryClassName);
 	if (!menu?.length) {
 		return (
 			<Button
@@ -57,7 +56,7 @@ export function GitActionButton({ action, variant, className, primaryClassName }
 				variant={variant}
 				size="sm"
 				title={title}
-				className={cn(className, primary)}
+				className={cn(className, primaryClassName)}
 				disabled={pending || !onClick}
 				onClick={onClick}
 			>
@@ -72,8 +71,8 @@ export function GitActionButton({ action, variant, className, primaryClassName }
 			size="sm"
 			title={title}
 			className={className}
-			primaryClassName={primary}
-			triggerClassName="text-muted-foreground disabled:opacity-100"
+			primaryClassName={primaryClassName}
+			triggerClassName="text-muted-foreground"
 			contentClassName="inline-[max-content]"
 			disabled={pending || !onClick}
 			onClick={onClick}

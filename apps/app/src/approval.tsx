@@ -104,18 +104,18 @@ export function ApprovalCard({ view, mayAnswer, owner, sending, error, answer, r
 						<Button
 							size="sm"
 							variant="secondary"
-							className="aria-disabled:opacity-50"
-							aria-disabled={!!sending || undefined}
-							onClick={() => !sending && answer("deny")}
+							disabled={!!sending}
+							focusableWhenDisabled
+							onClick={() => answer("deny")}
 						>
 							{sending === "deny" ? "Denying…" : "Deny"}
 						</Button>
 						{!view.unreadable && (
 							<Button
 								size="sm"
-								className="aria-disabled:opacity-50"
-								aria-disabled={!!sending || undefined}
-								onClick={() => !sending && answer("allow")}
+								disabled={!!sending}
+								focusableWhenDisabled
+								onClick={() => answer("allow")}
 							>
 								{sending === "allow" ? "Allowing…" : "Allow"}
 							</Button>

@@ -6,6 +6,8 @@
 @custom-variant dark (&:is(.dark *));
 @custom-variant touch (@media (pointer: coarse));
 @custom-variant notouch (@media (hover: hover));
+/* A control that takes no press now, in or out of the Tab order. */
+@custom-variant unavailable (&:is(:disabled, [aria-disabled="true"]));
 
 @utility shadow-surface {
 	box-shadow: var(--shadow-surface);
@@ -118,7 +120,8 @@
 	--font-sans: "Geist Variable", "Geist", system-ui, sans-serif;
 	--font-mono: "Geist Mono Variable", "Geist Mono", ui-monospace, monospace;
 
-	/* The least height of a field, a select or a menu row on a touch screen. */
+	/* The least height of a button, a field, a select or a menu row on a touch screen, and a button's
+	   least width, but where `--button-touch` gives another. lib/control-height.ts has it in px. */
 	--spacing-touch: 2.75rem;
 	/* The title bar across the top of a page or channel. */
 	--spacing-bar: 2rem;
@@ -245,6 +248,12 @@
 		-webkit-touch-callout: none !important;
 		-webkit-app-region: no-drag;
 		-webkit-tap-highlight-color: transparent;
+	}
+
+	/* What went wrong, and a value a person may need elsewhere, can be selected and copied. */
+	:is([role="alert"], dd),
+	:is([role="alert"], dd) * {
+		user-select: text;
 	}
 
 	::selection {

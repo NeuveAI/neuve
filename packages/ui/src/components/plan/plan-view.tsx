@@ -386,7 +386,6 @@ export function PlanView({ plan, text, error, approve, comments, send, className
 						{send && kept > 0 && (
 							<Button
 								variant="outline"
-								className="aria-disabled:opacity-50"
 								aria-disabled={send.sending || undefined}
 								onClick={() => {
 									if (send.sending) return;
@@ -399,7 +398,6 @@ export function PlanView({ plan, text, error, approve, comments, send, className
 						)}
 						{approve && (
 							<Button
-								className="aria-disabled:opacity-50"
 								aria-disabled={approveOff || undefined}
 								title={approve.blocked}
 								onClick={() => {

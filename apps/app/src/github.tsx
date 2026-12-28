@@ -642,7 +642,7 @@ export function Github(
 	}
 	return (
 		<section className="flex h-full min-h-0 flex-col bg-background">
-			<header className="flex h-bar shrink-0 items-center gap-3 border-b pr-2 electrobun-webkit-app-region-drag">
+			<header className="[--button-touch:0px] flex h-bar shrink-0 items-center gap-3 border-b pr-2 electrobun-webkit-app-region-drag">
 				<div className="flex h-full w-8 shrink-0 items-center justify-center border-r electrobun-webkit-app-region-no-drag">
 					<Button
 						variant="ghost"

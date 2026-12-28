@@ -40,6 +40,7 @@ import { iconFor } from "../../lib/tool-icon";
 import { agentColor, agentLabel } from "../../lib/agent";
 import { reviewPath, useReviewOpen } from "../../lib/review-link";
 import { recordTime } from "../../lib/time";
+import { controlHeight } from "../../lib/control-height";
 import { cn } from "../../lib/utils";
 import {
 	type AgentTurn,
@@ -121,7 +122,8 @@ let ids = new WeakMap<Block, string>();
 let seq = 0;
 /** How far the floating toolbar overlaps the top edge of the message bubble. */
 const OVERLAP = 10;
-const TOOLBAR_HEIGHT = 30;
+/** The space a message's buttons have around them in their bar, with its border. */
+const TOOLBAR_FRAME = 6;
 /** Sticky top offset for long Ace turns — matches the avatar's `sticky top-3`. */
 const STICKY_TOP = 12;
 const VIEWPORT_PAD = 8;
@@ -252,6 +254,7 @@ function FloatingToolbar(
 	}, [align, sticky, width]);
 
 	let right = align === "right";
+	let height = TOOLBAR_FRAME + controlHeight(24);
 	let transform = [
 		shift ? `translateX(${shift}px)` : "",
 		sticky ? `translateY(calc(-100% + ${OVERLAP}px))` : "",
@@ -271,9 +274,9 @@ function FloatingToolbar(
 				[right ? "insetInlineEnd" : "insetInlineStart"]: -OFFSET,
 				...(sticky
 					? {
-						blockSize: TOOLBAR_HEIGHT,
-						marginBlockEnd: -TOOLBAR_HEIGHT,
-						top: STICKY_TOP + TOOLBAR_HEIGHT - OVERLAP,
+						blockSize: height,
+						marginBlockEnd: -height,
+						top: STICKY_TOP + height - OVERLAP,
 					}
 					: { bottom: `calc(100% - ${OVERLAP}px)` }),
 			}}

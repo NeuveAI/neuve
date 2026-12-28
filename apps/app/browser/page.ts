@@ -319,9 +319,15 @@ export class Page {
 		await this.tab.send("Input.synthesizeTapGesture", { x, y, duration: 1_200, gestureSourceType: "touch" });
 	}
 
+	/** Makes the page a touch screen's from here on, with a finger for a pointer. */
+	async touch(): Promise<void> {
+		await this.tab.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
+		await this.wait("a coarse pointer", () => this.tab.evaluate<boolean>("matchMedia('(pointer: coarse)').matches"));
+	}
+
 	/** Taps a point with a finger, on a page that from here on is a touch screen's. */
 	async tap({ x, y }: Pick<Found, "x" | "y">): Promise<void> {
-		await this.tab.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
+		await this.touch();
 		await this.tab.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y, force: 0.5 }] });
 		await this.tab.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
 	}

@@ -7,6 +7,7 @@ import { buttonVariants } from "../../lib/button-variants";
 import { cn } from "../../lib/utils";
 import { Spinner } from "../../ui/spinner";
 import { Button } from "../../ui/button";
+import { controlHeight } from "../../lib/control-height";
 import { FONT } from "../blocks/constants";
 
 import { CARD, CARD_HEAD, RequestCard, RequestCardBody, RequestCardFooter, RequestCardHead } from "./card";
@@ -43,7 +44,6 @@ const LANE_BAR = 6;
 const LANE_GAP = 8;
 const LANE_ROW_GAP = 4;
 const FOOT_GAP = 8;
-const BUTTON = 24;
 const BUTTON_PAD_X = 8;
 const BUTTON_GAP = 6;
 const BUTTON_ROW_GAP = 6;
@@ -182,7 +182,7 @@ function footer(
 	let used = 0;
 	let widest = 0;
 	for (let action of actions) {
-		let width = natural(action.label, 12, 500) + BUTTON_PAD_X * 2 + BUTTON_SLACK;
+		let width = Math.max(controlHeight(0), natural(action.label, 12, 500) + BUTTON_PAD_X * 2 + BUTTON_SLACK);
 		let row = rows.at(-1);
 		if (row && used + BUTTON_GAP + width <= inner) {
 			row.push(action);
@@ -197,7 +197,7 @@ function footer(
 	// Actions alone sit in rows; a status alone wraps; both share a row only when they fit in one.
 	let inline = !status || (rows.length === 1 && text + FOOT_GAP + widest + SLACK <= inner);
 	let statusHeight = status && !inline ? lines(status, 12, LINE, inner) : LINE;
-	let buttons = rows.length * BUTTON + Math.max(0, rows.length - 1) * BUTTON_ROW_GAP;
+	let buttons = rows.length * controlHeight(24) + Math.max(0, rows.length - 1) * BUTTON_ROW_GAP;
 	let body = !rows.length
 		? statusHeight
 		: inline
@@ -606,12 +606,12 @@ function ActionControl({ action, actions }: { action: Action; actions: ReviewAct
 		<Button
 			size="sm"
 			variant={variant}
-			className="min-w-0 max-w-full truncate aria-disabled:opacity-50"
-			// Still focusable while it asks or can't, so focus stays and the reason can be read.
-			aria-disabled={!allowed || asking || undefined}
-			title={allowed ? undefined : NOT_ALLOWED}
+			className="min-w-0 max-w-full truncate"
+			unavailable={allowed ? null : NOT_ALLOWED}
+			disabled={asking}
+			focusableWhenDisabled
 			onClick={() => {
-				if (!actions || !allowed || asking) return;
+				if (!actions) return;
 				setAsking(true);
 				// The app reports a failure; the button is ready again either way.
 				void actions.again(action.review, action.source).finally(() => setAsking(false));

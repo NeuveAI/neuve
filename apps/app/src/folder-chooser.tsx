@@ -183,7 +183,6 @@ export function ChooseFolder({ title, start, onChoose, onError, onReset, disable
 				// The focus stays while the host is asked, for the answer to come back to.
 				focusableWhenDisabled={busy || asking}
 				aria-busy={asking || undefined}
-				className="data-disabled:opacity-50"
 				onClick={(event) => void pick(event.currentTarget)}
 				{...props}
 			/>

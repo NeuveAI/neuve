@@ -54,7 +54,7 @@ function Step({ label, step, children }: { label: string; step?: CanvasStep; chi
 /** The bar over a live canvas: its title, Undo, Redo, and the list of its changes. */
 export function CanvasBar({ title, undo, redo, changes, onBack }: CanvasBarProps) {
 	return (
-		<header className="flex h-10 shrink-0 items-center gap-1 border-b border-border pr-2 pl-4">
+		<header className="flex h-10 touch:h-auto shrink-0 items-center gap-1 border-b border-border pr-2 pl-4">
 			<h2 className="min-w-0 flex-1 truncate text-sm font-medium">{title}</h2>
 			<Step label="Undo" step={undo}><IconUndo aria-hidden /></Step>
 			<Step label="Redo" step={redo}><IconRedo aria-hidden /></Step>
