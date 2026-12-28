@@ -3585,10 +3585,22 @@ test("equal reading evidence shares step keys across runs, and changed evidence 
   );
   expect(keyOf(mixedAssess)).not.toBe(PARENT.assess);
   expect(keyOf(mixedReview)).not.toBe(PARENT.review);
+  // The empty-list wording is inside a content-addressed block. Restore its tag and text together.
+  const priorTask = mixedReview.spec.task.replace(
+    dataBlock("done-when", {}, "No conditions were selected for this reading."),
+    dataBlock("done-when", {}, "None were given."),
+  );
+  const priorReview = {
+    ...mixedReview,
+    spec: { ...mixedReview.spec, task: priorTask },
+    inputs: { ...mixedReview.inputs, task: sha256Hex(priorTask) },
+  };
+  expect(mixedReview.inputs.task).toBe(sha256Hex(mixedReview.spec.task));
+  expect(keyOf(mixedReview)).not.toBe(keyOf(priorReview));
   // Restoring the parent's prompt, budget and stored inputs recovers the pins.
   for (const [step, parent, back] of [
     [mixedAssess, PARENT.assess, { opVersion: 6, turnLimit: 2, answer: 6 }],
-    [mixedReview, PARENT.review, { opVersion: 5, turnLimit: 3, answer: 4 }],
+    [priorReview, PARENT.review, { opVersion: 5, turnLimit: 3, answer: 4 }],
   ] as const)
     expect(
       keyOf({
