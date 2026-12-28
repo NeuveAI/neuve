@@ -313,9 +313,9 @@ const holdAction: Record<Worker.HoldReason, string> = {
   "route-policy": "Check the routing policy for the requested route.",
   credential: "Start a worker with the requested route’s credential.",
   "account-unreadable":
-    "The worker could not check the account. Run neuve auth status.",
+    "The worker could not check the account. Run neuve auth status <account> --check for a named account.",
   "account-check": "Waiting for the shared account check.",
-  "sign-in": "Sign in to the requested account with neuve auth login.",
+  "sign-in": "Run neuve auth login <account> for a named account.",
   runtime: "Start a worker with the requested runtime available.",
   resume: "The worker will try to resume at its next check.",
   unknown: "Reason unknown. Check neuve worker status.",
@@ -375,8 +375,19 @@ export const reviewWait = (location: StoreLocation) =>
           ? `held: worker pid ${held.pid} holds it for ${held.route}. ${held.credential}`
           : `held: worker pid ${held.pid} lacks ${held.credential} for ${held.route}; a worker that has it picks the job up`;
       }
-      if (hold)
-        return `held ${hold.phase === "handler" ? "by the running handler" : "before start"}. ${holdAction[hold.reason]}`;
+      if (hold) {
+        // A handler may be waiting on a different account from the admission file.
+        const provider =
+          hold.phase === "admission" ? held?.provider : undefined;
+        let action = holdAction[hold.reason];
+        if (provider === undefined || provider === "openai") {
+          if (hold.reason === "account-unreadable")
+            action += " For the OpenAI sign-in, run neuve auth status openai.";
+          if (hold.reason === "sign-in")
+            action += " For the OpenAI sign-in, run neuve auth login openai.";
+        }
+        return `held ${hold.phase === "handler" ? "by the running handler" : "before start"}. ${action}`;
+      }
       const running = status.slots.interactive;
       return !follow && status.holds && running && running.seq !== seq
         ? `Queued behind job ${running.seq} in the interactive slot.`

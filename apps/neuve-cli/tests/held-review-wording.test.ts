@@ -5,9 +5,11 @@ import { Database } from "bun:sqlite";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { Effect } from "effect";
+import { Effect, Option } from "effect";
 import {
   JobQueue,
+  Log,
+  sha256Hex,
   Starter,
   Worker,
   mintUlid,
@@ -15,7 +17,8 @@ import {
 } from "@neuve/records-core";
 import { heldReviewsPath, type HeldReview } from "@neuve/harness/held-reviews";
 import { execute, withStore } from "../src/records-cli.ts";
-import { follow } from "../src/review-cli.ts";
+import { receipt } from "../../../packages/records-core/tests/review-fixtures.ts";
+import { follow, showOutput } from "../src/review-cli.ts";
 import { runJobsCli } from "../src/worker-cli.ts";
 
 const cleanups: (() => void)[] = [];
@@ -147,13 +150,52 @@ for (const provider of ["claude", "openai"] as const)
     expect(closed).toBe(true);
     // Terminal state wins even with an old status file. A later waiting job uses live slot and hold data.
     expect((await inspect(job.seq)).note).toBeUndefined();
+    // A worker can stop after recording the result but before completing the queue job.
+    const runId = mintUlid();
+    const runKey = sha256Hex(runId);
+    const attribution = {
+      cycleId: mintUlid(),
+      range: {
+        baseRef: "main",
+        baseOid: "1".repeat(40),
+        headOid: "2".repeat(40),
+      },
+    };
+    const event = { actor: "a".repeat(64), occurredAt: at };
     const next = await execute(
       withStore(
         repo,
         "write",
-        JobQueue.JobQueue.use((queue) =>
-          queue.enqueue({ kind: "review.run@2", dedupeKey: "next" }),
-        ).pipe(Effect.provide(JobQueue.layer)),
+        Effect.gen(function* () {
+          yield* Log.append([
+            {
+              ...event,
+              id: runId,
+              kind: "review.requested@1",
+              idempotencyKey: `request:${runId}`,
+              attribution,
+              payload: {
+                runKey,
+                generation: 0,
+                pipeline: { version: 10, config: {} },
+              },
+            },
+          ]);
+          const queue = yield* JobQueue.JobQueue;
+          const taken = Option.getOrThrow(yield* queue.take(["review.run@2"]));
+          yield* Log.append([
+            {
+              ...event,
+              id: mintUlid(),
+              kind: "run.completed@1",
+              idempotencyKey: `review:${runId}:run.completed`,
+              attribution: { ...attribution, runId },
+              payload: { ...receipt(runKey, 0), jobSeq: taken.seq },
+            },
+          ]);
+          yield* queue.recoverStalled;
+          return { job: taken };
+        }).pipe(Effect.provide(JobQueue.layer)),
       ),
     );
     writeFileSync(
@@ -189,16 +231,39 @@ for (const provider of ["claude", "openai"] as const)
     status.holds = [
       { seq: next.job.seq, phase: "admission", reason: "account-unreadable" },
     ];
-    expect((await inspect(next.job.seq)).note).toBe(
-      "held before start. The worker could not check the account. Run neuve auth status.",
+    const action =
+      "The worker could not check the account. Run neuve auth status <account> --check for a named account.";
+    const note = (await inspect(next.job.seq)).note;
+    expect(note).toContain(`held before start. ${action}`);
+    expect(note.includes("neuve auth status openai")).toBe(
+      provider === "openai",
     );
     output.length = 0;
     expect(await runJobsCli(["--repo", repo])).toBe(0);
-    expect(output.join("")).toContain(
-      "The worker could not check the account. Run neuve auth status.",
-    );
+    expect(output.join("")).toContain(action);
     expect(output.join("")).not.toContain("/private/fixture");
-    writeFileSync(path, JSON.stringify([{ ...held, seq: next.job.seq }]));
+    // A handler can be waiting on another account. Never direct it to an earlier admission's account.
+    for (const reason of ["account-unreadable", "sign-in"] as const) {
+      status.holds = [{ seq: next.job.seq, phase: "handler", reason }];
+      const message = (await inspect(next.job.seq)).note;
+      expect(message).toContain("held by the running handler");
+      expect(message).not.toContain("/private/fixture");
+      if (reason === "account-unreadable") {
+        expect(message).toContain(action);
+        expect(message).toContain("neuve auth status openai");
+      } else {
+        expect(message).toContain("neuve auth login <account>");
+        expect(message).toContain("neuve auth login openai");
+      }
+    }
+    const specific =
+      provider === "claude"
+        ? "The Claude Code sign-in of account fixture is not-signed-in; run `neuve auth login fixture`"
+        : "the Neuve sign-in (neuve auth login openai)";
+    writeFileSync(
+      path,
+      JSON.stringify([{ ...held, seq: next.job.seq, credential: specific }]),
+    );
     status.holds = [
       {
         seq: next.job.seq,
@@ -206,7 +271,51 @@ for (const provider of ["claude", "openai"] as const)
         reason: provider === "claude" ? "sign-in" : "credential",
       },
     ];
-    expect((await inspect(next.job.seq)).note).toContain(credential);
+    expect((await inspect(next.job.seq)).note).toContain(specific);
+    const checkShow = async (state: string, reason?: string) => {
+      const shown = await showOutput(repo, runId, true);
+      const text = await showOutput(repo, runId, false);
+      if (!("json" in shown) || !("lines" in text))
+        throw new Error("Missing review output");
+      const saved = JSON.parse(shown.json);
+      expect(saved.outcome).toBe("completed");
+      expect(text.lines.join("\n")).toContain(
+        `Run ${runId} (generation 0, job ${next.job.seq}): completed`,
+      );
+      if (state === "completed") {
+        expect(saved.job).toBeUndefined();
+        expect(text.lines.join("\n")).not.toContain(`Job ${next.job.seq} `);
+        return;
+      }
+      expect(saved.job).toMatchObject({ seq: next.job.seq, state });
+      if (reason) expect(saved.job.note).toContain(reason);
+      expect(text.lines).toContain(
+        `Job ${next.job.seq} ${state}${reason ? `: ${saved.job.note}` : ""}`,
+      );
+    };
+    await checkShow("waiting", specific);
     status.pid++;
     expect((await inspect(next.job.seq)).note).toContain("reason unknown");
+    // Exercise both possible endings of the recovered job.
+    const change = <A, E>(work: Effect.Effect<A, E, JobQueue.JobQueue>) =>
+      execute(
+        withStore(repo, "write", work.pipe(Effect.provide(JobQueue.layer))),
+      );
+    if (provider === "claude") {
+      await change(JobQueue.JobQueue.use((queue) => queue.drop(next.job.seq)));
+      await checkShow("failed", "Dropped");
+    } else {
+      const claimed = Option.getOrThrow(
+        await change(
+          JobQueue.JobQueue.use((queue) => queue.take(["review.run@2"])),
+        ),
+      );
+      await checkShow("active");
+      await change(
+        JobQueue.JobQueue.use((queue) =>
+          queue.complete(claimed.seq, claimed.attempts),
+        ),
+      );
+      await checkShow("completed");
+    }
   });

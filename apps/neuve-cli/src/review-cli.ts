@@ -1307,7 +1307,9 @@ const pendingRunJob = (location: StoreLocation, runId: string) =>
     const note =
       job.state === "waiting"
         ? (yield* reviewWait(location))(job.seq)
-        : job.lastError?.tag;
+        : job.state === "failed" || job.state === "delayed"
+          ? job.lastError?.tag
+          : undefined;
     return { seq: job.seq, state: job.state, note };
   }).pipe(Effect.provide(JobQueue.layer));
 
@@ -1540,17 +1542,24 @@ export const showOutput = async (
   const location =
     resolved ?? (await execute(resolveStoreLocation(repository)));
   const receipt = await recordedReceipt(repository, runId, location);
-  const { stored, outputs, packet, fields, job } = await runDetails(
-    repository,
-    runId,
-    location,
-    receipt === undefined,
-  );
+  const {
+    stored,
+    outputs,
+    packet,
+    fields,
+    job: current,
+  } = await runDetails(repository, runId, location, true);
+  // A receipt can commit before the worker finishes the job. Keep both facts if they diverge.
+  const job =
+    current?.state === "completed" && current.seq === receipt?.jobSeq
+      ? undefined
+      : current;
   if (json)
     return {
       json: JSON.stringify(
         {
-          ...(receipt ?? { runId, receipt: null, job }),
+          ...(receipt ?? { runId, receipt: null }),
+          job,
           ...fields,
           captures: Object.fromEntries(stored?.captures ?? []),
         },
@@ -1587,13 +1596,14 @@ export const showOutput = async (
       ],
     ),
   ];
+  const jobLines = job
+    ? [`Job ${job.seq} ${job.state}${job.note ? `: ${job.note}` : ""}`]
+    : [];
   if (receipt === undefined) {
     const records = RunLog.readRunLog(RunLog.runLogPath(location, runId));
     return {
       lines: [
-        ...(job
-          ? [`Job ${job.seq} ${job.state}${job.note ? `: ${job.note}` : ""}`]
-          : []),
+        ...jobLines,
         `Run ${runId} has no receipt in Records yet. Its run log so far:`,
         ...records
           .filter((r) => FOLLOW_TYPES.has(r.type))
@@ -1608,6 +1618,7 @@ export const showOutput = async (
   const cycleStats = await cycleReviewStats(repository, receipt.cycleId);
   return {
     lines: [
+      ...jobLines,
       Receipt.formatReceipt({
         ...receipt,
         gaps: receipt.gaps.filter(
