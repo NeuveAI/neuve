@@ -1813,6 +1813,119 @@ test("a shared Assess class places each file’s requirements with its checkpoin
   }
 }, 120_000);
 
+// A reading can finish its claim check before another reading disputes the same requirement.
+// The final judgment must use the folded requirement and retain the actual inspection.
+test.each(["conflicting", "thin"] as const)(
+  "the settled row rechecks an unanchored requirement that two readings make %s",
+  async (state) => {
+    const cycleId = mintUlid();
+    const where = join(directory, `folded-${state}`);
+    const text = "Both messages name the caller.";
+    let records: Records | undefined;
+    const ids: string[] = [];
+    const script = (first: boolean) =>
+      answerer({
+        frame: { goal: "Name the caller", stratum: "nothing", sourceIds: [] },
+        linked: ["D1"],
+        assessment: () => ({
+          classes: [
+            { S: [1], c: "l", v: "e", F: [], R: [0], person: null, gaps: null },
+          ],
+          factors: [],
+          impact: [],
+          requirements: [
+            {
+              t: text,
+              kinds: ["log"],
+              cites: [ids[0]!],
+              testedBy: [],
+              testable: state === "conflicting" || !first,
+              untested:
+                state === "thin" && first ? "Requires manual observation." : "",
+              proof: ids,
+              agree: state === "thin" || first,
+            },
+          ],
+        }),
+        rows: () => [
+          {
+            row: "D1",
+            reading: "The message names the caller.",
+            status: "met",
+            cites: ids,
+          },
+        ],
+      });
+    const greeting = script(true);
+    const farewell = script(false);
+    const result = await runReview({
+      directory: where,
+      ...two,
+      cycleId,
+      message: "Greet and part by name",
+      readingMaxFiles: 1,
+      configure: async (input) => {
+        records = input.records as unknown as Records;
+        const [id] = await openOnBranch(records, cycleId, input, [text]);
+        for (const kind of [
+          state === "thin" ? "static-analysis" : "test-run",
+          "log",
+        ] as const)
+          ids.push(
+            await recordProof(
+              records,
+              input,
+              input.headOid,
+              kind,
+              id!,
+              "src/a.ts",
+            ),
+          );
+        return input.config;
+      },
+      answer: (agent, messages, hunks) =>
+        (agent.startsWith("assess.") &&
+          textOf(messages).includes("path: src/b.ts")
+          ? farewell
+          : greeting)(agent, messages, hunks),
+    });
+    expect(result.outcome.status).toBe("completed");
+    const packet = await runIn(records!)(
+      PublishedPackets.readStanding(cycleId, {
+        repository: join(where, "repo"),
+      }),
+    );
+    if (packet?.kind !== "packet.published@2")
+      throw new Error("Missing published review");
+    const units = packet.batches.flatMap((batch) => batch.units);
+    const [a, b] = units;
+    const row = a!.content.guided?.rows?.[0];
+    keep(`folded-${state}.json`, {
+      units,
+      rows: packet.conditions?.rows,
+      judged: judgedRows(result),
+    });
+    expect(a!.checkpoints).toMatchObject([{ proof: state, anchors: [] }]);
+    expect(b!.checkpoints).toEqual([]);
+    expect(row).toMatchObject({
+      status: "no-evidence",
+      proofState: state,
+      proofNote: a!.checkpoints[0]!.note,
+      proofIds: [...ids].sort(),
+      rejections: [{ reason: "unconfirmed", proofIds: [...ids].sort() }],
+    });
+    expect(row?.inspections).toEqual(
+      [...ids].sort().map((proofId) => ({ proofId, status: "inspected" })),
+    );
+    expect(judgedRows(result)[0]!["units"]).toMatchObject([
+      { path: "src/a.ts", status: "no-evidence", proofState: state },
+      { path: "src/b.ts", status: "no-evidence" },
+    ]);
+    expect(await attachedEvents(records!)).toEqual([]);
+  },
+  120_000,
+);
+
 // With several files, a fix to one of them must not drop the condition judged on it: the line
 // judged on a.ts stays in force after a.ts changes, and is judged on the new a.ts unit. Proof that
 // names it, recorded before the fix, is out of date for it on every file, b.ts included, which did

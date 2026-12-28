@@ -66,7 +66,7 @@ import {
   packetConditions,
   cycleConditions,
 } from "../../conditions.ts";
-import { servesRow, type RowBasis } from "../../proof-state.ts";
+import { requirementsForRow, type RowBasis } from "../../proof-state.ts";
 import {
   isRelationsGap,
   relationCallerPaths,
@@ -1402,21 +1402,16 @@ const rowsOf = (
       row: row.id,
       text: row.text,
       conditionId,
-      requirements: [],
     };
     held.push({
       ...basis,
-      requirements: (requirements.get(path) ?? []).filter(
-        (r) =>
-          r.requirement === row.text ||
-          r.proof.some((id) => {
-            const proof = listed.get(id);
-            return (
-              proof !== undefined &&
-              proof.currency[path] !== undefined &&
-              servesRow(proof, basis)
-            );
-          }),
+      requirements: requirementsForRow(
+        basis,
+        requirements.get(path) ?? [],
+        (id) => {
+          const proof = listed.get(id);
+          return proof?.currency[path] === undefined ? undefined : proof;
+        },
       ),
     });
     rows.set(path, held);

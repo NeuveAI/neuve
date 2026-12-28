@@ -2318,18 +2318,12 @@ export const laneReviewExpand = (
             const met = entry?.rows?.find(
               (answer) => answer.row === row.row && answer.status === "met",
             );
-            const { state, proofIds, proofNote, available, checks } =
-              rowProofState(row, records, met?.cites);
-            if (!available) return [];
-            return [
-              {
-                row: row.row,
-                state,
-                proofIds,
-                proofNote,
-                ...(met ? { support: { checks, records } } : {}),
-              },
-            ];
+            const { available, ...check } = rowProofState(
+              row,
+              records,
+              met?.cites,
+            );
+            return available ? [check] : [];
           }),
           unsure: answer.unsure
             .filter((entry) => entry.s === s)

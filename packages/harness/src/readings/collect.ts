@@ -33,7 +33,7 @@ import { type Move, type RecordedEntry } from "../lane-rule.ts";
 import type { RangeManifest } from "../manifest.ts";
 import type { RunLogRecord } from "../run-log.ts";
 import { storedOutput, withRecords, type StageRecord } from "../pipeline.ts";
-import { sufficient, type NamedProof } from "../proof-state.ts";
+import type { RowProof } from "../proof-state.ts";
 import { MAP_LOCKFILES, ReviewMap, buildMapManifest } from "../review-map.ts";
 import { SECTION_IDENTITY_RECIPE } from "../section-identity.ts";
 import {
@@ -1369,7 +1369,7 @@ export const readingsPort = (
         claims: [],
         steps: { assess: null, review: null },
       });
-    const proofs = new Map<string, Map<string, NamedProof>>();
+    const proofs = new Map<string, Map<string, RowProof>>();
     const stages: Array<StageRecord> = [];
     const stepKeys: Array<string> = [];
     const verifyKeys: Array<string> = [];
@@ -1633,7 +1633,7 @@ export const readingsPort = (
             for (const proof of stored.listed.proofs)
               for (const [path, currency] of Object.entries(proof.currency)) {
                 const byId = proofs.get(path) ?? new Map();
-                byId.set(proof.id, { kind: proof.kind, currency });
+                byId.set(proof.id, { ...proof, currency });
                 proofs.set(path, byId);
               }
             for (const { key: section, outcome: judged } of assessOutcomes(
@@ -1707,27 +1707,10 @@ export const readingsPort = (
             if (check === undefined || held.claims.some((c) => c.id === id))
               continue;
             if (check.verifyKey !== null) endedOn(section, [check.verifyKey]);
-            let verify = check.verify;
-            if ("answer" in claim && check.inspections !== undefined) {
-              const support = held.review.judgement.rowProofs?.find(
-                (row) => row.row === claim.answer.row,
-              )?.support;
-              const inspected = check.inspections
-                .filter(
-                  ({ proofId, status }) =>
-                    status === "inspected" && claim.proofIds.includes(proofId),
-                )
-                .map(({ proofId }) => proofId);
-              if (
-                !support ||
-                !sufficient(support.checks, support.records, inspected)
-              )
-                verify = "unconfirmed";
-            }
             held.claims.push({
               id,
               source: "lane-review",
-              verify,
+              verify: check.verify,
               ...(check.inspections === undefined
                 ? {}
                 : { inspections: check.inspections }),

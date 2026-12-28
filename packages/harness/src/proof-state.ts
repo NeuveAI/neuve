@@ -151,6 +151,23 @@ export const servesRow = (
     ? proof.requirement === row.text
     : proof.scopeItem === row.conditionId);
 
+/** Requirements placed on this file apply through the row's words or a record that serves it. */
+export const requirementsForRow = (
+  row: Pick<RowBasis, "text" | "conditionId">,
+  requirements: RowBasis["requirements"],
+  lookup: (
+    id: string,
+  ) => Pick<RowProof, "id" | "requirement" | "scopeItem"> | undefined,
+) =>
+  requirements.filter(
+    (r) =>
+      r.requirement === row.text ||
+      r.proof.some((id) => {
+        const proof = lookup(id);
+        return proof !== undefined && servesRow(proof, row);
+      }),
+  );
+
 /** Order for combining independent checks, from least to most support. */
 export const PROOF_WEAKEST = [
   "missing",
@@ -200,7 +217,7 @@ const weakest = (
 export const rowProofState = (
   row: RowBasis,
   proofs: ReadonlyMap<string, RowProof>,
-  cited: ReadonlyArray<string> = [],
+  cited?: ReadonlyArray<string>,
 ) => {
   const { checks, served } = rowChecks(row, proofs);
   const reason = weakest(checks, served);
@@ -208,15 +225,16 @@ export const rowProofState = (
   const proofIds = [
     ...new Set([
       ...checks.flatMap((r) => r.proof),
-      ...cited.filter((id) => served.has(id)),
+      ...(cited ?? []).filter((id) => served.has(id)),
     ]),
   ].sort();
   return {
+    row: row.row,
     state: reason.state,
     proofIds,
     proofNote: Checkpoints.stateNote(reason),
     available: served.size > 0,
-    checks,
+    ...(cited === undefined ? {} : { support: { checks, records: proofs } }),
   };
 };
 

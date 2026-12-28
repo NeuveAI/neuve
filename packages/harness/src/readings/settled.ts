@@ -17,7 +17,15 @@ import { z } from "zod";
 import { overlaps, requirementsProof } from "../disposition.ts";
 import { addedLines, LANE_RULE_VERSION } from "../lane-rule.ts";
 import type { ManifestHunk } from "../manifest.ts";
-import { coverageOf, PROOF_WEAKEST, type NamedProof } from "../proof-state.ts";
+import {
+  coverageOf,
+  PROOF_WEAKEST,
+  requirementsForRow,
+  rowProofState,
+  sufficient,
+  type NamedProof,
+  type RowProof,
+} from "../proof-state.ts";
 import { clipText } from "../publish.ts";
 import { unitKeyOf } from "../publish-sections-input.ts";
 import {
@@ -44,6 +52,7 @@ import {
   type ExcludedReason,
   type ReadingOutcome,
   type SectionEntry,
+  type StoredRequirement,
 } from "./decide.ts";
 import {
   REMOVED_TEXT,
@@ -1459,7 +1468,7 @@ export interface SettledInput {
   /** The proof record IDs the readings listed. */
   readonly proofs: ReadonlySet<string>;
   /** Currency by file when Records folds different copies of the same requirement. */
-  readonly proofRecords?: ReadonlyMap<string, ReadonlyMap<string, NamedProof>>;
+  readonly proofRecords?: ReadonlyMap<string, ReadonlyMap<string, RowProof>>;
   readonly proofListingGap?: RunGap | undefined;
   /**
    * The readings' plan was dropped, so no reading was made and the run's gap says why
@@ -1945,6 +1954,8 @@ const guidedOf = (input: {
   readonly unit: SectionUnit;
   readonly generated: boolean;
   readonly rows: ReadonlyArray<GuidedFrame["doneWhen"][number]>;
+  readonly requirements: ReadonlyArray<StoredRequirement>;
+  readonly records: ReadonlyMap<string, RowProof> | undefined;
   readonly stratum: string;
   readonly entries: ReadonlyArray<SectionEntry>;
   readonly titles: ReadonlyMap<string, string>;
@@ -1984,21 +1995,60 @@ const guidedOf = (input: {
       const section = input.collected.get(key);
       if (section?.review.judged !== true) return undefined;
       const { judgement } = section.review;
+      // Another reading can change the requirements on this file. Keep the claim key
+      // and the inspected records from Lane review, but check them against the final placement.
+      const rowProofs = judgement.rowProofs?.map((check) => {
+        const row = input.rows.find((row) => row.id === check.row);
+        const records = check.support?.records ?? input.records;
+        if (!row || !records) return check;
+        const basis = {
+          row: row.id,
+          text: row.text,
+          conditionId: input.conditionIds?.get(row.id),
+        };
+        const requirements = requirementsForRow(
+          basis,
+          input.requirements,
+          (id) => records.get(id),
+        );
+        if (requirements.length === 0) return check;
+        const met = judgement.rows.find(
+          (answer) => answer.row === row.id && answer.status === "met",
+        );
+        return rowProofState({ ...basis, requirements }, records, met?.cites);
+      });
       return {
         ...judgement,
+        rowProofs,
         rows: judgement.rows.map((answer) => {
           if (answer.status === "met") {
             const { key, proofIds } = metClaim(unit.path, answer, judgement);
             const checked = section.claims.find((claim) => claim.id === key);
-            const reason = checked?.verify ?? "unconfirmed";
+            let reason = checked?.verify ?? "unconfirmed";
+            const proof = rowProofs?.find((proof) => proof.row === answer.row);
             if (checked?.inspections) {
               const results =
                 inspections.get(answer.row) ??
                 new Map<string, ProofInspection>();
-              for (const result of checked.inspections)
+              const inspected: string[] = [];
+              for (const result of checked.inspections) {
                 results.set(`${result.proofId}:${result.status}`, result);
+                if (
+                  result.status === "inspected" &&
+                  proofIds.includes(result.proofId)
+                )
+                  inspected.push(result.proofId);
+              }
               inspections.set(answer.row, results);
+              const support = proof?.support;
+              if (
+                !support ||
+                !sufficient(support.checks, support.records, inspected)
+              )
+                reason = "unconfirmed";
             }
+            if (reason === "confirmed" && proof && proof.state !== "proven")
+              reason = "unconfirmed";
             if (reason === "confirmed") return answer;
             const claims =
               rejected.get(answer.row) ?? new Map<string, RejectedClaim>();
@@ -2481,6 +2531,7 @@ export const settledBatches = (input: SettledInput): SettledOutput => {
   const checkpoints = Checkpoints.placeRequirements(
     assessed.map((section) => [section]),
   );
+  const fileRequirements = new Map<string, StoredRequirement[]>();
   const reports = new Map(
     assessed.map(({ entry, path }, i) => {
       const assess = entry.assess!;
@@ -2490,6 +2541,9 @@ export const settledBatches = (input: SettledInput): SettledOutput => {
         const { coverage, proofState } = coverageOf(r, records);
         return { ...r, coverage, proofState };
       });
+      const onFile = fileRequirements.get(path) ?? [];
+      onFile.push(...requirements);
+      fileRequirements.set(path, onFile);
       return [
         entry.key,
         {
@@ -3005,6 +3059,8 @@ export const settledBatches = (input: SettledInput): SettledOutput => {
       );
       const guided = guidedOf({
         unit,
+        requirements: fileRequirements.get(unit.path) ?? [],
+        records: input.proofRecords?.get(unit.path),
         generated: group.id === GENERATED_GROUP.id,
         rows: groupRows(group, input.frame, {
           conditions: input.attached?.get(unit.path),
