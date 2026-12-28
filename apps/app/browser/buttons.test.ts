@@ -3,12 +3,15 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
 
+import { EDITED } from "./ace";
 import { makeCanvas } from "./canvas";
 import type { Page } from "./page";
 import { describeAce } from "./setup";
 
 const HEIGHT = 800;
 const FINGER = 44;
+/** The space the chat leaves under each row. */
+const GAP = 4;
 
 /** What is wrong with each shown button for a finger, but those in a container that asks for a mouse's sizes: too small, or a corner of it that answers for something else. */
 const missed = (page: Page) =>
@@ -37,17 +40,56 @@ const outgrown = (page: Page) =>
 		return row && (top < row.top - 1 || bottom > row.bottom + 1) ? [(each.ariaLabel || each.textContent.trim()) + " is " + Math.round(bottom - top) + " in " + Math.round(row.height)] : [];
 	})`);
 
-/** Shows this person the channel as someone else's that they may not ask, with a commit made after its review. */
-const guest = (page: Page) =>
-	page.tab.evaluate(`(() => {
+/** Forgets what Ace keeps in this browser: a window as narrow as a phone closes the sidebar for the next one too. */
+const forget = (page: Page) => page.tab.evaluate("localStorage.clear()");
+
+/** Shows this person the channel as someone else's that they may not ask until `__share()`, with a commit made after its review. */
+const guest = async (page: Page) => {
+	await page.tab.send("Page.addScriptToEvaluateOnNewDocument", { source: `(() => {
 		const dispatch = WebSocket.prototype.dispatchEvent;
 		WebSocket.prototype.dispatchEvent = function (event) {
 			if (event.type !== "message") return dispatch.call(this, event);
 			const send = (data) => dispatch.call(this, new MessageEvent("message", { data }));
 			send(event.data.replaceAll('"owner":"owner"', '"owner":"ines"'));
 			const { id, event: { kind, chat } = {} } = JSON.parse(event.data);
+			if (kind === "live") window.__share = () => send(JSON.stringify({ id, event: { kind: "metadata", chat, shared: true, name: "other", summary: "Work", revision: 1 } }));
 			if (kind === "live") send(JSON.stringify({ id, event: { kind: "neuve:review:new-commits", chat, entry: 9999, at: Date.now(), review: "review", branch: "fix", reviewedHead: "a".repeat(40), head: "b".repeat(40), label: "fix against main" } }));
 			return true;
+		};
+	})()` });
+	await page.tab.send("Page.reload");
+	await page.find("button", "Channel other");
+};
+
+/** Whichever of the turn with the edited files, that card's first row and the plan's card needs another height than the one worked out for it. */
+const misfit = (page: Page) =>
+	page.tab.evaluate<string[]>(`(() => {
+		const rows = [...document.querySelectorAll("[data-slot=scroll-view] [style*='content-visibility']")].filter((row) => row.textContent.includes("Edited 30 files"));
+		const cards = [...document.querySelectorAll("section[aria-label=Plan][style*='block-size'], section[aria-label='Edited files'] > :first-child")];
+		const natural = (each, more) => {
+			const css = each.style.cssText;
+			Object.assign(each.style, { blockSize: "auto", height: "auto", ...more });
+			const { height } = each.getBoundingClientRect();
+			each.style.cssText = css;
+			return height;
+		};
+		const off = (each, taken) => Math.abs(taken - each.getBoundingClientRect().height) < 1 ? [] : [each.textContent.slice(0, 40) + " has " + each.getBoundingClientRect().height + " and needs " + taken];
+		if (rows.length !== 1 || cards.length !== 2) return [rows.length + " turns and " + cards.length + " cards"];
+		return [
+			...rows.flatMap((row) => off(row, natural(row, { contain: "none", contentVisibility: "visible" }) + ${GAP})),
+			...cards.flatMap((card) => off(card, natural(card))),
+		];
+	})()`);
+
+/** Writes a draft plan at the step that edited a file, as an agent's planning tool does. */
+const plan = (page: Page) =>
+	page.tab.evaluate(`(() => {
+		const dispatch = WebSocket.prototype.dispatchEvent;
+		WebSocket.prototype.dispatchEvent = function (event) {
+			const { id, event: { kind, chat } = {} } = event.type === "message" ? JSON.parse(event.data) : {};
+			const done = dispatch.call(this, event);
+			if (kind === "live") dispatch.call(this, new MessageEvent("message", { data: JSON.stringify({ id, event: { kind: "plans", chat, plans: [{ id: "plan", hash: "a".repeat(64), title: "Stop the retries", call: "${EDITED[0]}", state: "draft", written: Date.now() }] } }) }));
+			return done;
 		};
 	})()`);
 
@@ -90,6 +132,24 @@ describeAce("Ace's buttons", (use, ace) => {
 		expect(await sent()).toBe(0);
 	}));
 
+	// The bubble is a layer that stays while the pointer or the keyboard does, whatever becomes of its words.
+	test("the reason goes once the button can be used, and the button keeps the keyboard", use(async (page) => {
+		await guest(page);
+		await page.press("button", "Channel other");
+		await page.find("button", REVIEW);
+		await page.rest();
+		await page.hover("button", REVIEW);
+		await page.find("tooltip", REASON);
+		await page.rest();
+		await page.press("button", REVIEW);
+		await page.focuses("button", REVIEW);
+		await page.find("tooltip", REASON);
+		await page.tab.evaluate(`(() => { window.__asked = document.activeElement; __share(); })()`);
+		await page.wait("the button to work", () => page.tab.evaluate<boolean>("!__asked.ariaDisabled"));
+		await page.rest();
+		expect(await page.tab.evaluate(`[document.querySelectorAll("[role=tooltip]").length, __asked.textContent.trim(), document.activeElement === __asked]`)).toEqual([0, REVIEW, true]);
+	}));
+
 	// What went wrong is what a person pastes when they ask for help.
 	test("the reason an answer was refused can be selected", use(async (page) => {
 		await page.press("button", "Channel long");
@@ -124,6 +184,42 @@ describeAce("Ace's buttons", (use, ace) => {
 		await page.rest();
 	}));
 
+	// A chat's rows clip what they hold, and a message's button shows only once a finger is on the message.
+	test("a tap on a message shows all of its More button and hides none of a short message", use(async (page) => {
+		await page.press("button", "Channel other");
+		await page.text("Edited them");
+		await page.touch();
+		for (const width of [1280, 320]) {
+			await page.size(2400, width);
+			await page.rest();
+			const messages = await page.tab.evaluate<{ id: string; x: number; y: number }[]>(`[...document.querySelectorAll("[data-message-id]")].map((each) => { const { left, top } = each.getBoundingClientRect(); return { id: each.dataset.messageId, x: left + 6, y: top + 17 }; })`);
+			expect(messages).toHaveLength(7);
+			for (const { id, x, y } of messages) {
+				// Chrome reports its own resting mouse again after a tap, so it rests where the finger goes.
+				await page.moveTo(x, y);
+				await page.tap({ x, y });
+				await page.wait("its More button", () => page.tab.evaluate<boolean>(`!!document.querySelector('[data-message-id="${id}"] [aria-label=More]')`));
+				await page.rest();
+				expect({ width, id, missed: await missed(page) }).toEqual({ width, id, missed: [] });
+				expect(await page.tab.evaluate<boolean>(`(() => {
+					const message = document.querySelector('[data-message-id="${id}"]'), bar = message.querySelector("[aria-label=More]").parentElement.getBoundingClientRect();
+					const words = document.createTreeWalker(message, NodeFilter.SHOW_TEXT), range = document.createRange();
+					for (let each; (each = words.nextNode());) {
+						range.selectNodeContents(each);
+						for (const { left, right, top, bottom } of range.getClientRects()) if (left < bar.right && right > bar.left && top < bar.bottom && bottom > bar.top) return true;
+					}
+					return false;
+				})()`)).toBe(false);
+				const more = await page.find("button", "More");
+				await page.tap({ x: more.x, y: more.y - FINGER / 2 + 2 });
+				await page.find("menuitem");
+				await page.key("Escape");
+				await page.gone("menuitem");
+			}
+		}
+		await forget(page);
+	}));
+
 	// These rows have a set height, and the buttons in them grow for a finger.
 	test("on a touch screen the rows over a canvas, a diff and each of its files hold their buttons", use(async (page) => {
 		await Bun.write(join(ace().project, "worker.ts"), "export const retries = 3;\n");
@@ -141,6 +237,22 @@ describeAce("Ace's buttons", (use, ace) => {
 		await makeCanvas(page, ace());
 		await look("canvas", "Undo");
 		expect(seen).toEqual([]);
+	}));
+
+	// The chat places its rows by these heights, so a card worked out for a mouse cuts off what a finger needs.
+	test("cards are as tall as what they hold once a finger replaces the mouse", use(async (page) => {
+		await plan(page);
+		await page.press("button", "Channel other");
+		await page.find("button", "Approve and implement");
+		await page.size(4000);
+		await page.rest();
+		await page.touch();
+		await page.rest();
+		expect(await misfit(page)).toEqual([]);
+		await page.size(4000, 320);
+		await page.rest();
+		expect(await misfit(page)).toEqual([]);
+		await forget(page);
 	}));
 
 	test("on a touch screen every button takes a finger, wide and narrow", use(async (page) => {
