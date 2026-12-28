@@ -214,24 +214,42 @@ export const PROOF_WEAKEST = [
   "proven",
 ] as const;
 
-/** A disagreement about a larger set cannot be assigned to just the records that remain. */
+/** A disagreement about a larger set cannot be assigned to just the records that remain.
+ * Exact checks settle before placement. Only a narrower row can still have its own check. */
 export const agreementFor = (
   requirement: Pick<
     RowBasis["requirements"][number],
     "proof" | "agree" | "disagreement"
   >,
   kept: ReadonlyArray<string>,
+  confirmed?: ReadonlyArray<string>,
 ) => {
-  return requirement.agree === false &&
-    (requirement.disagreement ?? requirement.proof).some(
-      (id) => id.trim() !== "" && !kept.includes(id),
-    )
-    ? null
-    : requirement.agree;
+  if (requirement.agree === undefined || requirement.agree)
+    return requirement.agree;
+  const reduced = (requirement.disagreement ?? requirement.proof).some(
+    (id) => id.trim() !== "" && !kept.includes(id),
+  );
+  if (!reduced) return requirement.agree;
+  return confirmed && sameProof(kept, confirmed) ? true : null;
 };
 
+const conditionCheck = (
+  proof: ReadonlyArray<string>,
+  agree: false | null,
+): RequirementProof => ({
+  proof,
+  kinds: [],
+  agree,
+  testable: true,
+  untested: "",
+});
+
 /** A later observation may replace a stale candidate, never a record an assessment still relies on. */
-const rowChecks = (row: RowBasis, proofs: ReadonlyMap<string, RowProof>) => {
+const rowChecks = (
+  row: RowBasis,
+  proofs: ReadonlyMap<string, RowProof>,
+  confirmed?: ReadonlyArray<string>,
+) => {
   const served = new Map(
     [...proofs].filter(([, proof]) => servesRow(proof, row)),
   );
@@ -244,20 +262,16 @@ const rowChecks = (row: RowBasis, proofs: ReadonlyMap<string, RowProof>) => {
       kinds: r.kinds,
       proof,
       unavailableProof: r.unavailableProof,
-      agree: agreementFor(r, proof) ?? null,
+      agree: agreementFor(r, proof, confirmed) ?? null,
       ...(r.disagreement && { disagreement: r.disagreement }),
       testable: r.testable ?? true,
       untested: r.untested ?? "",
     };
   });
   if (checks.length === 0)
-    checks.push({
-      proof: current.length > 0 ? current : [...served.keys()],
-      kinds: [],
-      agree: null,
-      testable: true,
-      untested: "",
-    });
+    checks.push(
+      conditionCheck(current.length > 0 ? current : [...served.keys()], null),
+    );
   return { checks, served };
 };
 
@@ -318,7 +332,11 @@ export const rowProofState = (
   observation?: Observation,
   unavailable?: ReadonlySet<string>,
 ) => {
-  const { checks, served } = rowChecks(row, proofs);
+  const confirmed =
+    observation?.agree && sameProof(observation.proofIds, observation.credited)
+      ? observation.credited
+      : undefined;
+  const { checks, served } = rowChecks(row, proofs, confirmed);
   const required: RowSupport = {
     checks,
     records: proofs,
@@ -327,17 +345,24 @@ export const rowProofState = (
         ? undefined
         : { text: row.text, conditionId: row.conditionId },
   };
-  // Only an unbound row can stand on the observed kinds alone. Keep the whole
-  // listing for its links and for rechecking any later placement.
-  const resolved =
-    observation?.agree != null &&
-    (!observation.agree || sufficient(required, observation))
-      ? checks.map((r) =>
-          observation.agree && !required.condition
-            ? { ...r, agree: true }
-            : withObservation(r, observation),
-        )
-      : checks;
+  // A contradiction can concern more records than any one assessment. Judge it
+  // alongside those requirements, preserving their own missing and stale records.
+  let resolved = checks;
+  if (observation?.agree === false) {
+    const { credited } = observation;
+    if (
+      credited.every(
+        (id) => cited?.includes(id) && served.get(id)?.currency === "current",
+      )
+    )
+      resolved = [...checks, conditionCheck(credited, false)];
+  } else if (
+    !required.condition &&
+    observation?.agree &&
+    sufficient(required, observation)
+  ) {
+    resolved = checks.map((r) => ({ ...r, agree: true }));
+  }
   const { weakest: reason } = support(
     resolved,
     served,

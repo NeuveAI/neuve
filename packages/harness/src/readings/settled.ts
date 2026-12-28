@@ -1214,40 +1214,30 @@ const metChecks = (
     }),
   );
 
-/** A check can settle only the same assertion. Keep earlier recorded answers intact. */
-const observedAssessment = (
-  path: string,
-  held: CollectedSection,
-  assigned: AssessJudgement["easeOfValidation"]["requirements"],
-) => {
-  if (!held.assess.judged || !held.review.judged) return held.assess;
-  const checks = [
-    ...metChecks(path, held.review.judgement, held.claims).values(),
-  ];
+/** Only an owner can take credit for a confirmation. A dispute stays on the copy too. */
+const observedAssessment = (path: string, held?: CollectedSection) => {
+  if (!held?.assess.judged) return null;
   const { judgement } = held.assess;
   const { easeOfValidation } = judgement;
-  const requirements = easeOfValidation.requirements.map((r) => {
-    if (r.agree !== null) return r;
+  const local = [...easeOfValidation.requirements];
+  const checks = held.review.judged
+    ? [...metChecks(path, held.review.judgement, held.claims).values()]
+    : [];
+  const requirements = local.map((r, index) => {
+    if (r.agree !== null) return { ...r, index };
     const match = checks.find(
       ({ condition, agree }) =>
-        agree !== null &&
-        condition &&
-        Checkpoints.namesCondition(r, condition) &&
-        (!agree ||
-          assigned.some(
-            (own) =>
-              Checkpoints.namesCondition(own, condition) &&
-              Checkpoints.requirementIdentity(own) ===
-                Checkpoints.requirementIdentity(r),
-          )),
+        agree !== null && condition && Checkpoints.namesCondition(r, condition),
     );
-    return withObservation(r, match);
+    const observed = withObservation(r, match);
+    if (observed.agree === false) local[index] = observed;
+    return { ...observed, index };
   });
   return {
-    judged: true as const,
-    judgement: {
+    proposed: { easeOfValidation: { requirements } },
+    local: {
       ...judgement,
-      easeOfValidation: { ...easeOfValidation, requirements },
+      easeOfValidation: { ...easeOfValidation, requirements: local },
     },
   };
 };
@@ -1369,39 +1359,38 @@ export const decideSections = (input: {
         });
     return [...claims.values()];
   };
-  // A file can propose a claim even when the class's requirement belongs to a
-  // different section. Apply the same placement as the final checkpoint before routing.
+  // Place the observations before choosing a lane. A dispute on another copy
+  // in the same batch can otherwise reach the checkpoint after the decision.
+  const assessed = plan.sections.map((section) =>
+    observedAssessment(section.path, input.collected.get(section.key)),
+  );
   const assigned = Checkpoints.placeRequirements(
-    plan.sections.map((section) => {
-      const assess = input.collected.get(section.key)?.assess;
-      return [
-        {
-          entry: {
-            key: section.key,
-            assess: assess?.judged ? assess.judgement : null,
-          },
-          checkpointBatch: mapGroupOf.get(section.hunkIds[0] ?? ""),
-          conditions: input.conditions,
-          ownedRanges: ownedRangesOf(section, hunks),
-        },
-      ];
-    }),
+    plan.sections.map((section, i) => [
+      {
+        entry: { key: section.key, assess: assessed[i]?.proposed ?? null },
+        checkpointBatch: mapGroupOf.get(section.hunkIds[0] ?? ""),
+        conditions: input.conditions,
+        ownedRanges: ownedRangesOf(section, hunks),
+      },
+    ]),
   );
   const sections: Array<DecidedSection> = [];
   for (const [i, section] of plan.sections.entries()) {
     const held = input.collected.get(section.key);
     const claims = claimsOf(section.key);
+    const assessment = assessed[i];
+    if (assessment)
+      for (const {
+        requirement: { index, ...r },
+      } of assigned[i]!)
+        assessment.local.easeOfValidation.requirements[index] = r;
     const outcomes = {
-      assess: held
-        ? observedAssessment(
-            section.path,
-            held,
-            assigned[i]!.map((p) => p.requirement),
-          )
-        : {
+      assess: assessment
+        ? { judged: true as const, judgement: assessment.local }
+        : (held?.assess ?? {
             judged: false as const,
             cause: "failed" as const,
-          },
+          }),
       review: held?.review ?? {
         judged: false as const,
         cause: "failed" as const,

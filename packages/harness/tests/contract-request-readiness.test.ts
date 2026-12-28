@@ -1,13 +1,14 @@
 // Why: admission must refuse the wrong provider loop before work is queued, and subscription
 // readiness must use the runtime's sign-in observation instead of direct credential access.
+import { statSync, utimesSync } from "node:fs";
 import { expect, spyOn, test } from "bun:test";
 import { Cause, Effect, Exit, Scope } from "effect";
 import { RuntimeUnavailable } from "@neuve/runtime";
 import { Log, mintUlid } from "@neuve/records-core";
 import { defaultConfig, PIPELINE_VERSION } from "../src/config.ts";
 import { prepareReviewConfig, requestReview } from "../src/request.ts";
-import { admitReview } from "../src/handler.ts";
-import { readHeldReviews } from "../src/held-reviews.ts";
+import { admitReview, reviewAdmission } from "../src/handler.ts";
+import { readHeldReviews, heldReviewsPath } from "../src/held-reviews.ts";
 import * as provider from "../src/route-provider.ts";
 import { OPUS_ROUTE } from "../src/route.ts";
 import { fakeRuntime, route } from "./pi/stages/contract-fixture.ts";
@@ -143,6 +144,20 @@ test("Claude admission reads snapshots and holds with the Neuve login command", 
         ),
       },
     ]);
+    // A repeat check must report the cause without rewriting an unchanged observation.
+    const path = heldReviewsPath(run.ctx.location);
+    utimesSync(path, 1, 1);
+    const decide = reviewAdmission(
+      run.ctx.location,
+      fake.registry,
+      Effect.succeed({ service: statuses, scope: run.scope }),
+    );
+    expect(
+      await Effect.runPromise(
+        decide(job).pipe(Effect.provide(run.ctx.records)),
+      ),
+    ).toBe("sign-in");
+    expect(statSync(path).mtimeMs).toBe(1000);
     expect(fake.probes()).toBe(0);
     snapshot = {
       ...snapshot,

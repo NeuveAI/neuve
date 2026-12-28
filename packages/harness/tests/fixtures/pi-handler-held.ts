@@ -10,6 +10,7 @@ import { join } from "node:path";
 import * as BunFileSystem from "@effect/platform-bun/BunFileSystem";
 import { z } from "zod";
 import { createSession } from "@earendil-works/pi-durable";
+import { AccountName } from "@neuve/runtime";
 import { RunControlDoc } from "../../src/pi/control.ts";
 import { mock } from "bun:test";
 import { reviewStages } from "../../src/pi/stages/index.ts";
@@ -24,7 +25,7 @@ import {
   Worker,
   storeLocationIn,
 } from "@neuve/records-core";
-import { reviewRunHandler } from "../../src/handler.ts";
+import { JobHeld, reviewRunHandler } from "../../src/handler.ts";
 import { readCapturedDump } from "../../src/pi/capture/export.ts";
 import { requestReview } from "../../src/request.ts";
 import { SOL_ROUTE, OPUS_ROUTE } from "../../src/route.ts";
@@ -534,7 +535,11 @@ const observed = await Effect.runPromise(
             : claimA,
         ),
       );
-      if (policy === "crash-auth" || policy === "crash-quota") {
+      if (
+        policy === "crash-auth" ||
+        policy === "crash-quota" ||
+        policy === "contract-refused"
+      ) {
         // Reconstruct the committed hold immediately before the handler records credential loss.
         // The raw host probe separately exercises the actual interrupted close at this crash boundary.
         yield* Effect.promise(async () => {
@@ -544,8 +549,33 @@ const observed = await Effect.runPromise(
           try {
             await session.commit(async (tx) => {
               const doc = await tx.doc(RunControlDoc);
-              for (const id of Object.keys(doc.held))
-                delete doc.held[id]!.recovery;
+              for (const id of Object.keys(doc.held)) {
+                if (policy !== "contract-refused") {
+                  delete doc.held[id]!.recovery;
+                  continue;
+                }
+                // A saved contract this build cannot rewrite stays held even after the credential returns.
+                const account = AccountName.parse("fixture");
+                doc.held[id] = {
+                  engine: "contract",
+                  writeRefused: true,
+                  savedPhase: "open",
+                  continuation: null,
+                  account,
+                  mode: "running",
+                  round: null,
+                  native: null,
+                  reason: "held",
+                  detail: null,
+                  failure: {
+                    _tag: "TurnFailed",
+                    reason: "provider-failed",
+                    account,
+                  },
+                  nonceAtHold: doc.resumeNonce,
+                  recovery: { kind: "provider-policy" },
+                };
+              }
             }, BACKGROUND_CONTEXT);
           } finally {
             await session.close(BACKGROUND_CONTEXT);
@@ -733,6 +763,13 @@ const observed = await Effect.runPromise(
           newClaimTime: claimA.startedAt !== claimB.startedAt,
         },
         outcomes: [outcomeOf(first), outcomeOf(repeated), outcomeOf(resumed)],
+        holdReasons: [first, repeated].map((exit) => {
+          if (Exit.isSuccess(exit)) return null;
+          const error = Option.getOrUndefined(
+            Cause.findErrorOption(exit.cause),
+          );
+          return error instanceof JobHeld ? error.holdReason : null;
+        }),
         requests: { afterFirst, afterRepeat, total: seen.length },
         folderWhileHeld,
         folderAfter: existsSync(runFolder(location, runId)),

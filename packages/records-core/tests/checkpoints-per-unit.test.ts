@@ -363,6 +363,23 @@ test.each(["a", "b"])(
   },
 );
 
+// A stored unverified agreement applied to the entire shared requirement. A new
+// reading that has no observation of its own does not undo the placing file's check.
+test("only the older unverified marker withholds agreement across copies", () => {
+  const copy = (path: string, facts: Partial<Requirement>) => [
+    section(path, lines(path, 1, 2), [requirement(TEXTS[0]!, [], facts)]),
+  ];
+  const owner = copy("a", { agree: true });
+  const marked = copy("b", { agree: false, agreementUnverified: true });
+  const agreement = (...units: Array<Section[]>) =>
+    Checkpoints.placeRequirements(units).flat()[0]!.requirement.agree;
+  expect(agreement(owner, marked)).toBeNull();
+  expect(agreement(marked, owner)).toBeNull();
+  expect(agreement(owner, copy("b", { agree: true }))).toBe(true);
+  expect(agreement(owner, copy("b", { agree: null }))).toBe(true);
+  expect(agreement(owner, marked, copy("c", { agree: false }))).toBe(false);
+});
+
 test("within one unit, a checkpoint sits under the first section that ties it to lines", async () => {
   const text = TEXTS[3]!;
   const tied = lines("src/a.ts", 20, 22);

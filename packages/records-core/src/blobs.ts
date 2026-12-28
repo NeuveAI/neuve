@@ -10,6 +10,7 @@ import { sha256Hex } from "./canonical.ts";
 import { CorruptRecord } from "./errors.ts";
 import type { StoreLocation } from "./location.ts";
 import { assertCompatible, type StoreError } from "./store.ts";
+import { CAPTURE_SCAN_ACTOR, captureMarkState } from "./capture-marks.ts";
 import { rawCaptureFilter } from "./raw-capture-parts.ts";
 
 export { blobPath } from "./byte-storage.ts";
@@ -21,6 +22,10 @@ export { blobPath } from "./byte-storage.ts";
  * holds the larger ones.
  */
 export const INLINE_MAX_BYTES = 131_072;
+
+export const CAPTURE_MANIFEST_BYTES = 16 * 1024 * 1024;
+export const DUMP_MEDIA_TYPE = "application/vnd.neuve.session-dump+json";
+export const RAW_CAPTURE_MEDIA_TYPE = "application/vnd.neuve.raw-capture+json";
 
 /** One entry in a blob prefix folder; `hash` is set when its name is a blob file's name. */
 export interface BlobFolderEntry {
@@ -89,16 +94,43 @@ export class BlobWriteFailed extends Data.TaggedError("BlobWriteFailed")<{
 
 export class BlobPruned extends Data.TaggedError("BlobPruned")<{
   readonly hash: string;
-  readonly prunedAt: string;
+  readonly prunedAt?: string;
 }> {
   override get message() {
-    return `raw capture pruned on ${this.prunedAt}`;
+    return this.prunedAt === undefined
+      ? "raw capture was pruned"
+      : `raw capture pruned on ${this.prunedAt}`;
   }
 }
 
+/** Cleanup expires the filing even when another capture or proof still needs the manifest bytes. */
+export const captureExpired = (sql: SqlClient) =>
+  sql`(captured_at < coalesce((SELECT strftime('%Y-%m-%dT%H:%M:%fZ', value / 1000.0, 'unixepoch')
+    FROM records_meta WHERE key='raw_capture_pruned_before_ms'), ''))`;
+
+/** Restored data can act as a source only after its own new filing. */
+export const captureSource = (hash: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient;
+    const [row] = yield* sql<{
+      capturedAt: string;
+      prunedAt: string | null;
+      expired: number;
+    }>`SELECT captured_at,pruned_at,${captureExpired(sql)} AS expired FROM blobs
+      WHERE hash=${hash} AND (restored_after_seq = 0 OR EXISTS (
+        SELECT 1 FROM events WHERE seq > blobs.restored_after_seq AND kind='capture.filed@1'
+          AND json_extract(envelope,'$.payload.rawCapture')=blobs.hash
+      ))`;
+    if (!row) return yield* new BlobPruned({ hash });
+    if (row.prunedAt !== null)
+      return yield* new BlobPruned({ hash, prunedAt: row.prunedAt });
+    if (row.expired) return yield* new BlobPruned({ hash });
+    return row.capturedAt;
+  });
+
 export interface PutRequest {
-  /** Derived captures must never restart an expired source's retention clock. */
-  readonly restore?: "never";
+  /** A capture part may be stored again only for a live source, using that source's age. */
+  readonly restore?: "never" | { readonly rawCapture: string };
   readonly bytes: Uint8Array;
   readonly mediaType: string;
   /** The producer sets the class; durable wins when the same bytes arrive as both. */
@@ -266,6 +298,159 @@ const decodeRow = (row: unknown) => {
       );
 };
 
+/** Candidate legacy source with no filing or seal. Its manifest still needs checking. */
+export const legacyDump = (
+  sql: SqlClient,
+) => sql`b.media_type=${DUMP_MEDIA_TYPE}
+    AND b.hash NOT IN (SELECT hash FROM (
+      SELECT json_extract(envelope,'$.payload.rawCapture') AS hash FROM events WHERE kind='capture.filed@1' AND json_valid(envelope)
+      UNION ALL SELECT json_extract(envelope,'$.payload.record') FROM events WHERE kind='capture.sealed@1' AND json_valid(envelope)
+    ) WHERE hash IS NOT NULL)`;
+
+/** Older captures can lack some or all of their file links. Preview includes the live
+ * parts without writing. Cleanup projects them once, without changing any blob's age. */
+export const captureInventoryParts = (
+  cutoff: string,
+  read: (
+    hash: string,
+  ) => Effect.Effect<
+    BlobRead,
+    StoreError | BlobMissing | BlobCorrupt,
+    SqlClient
+  >,
+  mode: "preview" | "prune",
+) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient;
+    // No bytes at risk means no inventory read and no checked position to advance.
+    const { due } = rawCaptureFilter(sql, cutoff, []);
+    if (!(yield* sql`SELECT 1 FROM blobs WHERE ${due} LIMIT 1`).length)
+      return [];
+    const retained = new Set<string>();
+    const project = (
+      source: string,
+      record: string,
+      seq: number,
+      markId: string | null,
+    ) =>
+      Effect.gen(function* () {
+        const current = Effect.gen(function* () {
+          if (markId === null) return true;
+          const { mark, conflicted } = yield* captureMarkState(source);
+          return (
+            !conflicted &&
+            mark?.id === markId &&
+            mark.payload.outcome === "clean"
+          );
+        });
+        const held = yield* read(record).pipe(
+          Effect.catchTag(["BlobMissing", "BlobCorrupt"], () =>
+            Effect.gen(function* () {
+              if (!(yield* current)) return;
+              return yield* new CorruptRecord({
+                message: `Cannot check capture inventory ${record}. Restore access to the stored bytes before pruning.`,
+              });
+            }),
+          ),
+        );
+        if (held?._tag !== "Present") return;
+        const body = new TextDecoder().decode(held.bytes);
+        // Before the first filing only the manifest must be original. A file may already
+        // have been stored again for another capture when the manifest was written.
+        const live =
+          seq === 0
+            ? sql`b.restored_after_seq=0 AND p.captured_at<=b.captured_at`
+            : sql`b.restored_after_seq<${seq} AND p.restored_after_seq<${seq} AND d.restored_after_seq<${seq}`;
+        const parts = sql<{ partHash: string }>`WITH dump AS (
+          SELECT text AS manifest FROM (SELECT ${body} AS text) WHERE json_valid(text)
+        ), inventory AS (
+          SELECT json_extract(f.value,'$.sha256') AS hash, json_extract(f.value,'$.size') AS size
+          FROM dump, json_each(manifest,'$.files') f WHERE f.type='object'
+            AND json_extract(manifest,'$.version')=1
+            AND (${held.blob.mediaType} = ${RAW_CAPTURE_MEDIA_TYPE} OR
+              (json_extract(manifest,'$.format')='neuve.session-dump' AND json_extract(manifest,'$.redaction')='restricted'))
+            AND ${markId === null ? sql`json_type(manifest,'$.scan') IS NULL` : sql`json_extract(manifest,'$.scan.rawCapture')=${source}`}
+          UNION ALL SELECT ${record}, ${held.blob.size}
+        )
+        SELECT DISTINCT b.hash AS capture_hash, p.hash AS part_hash FROM inventory i
+          JOIN blobs p ON p.hash=i.hash AND p.size=i.size
+          JOIN blobs b ON b.hash=${source} AND b.pruned_at IS NULL AND b.captured_at>=${cutoff}
+          JOIN blobs d ON d.hash=${record} AND d.pruned_at IS NULL
+        WHERE p.pruned_at IS NULL AND p.hash<>b.hash
+          AND ${live}
+          AND NOT EXISTS (SELECT 1 FROM raw_capture_parts WHERE capture_hash=b.hash AND part_hash=p.hash)`;
+        const missing = yield* parts;
+        if (!missing.length) return;
+        if (mode === "preview") {
+          if (yield* current)
+            for (const part of missing) retained.add(part.partHash);
+        } else {
+          // Recheck the seal and live rows under the writer after reading the manifest.
+          yield* sql.withTransaction(
+            Effect.gen(function* () {
+              yield* assertCompatible;
+              if (yield* current)
+                yield* sql`INSERT OR IGNORE INTO raw_capture_parts (capture_hash,part_hash) ${parts}`;
+            }),
+          );
+        }
+      });
+    // Read unfiled dumps first. If a repair files one before we reach it, the
+    // following event range must include the filing that excluded it here.
+    let cursor = 0;
+    for (;;) {
+      const rows = yield* sql<{
+        cursor: number;
+        hash: string;
+      }>`SELECT rowid AS cursor,hash FROM blobs b
+          WHERE rowid>${cursor} AND pruned_at IS NULL AND captured_at>=${cutoff} AND restored_after_seq=0 AND size<=${CAPTURE_MANIFEST_BYTES}
+            AND NOT EXISTS (SELECT 1 FROM raw_capture_parts WHERE capture_hash=b.hash)
+            AND ${legacyDump(sql)} ORDER BY rowid LIMIT 128`;
+      for (const row of rows) {
+        cursor = row.cursor;
+        yield* project(row.hash, row.hash, 0, null);
+      }
+      if (rows.length < 128) break;
+    }
+    const [range] = yield* sql<{ checked: number; through: number }>`SELECT
+      coalesce((SELECT value FROM records_meta WHERE key='capture_parts_checked_through'),0) AS checked,
+      coalesce(max(seq),0) AS through FROM events WHERE kind IN ('capture.filed@1','capture.marked@1')`;
+    const { checked, through } = range!;
+    let after = checked;
+    while (after < through) {
+      const rows = yield* sql<{
+        seq: number;
+        markId: string | null;
+        source: string;
+        record: string;
+      }>`SELECT m.seq,
+        CASE WHEN m.kind='capture.marked@1' THEN m.id END AS mark_id, b.hash AS source, d.hash AS record FROM events m
+        JOIN blobs b ON b.hash=json_extract(m.envelope,'$.payload.rawCapture')
+        JOIN blobs d ON d.hash=CASE WHEN m.kind='capture.filed@1' THEN b.hash ELSE json_extract(m.envelope,'$.payload.record') END
+        WHERE m.kind IN ('capture.filed@1','capture.marked@1') AND json_valid(m.envelope) AND m.seq>${after} AND m.seq<=${through}
+          AND m.actor_id=${CAPTURE_SCAN_ACTOR} AND (m.kind='capture.filed@1' OR json_extract(m.envelope,'$.payload.outcome')='clean')
+          AND b.pruned_at IS NULL AND b.captured_at>=${cutoff} AND b.restored_after_seq<m.seq
+          AND d.media_type IN (${RAW_CAPTURE_MEDIA_TYPE},${DUMP_MEDIA_TYPE})
+          AND d.pruned_at IS NULL AND d.restored_after_seq<m.seq AND d.size<=${CAPTURE_MANIFEST_BYTES}
+        ORDER BY m.seq LIMIT 128`;
+      for (const row of rows) {
+        after = row.seq;
+        yield* project(row.source, row.record, row.seq, row.markId);
+      }
+      if (rows.length < 128) break;
+    }
+    if (mode === "prune" && checked < through) {
+      yield* sql.withTransaction(
+        Effect.gen(function* () {
+          yield* assertCompatible;
+          yield* sql`INSERT INTO records_meta (key,value) VALUES ('capture_parts_checked_through',${through})
+          ON CONFLICT(key) DO UPDATE SET value=max(value,excluded.value)`;
+        }),
+      );
+    }
+    return [...retained];
+  });
+
 /**
  * The blob store over whatever byte storage the context provides. The leftover scan still reads the
  * local folders under `location` (see `leftovers`).
@@ -311,13 +496,19 @@ export const layerOnStorage = (location: StoreLocation) =>
           const hash = sha256Hex(request.bytes);
           const size = request.bytes.byteLength;
           const placement = size <= INLINE_MAX_BYTES ? "inline" : "file";
-          const at = new Date(yield* Clock.currentTimeMillis).toISOString();
+          const source =
+            typeof request.restore === "object"
+              ? request.restore.rawCapture
+              : undefined;
+          const now = new Date(yield* Clock.currentTimeMillis).toISOString();
           const content = placement === "inline" ? request.bytes : null;
           // Store new bytes ahead of this put's transaction. A caller may already hold a transaction.
           // Not when an eviction's removal of the hash is pending: that removal could delete them
           // before this row commits, so they are stored under the lock instead.
           // A store not yet migrated has no such table; the transaction's version gate says so.
+          // A capture can expire before commit. Its part must never land without a row.
           const storedAhead =
+            source === undefined &&
             placement === "file" &&
             Option.isNone(yield* inspect(hash)) &&
             !(yield* removalPending(hash).pipe(
@@ -327,6 +518,14 @@ export const layerOnStorage = (location: StoreLocation) =>
           return yield* sql.withTransaction(
             Effect.gen(function* () {
               yield* assertCompatible;
+              let at = now;
+              if (source !== undefined) {
+                if (source === hash || request.retention !== "raw-capture")
+                  return yield* new CorruptRecord({
+                    message: "invalid capture part source",
+                  });
+                at = yield* captureSource(source);
+              }
               const held = yield* inspect(hash);
               if (
                 request.restore === "never" &&
@@ -384,6 +583,10 @@ export const layerOnStorage = (location: StoreLocation) =>
                 yield* sql`UPDATE blobs SET pruned_at = NULL, captured_at = ${at},
                   content = ${content}, retention = ${upgrade ? "durable" : held.value.retention}
                   WHERE hash = ${hash}`;
+                // Before the first event the restore trigger writes zero, also the default for
+                // original bytes. Keep this restore before every event but distinct from no restore.
+                yield* sql`UPDATE blobs SET restored_after_seq = -1
+                  WHERE hash = ${hash} AND restored_after_seq = 0`;
                 return {
                   status: "restored",
                   blob: {
@@ -402,7 +605,14 @@ export const layerOnStorage = (location: StoreLocation) =>
                   ? { ...held.value, retention: "durable" }
                   : held.value,
               } satisfies PutResult;
-            }),
+            }).pipe(
+              Effect.tap(
+                Effect.gen(function* () {
+                  if (source !== undefined)
+                    yield* sql`INSERT OR IGNORE INTO raw_capture_parts (capture_hash, part_hash) VALUES (${source}, ${hash})`;
+                }),
+              ),
+            ),
           );
         });
 
@@ -534,6 +744,8 @@ export const layerOnStorage = (location: StoreLocation) =>
       }) =>
         Effect.gen(function* () {
           const at = new Date(yield* Clock.currentTimeMillis).toISOString();
+          yield* assertCompatible;
+          yield* captureInventoryParts(options.cutoff, get, "prune");
           const pruned = yield* sql.withTransaction(
             Effect.gen(function* () {
               yield* assertCompatible;
@@ -552,6 +764,12 @@ export const layerOnStorage = (location: StoreLocation) =>
                   "capture_hash",
                   rows.map(({ hash }) => hash),
                 )}`;
+              // A retained part has no tombstone. Remember the completed sweep's cutoff once,
+              // including a sweep where every expired manifest was still needed as a part.
+              if (rows.length < options.limit)
+                yield* sql`INSERT INTO records_meta (key,value)
+                  VALUES ('raw_capture_pruned_before_ms',${Math.min(Date.parse(at), Date.parse(options.cutoff))})
+                  ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE value<excluded.value`;
               return rows;
             }),
           );

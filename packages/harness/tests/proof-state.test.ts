@@ -361,6 +361,7 @@ test("the row and its cited subset must support every matching requirement indep
   const reviewed = (
     requirements: (typeof needed)[],
     credited = ["run", "lint"],
+    agree = true,
   ) =>
     rowProofState(
       {
@@ -376,7 +377,7 @@ test("the row and its cited subset must support every matching requirement indep
         proofIds,
         credited,
         unavailable: proofIds.filter((id) => !credited.includes(id)),
-        agree: true,
+        agree,
       },
     );
   expect(reviewed([]).state).toBe("proven");
@@ -384,4 +385,39 @@ test("the row and its cited subset must support every matching requirement indep
   // A larger set can refute the claim without confirming the narrower assessment.
   const pair = { ...needed, proof: ["run", "lint"] };
   expect(reviewed([pair], proofIds).state).toBe("thin");
+  expect(reviewed([pair], proofIds, false).state).toBe("conflicting");
+  expect(reviewed([pair], [...proofIds, "unlisted"], false).state).toBe("thin");
+  // A separate disagreement cannot hide a missing or stale requirement.
+  expect(reviewed([{ ...needed, proof: [] }], proofIds, false).state).toBe(
+    "missing",
+  );
+  expect(
+    reviewed([{ ...needed, proof: ["old-run"] }], proofIds, false).state,
+  ).toBe("out-of-date");
+
+  // The same pair can support a narrower claim within a compound requirement, but a keep
+  // cannot settle another requirement on this file solely because it names the same IDs.
+  const pairIds = ["run", "lint"];
+  const confirmed = (proof: string[], agree: boolean | null) => {
+    const row = {
+      row: "D1",
+      conditionId: "condition",
+      text: "It works",
+      requirements: [
+        { ...requirement(pairIds), requirement: "It works" },
+        { ...requirement(proof), requirement: "A distinct assertion", agree },
+      ],
+    };
+    return rowProofState(row, held, pairIds, false, {
+      proofIds: pairIds,
+      credited: pairIds,
+      unavailable: [],
+      agree: true,
+    }).state;
+  };
+  held.set("other", { ...held.get("log")!, id: "other", scopeItem: "second" });
+  expect(confirmed(pairIds, null)).toBe("thin");
+  expect(confirmed([...pairIds, "", " "], null)).toBe("thin");
+  expect(confirmed([...pairIds, "run", ""], false)).toBe("conflicting");
+  expect(confirmed([...pairIds, "other"], false)).toBe("proven");
 });
