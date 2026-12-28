@@ -344,7 +344,10 @@ export const recordedRows = (
   });
 
 /** Qualify lines from the same plan together. Keep absolute directories private even for namesakes. */
-export const sourceQualifier = ({ conditions, outOfScope }: FrameLists) => {
+export const sourceQualifier = (
+  { conditions, outOfScope }: FrameLists,
+  listed?: ScopeSnapshot["sources"],
+) => {
   const paths = [
     ...new Set(
       [...(conditions ?? []), ...(outOfScope ?? [])].flatMap(({ sourceRef }) =>
@@ -352,10 +355,27 @@ export const sourceQualifier = ({ conditions, outOfScope }: FrameLists) => {
       ),
     ),
   ].sort();
+  const named =
+    paths.length === 1 &&
+    listed?.some(
+      (s) =>
+        !s.contextOnly &&
+        s.status === "fetched" &&
+        s.ref.path === paths[0] &&
+        s.title === s.ref.path,
+    );
   return ({ sourceRef }: FrameLine) => {
     const heading = sourceRef?.section ?? "";
     const path = sourceRef?.path;
-    if (!path || paths.length < 2) return oneLine(heading);
+    if (!path || named) return oneLine(heading);
+    if (paths.length === 1) {
+      const name = win32.basename(path);
+      return oneLine(
+        !heading || heading === "Done when" || heading === "Out of scope"
+          ? name
+          : `${name} · ${heading}`,
+      );
+    }
     const file = win32.isAbsolute(path) ? win32.basename(path) : path;
     return oneLine(
       `File ${paths.indexOf(path) + 1} · ${file}${heading ? ` · ${heading}` : ""}`,
@@ -474,7 +494,7 @@ export const frameTask = (
         break;
       lines.push(line);
     }
-    const qualify = sourceQualifier(o);
+    const qualify = sourceQualifier(o, ctx.snapshot?.sources);
     const text = [
       `Range ${ctx.manifest.range.baseOid}..${ctx.manifest.range.headOid}`,
       o.conditions === undefined

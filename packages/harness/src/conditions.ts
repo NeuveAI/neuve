@@ -187,7 +187,7 @@ export const selectedSource = (recorded: Conditions.Recorded) => {
         entry.text === text && (id === undefined || entry.conditionId === id),
     );
     const from = condition && qualify(condition);
-    return from && from !== "Done when" ? { from } : {};
+    return from ? { from } : {};
   };
 };
 

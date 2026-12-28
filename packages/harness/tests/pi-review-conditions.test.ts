@@ -1267,7 +1267,7 @@ test("the seventh stated condition carries its own proof to Verify and publicati
   expect(task("frame")).toContain(lines[6]!);
   expect(task("map")).toContain(lines[6]!);
   expect(task("assess.")).not.toContain(lines[6]!);
-  expect(task("lane-review.")).toContain(`D5 ${lines[6]}`);
+  expect(task("lane-review.")).toContain(`D5 [plan.md] ${lines[6]}`);
   expect(task("lane-review.")).not.toContain("No conditions were selected");
   expect(task("verify.claim.")).toContain(`Done-when condition: ${lines[6]}`);
   expect(task("verify.claim.")).not.toContain(lines[4]!);
@@ -1296,7 +1296,7 @@ test("the seventh stated condition carries its own proof to Verify and publicati
 
 // Neither the recorded words nor the proof IDs change when a different subject
 // inherits the line. An observation about the first subject cannot prove the second.
-test.each(["heading", "file"] as const)(
+test.each(["heading", "file", "single plan"] as const)(
   "a met check follows the assigned %s and reuses only the same assignment",
   async (by) => {
     const where = join(directory, `met-${by}`);
@@ -1320,7 +1320,7 @@ test.each(["heading", "file"] as const)(
         base,
         head,
         ...(range ? { range } : {}),
-        message: "Greet callers",
+        message: "Greet the caller named in the plan's file or heading.",
         configure: async (input) => {
           const records = input.records as unknown as Records;
           const [current] = await openOnBranch(records, cycleId, input, {
@@ -1335,7 +1335,7 @@ test.each(["heading", "file"] as const)(
               },
             ],
             outOfScope:
-              by === "heading"
+              by !== "file"
                 ? []
                 : [
                     {
@@ -1400,8 +1400,16 @@ test.each(["heading", "file"] as const)(
         result.sent
           .filter(({ agent }) => agent.startsWith(name))
           .map(({ messages }) => textOf(messages));
-      const label = by === "heading" ? heading : `${subject}.md · Done when`;
+      const label =
+        by === "heading"
+          ? `plan.md · ${heading}`
+          : by === "file"
+            ? `${subject}.md · Done when`
+            : `${subject}.md`;
       expect(sent("assess.").join("")).not.toContain(label);
+      if (i !== 2)
+        for (const stage of ["frame", "map", "lane-review."])
+          expect(sent(stage).join("")).toContain(label);
       const checks = sent("verify.claim.");
       expect(checks).toHaveLength(i === 2 ? 0 : 1);
       for (const task of checks) observed.push([task, label]);
@@ -1546,7 +1554,7 @@ test("local and incoming defects use the stated request, including unselected li
     required: string,
     range?: { baseOid: string; headOid: string },
     swapped = false,
-    files?: readonly [string, string],
+    files?: readonly [string] | readonly [string, string],
   ) => {
     const cycleId = mintUlid();
     const fallback = answerer({
@@ -1554,7 +1562,9 @@ test("local and incoming defects use the stated request, including unselected li
         goal: "Greet the local caller by name",
         stratum: "nothing",
         sourceIds: [],
-        selected: files ? [1, 2] : [1, 3, 4, 5, swapped ? 6 : 7],
+        selected: files
+          ? files.map((_, i) => i + 1)
+          : [1, 3, 4, 5, swapped ? 6 : 7],
         outside: files ? [] : [swapped ? 2 : 6],
       },
       linked: ["D1"],
@@ -1584,15 +1594,15 @@ test("local and incoming defects use the stated request, including unselected li
           input,
           files
             ? {
-                conditions: [required, guest].map((text, i) => ({
-                  text,
+                conditions: files.map((file, i) => ({
+                  text: i === 0 ? required : guest,
                   source: "checklist",
-                  sourceRef: from(files[i]!),
+                  sourceRef: from(file),
                 })),
                 outOfScope: [
                   {
                     text: "Changing the help page.",
-                    sourceRef: from(files[1], "Out of scope"),
+                    sourceRef: from(files[1] ?? files[0], "Out of scope"),
                   },
                 ],
               }
@@ -1678,7 +1688,8 @@ test("local and incoming defects use the stated request, including unselected li
         if (agent.startsWith("verify.claim.")) {
           const requested =
             text.includes(rejected) &&
-            text.includes(`[Acceptance for local] ${STATED[1]}`);
+            (text.includes(`[plan.md · Acceptance for local] ${STATED[1]}`) ||
+              text.includes("D1 from [local.md]"));
           return submit("submit_verify", {
             decision: requested ? "drop" : "keep",
             reason: requested
@@ -1703,10 +1714,10 @@ test("local and incoming defects use the stated request, including unselected li
   expect(checks(first)).toHaveLength(2);
   for (const task of checks(first)) {
     expect(task).toContain(
-      `Requested beyond the limit: [Acceptance for local] ${STATED[1]}`,
+      `Requested beyond the limit: [plan.md · Acceptance for local] ${STATED[1]}`,
     );
     expect(task).toContain(
-      `Outside this part: [Acceptance for hosted] ${guest}`,
+      `Outside this part: [plan.md · Acceptance for hosted] ${guest}`,
     );
     expect(task).toContain("Excluded: Changing the help page.");
     expect(task.split(STATED[0]!)).toHaveLength(2);
@@ -1745,9 +1756,11 @@ test("local and incoming defects use the stated request, including unselected li
   expect(checks(swapped)).toHaveLength(2);
   for (const task of checks(swapped)) {
     expect(task).toContain(
-      `Outside this part: [Acceptance for hosted] ${STATED[1]}`,
+      `Outside this part: [plan.md · Acceptance for hosted] ${STATED[1]}`,
     );
-    expect(task).toContain(`Requested D5: [Acceptance for local] ${guest}`);
+    expect(task).toContain(
+      `Requested D5: [plan.md · Acceptance for local] ${guest}`,
+    );
   }
   for (const key of keys(swapped)) expect(keys(first)).not.toContain(key);
   expect(comments(swapped).some((body) => body.includes(rejected))).toBe(true);
@@ -1807,6 +1820,22 @@ test("local and incoming defects use the stated request, including unselected li
   expect(keys(same)).toEqual(local);
   for (const key of await byFile(["hosted", "local"]))
     expect(local).not.toContain(key);
+  for (const file of ["hosted", "local"]) {
+    const one = await review(STATED[1]!, first.manifest.range, false, [file]);
+    expect(checks(one)).toHaveLength(2);
+    for (const task of checks(one)) {
+      expect(task).toContain(
+        task.includes(rejected)
+          ? `D1 from [${file}.md]`
+          : `Requested D1: [${file}.md] ${STATED[1]}`,
+      );
+      expect(task).not.toContain("/private/");
+    }
+    expect(comments(one).some((body) => body.includes(rejected))).toBe(
+      file === "hosted",
+    );
+    expect(comments(one).some((body) => body.includes(trailing))).toBe(true);
+  }
   keep(
     "defect-request.json",
     [first, repeated, swapped, changed].map((result) => ({
@@ -1866,7 +1895,7 @@ for (const outside of [true, false])
       agent.startsWith("verify.claim."),
     );
     expect(textOf(check!.messages)).toContain(
-      `${outside ? "Outside this part" : "Assignment unresolved"}: [Done when] ${STATED[5]}`,
+      `${outside ? "Outside this part" : "Assignment unresolved"}: [plan.md] ${STATED[5]}`,
     );
     const packet = await runIn(records!)(
       PublishedPackets.readStanding(cycleId),

@@ -318,6 +318,7 @@ test("Frame shows an identical plain list once, retaining mixed and reordered se
         yield* keepScopeText(ctx.location, ctx.cycleId, id, text);
         sources.push({
           ...source(id, "plan-or-ticket-at-base"),
+          title: `${id}.md`,
           kind: "working-file",
           contextOnly: id === "S2" ? true : undefined,
           sha256: textHash(text),
@@ -363,6 +364,16 @@ test("Frame shows an identical plain list once, retaining mixed and reordered se
       expect(task.text).toContain('S1.5 "Hosted callers"');
       expect(links("Done when")).toEqual(["S1.2", "S1.2"]);
       expect(links("Acceptance")).toEqual(["S1.5", "S1.5"]);
+      const named = yield* frameTask({
+        ctx: lookup,
+        candidates,
+        conditions: conditions.map((row) => ({
+          ...row,
+          sourceRef: { path: "S1.md", section: "Done when", sectionId: null },
+        })),
+        outOfScope,
+      });
+      expect(named.text).toBe(task.text);
       expect(task.text).toContain('S2.1 "Guide"');
       expect(task.text).not.toContain("Project-wide conventions.");
       const reordered = yield* frameTask({
@@ -516,15 +527,21 @@ test("Frame keeps carried conditions and exclusions under their own headings and
           `Out of scope for ${first}`,
         );
         expect(spec.task).toContain(
-          `[Acceptance for ${first}]\n1 Keep drafts\n2 Keep history\n[Acceptance for ${last}]\n3 Discard drafts`,
+          `[local.md · Acceptance for ${first}]\n1 Keep drafts\n2 Keep history\n[local.md · Acceptance for ${last}]\n3 Discard drafts`,
         );
         expect(spec.task).toContain(
-          `[Out of scope for ${first}]\nUpload drafts`,
+          `[local.md · Out of scope for ${first}]\nUpload drafts`,
         );
       }
       const plain = (other?: string) =>
         request("Done when", "Done when", "Out of scope", other);
-      expect((yield* plain()).spec.task).toBe((yield* step(held)).spec.task);
+      const single = (yield* plain()).spec.task;
+      expect(single).toContain(
+        "[local.md]\n1 Keep drafts\n2 Keep history\n3 Discard drafts",
+      );
+      expect(single).toContain("[local.md]\nUpload drafts");
+      expect(single).not.toContain("/private/");
+      expect((yield* step(held)).spec.task).not.toContain("local.md");
       const { spec } = yield* plain("/private/hosted.md");
       expect(spec.task).toContain("local.md · Done when]\n1 Keep drafts");
       expect(spec.task).toContain("hosted.md · Done when]\n3 Discard drafts");
