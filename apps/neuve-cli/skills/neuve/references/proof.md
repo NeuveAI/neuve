@@ -33,9 +33,9 @@ neuve proof record <base>..<head> --kind test-run --claim "<what the output show
 ## Check delivery
 
 - `neuve doctor` checks hook installation. The agent may never have run a registered hook. Check the caller on `neuve proof list`. A missing live capture, a conflicting session ID or an unlinked process leaves the call unidentified even if you can list older proof. Report that gap. Never change trust to get a recording through.
-- A successful record returns a proof ID and says which condition ID the caller selected, if any. Find that proof ID, recorder and revision in the listing. Records from another head can appear because they share the base. `--json` keeps those records alongside `delivery`, which reports the active IDs and each record's selection and matches. A wording match alone leaves the selection empty.
+- A successful record returns a proof ID and says which condition ID the caller selected, if any. Find that proof ID, recorder and revision in the listing. Records from another head can appear because they share the base. `neuve proof list <base>..<branch> --json` keeps those records alongside `delivery`, which reports the active IDs and each record's selection and matches. A wording match alone leaves the selection empty.
 - If the head is a remote-tracking ref, unavailable or ambiguous, name the intended local branch as the range head with `refs/heads/<branch>`. If no scope is saved, read the ticket on that branch. A failed listing leaves delivery unknown. A successful listing can have no candidate for a condition, even with records for other conditions. A truncated listing speaks only for the records shown.
-- Repeat `--path` for the files the proof covers. Check stale records against the requested head, and record a fresh observation where needed. A match with current files says nothing about whether the proof is sufficient.
+- Run `neuve proof list <base>..<branch> --path <owned path>`, repeating `--path` for each file the proof covers. Check stale records against the requested head, and record a fresh observation where needed. A match with current files says nothing about whether the proof is sufficient.
 
 ## The MCP tools
 
