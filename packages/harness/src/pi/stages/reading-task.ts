@@ -437,6 +437,7 @@ type ReadingCheckpoint =
       readonly phase: "claims";
       readonly read: number;
       readonly reread: number | null;
+      readonly keys?: Keys;
       readonly evidence?: string;
     }
   | {
@@ -1505,6 +1506,13 @@ export const readingStep = async (
       (shared) => run(cycleConditions(ctx), shared),
       signal,
     );
+  const frameOf = (key: string) =>
+    remembered(
+      ctx,
+      `frame:${key}`,
+      (shared) => run(storedOutput(ctx, key, Frame), shared),
+      signal,
+    );
   // A step of a run with hybrid search keys apart even where it was shown nothing found, so the
   // two kinds of run never reuse each other's answers.
   // Two returns, not one conditional, so the reader registry's audit follows the step's schema.
@@ -1538,7 +1546,7 @@ export const readingStep = async (
     reading: { readonly text: string },
     found?: ReadonlyArray<FoundRow>,
     cited: ReadonlyArray<Anchor> = [],
-    doneWhen?: DefectEvidence["doneWhen"],
+    row?: string | null,
   ) => {
     const anchors = [
       ...new Map(
@@ -1559,13 +1567,16 @@ export const readingStep = async (
       p.crossBatch === undefined || p.crossBatch.comment.kind === "defect"
         ? await conditions()
         : undefined;
+    const frame =
+      request && p.frame !== undefined ? await frameOf(p.frame) : undefined;
     return check(p, section, {
       comment,
       reading,
       evidence,
       found,
-      doneWhen,
+      doneWhen: frame?.doneWhen.find(({ id }) => id === row),
       request,
+      frame,
     });
   };
   if (input.kind === "verify-claim" && input.params.crossBatch !== undefined) {
@@ -1634,13 +1645,6 @@ export const readingStep = async (
       );
       return check(p, section, { met: claim, condition: row.text, excerpts });
     }
-    const row = claim.comment.row;
-    const doneWhen =
-      p.frame === undefined || row === null
-        ? undefined
-        : (await run(storedOutput(ctx, p.frame, Frame), signal)).doneWhen.find(
-            ({ id }) => id === row,
-          );
     const keys = new Set(group.keys);
     const sections = plan.sections.filter(({ key }) => keys.has(key));
     const only = new Set([section]);
@@ -1687,7 +1691,7 @@ export const readingStep = async (
       reading,
       sectionEvidence(evidence, section).found,
       cited,
-      doneWhen,
+      claim.comment.row,
     );
   }
   const proofs = await proofsFor(ctx, run, group.paths, signal);
@@ -1738,7 +1742,7 @@ export const readingStep = async (
       ),
     );
   const p = input.params;
-  const frame = await run(storedOutput(ctx, p.frame, Frame), signal);
+  const frame = await frameOf(p.frame);
   const map = await run(storedOutput(ctx, p.map, ReviewMap), signal);
   const inForce = await conditions();
   const lookups = lookupContext(ctx, await view());
@@ -2771,6 +2775,7 @@ export const readingTask = (
             phase: "claims",
             read: at.read,
             reread: reread ?? null,
+            ...(at.keys === undefined ? {} : { keys: at.keys }),
             ...(at.evidence === undefined ? {} : { evidence: at.evidence }),
           }),
           context,
@@ -2779,7 +2784,11 @@ export const readingTask = (
       claims: async (task, runtime, context) => {
         using _phaseSpan = span(runtime, "claims", task.input.kind);
         const at = task.state.checkpoint;
-        const claims = await claimsOf(task.input, runtime, context);
+        const input =
+          at.keys === undefined
+            ? task.input
+            : { ...task.input, frameKey: at.keys.frame, mapKey: at.keys.map };
+        const claims = await claimsOf(input, runtime, context);
         // Past the cut-off no check is started: those claims are recorded as not reached.
         const late = runtime.now() >= task.input.cutoffAt;
         await start(
@@ -2789,7 +2798,7 @@ export const readingTask = (
             ? []
             : claims.map((claim) => ({
                 name: `claim.${claim.key}`,
-                input: claimInput(task.input, claim, at.evidence),
+                input: claimInput(input, claim, at.evidence),
                 ...(claim.crossBatch === undefined
                   ? {}
                   : { crossBatch: claim.crossBatch }),

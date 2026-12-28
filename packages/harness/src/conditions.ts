@@ -193,10 +193,16 @@ export const conditionIdsOf = (
   );
 
 type Selection = Pick<Frame, "doneWhen" | "outside">;
+/** A missing selection establishes neither an exclusion nor that the limit was reached. */
+export const unselectedAt = (frame: Selection | undefined, position: number) =>
+  frame?.outside?.includes(position + 1)
+    ? "outside"
+    : frame?.outside !== undefined && frame.doneWhen.length === DONE_WHEN_LIMIT
+      ? "past-the-limit"
+      : "unresolved";
+
 const skippedAt = (frame: Selection, position: number) =>
-  frame.doneWhen.length === DONE_WHEN_LIMIT &&
-  frame.outside !== undefined &&
-  !frame.outside.includes(position + 1)
+  unselectedAt(frame, position) === "past-the-limit"
     ? "past-the-limit"
     : "no-frame-row";
 

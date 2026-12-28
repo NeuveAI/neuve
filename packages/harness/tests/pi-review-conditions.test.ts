@@ -1270,22 +1270,24 @@ test("local and incoming defects use the stated request, including unselected li
   const where = join(directory, "defect-request");
   const rejected = "Empty names now terminate the program.";
   const trailing = "The greeting ends with a space.";
-  const fallback = answerer({
-    frame: {
-      goal: "Greet the caller by name",
-      stratum: "nothing",
-      sourceIds: [],
-      selected: [1, 3, 4, 5, 6],
-      outside: [],
-    },
-    linked: ["D1"],
-    rows: () => [],
-  });
+  const guest = "Greet empty names as guests.";
   const review = async (
     required: string,
     range?: { baseOid: string; headOid: string },
+    swapped = false,
   ) => {
     const cycleId = mintUlid();
+    const fallback = answerer({
+      frame: {
+        goal: "Greet the local caller by name",
+        stratum: "nothing",
+        sourceIds: [],
+        selected: [1, 3, 4, 5, swapped ? 6 : 7],
+        outside: [swapped ? 2 : 6],
+      },
+      linked: ["D1"],
+      rows: () => [],
+    });
     return runReview({
       directory: where,
       session: `${cycleId}.sqlite`,
@@ -1305,9 +1307,16 @@ test("local and incoming defects use the stated request, including unselected li
           input,
           {
             conditions: STATED.map((text, i) => ({
-              text: i === 1 ? required : text,
+              text: i === 1 ? required : i === 5 ? guest : text,
               source: "checklist",
-              sourceRef: null,
+              sourceRef:
+                i === 1 || i === 5
+                  ? {
+                      path: "plan.md",
+                      section: `Acceptance for ${(i === 1) !== swapped ? "local" : "hosted"}`,
+                      sectionId: null,
+                    }
+                  : null,
             })),
             outOfScope: [{ text: "Changing the help page.", sourceRef: null }],
           },
@@ -1375,7 +1384,8 @@ test("local and incoming defects use the stated request, including unselected li
         }
         if (agent.startsWith("verify.claim.")) {
           const requested =
-            text.includes(rejected) && text.includes(STATED[1]!);
+            text.includes(rejected) &&
+            text.includes(`[Acceptance for local] ${STATED[1]}`);
           return submit("submit_verify", {
             decision: requested ? "drop" : "keep",
             reason: requested
@@ -1399,7 +1409,12 @@ test("local and incoming defects use the stated request, including unselected li
   expect(first.outcome.status).toBe("completed");
   expect(checks(first)).toHaveLength(2);
   for (const task of checks(first)) {
-    expect(task).toContain(STATED[1]!);
+    expect(task).toContain(
+      `Requested beyond the limit: [Acceptance for local] ${STATED[1]}`,
+    );
+    expect(task).toContain(
+      `Outside this part: [Acceptance for hosted] ${guest}`,
+    );
     expect(task).toContain("Excluded: Changing the help page.");
     expect(task.split(STATED[0]!)).toHaveLength(2);
     if (task.includes(rejected)) {
@@ -1431,8 +1446,20 @@ test("local and incoming defects use the stated request, including unselected li
       .map((row) => String(row["key"]))
       .sort();
   expect(keys(repeated)).toEqual(keys(first));
+  // Swapping just the headings changes which of the same words apply to this change.
+  const swapped = await review(STATED[1]!, first.manifest.range, true);
+  expect(swapped.outcome.status).toBe("completed");
+  expect(checks(swapped)).toHaveLength(2);
+  for (const task of checks(swapped)) {
+    expect(task).toContain(
+      `Outside this part: [Acceptance for hosted] ${STATED[1]}`,
+    );
+    expect(task).toContain(`Requested D5: [Acceptance for local] ${guest}`);
+  }
+  for (const key of keys(swapped)) expect(keys(first)).not.toContain(key);
+  expect(comments(swapped).some((body) => body.includes(rejected))).toBe(true);
   const changed = await review(
-    "Greet empty names as guests.",
+    "Anonymous callers receive a greeting.",
     first.manifest.range,
   );
   expect(changed.outcome.status).toBe("completed");
@@ -1441,7 +1468,7 @@ test("local and incoming defects use the stated request, including unselected li
   expect(comments(changed).some((body) => body.includes(rejected))).toBe(true);
   keep(
     "defect-request.json",
-    [first, repeated, changed].map((result) => ({
+    [first, repeated, swapped, changed].map((result) => ({
       checks: checks(result),
       comments: comments(result),
       stages: stages(result),
@@ -1485,7 +1512,9 @@ for (const outside of [true, false])
     const check = result.sent.find(({ agent }) =>
       agent.startsWith("verify.claim."),
     );
-    expect(textOf(check!.messages)).toContain(STATED[5]!);
+    expect(textOf(check!.messages)).toContain(
+      `${outside ? "Outside this part" : "Assignment unresolved"}: [Done when] ${STATED[5]}`,
+    );
     const packet = await runIn(records!)(
       PublishedPackets.readStanding(cycleId),
     );
