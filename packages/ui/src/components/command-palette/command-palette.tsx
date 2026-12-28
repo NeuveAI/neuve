@@ -45,13 +45,16 @@ export function CommandPalette({
 	description?: string;
 }) {
 	let [query, setQuery] = useLocalAtom(() => "");
-	let [selected, setSelected] = useLocalAtom<string | null>(() => firstMatch(items, query));
+	/** The id of the chosen item, then of the one that stands in while it is away. */
+	let [selected, setSelected] = useLocalAtom<(string | null)[]>(() => [firstMatch(items, query)]);
 	let list = useRef<HTMLDivElement>(null);
 	let results = useMemo(() => filterCommandPaletteItems(items, query), [items, query]);
-	let current = results.find(({ item }) => item.id === selected && !item.disabled) ?? results[firstEnabled(results)];
+	let usable = (id: string | null) => results.find(({ item }) => item.id === id && !item.disabled);
+	let current = selected.map(usable).find(Boolean) ?? results[firstEnabled(results)];
 	let currentId = current?.item.id ?? null;
-	// An item that takes the place of one that went away stays selected in its turn.
-	useLayoutEffect(() => setSelected(currentId), [currentId]);
+	useLayoutEffect(() => {
+		if (currentId && !selected.includes(currentId)) setSelected([selected[0]!, currentId]);
+	}, [currentId, selected]);
 
 	/** The same elements until the results change, so selecting an item runs none of them again. */
 	let rows = useMemo(() => results.map(({ item }) => {
@@ -90,7 +93,7 @@ export function CommandPalette({
 	/** Selects the first match by its id, so items that change afterwards leave it selected. */
 	function search(value: string) {
 		setQuery(value);
-		setSelected(firstMatch(items, value));
+		setSelected([firstMatch(items, value)]);
 		list.current?.scrollTo({ top: 0 });
 	}
 
@@ -108,7 +111,7 @@ export function CommandPalette({
 					filter={false}
 					autoHighlight={false}
 					value={currentId}
-					onValueChange={setSelected}
+					onValueChange={(id) => setSelected([id])}
 					query={query}
 					onQueryChange={(value, details) => {
 						if (details.reason !== "escape-key") return search(value);

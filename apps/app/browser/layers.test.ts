@@ -230,18 +230,22 @@ describeAce("Ace's layers", (use, ace) => {
 			await loadOn(page, platform, ace().url);
 			await page.press("button", "New tab");
 			await page.press("menuitem", "Terminal");
-			await page.focuses("textbox", "Terminal input");
-			await page.key("k", modifier);
-			await page.focuses("combobox", "Command Palette");
-			await page.key("k", modifier);
-			await page.gone("dialog", "Command Palette");
-			await page.focuses("textbox", "Terminal input");
-			if (platform === "MacIntel") await page.key("k", CTRL);
-			await page.rest();
-			expect(await page.all("dialog", "Command Palette")).toHaveLength(0);
-			// The channel keeps its tabs, and the tests after this one open the same channel.
-			await page.press("button", "Close Terminal");
-			await page.gone("tab", "Terminal");
+			try {
+				await page.focuses("textbox", "Terminal input");
+				await page.key("k", modifier);
+				await page.focuses("combobox", "Command Palette");
+				await page.key("k", modifier);
+				await page.gone("dialog", "Command Palette");
+				await page.focuses("textbox", "Terminal input");
+				if (platform === "MacIntel") await page.key("k", CTRL);
+				await page.rest();
+				expect(await page.all("dialog", "Command Palette")).toHaveLength(0);
+			} finally {
+				// The channel keeps its tabs, and the tests after this one open the same channel. A palette left open covers them.
+				await page.key("Escape");
+				await page.press("button", "Close Terminal");
+				await page.gone("tab", "Terminal");
+			}
 		}
 	}));
 
@@ -384,6 +388,16 @@ describeAce("Ace's layers", (use, ace) => {
 			expect(await selected(page)).toContain("acme: beta");
 			await create("alpha");
 			await page.find("option", "acme: alpha");
+			await page.rest();
+			expect(await selected(page)).toContain("acme: beta");
+			// Away for a moment, as an item also is while the connection to the host drops.
+			const archive = (archived: boolean) => client.request({ op: "archive", channel: channels["beta"]!, archived });
+			await archive(true);
+			await page.gone("option", "acme: beta");
+			await page.rest();
+			expect(await selected(page)).toContain("acme: alpha");
+			await archive(false);
+			await page.find("option", "acme: beta");
 			await page.rest();
 			expect(await selected(page)).toContain("acme: beta");
 			await remove("beta");
