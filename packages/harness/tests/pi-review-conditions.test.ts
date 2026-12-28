@@ -108,6 +108,7 @@ const answerer = (script: {
   readonly rows: (file: number) => Array<Args>;
   readonly files?: number;
   readonly assessment?: () => Args;
+  readonly defect?: Args;
   readonly decision?:
     | "keep"
     | "drop"
@@ -151,15 +152,26 @@ const answerer = (script: {
           checked: "Read the changed function.",
           rows: script.rows(i),
         })),
-        sections: {
-          a: Array.from({ length: script.files ?? 1 }, (_, i) => i + 1),
-          r: [],
-          u: [],
-        },
-        comments: [],
+        sections: script.defect
+          ? { a: [], r: [1], u: [] }
+          : {
+              a: Array.from({ length: script.files ?? 1 }, (_, i) => i + 1),
+              r: [],
+              u: [],
+            },
+        comments: script.defect ? [script.defect] : [],
         unsure: [],
         notAsked: [],
         crossBatchClaims: [],
+      });
+    if (
+      agent.startsWith("verify.claim.") &&
+      script.defect &&
+      !textOf(_messages).includes("Artefact:")
+    )
+      return submit("submit_verify", {
+        decision: "keep",
+        reason: "The empty input exits on line two.",
       });
     if (agent.startsWith("verify.claim."))
       return submit("submit_verify", {
@@ -1975,6 +1987,132 @@ const exactConditions = async (
     digest: packet.batches[0]!.digest,
   };
 };
+
+// Both checks share a stage, but the first answer schema frozen for an agent
+// kind must never prevent the other claim from reaching Verify in this run.
+test("one Lane review verifies a source defect and a met condition together", async () => {
+  const cycleId = mintUlid();
+  const proof: string[] = [];
+  const result = await runReview({
+    directory: join(directory, "mixed-checks"),
+    base,
+    head,
+    cycleId,
+    message:
+      "Greet the caller by name and return an empty greeting for an empty name.",
+    configure: async (input) => {
+      const records = input.records as unknown as Records;
+      const [id] = await openOnBranch(records, cycleId, input, [
+        STATED[0]!,
+        "An empty name returns an empty greeting.",
+      ]);
+      for (const kind of ["test-run", "log"] as const)
+        proof.push(
+          await recordProof(
+            records,
+            input,
+            input.headOid,
+            kind,
+            id!,
+            "src/greet.ts",
+          ),
+        );
+      return input.config;
+    },
+    answer: answerer({
+      frame: { goal: "Name the caller", stratum: "nothing", sourceIds: [] },
+      linked: ["D1", "D2"],
+      assessment: () => ({
+        classes: [
+          { S: [1], c: "l", v: "e", F: [], R: [0], person: null, gaps: null },
+        ],
+        factors: [],
+        impact: [],
+        requirements: [
+          {
+            t: STATED[0]!,
+            kinds: ["test-run", "log"],
+            cites: ["1n3"],
+            testedBy: [],
+            testable: true,
+            untested: "",
+            proof,
+          },
+        ],
+      }),
+      rows: () => [
+        {
+          row: "D1",
+          status: "met",
+          reading: "The greeting uses the name.",
+          cites: proof,
+        },
+        {
+          row: "D2",
+          status: "not-met",
+          reading: "An empty name exits.",
+          cites: ["1n2"],
+        },
+      ],
+      defect: {
+        s: 1,
+        side: "new",
+        start: 2,
+        end: 2,
+        kind: "defect",
+        effect: null,
+        t: "An empty name exits the caller instead of returning a greeting.",
+        fails: "An empty name calls process.exit(2).",
+        row: "D2",
+        cites: ["1n2"],
+        evidenceAnchors: [],
+      },
+    }),
+  });
+  const calls = result.sent.filter(({ agent }) =>
+    agent.startsWith("verify.claim."),
+  );
+  const stages = result.publicationHistory.flatMap(({ event }) =>
+    event.kind === "stage.completed@1" &&
+    event.payload.agent.startsWith("verify.claim.")
+      ? [{ stage: event.payload.stage, key: event.refs?.[0]?.ref }]
+      : [],
+  );
+  const held = await result.lookup("harness.verify-claim");
+  const rows = await publishedRows(result);
+  const findings = result.publicationHistory.flatMap(({ event }) =>
+    event.kind === "comment.recorded@3" ? [event.payload] : [],
+  );
+  const dispositions = result.publicationHistory.flatMap(({ event }) =>
+    event.kind === "disposition.recorded@2" ? [event.payload] : [],
+  );
+  keep("mixed-checks.json", {
+    calls,
+    stages,
+    held,
+    rows,
+    findings,
+    dispositions,
+  });
+  expect(result.outcome.status).toBe("completed");
+  expect(calls).toHaveLength(2);
+  expect(stages.map(({ stage }) => stage)).toEqual(["verify", "verify"]);
+  expect(new Set(stages.map(({ key }) => key))).toEqual(
+    new Set(held.map(({ key }) => "computation:" + key)),
+  );
+  expect(held).toHaveLength(2);
+  expect(findings).toMatchObject([
+    {
+      finding: { kind: "defect" },
+      anchor: { path: "src/greet.ts", startLine: 2 },
+    },
+  ]);
+  expect(dispositions).toMatchObject([{ verdict: "request-changes" }]);
+  expect(rows).toMatchObject([
+    { row: "D1", status: "met", proofState: "proven", proofIds: proof },
+    { row: "D2", status: "not-met" },
+  ]);
+}, 120_000);
 
 // The same listing can mean agreement, disagreement or an unknown outcome. One supported
 // observed result remains insufficient whether it supports or refutes the condition.

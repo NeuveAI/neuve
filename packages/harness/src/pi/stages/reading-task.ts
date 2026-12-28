@@ -275,14 +275,10 @@ export const readingStepInput = (
  */
 export const claimStepInput = (
   input: ReadingTaskInput,
-  claim: {
-    readonly key: string;
-    readonly answer: string;
-    readonly crossBatch?: CrossBatchReport;
-  },
+  claim: Omit<Claimed, "section">,
   evidence?: string,
 ): AgentStepInput => ({
-  kind: "verify-claim",
+  kind: claim.met ? "verify-met" : "verify-claim",
   params: {
     plan: input.planKey,
     group: input.group,
@@ -408,6 +404,7 @@ const claimsIn = (stored: LaneReviewStored, plan: ReadingPlan) => {
 type Claimed = {
   readonly key: string;
   readonly section: string;
+  readonly met?: true;
   /** The stored Lane review output the claim was read from. */
   readonly answer: string;
   readonly crossBatch?: CrossBatchReport;
@@ -2398,7 +2395,12 @@ export const readingTask = (
           !notJudged.has(section) &&
           !claims.some((held) => held.key === claim.key)
         )
-          claims.push({ key: claim.key, section, answer: key });
+          claims.push({
+            key: claim.key,
+            section,
+            answer: key,
+            ...("answer" in claim ? { met: true } : {}),
+          });
     }
     if (cross.length === 0) return claims;
     // A stored reading task may carry the front task in place of its Map key.
