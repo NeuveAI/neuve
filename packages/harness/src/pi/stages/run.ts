@@ -336,6 +336,10 @@ export const stageRun = (
   ): Promise<ResolvedAgent> => {
     const vent = ventOf(stageOfKind(input.kind));
     const signal = context.abortSignal;
+    const view = async () => {
+      const setup = await setupOf(reader, context);
+      return viewOf({ precompute: setup.precompute, setup }, signal);
+    };
     switch (input.kind) {
       case "scope-change": {
         const { change } = readData(KindParams["scope-change"], input.params);
@@ -373,14 +377,23 @@ export const stageRun = (
       }
       case "map": {
         const params = readData(KindParams.map, input.params);
+        const recorded = await run(
+          withRecords(ctx, Conditions.inForce(ctx.cycleId)),
+          signal,
+        );
+        const frame = await read(params.frame, Frame, signal);
+        const manifest = await read(params.manifest, MapManifest, signal);
+        // Only a successful selection from a stated list records the outside positions.
+        const selected =
+          frame.outside !== undefined && frame.doneWhen.length > 0;
         const step = mapStep(
           ctx,
-          await run(withRecords(ctx, Conditions.inForce(ctx.cycleId)), signal),
-          { key: params.frame, value: await read(params.frame, Frame, signal) },
-          {
-            key: params.manifest,
-            value: await read(params.manifest, MapManifest, signal),
-          },
+          recorded,
+          { key: params.frame, value: frame },
+          { key: params.manifest, value: manifest },
+          selected && manifest.entries.length > 1 && !manifest.rolledUp.length
+            ? (await view()).hunks
+            : undefined,
         );
         return {
           step: erased({
@@ -394,11 +407,6 @@ export const stageRun = (
       case "lane-review":
       case "verify-met":
       case "verify-claim": {
-        // Lane review's tools and cited claim evidence use the pinned trees on demand.
-        const view = async () => {
-          const setup = await setupOf(reader, context);
-          return viewOf({ precompute: setup.precompute, setup }, signal);
-        };
         return {
           step: await readingStep(
             ctx,

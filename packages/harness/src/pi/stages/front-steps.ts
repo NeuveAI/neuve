@@ -312,8 +312,9 @@ export const mapStep = (
   recorded: Conditions.Recorded,
   frame: { key: string; value: Frame },
   manifest: { key: string; value: MapManifest },
+  hunks?: RangeView["hunks"],
 ): AgentStep<MapSubmission, ReviewMap> => {
-  const rendered = renderMapManifest(manifest.value);
+  const rendered = renderMapManifest(manifest.value, hunks);
   const { outside: _outside, ...selected } = frame.value;
   const doneWhen = qualifiedRows(frame.value, recorded);
   const task = `Frame:\n${JSON.stringify({ ...selected, doneWhen })}\n\nManifest:\n${rendered}`;

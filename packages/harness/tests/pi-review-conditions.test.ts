@@ -28,7 +28,6 @@ import {
   Blobs,
 } from "@neuve/records-core";
 import { AssessedSection } from "@neuve/records-schema";
-import { describePacket } from "../src/packet-view.ts";
 import * as ReviewScope from "../src/scope.ts";
 import { z } from "zod";
 import { testProof } from "../../records-core/tests/new-shape-support.ts";
@@ -1870,6 +1869,10 @@ test("local and incoming defects use the stated request, including unselected li
         .filter(({ agent }) => agent.startsWith(name))
         .map(({ messages }) => textOf(messages));
     const map = sent("map")[0]!;
+    expect(map).toContain(
+      "-export const caller = 'A';\\n+export const caller = '';",
+    );
+    expect(map).toContain("+  if (name === '') process.exit(2);");
     expect(map).toContain(`${a} · Done when`);
     expect(map).toContain(`${b} · Done when`);
     expect(map.indexOf(a)).toBeLessThan(map.indexOf(b));

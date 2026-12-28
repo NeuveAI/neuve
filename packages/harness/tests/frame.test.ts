@@ -205,7 +205,9 @@ import { lookupContext } from "../src/pipeline.ts";
 import { candidateObligations, scopeBlock } from "../src/scope-text.ts";
 import { view } from "./find-fixture.ts";
 import { storeFixture } from "./fixtures/link.ts";
-import { frameStep } from "../src/pi/stages/front-steps.ts";
+import { frameStep, mapStep } from "../src/pi/stages/front-steps.ts";
+import { buildMapManifest } from "../src/review-map.ts";
+import { hunk } from "./fixtures/map-manifest.ts";
 test("Frame lists omitted scope without naming an unavailable tool", async () => {
   const store = storeFixture("frame-scope-");
   const text = await store.run(
@@ -408,6 +410,61 @@ const stated = (
   omitted: { conditions: 0, outOfScope: 0 },
   attached: [],
   offered: [],
+});
+
+// Names alone can send the ordering check to the file that trims the query.
+// A partial patch would hide the ordering line or give only one file an advantage.
+test("Map sees complete changes or the original inventory to assign stated outcomes", async () => {
+  const store = storeFixture("map-stated-");
+  const ctx = await store.run(store.ctx());
+  const requested = ["Ignore surrounding spaces", "List local matches first"];
+  const recorded = stated(ctx.cycleId, requested, "Change the result count");
+  const doneWhen = recordedRows(recorded.conditions, checks);
+  const selected = composeFrame(
+    { ...submission, goal: "Match and order destinations", doneWhen },
+    figures,
+  );
+  const frame = { key: "frame", value: { ...selected, outside: [] } };
+  const order = {
+    ...hunk("a.ts"),
+    added: 2,
+    newLines: 2,
+    text: "@@ -1 +1,2 @@\n-return all;\n+const local = find(page);\n+return [...all, ...local];\n",
+  };
+  const query = {
+    ...hunk("b.ts"),
+    text: "@@ -1 +1 @@\n-return raw;\n+return raw.trim();\n",
+  };
+  const inventory = {
+    key: "map",
+    value: buildMapManifest(view([order, query]).manifest),
+  };
+  const original = mapStep(ctx, recorded, frame, inventory);
+  const withQuery = (text: string) =>
+    mapStep(
+      ctx,
+      recorded,
+      frame,
+      inventory,
+      view([order, { ...query, text }]).hunks,
+    );
+  const first = withQuery(query.text);
+  expect(first.spec.task).toContain(
+    "-return all;\n+const local = find(page);\n+return [...all, ...local];",
+  );
+  expect(first.spec.task).toContain("-return raw;\n+return raw.trim();");
+  expect(withQuery(query.text).inputs).toEqual(first.inputs);
+  expect(withQuery(query.text.replace("trim", "trimStart")).inputs).not.toEqual(
+    first.inputs,
+  );
+  for (const text of [
+    query.text.replace("trim", "界".repeat(120)),
+    "@@ -1 +1 @@\n+unpaired",
+  ]) {
+    const skipped = withQuery(text);
+    expect(skipped.spec.task).toBe(original.spec.task);
+    expect(skipped.inputs).toEqual(original.inputs);
+  }
 });
 
 // A section ID alone cannot certify a heading when the same file is rediscovered.
