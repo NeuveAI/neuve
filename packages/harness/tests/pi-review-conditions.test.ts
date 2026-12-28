@@ -26,8 +26,10 @@ import {
   sha256Hex,
   Blobs,
 } from "@neuve/records-core";
+import { describePacket } from "../src/packet-view.ts";
 import * as ReviewScope from "../src/scope.ts";
 import { z } from "zod";
+import { VERIFY_INPUT_CHARS } from "../src/verify.ts";
 import {
   runReview,
   linesOf,
@@ -93,7 +95,12 @@ const resultsOf = (
     .flatMap((line, i, lines) => {
       if (line !== "Artefact:") return [];
       const result = lines[i + 1]!;
-      return [result.startsWith("Unavailable.") ? "" : result];
+      return [
+        result.startsWith("Unavailable.") ||
+        lines[i + 2] === "[context truncated]"
+          ? ""
+          : result,
+      ];
     })
     .map((excerpt, i) => ({
       excerpt,
@@ -110,7 +117,7 @@ const answerer = (script: {
   readonly rows: (file: number) => Array<Args>;
   readonly files?: number;
   readonly assessment?: () => Args;
-  readonly defect?: string;
+  readonly defect?: Args;
   readonly decision?:
     | "keep"
     | "drop"
@@ -161,31 +168,19 @@ const answerer = (script: {
               r: [],
               u: [],
             },
-        comments: script.defect
-          ? [
-              {
-                s: 1,
-                side: "new",
-                start: 2,
-                end: 2,
-                kind: "defect",
-                effect: null,
-                t: script.defect,
-                cites: ["1n2"],
-                fails: "Valid callers get no greeting.",
-                row: null,
-                evidenceAnchors: [],
-              },
-            ]
-          : [],
+        comments: script.defect ? [script.defect] : [],
         unsure: [],
         notAsked: [],
         crossBatchClaims: [],
       });
-    if (agent.startsWith("verify.claim.") && script.defect)
+    if (
+      agent.startsWith("verify.claim.") &&
+      script.defect &&
+      !textOf(_messages).includes("Artefact:")
+    )
       return submit("submit_verify", {
         decision: "keep",
-        reason: script.defect,
+        reason: script.defect["t"],
       });
     if (agent.startsWith("verify.claim."))
       return submit("submit_verify", {
@@ -289,8 +284,10 @@ test("a review judges its cycle's recorded conditions by id, and proof counts on
       ids = opening.payload.conditions.map((entry) => entry.conditionId);
       const prove = async (
         name: string,
-        kind: "test-run" | "static-analysis" | "log" | "screenshot",
+        kind:
+          "test-run" | "static-analysis" | "log" | "screenshot" | "telemetry",
         scopeItem: string | undefined,
+        text = `${name} ok`,
       ) => {
         const recorded = await run(
           Proofs.record({
@@ -304,7 +301,7 @@ test("a review judges its cycle's recorded conditions by id, and proof counts on
               claim: `${name}: the check passed.`,
               requirement: `Check ${name}`,
               ...(scopeItem === undefined ? {} : { scopeItem }),
-              text: `${name} ok`,
+              text,
               ...(kind === "screenshot" ? { mediaType: "image/png" } : {}),
               ownedPaths: ["src/greet.ts"],
             },
@@ -319,6 +316,13 @@ test("a review judges its cycle's recorded conditions by id, and proof counts on
       await prove("name-test", "test-run", ids[0]);
       await prove("name-types", "static-analysis", ids[0]);
       await prove("name-screen", "screenshot", ids[0]);
+      // The telemetry exists and is text, but cannot fit alongside the other observations.
+      await prove(
+        "name-trace",
+        "telemetry",
+        ids[0],
+        "name-trace ok".padEnd(VERIFY_INPUT_CHARS, "."),
+      );
       await prove("exit-test", "test-run", ids[1]);
       await prove("listed", "test-run", ids[1]);
       await prove("readme-test", "test-run", ids[5]);
@@ -378,6 +382,7 @@ test("a review judges its cycle's recorded conditions by id, and proof counts on
             proofs["name-types"]!,
             proofs["name-log"]!,
             proofs["name-screen"]!,
+            proofs["name-trace"]!,
           ],
         },
         {
@@ -431,6 +436,7 @@ test("a review judges its cycle's recorded conditions by id, and proof counts on
     ["name-types", "static-analysis"],
     ["name-log", "log"],
     ["name-screen", "screenshot"],
+    ["name-trace", "telemetry"],
   ] as const) {
     expect(task).toContain(proofs[name]!);
     expect(task).toContain(`"kind":"${kind}"`);
@@ -442,7 +448,13 @@ test("a review judges its cycle's recorded conditions by id, and proof counts on
         : `${name} ok`,
     );
   }
-  const offered = ["name-test", "name-types", "name-log", "name-screen"]
+  const offered = [
+    "name-test",
+    "name-types",
+    "name-log",
+    "name-screen",
+    "name-trace",
+  ]
     .map((name) => proofs[name]!)
     .sort();
   const positions = offered.map((id) => task.indexOf(id));
@@ -454,16 +466,16 @@ test("a review judges its cycle's recorded conditions by id, and proof counts on
   keep("met-check.json", checks);
   const rows = await publishedRows(result);
   const row = (handle: string) => rows.find((entry) => entry["row"] === handle);
-  // No assessment requires the expired log or the screenshot. Only the two
-  // inspected kinds can be named as agreeing, while all four stay linked.
   expect(row("D1")).toMatchObject({
     status: "met",
     proofState: "proven",
-    proofNote: expect.stringMatching(/a test run and a static check\.$/),
     conditionId: ids[0],
     reading: { text: reading },
     proofIds: offered,
   });
+  // Only the two complete observations supplied support. Keep the rest linked.
+  expect(row("D1")?.["proofNote"]).toMatch(/a test run and a static check\.$/);
+  expect(row("D1")?.["proofNote"]).not.toMatch(/logs|screenshot|telemetry/);
   // One kind names the condition, and no review has attached it to any file yet: it is judged on
   // the file showing the row, so the record that names it shows, as Thin.
   expect(row("D2")).toMatchObject({
@@ -501,6 +513,7 @@ test("a review judges its cycle's recorded conditions by id, and proof counts on
         { proofId: proofs["name-types"], status: "inspected" },
         { proofId: proofs["name-log"], status: "pruned" },
         { proofId: proofs["name-screen"], status: "unsupported" },
+        { proofId: proofs["name-trace"], status: "truncated" },
       ]),
     },
   ]);
@@ -528,6 +541,7 @@ test("a review judges its cycle's recorded conditions by id, and proof counts on
     "name-types": "Present",
     "name-log": "Pruned",
     "name-screen": "Present",
+    "name-trace": "Present",
     "exit-test": "Present",
     factor: "Present",
     requirement: "Present",
@@ -1166,7 +1180,6 @@ const greetingAssessment = () => ({
       testable: true,
       untested: "",
       proof: [],
-      agree: true,
     },
   ],
   impact: [
@@ -1243,11 +1256,15 @@ test("the seventh stated condition carries its own proof to Verify and publicati
   expect(task("map")).toContain(lines[6]!);
   expect(task("assess.")).not.toContain(lines[6]!);
   expect(task("lane-review.")).toContain(`D5 ${lines[6]}`);
+  expect(task("lane-review.")).not.toContain("No conditions were selected");
   expect(task("verify.claim.")).toContain(lines[6]!);
   expect(task("verify.claim.")).not.toContain(lines[4]!);
   for (const id of cites) expect(task("verify.claim.")).toContain(id);
-  const rows = (await runIn(records!)(PublishedPackets.readStanding(cycleId)))
-    ?.conditions?.rows;
+  const packet = await runIn(records!)(PublishedPackets.readStanding(cycleId));
+  expect(describePacket(packet!).join("\n")).toContain(
+    "A named caller receives a greeting.",
+  );
+  const rows = packet?.conditions?.rows;
   expect(rows?.map(({ conditionId }) => conditionId)).toEqual([...ids]);
   expect(rows?.[4]?.gaps).toMatchObject([{ reason: "past-the-limit" }]);
   expect(rows?.[5]?.gaps).toMatchObject([{ reason: "no-frame-row" }]);
@@ -1592,7 +1609,19 @@ for (const outside of [true, false])
         linked: [],
         rows: () => [],
         assessment: greetingAssessment,
-        defect,
+        defect: {
+          s: 1,
+          side: "new",
+          start: 2,
+          end: 2,
+          kind: "defect",
+          effect: null,
+          t: defect,
+          cites: ["1n2"],
+          fails: "Valid callers get no greeting.",
+          row: null,
+          evidenceAnchors: [],
+        },
       }),
     });
     expect(result.outcome.status).toBe("completed");
@@ -1614,9 +1643,19 @@ for (const outside of [true, false])
       [[], ["no-frame-row"]],
       [[], ["no-frame-row"]],
     ]);
+    const reason = outside ? "outside this part" : "could not select";
     expect(packet?.gaps.map((gap) => gap.payload.detail).join("\n")).toContain(
-      outside ? "outside this part" : "could not select",
+      reason,
     );
+    const report = describePacket(packet!).join("\n");
+    expect(report).toContain(reason);
+    const lane = result.sent.find(({ agent }) =>
+      agent.startsWith("lane-review."),
+    );
+    expect(textOf(lane!.messages)).toContain(
+      "No conditions were selected for this reading.",
+    );
+    expect(report).toContain("A named caller receives a greeting.");
     const comments = result.publicationHistory.flatMap(({ event }) =>
       event.kind === "comment.recorded@3" ? [event.payload] : [],
     );
@@ -1631,6 +1670,7 @@ for (const outside of [true, false])
 
 // A whole review must keep each file's checkpoint requirements through the stored readings.
 // Neither a checker's keep nor its drop can settle a claim resting on unseen media.
+// Reading back the checkpoint catches a separate route to solid coverage in the packet.
 test.each(["keep", "drop"] as const)(
   "the published rows use their own requirements and preserve an inconclusive %s on unsupported media",
   async (decision) => {
@@ -1716,7 +1756,9 @@ test.each(["keep", "drop"] as const)(
     });
     expect(result.outcome.status).toBe("completed");
     const packet = await runIn(records!)(
-      PublishedPackets.readStanding(cycleId),
+      PublishedPackets.readStanding(cycleId, {
+        repository: join(directory, `requirements-${decision}`, "repo"),
+      }),
     );
     if (packet?.kind !== "packet.published@2")
       throw new Error("Missing published review");
@@ -1729,6 +1771,26 @@ test.each(["keep", "drop"] as const)(
       "thin",
       "thin",
     ]);
+    const unit = packet.batches[0]!.units[0]!;
+    const screen = unit.checkpoints.at(-1)!;
+    expect(screen.proof).toBe("thin");
+    expect(screen.records.map((r) => r.eventId)).toEqual(recordsByRow[4]!);
+    expect(
+      unit.sections[0]!.assess!.easeOfValidation.requirements.at(-1),
+    ).toMatchObject({
+      coverage: "shallow",
+      proofState: "thin",
+      proofNote: screen.note,
+    });
+    expect(rows[4]!.units[0]!.proofNote).toBe(screen.note);
+    if (unit.disposition?.kind !== "disposition.recorded@2")
+      throw new Error("Missing agent decision");
+    expect(unit.disposition.payload.proof).toEqual(
+      expect.arrayContaining(recordsByRow[4]!),
+    );
+    expect(unit.disposition.payload.note).toContain(
+      `${recordsByRow[4]!.length} linked proof records (shallow). Verify lacked the full contents of 1 record.`,
+    );
     expect(rows.map((row) => row.units[0]?.status)).toEqual(
       Array(5).fill("no-evidence"),
     );
@@ -2372,7 +2434,7 @@ const exactConditions = async (
     declaredTest?: boolean;
     withoutResult?: string | undefined;
     telemetryAt?: number;
-    third?: "required" | "optional";
+    third?: "required" | "optional" | "unsupported";
   } = {},
 ) => {
   const {
@@ -2410,9 +2472,11 @@ const exactConditions = async (
             records!,
             input,
             input.headOid,
-            options.telemetryAt === cited.length * 2 + index
-              ? "telemetry"
-              : kinds[index],
+            options.third === "unsupported" && cited.length === 1 && index === 0
+              ? "screenshot"
+              : options.telemetryAt === cited.length * 2 + index
+                ? "telemetry"
+                : kinds[index],
             id,
             path,
             options.unnamed?.[cited.length * 2 + index],
@@ -2504,6 +2568,138 @@ const exactConditions = async (
     digest: packet.batches[0]!.digest,
   };
 };
+
+// Both checks share a stage, but the first answer schema frozen for an agent
+// kind must never prevent the other claim from reaching Verify in this run.
+test("one Lane review verifies a source defect and a met condition together", async () => {
+  const cycleId = mintUlid();
+  const proof: string[] = [];
+  const result = await runReview({
+    directory: join(directory, "mixed-checks"),
+    base,
+    head,
+    cycleId,
+    message:
+      "Greet the caller by name and return an empty greeting for an empty name.",
+    configure: async (input) => {
+      const records = input.records as unknown as Records;
+      const [id] = await openOnBranch(records, cycleId, input, [
+        STATED[0]!,
+        "An empty name returns an empty greeting.",
+      ]);
+      for (const kind of ["test-run", "log"] as const)
+        proof.push(
+          await recordProof(
+            records,
+            input,
+            input.headOid,
+            kind,
+            id!,
+            "src/greet.ts",
+          ),
+        );
+      return input.config;
+    },
+    answer: answerer({
+      frame: {
+        goal: "Name the caller",
+        stratum: "nothing",
+        sourceIds: [],
+        selected: [1, 2],
+        outside: [],
+      },
+      linked: ["D1", "D2"],
+      assessment: () => ({
+        classes: [
+          { S: [1], c: "l", v: "e", F: [], R: [0], person: null, gaps: null },
+        ],
+        factors: [],
+        impact: [],
+        requirements: [
+          {
+            t: STATED[0]!,
+            kinds: ["test-run", "log"],
+            cites: ["1n3"],
+            testedBy: [],
+            testable: true,
+            untested: "",
+            proof,
+          },
+        ],
+      }),
+      rows: () => [
+        {
+          row: "D1",
+          status: "met",
+          reading: "The greeting uses the name.",
+          cites: proof,
+        },
+        {
+          row: "D2",
+          status: "not-met",
+          reading: "An empty name exits.",
+          cites: ["1n2"],
+        },
+      ],
+      defect: {
+        s: 1,
+        side: "new",
+        start: 2,
+        end: 2,
+        kind: "defect",
+        effect: null,
+        t: "An empty name exits the caller instead of returning a greeting.",
+        fails: "An empty name calls process.exit(2).",
+        row: "D2",
+        cites: ["1n2"],
+        evidenceAnchors: [],
+      },
+    }),
+  });
+  const calls = result.sent.filter(({ agent }) =>
+    agent.startsWith("verify.claim."),
+  );
+  const stages = result.publicationHistory.flatMap(({ event }) =>
+    event.kind === "stage.completed@1" &&
+    event.payload.agent.startsWith("verify.claim.")
+      ? [{ stage: event.payload.stage, key: event.refs?.[0]?.ref }]
+      : [],
+  );
+  const held = await result.lookup("harness.verify-claim");
+  const rows = await publishedRows(result);
+  const findings = result.publicationHistory.flatMap(({ event }) =>
+    event.kind === "comment.recorded@3" ? [event.payload] : [],
+  );
+  const dispositions = result.publicationHistory.flatMap(({ event }) =>
+    event.kind === "disposition.recorded@2" ? [event.payload] : [],
+  );
+  keep("mixed-checks.json", {
+    calls,
+    stages,
+    held,
+    rows,
+    findings,
+    dispositions,
+  });
+  expect(result.outcome.status).toBe("completed");
+  expect(calls).toHaveLength(2);
+  expect(stages.map(({ stage }) => stage)).toEqual(["verify", "verify"]);
+  expect(new Set(stages.map(({ key }) => key))).toEqual(
+    new Set(held.map(({ key }) => "computation:" + key)),
+  );
+  expect(held).toHaveLength(2);
+  expect(findings).toMatchObject([
+    {
+      finding: { kind: "defect" },
+      anchor: { path: "src/greet.ts", startLine: 2 },
+    },
+  ]);
+  expect(dispositions).toMatchObject([{ verdict: "request-changes" }]);
+  expect(rows).toMatchObject([
+    { row: "D1", status: "met", proofState: "proven", proofIds: proof },
+    { row: "D2", status: "not-met" },
+  ]);
+}, 120_000);
 
 // The same listing can mean agreement, disagreement or an unknown outcome. One supported
 // observed result remains insufficient whether it supports or refutes the condition.
@@ -2598,6 +2794,39 @@ test("a condition with no matching requirement cannot credit an unoffered record
     proofIds: [...cited[0]!, cited[1]![0]!].sort(),
     inspections: cited[0]!.map((proofId) => ({ proofId, status: "inspected" })),
     rejections: [{ reason: "unconfirmed", proofIds: [...cited[0]!].sort() }],
+  });
+}, 120_000);
+
+// A refuted condition does not refute an attachment that Verify could not read.
+test("only the two observed failures are attributed to a refuted claim", async () => {
+  const text = "The greeting names Ada.";
+  const { rows, cited, checks } = await exactConditions(
+    "refuted-unsupported",
+    [text, "A separate condition."],
+    {
+      requirements: [],
+      linked: ["D1"],
+      unnamed: { 2: text },
+      third: "unsupported",
+      observations: [
+        "FAIL greet(Ada) returned Hi Bob",
+        "greet(Ada) returned Hi Bob",
+      ],
+      decision: "drop",
+    },
+  );
+  expect(checks).toBe(1);
+  const pair = [...cited[0]!].sort();
+  const screenshot = cited[1]![0]!;
+  expect(rows[0]!.units[0]).toMatchObject({
+    status: "no-evidence",
+    proofState: "thin",
+    proofIds: [...pair, screenshot].sort(),
+    inspections: [
+      ...cited[0]!.map((proofId) => ({ proofId, status: "inspected" })),
+      { proofId: screenshot, status: "unsupported" },
+    ],
+    rejections: [{ reason: "refuted", proofIds: pair }],
   });
 }, 120_000);
 

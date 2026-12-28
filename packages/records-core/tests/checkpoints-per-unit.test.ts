@@ -216,6 +216,30 @@ test("requirements that differ only in cites, kinds or proof stay apart; whitesp
   ]);
 });
 
+// Verify can receive a truncated log in just one reading. Its section need not be
+// the one chosen for the checkpoint, and a different file has its own check.
+test("a repeated requirement keeps unavailable observations on their own file", () => {
+  const copy = (path: string, line: number, unavailableProof?: string[]) => {
+    const own = lines(path, line, line);
+    const proof = ["test", "log"];
+    return section(path + line, own, [
+      requirement(TEXTS[0]!, [own], { proof, unavailableProof }),
+      requirement(TEXTS[1]!, [], { proof, unavailableProof }),
+    ]);
+  };
+  const [first, later, other] = Checkpoints.placeRequirements([
+    [copy("a", 1)],
+    [copy("a", 2, ["log"])],
+    [copy("b", 1)],
+  ]);
+  expect(first!.map(({ requirement: r }) => r.unavailableProof)).toEqual([
+    ["log"],
+    ["log"],
+  ]);
+  expect(later![0]!.requirement.unavailableProof).toEqual(["log"]);
+  expect(other![0]!.requirement.unavailableProof).toBeUndefined();
+});
+
 // Exact conditions must survive normalization. Shared historical assessments and ordinary copies
 // still fold spelling variants, and genuine copies of one condition still fold strictly.
 test("exact stated requirements keep their own identity alongside ordinary and historical copies", () => {

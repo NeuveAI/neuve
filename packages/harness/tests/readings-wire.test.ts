@@ -215,6 +215,8 @@ test("every reading kind's submit schema is inside the provider's strict subset,
       expect({ kind, outside: outside(form) }).toEqual({ kind, outside: [] });
       // Each route asks for the observations, with no global vote.
       if (kind === "met check") expect(form["required"]).toEqual(["results"]);
+      if (kind === "claim check")
+        expect(form["required"]).toEqual(["decision", "reason"]);
       expect(form["type"]).toBe("object");
       expect(form["anyOf"]).toBeUndefined();
       expect(depthOf(form)).toBeLessThanOrEqual(5);

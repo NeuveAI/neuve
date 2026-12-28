@@ -69,7 +69,7 @@ test("proof state follows the shared rule's order, and only Proven is solid", ()
   ]);
   const thin = coverageOf(requirement(["run"]), records);
   expect([thin.proofState, thin.coverage]).toEqual(["thin", "shallow"]);
-  // Excused from a test run only by an explicit "not testable" with a reason.
+  // An exemption waives the test, not the need for two accessible kinds.
   expect(
     coverageOf(
       {
@@ -81,7 +81,7 @@ test("proof state follows the shared rule's order, and only Proven is solid", ()
       },
       new Map([
         ["lint", { kind: "static-analysis", currency: "current" }],
-        ["run", { kind: "screenshot", currency: "current" }],
+        ["run", { kind: "log", currency: "current" }],
       ]),
     ).proofState,
   ).toBe("thin");
@@ -96,10 +96,63 @@ test("proof state follows the shared rule's order, and only Proven is solid", ()
       },
       new Map([
         ["lint", { kind: "static-analysis", currency: "current" }],
-        ["run", { kind: "screenshot", currency: "current" }],
+        ["run", { kind: "log", currency: "current" }],
       ]),
     ).proofState,
   ).toBe("proven");
+});
+
+// A listing permits inspection. Only the two usable observations can establish agreement.
+// A valid video stays linked but cannot supply a required kind or appear in an agreement.
+test("Assess and unassessed rows count only usable kinds after inspection", () => {
+  const text = "The greeting names the caller.";
+  const listed = new Map<string, RowProof>(
+    (["test-run", "video", "log"] as const).map((kind) => [
+      kind,
+      { id: kind, kind, requirement: text, currency: "current" },
+    ]),
+  );
+  const check = {
+    ...requirement([...listed.keys()]),
+    kinds: ["video"] as const,
+    requirement: text,
+  };
+  const row = { row: "D1", text, requirements: [check] };
+  const assessment = coverageOf(check, listed);
+  expect(assessment.proofState).toBe("thin");
+  expect(rowProofState(row, listed)).toMatchObject({
+    state: "thin",
+    proofNote: assessment.proofNote,
+  });
+  expect(
+    metProblem({ row: row.row, cites: check.proof }, row, listed),
+  ).toBeUndefined();
+  const unassessed = { ...row, requirements: [] };
+  expect(rowProofState(unassessed, listed).state).toBe("thin");
+  expect(
+    metProblem({ row: row.row, cites: check.proof }, unassessed, listed),
+  ).toBeUndefined();
+  const optional = rowProofState(unassessed, listed, check.proof, false, {
+    proofIds: check.proof,
+    credited: ["test-run", "log"],
+    unavailable: ["video"],
+    agree: true,
+  });
+  expect(optional.state).toBe("proven");
+  expect(optional.proofNote).toBe(
+    "Its kinds of proof agree and are current: a test run and logs.",
+  );
+  listed.delete("log");
+  expect(rowProofState(unassessed, listed).state).toBe("thin");
+  const pair = [...listed.keys()];
+  expect(
+    rowProofState(unassessed, listed, pair, false, {
+      proofIds: pair,
+      credited: ["test-run"],
+      unavailable: ["video"],
+      agree: true,
+    }).state,
+  ).toBe("thin");
 });
 
 // Why: a row is met only on proof that serves it, and a proof record now names the condition it

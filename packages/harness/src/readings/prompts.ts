@@ -199,7 +199,7 @@ export const laneReviewTask = (
       "done-when",
       {},
       goal.doneWhen.length === 0
-        ? "None were given."
+        ? "No conditions were selected for this reading."
         : goal.doneWhen
             .map((row) => `${oneLine(row.id)} ${oneLine(row.text)}`)
             .join("\n"),

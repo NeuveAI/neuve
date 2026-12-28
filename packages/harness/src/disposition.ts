@@ -126,6 +126,7 @@ export const requirementsProof = (
     readonly requirement: string;
     readonly coverage: "missing" | "shallow" | "solid";
     readonly proof: ReadonlyArray<string>;
+    readonly unavailableProof?: ReadonlyArray<string>;
   }>,
 ) => {
   const proof = [
@@ -143,7 +144,9 @@ export const requirementsProof = (
       : requirements.map((r) =>
           r.coverage === "missing" || r.proof.length === 0
             ? `Requirement "${r.requirement.slice(0, 120)}".`
-            : `"${r.requirement.slice(0, 120)}" rests on ${r.proof.length} proof record(s) (${r.coverage}).`,
+            : r.unavailableProof?.length
+              ? `"${r.requirement.slice(0, 120)}" has ${r.proof.length} linked proof ${r.proof.length === 1 ? "record" : "records"} (${r.coverage}). Verify lacked the full contents of ${r.unavailableProof.length} ${r.unavailableProof.length === 1 ? "record" : "records"}.`
+              : `"${r.requirement.slice(0, 120)}" rests on ${r.proof.length} proof record(s) (${r.coverage}).`,
         );
   // The records themselves are the disposition's `proof` citations.
   return { proof, text: `Proof: ${lines.join(" ")}` };

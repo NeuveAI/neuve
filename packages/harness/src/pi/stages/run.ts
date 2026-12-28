@@ -77,6 +77,17 @@ const ReadingStepEffort = z.enum(["off", "low", "medium", "high"]).optional();
  */
 const ReadingEvidence = z.string().optional();
 
+const ClaimParams = z.strictObject({
+  plan: z.string(),
+  group: z.string(),
+  manifest: z.string(),
+  frame: z.string().optional(),
+  answer: z.string(),
+  claim: z.string(),
+  effort: ReadingStepEffort,
+  evidence: ReadingEvidence,
+});
+
 /** Each agent kind's parameters, as its step task's input carries them. */
 export const KindParams = {
   frame: z.strictObject({}),
@@ -121,18 +132,11 @@ export const KindParams = {
     /** The group's stored Assess outputs it is shown (`readings/reading.ts`, `ASSESSED_LEGEND`). */
     assess: z.array(z.string()).optional(),
   }),
-  "verify-claim": z.strictObject({
-    plan: z.string(),
-    group: z.string(),
-    manifest: z.string(),
-    frame: z.string().optional(),
-    answer: z.string(),
-    claim: z.string(),
+  "verify-met": ClaimParams,
+  "verify-claim": ClaimParams.extend({
     crossBatch: z
       .strictObject({ section: z.string(), comment: CrossBatchClaim })
       .optional(),
-    effort: ReadingStepEffort,
-    evidence: ReadingEvidence,
   }),
   // The briefing (`briefing-task.ts`): a part of a reading group's sections in one
   // batch, or the batch's digest, over the stored Assess outputs named (`assess`) and, for a digest,
@@ -390,6 +394,7 @@ export const stageRun = (
       }
       case "assess":
       case "lane-review":
+      case "verify-met":
       case "verify-claim": {
         // Lane review's tools and cited claim evidence use the pinned trees on demand.
         const view = async () => {
@@ -413,7 +418,7 @@ export const stageRun = (
                   }
                 : {
                     kind: "verify-claim",
-                    params: readData(KindParams["verify-claim"], input.params),
+                    params: readData(KindParams[input.kind], input.params),
                   },
             signal,
           ),

@@ -20,6 +20,7 @@ export interface RequirementProof {
   readonly kinds: ReadonlyArray<ProofKind>;
   /** The proof record IDs it names. */
   readonly proof: ReadonlyArray<string>;
+  readonly unavailableProof?: ReadonlyArray<string> | undefined;
   readonly agree: boolean | null;
   readonly disagreement?: ReadonlyArray<string>;
   readonly testable: boolean;
@@ -27,15 +28,28 @@ export interface RequirementProof {
   readonly untested: string;
 }
 
+/** Verify can read only text. A listing or the check itself may rule out its contents. */
+export const supportsInspection = (kind: ProofKind) =>
+  kind !== "screenshot" && kind !== "video";
+
 const recordsOf = (
   requirement: RequirementProof,
   proofs: ReadonlyMap<string, NamedProof>,
-  ids?: ReadonlyArray<string>,
+  unavailable?: ReadonlySet<string>,
 ) =>
   requirement.proof.flatMap((id) => {
-    const proof =
-      ids === undefined || ids.includes(id) ? proofs.get(id) : undefined;
-    return proof === undefined ? [] : [{ ...proof, eventId: id }];
+    const proof = proofs.get(id);
+    if (!proof) return [];
+    return [
+      {
+        ...proof,
+        id,
+        unavailable:
+          !supportsInspection(proof.kind) ||
+          unavailable?.has(id) ||
+          requirement.unavailableProof?.includes(id),
+      },
+    ];
   });
 
 /** Only an explicit reason can exempt a requirement from a test. */
@@ -51,10 +65,11 @@ const checkRequirement = (
   const testable = testableRequirement(requirement);
   return Checkpoints.proofState({
     records: named.map((proof) => ({
-      eventId: proof.eventId,
+      eventId: proof.id,
       kind: proof.kind,
       currency: Proofs.currencyFromDescription(proof.currency),
       conditionId: proof.conditionId,
+      unavailable: proof.unavailable,
     })),
     applicable: {
       kinds: requirement.kinds,
@@ -80,13 +95,16 @@ export const coverageOf = (
   proofs: ReadonlyMap<string, NamedProof>,
   sources: ReadonlyArray<Checkpoints.SourceStatus> = [],
   listingTruncated = false,
+  unavailable?: ReadonlySet<string>,
 ): {
   readonly coverage: "missing" | "shallow" | "solid";
   readonly note: string;
   readonly proofState: CheckpointState;
   readonly proofNote: string;
+  readonly unavailableProof?: ReadonlyArray<string>;
 } => {
-  const named = recordsOf(requirement, proofs);
+  const named = recordsOf(requirement, proofs, unavailable);
+  const unavailableProof = named.filter((p) => p.unavailable).map((p) => p.id);
   const reason = checkRequirement(requirement, named, sources);
   const proofNote = Checkpoints.stateNote(reason, listingTruncated);
   const stale = named.filter((proof) => proof.currency !== "current");
@@ -123,6 +141,7 @@ export const coverageOf = (
   })();
   return {
     coverage: Checkpoints.coverageOfState(reason.state),
+    ...(unavailableProof.length ? { unavailableProof } : {}),
     note,
     proofState: reason.state,
     proofNote,
@@ -150,6 +169,7 @@ export interface RowBasis {
     readonly clippedConditionId?: string | null;
     readonly kinds: ReadonlyArray<ProofKind>;
     readonly proof: ReadonlyArray<string>;
+    readonly unavailableProof?: ReadonlyArray<string>;
     /** Older readings retained only the kinds and IDs. */
     readonly agree?: boolean | null | undefined;
     readonly disagreement?: ReadonlyArray<string>;
@@ -223,6 +243,7 @@ const rowChecks = (row: RowBasis, proofs: ReadonlyMap<string, RowProof>) => {
     return {
       kinds: r.kinds,
       proof,
+      unavailableProof: r.unavailableProof,
       agree: agreementFor(r, proof) ?? null,
       ...(r.disagreement && { disagreement: r.disagreement }),
       testable: r.testable ?? true,
@@ -244,8 +265,11 @@ const rowChecks = (row: RowBasis, proofs: ReadonlyMap<string, RowProof>) => {
 const support = (
   checks: ReadonlyArray<RequirementProof>,
   proofs: ReadonlyMap<string, NamedProof>,
+  unavailable?: ReadonlySet<string>,
 ) => {
-  const reasons = checks.map((r) => checkRequirement(r, recordsOf(r, proofs)));
+  const reasons = checks.map((r) =>
+    checkRequirement(r, recordsOf(r, proofs, unavailable)),
+  );
   const weakest = reasons.reduce((a, b) =>
     PROOF_WEAKEST.indexOf(a.state) <= PROOF_WEAKEST.indexOf(b.state) ? a : b,
   );
@@ -292,6 +316,7 @@ export const rowProofState = (
   cited?: ReadonlyArray<string>,
   listingTruncated = false,
   observation?: Observation,
+  unavailable?: ReadonlySet<string>,
 ) => {
   const { checks, served } = rowChecks(row, proofs);
   const required: RowSupport = {
@@ -309,11 +334,15 @@ export const rowProofState = (
     (!observation.agree || sufficient(required, observation))
       ? checks.map((r) =>
           observation.agree && !required.condition
-            ? { ...r, proof: observation.credited, agree: true }
+            ? { ...r, agree: true }
             : withObservation(r, observation),
         )
       : checks;
-  const { weakest: reason } = support(resolved, served);
+  const { weakest: reason } = support(
+    resolved,
+    served,
+    unavailable ?? (observation && new Set(observation.unavailable)),
+  );
   // Verify reads every observation Lane cited, including ones an assessment did not rely on.
   const proofIds = [
     ...new Set([
@@ -340,13 +369,11 @@ export const sufficient = (
   sameProof(proofIds, condition ? credited : [...credited, ...unavailable]) &&
   checks.every(
     (check) =>
-      (condition !== undefined || sameProof(check.proof, proofIds)) &&
-      Checkpoints.canVerify(
-        checkRequirement(
-          { ...check, agree: null },
-          recordsOf(check, records, credited),
-        ),
-      ),
+      sameProof(check.proof, proofIds) &&
+      checkRequirement(
+        { ...check, agree: true },
+        recordsOf(check, records, new Set(unavailable)),
+      ).state === "proven",
   );
 
 /** A repair turn names only facts in the reading, never an Assess answer or proof state. */

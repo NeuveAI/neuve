@@ -353,6 +353,7 @@ export const stageOfKind = (kind: AgentKind): AgentStage =>
       kind === "assess" ||
         kind === "lane-review" ||
         kind === "verify-claim" ||
+        kind === "verify-met" ||
         kind === "brief"
       ? "verify"
       : kind;

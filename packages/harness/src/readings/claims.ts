@@ -9,6 +9,7 @@ import { blobTextOf } from "../lookups.ts";
 import { maskText } from "../masking.ts";
 import type { RangeView } from "../pipeline.ts";
 import type { AgentStep } from "../pi/stages/agent.ts";
+import { supportsInspection } from "../proof-state.ts";
 import {
   VERIFY_INPUT_CHARS,
   VerifySubmission,
@@ -301,11 +302,7 @@ export const metEvidence = (
     if (proof === undefined) return excerpt("missing");
     const { kind, artefact } = proof;
     if (artefact.prunedAt !== null) return excerpt("pruned");
-    if (
-      kind === "screenshot" ||
-      kind === "video" ||
-      !mediaTypeFits(kind, artefact.mediaType)
-    )
+    if (!supportsInspection(kind) || !mediaTypeFits(kind, artefact.mediaType))
       return excerpt("unsupported");
     const store = yield* Blobs.BlobStore;
     const read = yield* Effect.result(store.get(artefact.hash));
@@ -340,7 +337,9 @@ export const unavailableAttachments = (
   inspections: ReadonlyArray<ProofInspection>,
 ) =>
   inspections.flatMap(({ proofId, status }) =>
-    status === "pruned" || status === "unsupported" ? [proofId] : [],
+    status === "pruned" || status === "unsupported" || status === "truncated"
+      ? [proofId]
+      : [],
   );
 
 interface MetEvidence {
