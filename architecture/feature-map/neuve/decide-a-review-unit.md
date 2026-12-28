@@ -50,6 +50,7 @@ A person reads one review unit on the review desk, with as much explanation as t
 - A comment on lines the unit does not own is refused.
 - A suggested review is not a disposition until the person sends it, and sending it records the person as the actor.
 - A condition can list proof while one of its checkpoints reads Missing. Each requirement needs records of its own. Two requirements with one kind each still read Thin.
+- In a new review, two batches can independently check the same requirement without tying it to a line. Each gets one checkpoint. The review lists the shared condition once.
 - A Proven checkpoint grants no approval. One unit can meet a condition while another leaves it unverified. Check “Needs your decision” for human-required work that still awaits you.
 - Digests, the context margin and marker pins are advisory. None approves anything.
 - A file's viewed mark and the review delivery stop are kept in one browser only.

@@ -8,6 +8,8 @@ Accepted.
 
 A batch groups related work for a person. A model call has a separate context limit. Splitting a call must preserve ownership and review history.
 
+Two batches can independently assess the same requirement without tying it to a line. If a later batch adds a file that sorts first, choosing one unit across the whole packet could move a checkpoint a person already saw.
+
 ## Decision
 
 ### Batches and reading groups
@@ -30,7 +32,9 @@ Frame sets the goal and done-when conditions. Map groups the changed files by in
 - **Assessment.** Use two levels per axis. A gap requires at least human-suggested. Cited high complexity and hard validation remain human-required. Showing trusted callers alone never drops source below human-suggested. A defect confirmed by Verify that requires changes raises both axes to high complexity and hard validation, regardless of size.
 - **No decision.** A failed reading after retry, an unreadable or oversized section, an unsure answer, an unresolved finding or a request whose findings were all refuted leaves the section human-required. Record and count the cause. Show “No agent decision in this run”.
 - **Static automation** needs at least one validation requirement and converging, current proof for every requirement. A test's presence or relation to a file is only a hint.
-- **Checkpoints.** Each validation requirement reaches the reader as a checkpoint: named in the unit's briefing and marked on the owned lines that meet it. Assemble anchors it to those lines when the batch is created and pins any external source it rests on; a requirement that reaches no owned line is anchored to the unit as a whole and disclosed. Code sets its proof state from its proof records and their currency: Missing, Out of date, Conflicting, Proven or Thin, in that order; Proven needs a current test run wherever the behaviour can be tested. A ticket item no requirement covers is tied to one when the batch is created, or shown as a Missing checkpoint. Every run checks currency and pinned sources again.
+- **Checkpoints.** The unit's briefing names each validation requirement as a checkpoint. When the batch is created, Assemble anchors it to the owned lines that meet it and pins any external source it rests on.
+  - In new reviews, mark each Map batch that was assessed independently. Records combines repeated copies of a requirement within that batch. If no owned line anchors it, Records shows one checkpoint for the first unit that holds it, by path then first new-side line. The checkpoint applies to the whole unit. Earlier packets and Assess classes spanning batches keep their original placement.
+  - Code sets the proof state from the records and their currency, checking for Missing, Out of date, Conflicting, Proven or Thin in that order. Proven needs a current test run wherever the behaviour can be tested. A ticket item no requirement covers is tied to one when the batch is created, or shown as a Missing checkpoint. Every run checks currency and pinned sources again.
 
 - **Dispositions.** Keep section feedback separate. Leave the overall verdict empty when any section is undecided.
   - The agent approves or requests changes on agentic and human-suggested units.
@@ -50,4 +54,5 @@ Freeze the package for its reviewed range. Record the source, revision, owner an
 - Records keeps each section's lane, the lane rule version and the count of undecided sections by cause. Old packets remain readable.
 - Gaps never stop a package from reaching people. A batch waits only while one of its sections is not reached and a follow-on run remains, or while a quota refusal leaves it pending; both are disclosed.
 - Records keeps each checkpoint's anchors with its requirement, so the BFF projects them and never infers lines.
+- One condition can have a checkpoint in each batch that assessed it independently. Publishing another batch or resuming the review preserves each published checkpoint's unit and the decision made there.
 - How withdrawing a carried copy affects other reviews with their own copy remains open. Revising the vocabulary for cumulative packets and cycles needs the owner's approval.
