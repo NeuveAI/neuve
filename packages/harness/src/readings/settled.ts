@@ -25,6 +25,7 @@ import {
   rowProofState,
   sameProof,
   sufficient,
+  withObservation,
   type NamedProof,
   type RowProof,
 } from "../proof-state.ts";
@@ -1169,15 +1170,17 @@ const metChecks = (
         (check) => check.row === answer.row,
       )?.support;
       const agree =
-        support &&
-        sameProof(proofIds, credited) &&
-        sufficient(support.checks, support.records, credited)
-          ? checked?.verify === "confirmed"
+        checked?.verify === "refuted" &&
+        checked.conflict &&
+        new Set(credited).size >= 2 &&
+        credited.every((id) => support?.records.get(id)?.currency === "current")
+          ? false
+          : checked?.verify === "confirmed" &&
+              support &&
+              sameProof(proofIds, credited) &&
+              sufficient(support.checks, support.records, credited)
             ? true
-            : checked?.verify === "refuted" && checked.conflict
-              ? false
-              : null
-          : null;
+            : null;
       return [
         [
           answer.row,
@@ -1195,8 +1198,7 @@ const metChecks = (
     }),
   );
 
-/** A checked condition can establish an assessment only for the same assertion and the
- * same complete set of observations. Preserve recorded answers, including earlier booleans. */
+/** A check can settle only the same assertion. Keep earlier recorded answers intact. */
 const observedAssessment = (
   path: string,
   held: CollectedSection,
@@ -1211,11 +1213,10 @@ const observedAssessment = (
   const requirements = easeOfValidation.requirements.map((r) => {
     if (r.agree !== null) return r;
     const match = checks.find(
-      ({ condition, agree, credited }) =>
+      ({ condition, agree }) =>
         agree !== null &&
         condition &&
         Checkpoints.namesCondition(r, condition) &&
-        sameProof(r.proof, credited) &&
         (!agree ||
           assigned.some(
             (own) =>
@@ -1224,7 +1225,7 @@ const observedAssessment = (
                 Checkpoints.requirementIdentity(r),
           )),
     );
-    return match ? { ...r, agree: match.agree } : r;
+    return withObservation(r, match);
   });
   return {
     judged: true as const,
@@ -2161,7 +2162,7 @@ const guidedOf = (input: {
         rowProofs,
         rows: judgement.rows.map((answer) => {
           if (answer.status === "met") {
-            const { key, proofIds, checked, credited } = checks.get(
+            const { key, proofIds, checked, credited, agree } = checks.get(
               answer.row,
             )!;
             let reason = checked?.verify ?? "unconfirmed";
@@ -2176,7 +2177,10 @@ const guidedOf = (input: {
               const support = proof?.support;
               if (
                 !support ||
-                !sufficient(support.checks, support.records, credited)
+                (checked.conflict
+                  ? agree !== false || proof?.state !== "conflicting"
+                  : !sameProof(proofIds, credited) ||
+                    !sufficient(support.checks, support.records, credited))
               )
                 reason = "unconfirmed";
             }
@@ -2185,7 +2189,12 @@ const guidedOf = (input: {
             if (reason === "confirmed") return answer;
             const claims =
               rejected.get(answer.row) ?? new Map<string, RejectedClaim>();
-            claims.set(`${key}:${reason}`, { claimId: key, reason, proofIds });
+            claims.set(`${key}:${reason}`, {
+              claimId: key,
+              reason,
+              proofIds:
+                agree === false && reason === "refuted" ? credited : proofIds,
+            });
             rejected.set(answer.row, claims);
             const verify = reason === "not-reached" ? "unconfirmed" : reason;
             if (verify === "refuted" || !input.uncovered.has(answer.row))

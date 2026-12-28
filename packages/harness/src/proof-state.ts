@@ -21,6 +21,7 @@ export interface RequirementProof {
   /** The proof record IDs it names. */
   readonly proof: ReadonlyArray<string>;
   readonly agree: boolean | null;
+  readonly disagreement?: ReadonlyArray<string>;
   readonly testable: boolean;
   /** Why no test can check it; empty when one can. */
   readonly untested: string;
@@ -34,7 +35,7 @@ const recordsOf = (
   requirement.proof.flatMap((id) => {
     const proof =
       ids === undefined || ids.includes(id) ? proofs.get(id) : undefined;
-    return proof === undefined ? [] : [proof];
+    return proof === undefined ? [] : [{ ...proof, eventId: id }];
   });
 
 /** Only an explicit reason can exempt a requirement from a test. */
@@ -44,12 +45,13 @@ export const testableRequirement = (
 
 const checkRequirement = (
   requirement: RequirementProof,
-  named: ReadonlyArray<NamedProof>,
+  named: ReturnType<typeof recordsOf>,
   sources: ReadonlyArray<Checkpoints.SourceStatus> = [],
 ) => {
   const testable = testableRequirement(requirement);
   return Checkpoints.proofState({
     records: named.map((proof) => ({
+      eventId: proof.eventId,
       kind: proof.kind,
       currency: Proofs.currencyFromDescription(proof.currency),
       conditionId: proof.conditionId,
@@ -57,6 +59,7 @@ const checkRequirement = (
     applicable: {
       kinds: requirement.kinds,
       agree: requirement.agree,
+      disagreement: requirement.disagreement,
       testable,
       untested: testable ? undefined : requirement.untested.trim(),
     },
@@ -149,6 +152,7 @@ export interface RowBasis {
     readonly proof: ReadonlyArray<string>;
     /** Older readings retained only the kinds and IDs. */
     readonly agree?: boolean | null | undefined;
+    readonly disagreement?: ReadonlyArray<string>;
     readonly testable?: boolean | undefined;
     readonly untested?: string | undefined;
   }>;
@@ -192,11 +196,16 @@ export const PROOF_WEAKEST = [
 
 /** A disagreement about a larger set cannot be assigned to just the records that remain. */
 export const agreementFor = (
-  requirement: Pick<RowBasis["requirements"][number], "proof" | "agree">,
+  requirement: Pick<
+    RowBasis["requirements"][number],
+    "proof" | "agree" | "disagreement"
+  >,
   kept: ReadonlyArray<string>,
 ) => {
   return requirement.agree === false &&
-    requirement.proof.some((id) => id.trim() !== "" && !kept.includes(id))
+    (requirement.disagreement ?? requirement.proof).some(
+      (id) => id.trim() !== "" && !kept.includes(id),
+    )
     ? null
     : requirement.agree;
 };
@@ -215,6 +224,7 @@ const rowChecks = (row: RowBasis, proofs: ReadonlyMap<string, RowProof>) => {
       kinds: r.kinds,
       proof,
       agree: agreementFor(r, proof) ?? null,
+      ...(r.disagreement && { disagreement: r.disagreement }),
       testable: r.testable ?? true,
       untested: r.untested ?? "",
     };
@@ -249,26 +259,38 @@ export const sameProof = (
 ) =>
   proof.length === checked.length && proof.every((id) => checked.includes(id));
 
+interface Observation {
+  readonly agree: boolean | null;
+  readonly credited: ReadonlyArray<string>;
+}
+
+/** Agreement needs the entire set. A contradiction can be established by a subset. */
+export const withObservation = <R extends RequirementProof>(
+  requirement: R,
+  observation?: Observation,
+) => {
+  if (requirement.agree === false || observation?.agree == null)
+    return requirement;
+  const { agree, credited } = observation;
+  if (sameProof(requirement.proof, credited)) return { ...requirement, agree };
+  if (!agree && credited.every((id) => requirement.proof.includes(id)))
+    return { ...requirement, agree, disagreement: credited };
+  return requirement;
+};
+
 export const rowProofState = (
   row: RowBasis,
   proofs: ReadonlyMap<string, RowProof>,
   cited?: ReadonlyArray<string>,
   listingTruncated = false,
-  observation?: {
-    readonly agree: boolean | null;
-    readonly credited: ReadonlyArray<string>;
-  },
+  observation?: Observation,
 ) => {
   const { checks, served } = rowChecks(row, proofs);
   // Later placement can add a stricter check. A keep cannot clear a recorded disagreement.
   const resolved =
     observation?.agree != null &&
-    sufficient(checks, served, observation.credited)
-      ? checks.map((r) =>
-          r.agree !== false && sameProof(r.proof, observation.credited)
-            ? { ...r, agree: observation.agree }
-            : r,
-        )
+    (!observation.agree || sufficient(checks, served, observation.credited))
+      ? checks.map((r) => withObservation(r, observation))
       : checks;
   const { weakest: reason } = support(resolved, served);
   // Verify reads every observation Lane cited, including ones an assessment did not rely on.
@@ -290,7 +312,10 @@ export const rowProofState = (
           support: {
             checks,
             records: proofs,
-            condition: { text: row.text, conditionId: row.conditionId },
+            condition:
+              row.requirements.length === 0
+                ? undefined
+                : { text: row.text, conditionId: row.conditionId },
           },
         }),
   };

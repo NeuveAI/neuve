@@ -1370,6 +1370,7 @@ export interface AssessJudgement {
       readonly proof: ReadonlyArray<string>;
       readonly kinds: ReadonlyArray<RowProof["kind"]>;
       readonly agree: boolean | null;
+      readonly disagreement?: ReadonlyArray<string>;
       readonly testable: boolean;
       readonly untested: string;
       /** The cited lines that fall on this section's owned lines; none anchors it to the section. */
@@ -2235,7 +2236,8 @@ export interface LaneReviewJudgement {
         readonly proofNote?: string;
         /** The inputs needed to recheck a met claim against inspected contents alone. */
         readonly support?: {
-          readonly condition: Pick<RowBasis, "text" | "conditionId">;
+          readonly condition:
+            Pick<RowBasis, "text" | "conditionId"> | undefined;
           readonly checks: ReadonlyArray<RequirementProof>;
           readonly records: ReadonlyMap<string, RowProof>;
         };

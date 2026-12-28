@@ -1833,6 +1833,7 @@ const exactConditions = async (
     declaredTest?: boolean;
     withoutResult?: string | undefined;
     telemetryAt?: number;
+    third?: "required" | "optional";
   } = {},
 ) => {
   const {
@@ -1876,7 +1877,9 @@ const exactConditions = async (
             id,
             path,
             options.unnamed?.[cited.length * 2 + index],
-            options.observations?.[index],
+            options.third && cited.length === 1 && index === 0
+              ? "Tracing enabled"
+              : options.observations?.[index],
           );
         cited.push([await prove(0), await prove(1)]);
       }
@@ -1903,7 +1906,8 @@ const exactConditions = async (
         impact: [],
         requirements: requirements.map((t, i) => ({
           t,
-          kinds: [...kinds],
+          kinds:
+            options.third === "required" ? [...kinds, "telemetry"] : [...kinds],
           cites: ["1n1"],
           testedBy: [],
           testable: untested === undefined,
@@ -1918,7 +1922,11 @@ const exactConditions = async (
           row,
           reading: "The message names the caller.",
           status: options.noEvidence ? "no-evidence" : "met",
-          cites: options.noEvidence ? ["1n1"] : cited[i]!,
+          cites: options.noEvidence
+            ? ["1n1"]
+            : options.third
+              ? [...cited[i]!, cited[1]![0]!]
+              : cited[i]!,
         })),
     }),
   });
@@ -2020,6 +2028,64 @@ test.each([
           proofNote: unit.checkpoints[0]!.note,
         },
       ]);
+  },
+  120_000,
+);
+
+// A pair of outcomes can contradict each other even when the remaining record has
+// no outcome. Keep every link and inspection without blaming that record for the conflict.
+test.each(["required", "optional"] as const)(
+  "a conflicting pair keeps its attribution with a third %s record",
+  async (third) => {
+    const text = "The greeting names Ada.";
+    const { rows, unit, cited } = await exactConditions(
+      `conflict-${third}`,
+      [text, "A separate condition."],
+      {
+        requirements: [text],
+        linked: ["D1"],
+        citations: [[0, 1, 2]],
+        unnamed: { 2: text },
+        telemetryAt: 2,
+        third,
+        observations: [
+          "PASS greet(Ada) returned Hi Ada",
+          "greet(Ada) returned Hi Bob",
+        ],
+        decision: "conflict",
+        withoutResult: "Tracing enabled",
+      },
+    );
+    const pair = [...cited[0]!].sort();
+    const all = [...pair, cited[1]![0]!].sort();
+    const row = rows[0]!.units[0]!;
+    expect(row).toMatchObject({
+      status: "no-evidence",
+      proofState: "conflicting",
+      proofIds: all,
+      rejections: [{ reason: "refuted", proofIds: pair }],
+    });
+    expect(
+      row.inspections?.map((inspection) => inspection.proofId).sort(),
+    ).toEqual(all);
+    expect(unit.checkpoints).toMatchObject([
+      { proof: "conflicting", note: row.proofNote },
+    ]);
+    expect(row.proofNote).toContain("a test run and logs");
+    expect(row.proofNote).not.toContain("telemetry");
+    expect(
+      unit.checkpoints[0]!.records.map((record) => record.eventId).sort(),
+    ).toEqual(all);
+    expect(
+      unit.sections[0]!.assess!.easeOfValidation.requirements,
+    ).toMatchObject([
+      {
+        agree: false,
+        proofState: "conflicting",
+        proof: all,
+        disagreement: pair,
+      },
+    ]);
   },
   120_000,
 );

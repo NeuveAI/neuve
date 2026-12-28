@@ -1068,6 +1068,8 @@ const JudgedRequirement = z.looseObject({
   agree: z.boolean().nullable(),
   /** A recorded disagreement concerned a larger set. The retained records have no decision yet. */
   agreementUnverified: z.literal(true).optional(),
+  /** Only when the checked disagreement covered fewer records than the requirement names. */
+  disagreement: z.array(z.string()).optional(),
   testable: z.boolean(),
   anchors: z.array(
     z.looseObject({

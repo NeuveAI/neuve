@@ -54,6 +54,39 @@ test("unobserved agreement leaves otherwise complete evidence unverified", () =>
   expect(state([]).state).toBe("missing");
 });
 
+// Even a record with no observed outcome still matters for currency. Only the records
+// that disagreed belong in the explanation of a conflict.
+test("a disagreement names only the checked outcomes after checking every record’s currency", () => {
+  const state = (records: Checkpoints.StateInput["records"]) =>
+    Checkpoints.proofState({
+      records,
+      sources: [],
+      applicable: {
+        kinds: ["telemetry"],
+        testable: true,
+        agree: false,
+        disagreement: ["run", "log"],
+      },
+    });
+  const pair = [
+    { eventId: "run", kind: "test-run", currency: current },
+    { eventId: "log", kind: "log", currency: current },
+  ] as const;
+  const third = {
+    eventId: "trace",
+    kind: "telemetry",
+    currency: current,
+  } as const;
+  expect(state([...pair, third])).toEqual({
+    state: "conflicting",
+    kinds: ["test-run", "log"],
+  });
+  expect(state([...pair, { ...third, currency: rebased }]).state).toBe(
+    "out-of-date",
+  );
+  expect(state([]).state).toBe("missing");
+});
+
 test("the proof state follows its order: missing, out of date, conflicting, proven, thin", () => {
   const applicable = {
     kinds: ["test-run", "screenshot"] as Array<
