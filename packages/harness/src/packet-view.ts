@@ -3,7 +3,7 @@ import { terminalSafe } from "@neuve/runtime/failure";
 import {
   Checkpoints,
   type Dispositions,
-  type PublishedPackets,
+  PublishedPackets,
 } from "@neuve/records-core";
 
 export { terminalSafe };
@@ -20,6 +20,7 @@ type ReadPacketV2 = PublishedPackets.ReadPacketV2;
 type ReadBatch = PublishedPackets.ReadBatch;
 type ReadUnit = PublishedPackets.ReadUnit;
 type ReadSection = PublishedPackets.ReadSection;
+type ProofListingIssue = PublishedPackets.ProofListingIssue;
 
 const short = (id: string) => id.slice(0, 12);
 
@@ -538,7 +539,7 @@ const sectionLines = (
   unit: ReadUnit,
   section: ReadSection,
   names: Names,
-  listingFailed: boolean,
+  listing: ProofListingIssue,
 ) => {
   const lane = section.lane;
   const requirements = section.assess?.easeOfValidation.requirements ?? [];
@@ -563,8 +564,8 @@ const sectionLines = (
     // The placing section's assessment can predate a currency change or disagree with another
     // copy of the requirement folded into this checkpoint.
     ...checkpoints.map((checkpoint) => {
-      if (listingFailed && checkpoint.records.length === 0)
-        return `      requirement PROOF UNKNOWN (listing failed): ${line(checkpoint.requirement)}`;
+      if (listing && checkpoint.records.length === 0)
+        return `      requirement PROOF UNKNOWN (listing ${listing}): ${line(checkpoint.requirement)}`;
       const identity = Checkpoints.requirementIdentity({
         requirement: checkpoint.requirement,
         cites: checkpoint.cites,
@@ -623,7 +624,11 @@ const guidedLines = (guided: NonNullable<ReadUnit["content"]["guided"]>) => [
   ...(guided.proof === undefined ? [] : [`    ${line(guided.proof)}`]),
 ];
 
-const unitLines = (unit: ReadUnit, names: Names, listingFailed: boolean) => {
+const unitLines = (
+  unit: ReadUnit,
+  names: Names,
+  listing: ProofListingIssue,
+) => {
   const title = line(unit.recorded?.payload.title ?? "").trim();
   const a = unit.assessment;
   const lane = a?.payload.lane;
@@ -652,7 +657,7 @@ const unitLines = (unit: ReadUnit, names: Names, listingFailed: boolean) => {
             ),
           ]),
     ...unit.sections.flatMap((section) =>
-      sectionLines(unit, section, names, listingFailed),
+      sectionLines(unit, section, names, listing),
     ),
     ...(unit.content.facts?.text === undefined
       ? []
@@ -706,7 +711,11 @@ const unitLines = (unit: ReadUnit, names: Names, listingFailed: boolean) => {
   ];
 };
 
-const batchLines = (batch: ReadBatch, names: Names, listingFailed: boolean) => {
+const batchLines = (
+  batch: ReadBatch,
+  names: Names,
+  listing: ProofListingIssue,
+) => {
   const digest = batch.digest;
   return [
     "",
@@ -721,8 +730,8 @@ const batchLines = (batch: ReadBatch, names: Names, listingFailed: boolean) => {
       : [
           `  digest (${line(digest.source ?? "?")}, advisory):`,
           ...block(digest.digest),
-          listingFailed && digest.verification !== undefined
-            ? `  recorded verification (proof listing failed): ${quoted(digest.verification)}`
+          listing && digest.verification !== undefined
+            ? `  recorded verification (proof listing ${listing}): ${quoted(digest.verification)}`
             : `  verification: ${line(digest.verification ?? "-")}`,
         ]),
     ...(digest?.obligations === undefined || digest.obligations.length === 0
@@ -735,7 +744,7 @@ const batchLines = (batch: ReadBatch, names: Names, listingFailed: boolean) => {
           ),
         ]),
     ...citationLinesV2(batch.digestCitations, "  digest ", names),
-    ...batch.units.flatMap((unit) => unitLines(unit, names, listingFailed)),
+    ...batch.units.flatMap((unit) => unitLines(unit, names, listing)),
   ];
 };
 
@@ -743,11 +752,7 @@ const batchLines = (batch: ReadBatch, names: Names, listingFailed: boolean) => {
 const describeV2 = (packet: ReadPacketV2) => {
   const c = packet.counts;
   const added = packet.added;
-  const failedListings = new Set(
-    packet.gaps
-      .filter((gap) => gap.payload.kind === "proof-listing-failed")
-      .map((gap) => gap.attribution.runId),
-  );
+  const listings = PublishedPackets.proofListingsByRun(packet.gaps);
   const units = packet.batches.flatMap((batch) => batch.units);
   // Each change's quoted title by its key, the first a key is found under, for "same pattern as".
   const sectionTitles = new Map<string, string>();
@@ -817,8 +822,7 @@ const describeV2 = (packet: ReadPacketV2) => {
       batchLines(
         batch,
         names,
-        batch.publishedBy !== undefined &&
-          failedListings.has(batch.publishedBy.runId),
+        batch.publishedBy && listings.get(batch.publishedBy.runId),
       ),
     ),
   ];

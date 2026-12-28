@@ -127,6 +127,7 @@ export interface DecideInput {
   readonly proof: {
     /** The proof records a requirement may name, with their currency for this section's file. */
     readonly records: ReadonlyMap<string, NamedProof>;
+    readonly listingTruncated?: boolean;
     /** The pinned sources this section's requirements rest on, by their snapshot IDs. */
     readonly sources: ReadonlyArray<{
       readonly id: string;
@@ -374,7 +375,12 @@ const storedAssess = (
     easeOfValidation: {
       level: judgement.easeOfValidation.level,
       requirements: judgement.easeOfValidation.requirements.map((r) => {
-        const proof = coverageOf(r, input.proof.records, statuses);
+        const proof = coverageOf(
+          r,
+          input.proof.records,
+          statuses,
+          input.proof.listingTruncated,
+        );
         return {
           requirement: r.requirement,
           ...(r.clippedConditionId === undefined

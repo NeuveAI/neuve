@@ -2324,6 +2324,27 @@ export const retainProof = (packetId: string) =>
     return saved.filter((p) => p.result === "promoted").length;
   });
 
+/** Either run gap leaves absence unknown, even when some records were listed. */
+export const proofListingIssue = (kind: string | undefined) =>
+  kind === "proof-listing-failed"
+    ? "failed"
+    : kind === "proof-listing-truncated"
+      ? "truncated"
+      : undefined;
+
+export type ProofListingIssue = ReturnType<typeof proofListingIssue>;
+
+/** Frozen batches keep the listing of the run that published them. */
+export const proofListingsByRun = (
+  gaps: ReadonlyArray<Of<"gap.disclosed@1">>,
+) =>
+  new Map(
+    gaps.flatMap((gap) => {
+      const issue = proofListingIssue(gap.payload.kind);
+      return issue ? [[gap.attribution.runId, issue] as const] : [];
+    }),
+  );
+
 /** Reads a `packet.published@2`: its manifest's batches, each unit whole, and the gaps it names. */
 const readPacketV2 = (
   packet: Of<"packet.published@2">,
@@ -2368,11 +2389,14 @@ const readPacketV2 = (
         }
         return found;
       });
-    yield* gapsNamed(manifest?.gaps ?? [], "the manifest");
+    const listings = proofListingsByRun(
+      yield* gapsNamed(manifest?.gaps ?? [], "the manifest"),
+    );
     const batches: Array<ReadBatch> = [];
     const placing: Array<{
       readonly units: Array<ReadUnit>;
       readonly at: number;
+      readonly listingTruncated: boolean;
       readonly sections: ReadonlyArray<PlacedSection>;
       readonly ownedPaths: ReadonlyArray<string>;
       readonly pins: ReadonlyArray<PinView>;
@@ -2558,6 +2582,9 @@ const readPacketV2 = (
           placing.push({
             units,
             at: units.length,
+            listingTruncated:
+              entry.publishedBy !== undefined &&
+              listings.get(entry.publishedBy.runId) === "truncated",
             pins,
             sections: joined,
             ownedPaths: ownedRanges.map((range) => range.path),

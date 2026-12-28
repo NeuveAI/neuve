@@ -1,5 +1,5 @@
 import type { CrossBatchReport } from "../pi/cross-batch-claims.ts";
-import { Checkpoints, sha256Hex } from "@neuve/records-core";
+import { Checkpoints, PublishedPackets, sha256Hex } from "@neuve/records-core";
 import {
   AssembledReference,
   CheckpointState,
@@ -1156,6 +1156,7 @@ export const decideSections = (input: {
   readonly incoming?: ReadonlyMap<string, ReadonlyArray<CrossBatchReport>>;
   readonly collected: ReadonlyMap<string, CollectedSection>;
   readonly proofs: ReadonlyMap<string, ReadonlyMap<string, NamedProof>>;
+  readonly listingTruncated?: boolean;
   /** The paths the map excluded, with why (`ReviewMap.excluded`). */
   readonly excluded: ReadonlyArray<{
     readonly path: string;
@@ -1232,6 +1233,7 @@ export const decideSections = (input: {
       ...(carried === undefined ? {} : { carried }),
       proof: {
         records: input.proofs.get(section.path) ?? new Map(),
+        listingTruncated: input.listingTruncated === true,
         sources: [],
       },
       options: {
@@ -1991,7 +1993,7 @@ const guidedOf = (input: {
   readonly unserved: Set<string>;
   /** Why each row needs a note on this unit's briefing. */
   readonly uncovered: Map<string, keyof typeof CONDITION_GAP>;
-  readonly proofListingFailed: boolean;
+  readonly listing: PublishedPackets.ProofListingIssue;
 }): SettledGuided => {
   const { unit } = input;
   const downgradedRows = new Set<string>();
@@ -2024,7 +2026,12 @@ const guidedOf = (input: {
         const met = judgement.rows.find(
           (answer) => answer.row === row.id && answer.status === "met",
         );
-        return rowProofState({ ...basis, requirements }, records, met?.cites);
+        return rowProofState(
+          { ...basis, requirements },
+          records,
+          met?.cites,
+          input.listing === "truncated",
+        );
       });
       return {
         ...judgement,
@@ -2111,7 +2118,7 @@ const guidedOf = (input: {
       // Lane review was listed no proof record for, or its recorded condition none of the listed
       // records serves.
       const missing =
-        !input.proofListingFailed &&
+        input.listing === undefined &&
         serving.length === 0 &&
         (reviews.some((review) => review?.fileProofs === 0) ||
           (conditionId !== undefined &&
@@ -2124,11 +2131,14 @@ const guidedOf = (input: {
         input.attachedAnywhere?.has(conditionId) === true;
       if (missing && !unattached) input.uncovered.set(row.id, "missing");
       else if (status === "not-met") input.uncovered.delete(row.id);
-      const proofState = unattached
-        ? undefined
-        : PROOF_WEAKEST.find((state) =>
-            serving.some((proof) => proof.state === state),
-          );
+      const weakest = PROOF_WEAKEST.find((state) =>
+        serving.some((proof) => proof.state === state),
+      );
+      // An empty requirement can have a listed candidate without a linked observation.
+      const proofState =
+        unattached || (input.listing !== undefined && weakest === "missing")
+          ? undefined
+          : weakest;
       const proofNote = serving.find(
         (proof) => proof.state === proofState,
       )?.proofNote;
@@ -2515,6 +2525,9 @@ export const settledBatches = (input: SettledInput): SettledOutput => {
   const formed: Array<FormedBatch> = [];
   const runGaps: Array<RunGap> =
     input.proofListingGap === undefined ? [] : [input.proofListingGap];
+  const listing = PublishedPackets.proofListingIssue(
+    input.proofListingGap?.kind,
+  );
   const testPaths = new Set(
     input.sections
       .filter((s) => s.section.declared === "test")
@@ -3115,7 +3128,7 @@ export const settledBatches = (input: SettledInput): SettledOutput => {
         attachedAnywhere,
         unserved,
         uncovered,
-        proofListingFailed: input.proofListingGap !== undefined,
+        listing,
       });
       const disclosed = new Set<string>();
       for (const row of guided.rows) {
@@ -3300,7 +3313,7 @@ export const settledBatches = (input: SettledInput): SettledOutput => {
               }))
             : [],
         ),
-        input.proofListingGap !== undefined,
+        listing,
       ),
       obligations: obligationsOf(unitsOut),
       unitOf: (hunk) => unitOfHunk.get(hunk),

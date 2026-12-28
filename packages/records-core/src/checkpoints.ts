@@ -176,9 +176,11 @@ const SOURCE_WORDS: Readonly<Record<SourceStatus, string | undefined>> = {
  * What a state rests on, in plain words for the reader (the plain-text rule: no codes, IDs or
  * handles). Out of date names every reason, so the reader sees what a refresh needs.
  */
-export const stateNote = (reason: StateReason) => {
+export const stateNote = (reason: StateReason, listingTruncated = false) => {
   switch (reason.state) {
     case "missing":
+      if (listingTruncated && !reason.named)
+        return "No proof was linked from the truncated listing.";
       return reason.named
         ? "No proof record it names is in Records."
         : "Nothing names what proves it.";
@@ -195,15 +197,23 @@ export const stateNote = (reason: StateReason) => {
       return `Its records disagree: ${listed(reason.kinds.map((k) => KIND_WORDS[k]))}.`;
     case "proven":
       return `Its kinds of proof agree and are current: ${listed(reason.kinds.map((k) => KIND_WORDS[k]))}.${reason.untested === undefined ? "" : ` No test can check it: ${reason.untested.trim().replace(/\.$/, "")}.`}`;
-    case "thin":
+    case "thin": {
+      const absent = listed(reason.absent.map((k) => KIND_WORDS[k]));
       switch (reason.why) {
         case "no-test-run":
-          return "No current test run is recorded, and a test can check it.";
+          return listingTruncated
+            ? "The listed proof contains no current test run, and a test can check it."
+            : "No current test run is recorded, and a test can check it.";
         case "one-kind":
-          return `One kind of proof alone: ${KIND_WORDS[reason.kinds[0]!]}${reason.absent.length === 0 ? "" : `; not recorded: ${listed(reason.absent.map((k) => KIND_WORDS[k]))}`}.`;
+          return listingTruncated
+            ? `The listed proof contains only ${KIND_WORDS[reason.kinds[0]!]}.${absent ? ` It lacks ${absent}.` : ""}`
+            : `One kind of proof alone: ${KIND_WORDS[reason.kinds[0]!]}${absent ? `; not recorded: ${absent}` : ""}.`;
         case "kind-not-recorded":
-          return `Not recorded: ${listed(reason.absent.map((k) => KIND_WORDS[k]))}.`;
+          return listingTruncated
+            ? `The listed proof lacks ${absent}.`
+            : `Not recorded: ${absent}.`;
       }
+    }
   }
 };
 
@@ -310,6 +320,7 @@ const checkpointsOf = (
   pinList: ReadonlyArray<PinView>,
   check: Checker,
   attached?: ReadonlyMap<string, ReadonlyArray<string>>,
+  listingTruncated = false,
 ) =>
   Effect.gen(function* () {
     const currencyOf = new Map<
@@ -382,7 +393,7 @@ const checkpointsOf = (
           number: index + 1,
           requirement: r.requirement,
           proof: reason.state,
-          note: stateNote(reason),
+          note: stateNote(reason, listingTruncated),
           kinds: r.kinds,
           records,
           anchors: r.anchors,
@@ -672,6 +683,7 @@ export const sectionCheckpoints = (options: {
   readonly units: ReadonlyArray<{
     readonly sections: ReadonlyArray<PlacedSection>;
     readonly ownedPaths: ReadonlyArray<string>;
+    readonly listingTruncated?: boolean;
     /** The pins of the unit's batch. */
     readonly pins: ReadonlyArray<PinView>;
   }>;
@@ -699,6 +711,7 @@ export const sectionCheckpoints = (options: {
         unit.pins,
         options.check,
         options.attached,
+        unit.listingTruncated,
       );
       return {
         checkpoints: checkpoints.map((checkpoint, at): SectionCheckpoint => {

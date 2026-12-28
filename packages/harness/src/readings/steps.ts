@@ -636,10 +636,15 @@ export const assessOutcomes = (
 export const laneReviewOutcomes = (
   stored: LaneReviewStored,
   plan: ReadingPlan,
+  listingTruncated = false,
 ): ReadonlyArray<SectionOutcome<LaneReviewJudgement>> =>
   outcomesOf(
     stored,
-    laneReviewExpand(stored.answer, storedIndex(stored, plan)),
+    laneReviewExpand(
+      stored.answer,
+      storedIndex(stored, plan),
+      listingTruncated,
+    ),
   );
 
 /**

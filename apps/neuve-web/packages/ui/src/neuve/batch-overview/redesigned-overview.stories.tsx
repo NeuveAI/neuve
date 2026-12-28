@@ -8,6 +8,7 @@ import {
   CODE_DIGEST_LIMITATION,
   DIGEST_GAP_NOTE,
   MODEL_DIGEST_OBLIGATIONS,
+  PARTLY_LISTED_VERIFICATION,
   REVIEW_CONDITIONS,
   WRAPPING_DIGEST_LINKS,
   digestGapOverviewFixture,
@@ -15,6 +16,7 @@ import {
   inferredConditionsOverviewFixture,
   missingProofOverviewFixture,
   modelDigestOverviewFixture,
+  proofPartlyListedOverviewFixture,
   proofShortfallsOverviewFixture,
   proofUnlistedOverviewFixture,
   reviewConditionsOverviewFixture,
@@ -299,6 +301,46 @@ export const ProofUnlisted: Story = {
         "2 checkpoints across this batch's units: 2 without proof."
       )
     )
+  },
+}
+
+/**
+ * Proof listed only in part for this batch, and not at all for another: each
+ * is said in its own words, and nothing reads as Missing for either.
+ */
+export const ProofPartlyListed: Story = {
+  args: { data: proofPartlyListedOverviewFixture },
+  play: async ({ canvasElement }) => {
+    const region = acrossReview(canvasElement)
+    await visible(
+      within(region).getByText(
+        "Recorded proof couldn’t be listed for 1 batch · Recorded proof was listed only in part for 1 batch"
+      )
+    )
+    await expect(within(region).queryByText("Missing")).toBeNull()
+    await visible(within(canvasElement).getByText("2 not listed"))
+    const check = within(canvasElement).getByRole("region", {
+      name: "What to check",
+    })
+    await visible(
+      within(check).getByText(
+        "Recorded proof was listed only in part when this was written:"
+      )
+    )
+    await visible(within(check).getByText(PARTLY_LISTED_VERIFICATION))
+    await expect(check).not.toHaveTextContent("couldn’t be listed")
+  },
+}
+
+/** The same at phone width: every word stays inside the screen. */
+export const ProofPartlyListedPhone: Story = {
+  ...ProofPartlyListed,
+  parameters: { viewport: { options: DESK_VIEWPORTS } },
+  globals: { viewport: { value: "phone", isRotated: false } },
+  play: async (context) => {
+    await ProofPartlyListed.play!(context)
+    const region = acrossReview(context.canvasElement)
+    await expect(region.scrollWidth).toBeLessThanOrEqual(region.clientWidth)
   },
 }
 

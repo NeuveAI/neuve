@@ -1904,14 +1904,16 @@ const writePublication = (
     // The publication's own gaps: the run's, keyed by its base, and, for a packet, the newest held
     // refusal of each batch its manifest does not hold, as its plan fixed them.
     const planBase = planBaseOf(plan.base, plan.staged);
-    // The listing is shared by the run. Keep its failure with that run's frozen batches
-    // across later publications, including a follow-on run that could list proof.
-    const listingFailures = new Map(
+    // Keep an incomplete listing with its run's frozen batches across later publications.
+    const listingGaps = new Map(
       chain.publications.flatMap(({ plan: earlier, written }) =>
         earlier.batches.length === 0
           ? []
           : written.gaps
-              .filter((gap) => gap.kind === "proof-listing-failed")
+              .filter(
+                (gap) =>
+                  PublishedPackets.proofListingIssue(gap.kind) !== undefined,
+              )
               .map((gap) => [earlier.run.runId, gap] as const),
       ),
     );
@@ -1919,8 +1921,8 @@ const writePublication = (
       ...plan.gaps
         .filter(
           (gap) =>
-            gap.kind !== "proof-listing-failed" ||
-            !listingFailures.has(plan.run.runId),
+            PublishedPackets.proofListingIssue(gap.kind) === undefined ||
+            !listingGaps.has(plan.run.runId),
         )
         .map((gap) => ({
           base: `gap:${planBase}:run:${short(gap.key)}`,
@@ -1979,9 +1981,10 @@ const writePublication = (
     ];
     const gaps = [
       ...new Map(
-        [...listingFailures.values(), ...chain.stagedGaps, ...ownIds].map(
-          (gap) => [gap.id, gap],
-        ),
+        [...listingGaps.values(), ...chain.stagedGaps, ...ownIds].map((gap) => [
+          gap.id,
+          gap,
+        ]),
       ).values(),
     ];
     const counts = countsOf(batches, gaps, plan.totals);

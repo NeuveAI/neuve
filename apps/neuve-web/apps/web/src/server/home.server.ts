@@ -8,6 +8,7 @@ import type {
   HomeReview,
 } from "@workspace/ui/neuve/home/home-data"
 import type {
+  ProofUnlisted,
   ReviewConditions,
   ReviewLane,
   ReviewSummary,
@@ -16,8 +17,6 @@ import type {
 import { LANE_FACTS } from "./lane-facts"
 import type { DeskPacket, LaneFacts } from "./lane-facts"
 import {
-  PROOF_LISTING_FAILED,
-  failedListings,
   proofUnlisted,
   reviewConditionsOf,
   withoutLocalIds,
@@ -66,7 +65,7 @@ export const plainDigest = (text: string | undefined): string | undefined => {
   return plain === "" ? undefined : plain
 }
 
-/** What the page reads of a packet: its digests, and its failed proof listings among its gaps. */
+/** What the page reads of a packet: its digests, and its gaps for proof that wasn't all listed. */
 interface HomePacket extends Pick<DeskPacket, "gaps"> {
   readonly batches: ReadonlyArray<PublishedPackets.DigestBatch>
 }
@@ -79,8 +78,8 @@ export const homeBatchOf = (
   standing: UnitStanding,
   newer: boolean,
   facts: LaneFacts = LANE_FACTS,
-  /** Records couldn't list the batch's proof (`proofUnlisted`). */
-  unlisted = false
+  /** How the batch's proof went unlisted (`proofUnlisted`). */
+  unlisted?: ProofUnlisted
 ): HomeBatch => {
   const counts = new Map<ReviewLane, number>()
   for (const unit of listed.units) {
@@ -109,18 +108,18 @@ export const homeBatchOf = (
     }),
     ...(digest ? { digest } : {}),
     ...(toCheck ? { toCheck } : {}),
-    ...(toCheck && unlisted ? { toCheckUnlisted: true } : {}),
+    ...(toCheck && unlisted ? { toCheckUnlisted: unlisted } : {}),
     ...(removes.length > 0 ? { removes } : {}),
     asked: asked.length,
     ...(deskUnitId ? { deskUnitId } : {}),
   }
 }
 
-/** The failed proof listings a review's manifest names; only the gap itself says whose run it is. */
+/** A review's gaps for proof that wasn't all listed, by its manifest; only the gap itself says whose run it is. */
 const listingGaps = ({ publication }: Listed) =>
   Effect.forEach(
-    (publication?.manifest?.gaps ?? []).filter(
-      (gap) => gap.kind === PROOF_LISTING_FAILED
+    (publication?.manifest?.gaps ?? []).filter((gap) =>
+      PublishedPackets.proofListingIssue(gap.kind)
     ),
     (gap) => Log.get(gap.id)
   ).pipe(
@@ -244,7 +243,7 @@ export const homeBatchesOf = (
   standing: UnitStanding,
   requiredFirst: boolean
 ): Array<HomeBatch> => {
-  const failed = failedListings({ gaps: packet?.gaps ?? [] })
+  const listings = PublishedPackets.proofListingsByRun(packet?.gaps ?? [])
   const byId = new Map(
     (packet?.batches ?? []).map((batch) => [batch.batchId, batch])
   )
@@ -262,7 +261,7 @@ export const homeBatchesOf = (
             standing,
             newer,
             LANE_FACTS,
-            published !== undefined && proofUnlisted(published, failed)
+            published && proofUnlisted(published, listings)
           )
         : { ...batch, lanes: [], asked: 0 },
       required:

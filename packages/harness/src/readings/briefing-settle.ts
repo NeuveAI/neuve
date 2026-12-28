@@ -1,5 +1,5 @@
 import { PHRASE_LINK, type ExplainedContent } from "@neuve/records-schema";
-import { sha256Hex } from "@neuve/records-core";
+import { type PublishedPackets, sha256Hex } from "@neuve/records-core";
 import { conditionOverall } from "@neuve/review-rules";
 import { unitHandle, unitKeyOf } from "../publish-sections-input.ts";
 import type { DigestText } from "./briefing.ts";
@@ -353,7 +353,7 @@ export const verificationOf = (
     readonly clippedConditionId?: string | null | undefined;
     readonly state: string;
   }>,
-  proofListingFailed = false,
+  listing: PublishedPackets.ProofListingIssue,
 ): string => {
   const distinct = new Map(
     checkpoints.map(({ requirement, clippedConditionId, state }) => [
@@ -363,11 +363,14 @@ export const verificationOf = (
   );
   const states = [...distinct.values()];
   if (states.length === 0) return "No unit of this batch names a checkpoint.";
-  if (proofListingFailed)
+  if (listing === "failed")
     return `${states.length} ${states.length === 1 ? "checkpoint" : "checkpoints"} across this batch's units. Records could not list proof.`;
   const parts = STATE_WORDS.flatMap(([state, words]) => {
     const n = states.filter((s) => s === state).length;
-    return n === 0 ? [] : [`${n} ${words}`];
+    if (n === 0) return [];
+    return state === "missing" && listing === "truncated"
+      ? [`${n} unknown because the proof listing was truncated`]
+      : [`${n} ${words}`];
   });
   const listed =
     parts.length <= 1

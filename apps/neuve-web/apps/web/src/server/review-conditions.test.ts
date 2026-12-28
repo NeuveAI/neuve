@@ -517,6 +517,16 @@ const LISTING_GAP = {
   kind: "proof-listing-failed",
   detail: "Records could not list proof for this range.",
 }
+/** What a run discloses when Records listed only a part of its proof. */
+const PARTIAL_GAP = {
+  key: "proof-listing-truncated",
+  kind: "proof-listing-truncated",
+  detail: "Records listed only a part of the proof for this range.",
+}
+/** How a run's proof went unlisted, if it did. */
+type Unlisted = boolean | "partly"
+const gapsFor = (unlisted: Unlisted) =>
+  unlisted === "partly" ? [PARTIAL_GAP] : unlisted ? [LISTING_GAP] : []
 
 /** Publishes one review of two units, with the proof their rows name and one no condition matches. */
 const reviewOf = async (
@@ -723,9 +733,9 @@ test("proof that couldn't be listed is never Missing", async () => {
   expect(read(failed)).toEqual({ unlisted: true, states: [undefined] })
 })
 
-/** One batch from each of two runs, the second following on; `failed` runs couldn't list proof. */
+/** One batch from each of two runs, the second following on, and how each run's proof went unlisted. */
 const twoRuns = async (
-  failed: readonly [boolean, boolean],
+  failed: readonly [Unlisted, Unlisted],
   verification: string
 ) => {
   const store = scratch()
@@ -751,7 +761,7 @@ const twoRuns = async (
           ...inputOf([held(path)], {
             totals: { batches: 2, sections: 2 },
             ending: at === 1,
-            gaps: failed[at] ? [LISTING_GAP] : [],
+            gaps: gapsFor(failed[at]),
           }),
           conditions: { ...CONDITIONS, rows: CONDITIONS.rows.slice(0, 2) },
         })
@@ -812,15 +822,81 @@ test("a failed listing is said only of the batches its own run published", async
     })
 })
 
+// A partial list and a failed one leave the same proof unknown for different reasons. Said as one,
+// a reader would take listed records for none, or a failed listing for some.
+test("a partial listing is said apart from a failed one, only of its own run's batches", async () => {
+  const read = async (unlisted: readonly [Unlisted, Unlisted]) => {
+    const { packet } = await twoRuns(unlisted, "")
+    const conditions = reviewConditionsOf({ packet })
+    if (!conditions) throw new Error("Expected the review's conditions")
+    return {
+      failed: conditions.proofUnlisted,
+      partly: conditions.proofPartlyListed,
+      states: conditions.rows
+        .slice(0, 2)
+        .map((entry) =>
+          entry.batches.flatMap((of) => of.units.map((at) => at.proofState))
+        ),
+      limitations: packet.batches.map((of) =>
+        overviewData({
+          repo: "neuve",
+          range,
+          packet,
+          batch: of,
+        }).contextualBriefing?.limitations.filter((said) =>
+          [LISTING_GAP.detail, PARTIAL_GAP.detail].includes(said)
+        )
+      ),
+      words: /<p[^>]*>(Recorded proof[^<]*)/.exec(
+        renderToStaticMarkup(
+          createElement(Conditions, {
+            conditions: { ...conditions, omitted: 0 },
+          })
+        )
+      )?.[1],
+    }
+  }
+  const thin = ["thin" as const, "thin" as const]
+  const failed = "Recorded proof couldn’t be listed"
+  const partly = "Recorded proof was listed only in part"
+  expect(await read(["partly", false])).toEqual({
+    failed: undefined,
+    partly: 1,
+    states: [[undefined, "missing"], thin],
+    limitations: [[PARTIAL_GAP.detail], []],
+    words: `${partly} for 1 batch`,
+  })
+  expect(await read(["partly", "partly"])).toEqual({
+    failed: undefined,
+    partly: true,
+    states: [[undefined, undefined], thin],
+    limitations: [[PARTIAL_GAP.detail], [PARTIAL_GAP.detail]],
+    words: partly,
+  })
+  for (const mixed of [
+    ["partly", true],
+    [true, "partly"],
+  ] as const)
+    expect(await read(mixed)).toEqual({
+      failed: 1,
+      partly: 1,
+      states: [[undefined, undefined], thin],
+      limitations: mixed.map((how) => gapsFor(how).map((gap) => gap.detail)),
+      words: `${failed} for 1 batch · ${partly} for 1 batch`,
+    })
+})
+
 // A digest is frozen with its batch, and may count proof as absent that nobody could look for. Its
 // words stay and the reader is told, on the overview and in the home page's own load.
-test("a digest written while its run couldn't list proof is qualified, its words unchanged", async () => {
+test("a digest written while its run couldn't list all its proof is qualified, its words unchanged", async () => {
   const text = "2 checkpoints across this batch's units: 2 without proof."
   const prior = process.env.NEUVE_REPOSITORY
   try {
     for (const failed of [
       [true, false],
       [false, true],
+      ["partly", false],
+      [true, "partly"],
     ] as const) {
       const { store, packet } = await twoRuns(failed, text)
       // The request that lists the review on the home page.
@@ -846,7 +922,7 @@ test("a digest written while its run couldn't list proof is qualified, its words
       process.env.NEUVE_REPOSITORY = root
       const home = await homeLoad({ page: 1 })
       if (home.status !== "ready") throw new Error("Expected the review listed")
-      const noted = failed.map((at) => (at ? true : undefined))
+      const noted = failed.map((at) => at || undefined)
       expect(
         home.data.lists.all.reviews[0]?.batches.map((card) => [
           card.toCheck,

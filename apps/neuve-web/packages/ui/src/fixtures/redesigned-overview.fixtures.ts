@@ -544,6 +544,28 @@ export const proofUnlistedOverviewFixture: BatchOverviewData = {
   },
 }
 
+/** Code's verification over a partial listing. */
+export const PARTLY_LISTED_VERIFICATION =
+  "2 checkpoints across this batch's units: 2 unknown because the proof listing was truncated."
+
+/**
+ * A review of two runs: Records listed only a part of the proof for this
+ * batch's, and couldn't list the other's.
+ */
+export const proofPartlyListedOverviewFixture: BatchOverviewData = {
+  ...proofUnlistedOverviewFixture,
+  contextualBriefing: {
+    ...proofUnlistedOverviewFixture.contextualBriefing!,
+    toCheck: [{ kind: "text", text: PARTLY_LISTED_VERIFICATION }],
+    toCheckUnlisted: "partly",
+    conditions: {
+      ...proofUnlistedOverviewFixture.contextualBriefing!.conditions!,
+      proofUnlisted: 1,
+      proofPartlyListed: 1,
+    },
+  },
+}
+
 /** The same conditions where no scope states them: the review inferred the list. */
 export const inferredConditionsOverviewFixture: BatchOverviewData = {
   ...reviewConditionsOverviewFixture,

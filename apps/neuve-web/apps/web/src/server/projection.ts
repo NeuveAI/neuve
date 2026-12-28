@@ -4,14 +4,14 @@ import type {
   RecordEvent,
   ReviewOrigin,
 } from "@neuve/records-schema"
-import { Checkpoints, Identity } from "@neuve/records-core"
+import { Checkpoints, Identity, PublishedPackets } from "@neuve/records-core"
 import {
   anchorWithinOwned,
   conditionOverall,
   pathOfSide,
   textLines,
 } from "@neuve/review-rules"
-import type { Proofs, PublishedPackets } from "@neuve/records-core"
+import type { Proofs } from "@neuve/records-core"
 import { STANCE_LABEL } from "@workspace/ui/neuve/review-desk/reference-tie"
 import { undecidedRow } from "@workspace/ui/neuve/review-desk/briefing-rows"
 import {
@@ -60,6 +60,7 @@ import type {
   NotCheckedReason,
   OverviewUnit,
   OwnedChangedSource,
+  ProofUnlisted,
   RailUnit,
   ReviewBatches,
   ReviewCondition,
@@ -1470,28 +1471,21 @@ const unitGapsOf = (packet: Packet, batch: Batch, unitId: string) => [
   ),
 ]
 
-/** The kind of the gap a run discloses when Records couldn't list its proof. */
-export const PROOF_LISTING_FAILED = "proof-listing-failed"
-
-/** The runs whose proof Records couldn't list, by ID. */
-export const failedListings = (
-  packet: Pick<Packet, "gaps">
-): ReadonlySet<string | undefined> =>
-  new Set(
-    packet.gaps
-      .filter((gap) => gap.payload.kind === PROOF_LISTING_FAILED)
-      .map((gap) => (gap.attribution as { runId?: string }).runId)
-  )
+/** The runs whose proof Records didn't list in full (`proofListingsByRun`). */
+type ProofListings = ReturnType<typeof PublishedPackets.proofListingsByRun>
 
 /**
- * Whether the run that published a batch is among the `failed` listings:
+ * How the proof of the run that published a batch went unlisted, if it did:
  * none of the batch's proof is then known to be missing. A review can hold
- * batches of several runs, and one run's failure says nothing of another's.
+ * batches of several runs, and one run's listing says nothing of another's.
  */
 export const proofUnlisted = (
-  batch: Pick<Batch, "publishedBy">,
-  failed: ReturnType<typeof failedListings>
-) => batch.publishedBy !== undefined && failed.has(batch.publishedBy.runId)
+  { publishedBy }: Pick<Batch, "publishedBy">,
+  listings: ProofListings
+): ProofUnlisted | undefined => {
+  const issue = publishedBy && listings.get(publishedBy.runId)
+  return issue && (issue === "truncated" ? "partly" : true)
+}
 
 /** Lines a unit owns, by path and side. */
 const ownedLines = (unit: Unit) =>
@@ -2112,11 +2106,11 @@ type PublishedProof = Partial<
  * A published proof state short of Proven, with Records' reason. A Thin or
  * Conflicting row with no reason was written by an older rule than the
  * checkpoints' and gives nothing. Nothing is Missing where the proof
- * couldn't be listed.
+ * wasn't all listed.
  */
 const unprovenOf = (
   { proofState, proofNote }: PublishedProof,
-  unlisted: boolean
+  unlisted: ProofUnlisted | undefined
 ): Pick<DigestObligation["units"][number], "proofState" | "proofNote"> => {
   if (!proofState || proofState === "proven") return {}
   if (proofState === "missing" && unlisted) return {}
@@ -2167,7 +2161,7 @@ const rowProof = (
   found: Map<string, Resolution>,
   targets: DeskTargets,
   revision: string,
-  unlisted: boolean
+  unlisted: ProofUnlisted | undefined
 ): Pick<
   DeliveryCriterion,
   "proofState" | "proofNote" | "rejections" | "reading"
@@ -2292,8 +2286,8 @@ const deliveryOf = (
   found: Map<string, Resolution>,
   targets: DeskTargets,
   revision: string,
-  /** Records couldn't list the batch's proof (`proofUnlisted`). */
-  unlisted: boolean
+  /** How the batch's proof went unlisted (`proofUnlisted`). */
+  unlisted: ProofUnlisted | undefined
 ): DeliveryPayload | undefined => {
   const facts = unit.content.facts
   if (!facts) return undefined
@@ -2342,7 +2336,7 @@ const deliveryOf = (
             ticket: { title: batchTitle },
             basis: BASIS[guided.basis ?? ""] ?? "gathered",
             ...(guided.unlinked ? { unlinked: true } : {}),
-            ...(unlisted ? { proofUnlisted: true as const } : {}),
+            ...(unlisted ? { proofUnlisted: unlisted } : {}),
             criteria,
             ...(checkpoints.unattached.length > 0
               ? { checkpoints: checkpoints.unattached }
@@ -2657,22 +2651,28 @@ export const deskBatchContext = (
  * Whether a checkpoint (a unit's validation requirement) is unmet:
  * Missing, Out of date or Conflicting, as Records decides it, so
  * the overview's count and the unit page agree. Thin is not unmet, and one
- * whose proof couldn't be listed isn't known to be.
+ * whose proof wasn't all listed isn't known to be.
  */
 export const isUnmetCheckpoint = ({ proof }: Pick<DeskCheckpoint, "proof">) =>
   proof !== "unlisted" && Checkpoints.isUnmet(proof)
 
 /**
  * A checkpoint's state and note as Records gives them, but where the
- * batch's proof couldn't be listed (`proofUnlisted`): one that rests on no
+ * batch's proof wasn't all listed (`proofUnlisted`): one that rests on no
  * record is then unlisted, not Missing.
  */
 const checkpointProof = (
   { proof, note }: Pick<Checkpoints.Checkpoint, "proof" | "note">,
-  unlisted: boolean
+  unlisted: ProofUnlisted | undefined
 ): Pick<DeskCheckpoint, "proof" | "note"> =>
   unlisted && proof === "missing"
-    ? { proof: "unlisted", note: "Recorded proof couldn’t be listed." }
+    ? {
+        proof: "unlisted",
+        note:
+          unlisted === "partly"
+            ? "Recorded proof was listed only in part."
+            : "Recorded proof couldn’t be listed.",
+      }
     : { proof, note }
 
 /**
@@ -2736,7 +2736,10 @@ const overallOf = (word: string): DigestObligation["overall"] => {
  * and why its claims did not stand. Out of date is reason enough there; the
  * unit's page says the rest.
  */
-const unitProof = (proof: PublishedProof, unlisted: boolean) => {
+const unitProof = (
+  proof: PublishedProof,
+  unlisted: ProofUnlisted | undefined
+) => {
   const { proofState, proofNote } = unprovenOf(proof, unlisted)
   return {
     ...(proofState ? { proofState } : {}),
@@ -2751,13 +2754,13 @@ const unitProof = (proof: PublishedProof, unlisted: boolean) => {
  * The digest's obligations as the overview lists them, each unit by its
  * title. An older digest has none. A unit the batch doesn't hold
  * is left out: it has no title to give. So is an item whose condition is in
- * `shown`, which the overview says elsewhere. `unlisted` is a batch whose
- * proof Records couldn't list (`proofUnlisted`).
+ * `shown`, which the overview says elsewhere. `unlisted` is how the batch's
+ * proof went unlisted (`proofUnlisted`).
  */
 export const digestObligationsOf = (
   batch: Pick<Batch, "digest" | "units">,
   shown: ReadonlySet<string> = new Set(),
-  unlisted = false
+  unlisted?: ProofUnlisted
 ): Array<DigestObligation> => {
   const shownRows = new Set(
     batch.units.flatMap((unit) =>
@@ -2874,7 +2877,7 @@ const conditionUnit = (
   unit: Unit,
   condition: PublishedCondition,
   entry: PublishedCondition["units"][number],
-  unlisted: boolean
+  unlisted: ProofUnlisted | undefined
 ): DigestObligation["units"][number] => {
   const laneWords = laneWordsOf(batch, unit)
   // A row with no proof record stores no state: its gap says Missing.
@@ -2913,10 +2916,19 @@ export const reviewConditionsOf = (
   if (!packet.conditions) return undefined
   const { inferred, omitted, unmatched = [], rows } = packet.conditions
   const published: ReadonlyArray<Batch> = packet.batches
-  const failed = failedListings(packet)
-  const unlisted = published.filter((batch) =>
-    proofUnlisted(batch, failed)
-  ).length
+  const listings = PublishedPackets.proofListingsByRun(packet.gaps)
+  /** The published batches whose run's listing ended so: true for all of them. */
+  const listedSo = (issue: "failed" | "truncated") => {
+    const count = published.filter(
+      ({ publishedBy }) =>
+        publishedBy && listings.get(publishedBy.runId) === issue
+    ).length
+    return [...listings.values()].includes(issue) && count === published.length
+      ? (true as const)
+      : count
+  }
+  const failed = listedSo("failed")
+  const partly = listedSo("truncated")
   const pending = facts.pendingBatches(packet)
   // Batches of a review that stopped are not on their way.
   const coming = pending > 0 && context.runGoing !== false
@@ -2942,11 +2954,8 @@ export const reviewConditionsOf = (
     omitted,
     pending,
     unread,
-    ...(failed.size > 0 && unlisted === published.length
-      ? { proofUnlisted: true as const }
-      : unlisted > 0
-        ? { proofUnlisted: unlisted }
-        : {}),
+    ...(failed ? { proofUnlisted: failed } : {}),
+    ...(partly ? { proofPartlyListed: partly } : {}),
     ...(unmatched.length > 0 ? { unmatched: [...unmatched] } : {}),
     rows: rows.map((condition): ReviewCondition => {
       const judged = new Map(
@@ -2962,7 +2971,7 @@ export const reviewConditionsOf = (
                   unit,
                   condition,
                   entry,
-                  proofUnlisted(batch, failed)
+                  proofUnlisted(batch, listings)
                 ),
               ]
             : []
@@ -3060,7 +3069,10 @@ export const overviewData = (
 ): BatchOverviewData => {
   const { batch, range, packet } = context
   const units = batch.units
-  const unlisted = proofUnlisted(batch, failedListings(packet))
+  const unlisted = proofUnlisted(
+    batch,
+    PublishedPackets.proofListingsByRun(packet.gaps)
+  )
   const found = resolutions(batch.digestCitations)
   const targets: DeskTargets = {
     paths: new Set(),
@@ -3126,8 +3138,9 @@ export const overviewData = (
       .filter(
         (gap) =>
           gapUnits(gap).length === 0 &&
-          // Another run's failed listing is no limitation of this batch.
-          (gap.payload.kind !== PROOF_LISTING_FAILED || unlisted) &&
+          // Another run's proof listing is no limitation of this batch.
+          (!PublishedPackets.proofListingIssue(gap.payload.kind) ||
+            (unlisted && gap.attribution.runId === batch.publishedBy?.runId)) &&
           // Why no agent decided a section is never shown: the unit's
           // "No agent decision in this run" says all a reader needs.
           !gap.payload.kind.startsWith(UNDECIDED_GAP_PREFIX)
@@ -3311,7 +3324,7 @@ export const overviewData = (
             segments,
             ...(toCheck.length > 0 ? { toCheck } : {}),
             ...(toCheck.length > 0 && unlisted
-              ? { toCheckUnlisted: true }
+              ? { toCheckUnlisted: unlisted }
               : {}),
             ...(obligations.length > 0 ? { obligations } : {}),
             ...(conditions ? { conditions } : {}),
@@ -3447,7 +3460,7 @@ const proofRecord = (
 const checkpointView = (
   unit: Unit,
   checkpoint: Checkpoint,
-  unlisted: boolean
+  unlisted: ProofUnlisted | undefined
 ): DeskCheckpoint => {
   const view: DeskCheckpoint = {
     number: checkpoint.number,
@@ -3481,7 +3494,7 @@ const checkpointView = (
  */
 export const checkpointsOf = (
   unit: Unit,
-  unlisted = false
+  unlisted?: ProofUnlisted
 ): Array<{
   marker: ContextualMarker
   anchor?: { path: string; range: LineRange }
@@ -3619,7 +3632,7 @@ export const guidedCheckpoints = (
   unit: Unit,
   rows: ReadonlyArray<GuidedRowRequirements>,
   sources: Sources | undefined,
-  unlisted = false
+  unlisted?: ProofUnlisted
 ): {
   byRow: Map<string, Array<DeliveryCheckpoint>>
   unattached: Array<DeliveryCheckpoint>
@@ -3701,7 +3714,10 @@ export const deskData = (
     anchorsByPath.set(path, list)
   }
   const found = resolutions(unit.citations)
-  const unlisted = proofUnlisted(context.batch, failedListings(context.packet))
+  const unlisted = proofUnlisted(
+    context.batch,
+    PublishedPackets.proofListingsByRun(context.packet.gaps)
+  )
   for (const { marker, anchor } of checkpointsOf(unit, unlisted)) {
     markers[marker.key] = marker
     if (!anchor) continue

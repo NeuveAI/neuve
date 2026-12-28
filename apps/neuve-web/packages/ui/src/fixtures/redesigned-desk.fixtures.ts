@@ -909,6 +909,38 @@ export const proofUnlistedDeskFixture: ReviewDeskData = {
   },
 }
 
+const PARTLY_LISTED_CHECKPOINT = {
+  ...UNLISTED_CHECKPOINT,
+  note: "Recorded proof was listed only in part.",
+}
+
+/**
+ * The same where Records listed only a part of the proof: what the listed
+ * records show still stands, here records that disagree.
+ */
+export const proofPartlyListedDeskFixture: ReviewDeskData = {
+  ...proofUnlistedDeskFixture,
+  markers: {
+    [UNLISTED_CHECKPOINT_KEY]: {
+      ...proofUnlistedDeskFixture.markers[UNLISTED_CHECKPOINT_KEY]!,
+      applies: PARTLY_LISTED_CHECKPOINT.note,
+      checkpoint: PARTLY_LISTED_CHECKPOINT,
+    },
+  },
+  delivery: {
+    ...proofUnlistedDeskFixture.delivery!,
+    check: {
+      ...proofUnlistedDeskFixture.delivery!.check!,
+      proofUnlisted: "partly",
+      criteria: [
+        ...proofUnlistedDeskFixture.delivery!.check!.criteria,
+        guidedProofStatesDeskFixture.delivery!.check!.criteria[0]!,
+      ].map((criterion, at) => ({ ...criterion, id: `D${at + 1}` })),
+      checkpoints: [{ ...PARTLY_LISTED_CHECKPOINT, unmet: false }],
+    },
+  },
+}
+
 /* ── Briefed and Explained from the briefing step ──────────
  * The readers lane's briefing writes a Briefed where a change has no text
  * of its own and an Explained for every change it read, one plain sentence

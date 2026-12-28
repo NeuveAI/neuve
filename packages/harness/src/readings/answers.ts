@@ -2255,6 +2255,7 @@ const VERDICTS = {
 export const laneReviewExpand = (
   raw: unknown,
   index: ReadingIndex,
+  listingTruncated = false,
 ): ReadonlyArray<{
   readonly section: number;
   readonly key: string;
@@ -2329,6 +2330,7 @@ export const laneReviewExpand = (
               row,
               records,
               met?.cites,
+              listingTruncated,
             );
             return available ? [check] : [];
           }),

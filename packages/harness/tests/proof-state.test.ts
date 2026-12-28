@@ -202,6 +202,39 @@ test("a record that names a condition serves that condition's row alone, and the
   ).toEqual(["missing", false]);
 });
 
+// A newer log can be visible while the test it needs is older than the listing limit.
+test("Assess and Guided describe the listed log without claiming the test was never recorded", () => {
+  const text = "The command retries.";
+  const record = {
+    id: "p1",
+    kind: "log" as const,
+    requirement: text,
+    currency: "current",
+  };
+  const listed = new Map([[record.id, record]]);
+  const check = {
+    ...requirement([record.id]),
+    requirement: text,
+    kinds: ["log", "test-run"] as const,
+  };
+  const row = { row: "D1", text, requirements: [check] };
+  const assessed = coverageOf(check, listed, [], true);
+  const guided = rowProofState(row, listed, undefined, true);
+  expect(assessed.proofState).toBe("thin");
+  expect(assessed.note).not.toContain("not recorded");
+  expect(assessed.proofNote).toBe(
+    "The listed proof contains only logs. It lacks a test run.",
+  );
+  expect(guided).toMatchObject({
+    state: "thin",
+    proofIds: [record.id],
+    proofNote: assessed.proofNote,
+  });
+  expect(rowProofState(row, listed).proofNote).toBe(
+    "One kind of proof alone: logs; not recorded: a test run.",
+  );
+});
+
 // Two available kinds cannot cure a conflicting, incomplete or stale checkpoint. Both
 // the row and the check of a proposed met answer must apply the checkpoint's own inputs.
 test("the row and its cited subset must support every matching requirement independently", () => {

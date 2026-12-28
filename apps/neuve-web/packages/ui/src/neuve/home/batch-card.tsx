@@ -23,7 +23,7 @@ import { ArrowRightIcon } from "lucide-react"
 
 import { cn } from "@workspace/ui/lib/utils"
 import type { HomeBatch } from "@workspace/ui/neuve/home/home-data"
-import { WRITTEN_UNLISTED } from "@workspace/ui/neuve/review-desk/proof-records"
+import { writtenUnlisted } from "@workspace/ui/neuve/review-desk/proof-records"
 import { LaneCountsInline } from "@workspace/ui/neuve/reviews/review-row"
 import { emphasisParts } from "@workspace/ui/neuve/shared/digest-emphasis"
 import { NeuveLink } from "@workspace/ui/neuve/shared/nav-link"
@@ -143,7 +143,8 @@ export function BatchCard({
               )}
             >
               <span className="font-medium text-ink">What to check:</span>{" "}
-              {batch.toCheckUnlisted && `${WRITTEN_UNLISTED} `}
+              {batch.toCheckUnlisted &&
+                `${writtenUnlisted(batch.toCheckUnlisted)} `}
               {batch.toCheck}
             </p>
           )}

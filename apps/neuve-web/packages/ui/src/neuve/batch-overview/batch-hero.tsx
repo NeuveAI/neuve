@@ -8,10 +8,10 @@ import {
 } from "@workspace/ui/neuve/review-desk/atoms"
 import { StateLabel } from "@workspace/ui/neuve/review-desk/checkpoint-parts"
 import {
-  PROOF_UNLISTED,
   ProofRecordList,
   REJECTION_WORDS,
-  WRITTEN_UNLISTED,
+  unlistedWords,
+  writtenUnlisted,
 } from "@workspace/ui/neuve/review-desk/proof-records"
 import {
   GitBranchIcon,
@@ -51,6 +51,7 @@ import type {
   ContextualMarker,
   DigestObligation,
   NotCheckedReason,
+  ProofUnlisted,
   ReviewCondition,
   ReviewConditions,
   UnmatchedReason,
@@ -428,6 +429,17 @@ function Condition({
   )
 }
 
+/** How proof went unlisted, and for how many batches where not for all of them. */
+const unlistedFact = (
+  unlisted: ProofUnlisted,
+  batches: true | number | undefined
+) =>
+  batches
+    ? [
+        `${unlistedWords(unlisted)}${batches === true ? "" : ` for ${batches} ${batches === 1 ? "batch" : "batches"}`}`,
+      ]
+    : []
+
 /** The whole review's conditions, each once, whichever batch is on screen. */
 export function Conditions({
   conditions,
@@ -437,8 +449,7 @@ export function Conditions({
   /** The batch on screen, when there is one. */
   batchId?: string | undefined
 }) {
-  const { inferred, omitted, pending, unread, proofUnlisted, unmatched, rows } =
-    conditions
+  const { inferred, omitted, pending, unread, unmatched, rows } = conditions
   const facts = [
     ...(inferred ? ["Inferred from the change"] : []),
     ...(pending > 0
@@ -447,11 +458,8 @@ export function Conditions({
     ...(unread > 0
       ? [`${unread} ${unread === 1 ? "unit" : "units"} can’t be read`]
       : []),
-    ...(proofUnlisted
-      ? [
-          `${PROOF_UNLISTED}${proofUnlisted === true ? "" : ` for ${proofUnlisted} ${proofUnlisted === 1 ? "batch" : "batches"}`}`,
-        ]
-      : []),
+    ...unlistedFact(true, conditions.proofUnlisted),
+    ...unlistedFact("partly", conditions.proofPartlyListed),
     ...(omitted > 0
       ? [
           `${omitted} more ${omitted === 1 ? "condition" : "conditions"} not checked: past the most a review records`,
@@ -578,7 +586,7 @@ export function BatchHero({
         <DigestSection heading="What to check">
           {contextual.toCheckUnlisted && (
             <p className="m-0 text-[13px] leading-5 text-ink">
-              {WRITTEN_UNLISTED}
+              {writtenUnlisted(contextual.toCheckUnlisted)}
             </p>
           )}
           {contextual.toCheck?.length ? (

@@ -1235,13 +1235,26 @@ export const listedProofs = (ctx: Ctx, run: Run, signal?: AbortSignal) =>
         withRecords(
           ctx,
           Proofs.list({ repository: ctx.repository, range: ctx.range }).pipe(
-            Effect.map((list) => list.records),
-            Effect.mapError((error) => ({
-              key: "proof-listing-failed",
-              kind: "proof-listing-failed",
-              detail: `Records could not list proof for this range due to "${error.message.replace(/\s+/g, " ").trim()}".`,
-            })),
-            Effect.result,
+            Effect.match({
+              onSuccess: ({ records, truncated }) => ({
+                records,
+                gap: truncated
+                  ? {
+                      key: "proof-listing-truncated",
+                      kind: "proof-listing-truncated",
+                      detail: `Records listed only the newest ${Proofs.LIST_MAX} proof records for this range. Older records were not listed.`,
+                    }
+                  : undefined,
+              }),
+              onFailure: (error) => ({
+                records: [],
+                gap: {
+                  key: "proof-listing-failed",
+                  kind: "proof-listing-failed",
+                  detail: `Records could not list proof for this range due to "${error.message.replace(/\s+/g, " ").trim()}".`,
+                },
+              }),
+            }),
           ),
         ),
         shared,
@@ -1270,13 +1283,11 @@ export const publicationScope = async (
           frameKey === undefined
             ? { doneWhen: [] }
             : await run(storedOutput(ctx, frameKey, Frame), signal),
-          listing?._tag === "Success" ? listing.success : [],
+          listing?.records ?? [],
         );
   return {
     ...(conditions === undefined ? {} : { conditions }),
-    ...(listing?._tag === "Failure"
-      ? { proofListingGap: listing.failure }
-      : {}),
+    ...(listing?.gap === undefined ? {} : { proofListingGap: listing.gap }),
   };
 };
 
@@ -1294,9 +1305,8 @@ const proofsFor = async (
   afterFrame: boolean,
   signal?: AbortSignal,
 ): Promise<ReadonlyArray<ReadingProof>> => {
-  const listing = await listedProofs(ctx, run, signal);
-  if (listing._tag === "Failure" || listing.success.length === 0) return [];
-  const listed = listing.success;
+  const { records: listed } = await listedProofs(ctx, run, signal);
+  if (listed.length === 0) return [];
   const currency = await remembered(
     ctx,
     "currency",
@@ -1637,14 +1647,12 @@ export const readingStep = async (
         .flatMap((file) => file.rows)
         .find((row) => row.row === claim.answer.row);
       if (row === undefined) throw new Error("Missing done-when condition");
-      const listing = await listedProofs(ctx, run, signal);
-      if (listing._tag === "Failure") throw new Error(listing.failure.detail);
+      const { records, gap } = await listedProofs(ctx, run, signal);
+      if (gap?.kind === "proof-listing-failed") throw new Error(gap.detail);
       const excerpts = await run(
         withRecords(
           ctx,
-          Effect.forEach(claim.proofIds, (id) =>
-            metEvidence(id, listing.success),
-          ),
+          Effect.forEach(claim.proofIds, (id) => metEvidence(id, records)),
         ),
         signal,
       );

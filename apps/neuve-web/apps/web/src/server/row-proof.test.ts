@@ -349,6 +349,86 @@ describe("a Guided row's proof state and reading", () => {
     expect(read(["proof-listing-failed"], "run-2")).toStrictEqual(listed)
   })
 
+  // A partial list neither shows a record is absent nor that listing failed, and what its records
+  // do show must survive: hiding a rejection or a conflict would be a worse loss than the gap.
+  test("proof listed only in part leaves nothing Missing and keeps what its records show", () => {
+    const partly = "Recorded proof was listed only in part."
+    const thin = "The listed proof lacks logs."
+    const rows = [
+      { ...ROW, proofState: "missing" },
+      { ...ROW, row: "D2", proofState: "conflicting", proofNote: "Split." },
+      {
+        ...ROW,
+        row: "D3",
+        rejections: [{ claimId: "claim", reason: "refuted", proofIds: ["p0"] }],
+      },
+    ]
+    const checkpoint = (number: number, proof: string, note: string) => ({
+      number,
+      requirement: `Requirement ${number}`,
+      proof,
+      note,
+      kinds: [],
+      records: [],
+      anchors: [{ path: PATH, side: "new", startLine: 3, endLine: 4 }],
+      sources: [],
+      cites: [],
+    })
+    const read = (gaps: ReadonlyArray<string>, runId?: string) => {
+      const of = {
+        ...unit("probe", rows),
+        checkpoints: [
+          checkpoint(1, "missing", "Nothing names what proves it."),
+          checkpoint(2, "conflicting", "Its records disagree."),
+          checkpoint(3, "thin", thin),
+        ],
+      } as unknown as DeskUnit
+      const context = withGaps(contextOf([of]), gaps, runId)
+      const desk = deskData(
+        context,
+        of,
+        "human-required",
+        sources,
+        human,
+        facts
+      )
+      const check = desk.delivery?.check
+      return {
+        unlisted: check?.proofUnlisted,
+        rows: check?.criteria.map((row) => [row.proofState, row.rejections]),
+        margin: Object.values(desk.markers).flatMap(({ checkpoint: held }) =>
+          held ? [[held.proof, held.note]] : []
+        ),
+        guided: check?.checkpoints?.map((entry) => [
+          entry.proof,
+          entry.note,
+          entry.unmet,
+        ]),
+        count: overviewData(context, undefined, facts).checkpoints?.probe,
+      }
+    }
+    const kept = [
+      ["conflicting" as const, undefined],
+      [undefined, ["refuted" as const]],
+    ]
+    const conflicting = ["conflicting", "Its records disagree."]
+    expect(read(["proof-listing-truncated"])).toEqual({
+      unlisted: "partly",
+      rows: [[undefined, undefined], ...kept],
+      margin: [["unlisted", partly], conflicting, ["thin", thin]],
+      guided: [
+        ["unlisted", partly, false],
+        [...conflicting, true],
+        ["thin", thin, false],
+      ],
+      count: { total: 3, unmet: 1, unlisted: 1 },
+    })
+    // Another run's partial listing says nothing of this batch's proof.
+    const elsewhere = read(["proof-listing-truncated"], "run-2")
+    expect(elsewhere).toEqual(read([]))
+    expect(elsewhere.rows).toEqual([["missing", undefined], ...kept])
+  })
+
   test("the overview says Missing for a unit where its row for the item is Missing", () => {
     const missing = unit("a", [{ ...ROW, proofState: "missing" }])
     const proven = unit("b", [ROW])

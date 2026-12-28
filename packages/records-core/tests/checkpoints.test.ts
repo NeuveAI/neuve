@@ -93,6 +93,16 @@ test("the proof state follows its order: missing, out of date, conflicting, prov
     { kinds: ["screenshot", "log"] },
   );
   expect(untested).toMatchObject({ state: "thin", why: "no-test-run" });
+  // An older test can be outside the listing. Only the returned records speak for this check.
+  expect(Checkpoints.stateNote(untested, true)).toBe(
+    "The listed proof contains no current test run, and a test can check it.",
+  );
+  expect(
+    Checkpoints.stateNote(state({ records: screenshotAndLogs }), true),
+  ).toBe("The listed proof lacks a test run.");
+  expect(Checkpoints.stateNote(state({ named: false }), true)).toBe(
+    "No proof was linked from the truncated listing.",
+  );
   // Where no test can, the agent's reason is carried into the note.
   const reasoned = state(
     { records: screenshotAndLogs },

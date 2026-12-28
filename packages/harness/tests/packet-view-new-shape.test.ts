@@ -748,49 +748,62 @@ test("clipped checkpoints show the original coverage of the condition they name"
   );
 });
 
-// A failed listing leaves availability unknown only for its run. A receipt can also contain
+// An incomplete listing leaves availability unknown only for its run. A receipt can also contain
 // checkpoints with recorded observations and batches frozen by a different run.
-test("a failed proof listing cannot make an empty checkpoint read Missing", async () => {
-  const { fixture, second } = await readWith({ spans: true });
-  const gap = second.gaps[0]!;
-  const { range, cycleId } = gap.attribution;
-  const digest = { digest: "Retry limits.", verification: "1 without proof." };
-  const failed = (runId: string) =>
-    describePacket({
-      ...second,
-      batches: [{ ...second.batches[0]!, digest }, ...second.batches.slice(1)],
-      gaps: [
-        {
-          ...gap,
-          attribution: { range, cycleId, runId, stage: "publish" },
-          payload: {
-            kind: "proof-listing-failed",
-            detail: "Records could not list proof.",
+test.each(["failed", "truncated"])(
+  "a %s proof listing cannot make an empty checkpoint read Missing",
+  async (problem) => {
+    const { fixture, second } = await readWith({ spans: true });
+    const gap = second.gaps[0]!;
+    const { range, cycleId } = gap.attribution;
+    const digest = {
+      digest: "Retry limits.",
+      verification: "1 without proof.",
+    };
+    const detail =
+      problem === "failed"
+        ? "Records could not list proof."
+        : "Records listed only the newest proof.";
+    const incomplete = (runId: string) =>
+      describePacket({
+        ...second,
+        batches: [
+          { ...second.batches[0]!, digest },
+          ...second.batches.slice(1),
+        ],
+        gaps: [
+          {
+            ...gap,
+            attribution: { range, cycleId, runId, stage: "publish" },
+            payload: {
+              kind: `proof-listing-${problem}`,
+              detail,
+            },
           },
-        },
-      ],
-    });
-  const missing =
-    "      requirement MISSING (coverage missing): The guide names the retry flag.";
-  const listed = describePacket(second);
-  expect(listed).toContain(missing);
-  const other = failed("another-run");
-  expect(other).toContain(missing);
-  expect(other).toContain("  verification: 1 without proof.");
-  const lines = failed(fixture.runId);
-  expect(lines).toContain(
-    '  recorded verification (proof listing failed): "1 without proof."',
-  );
-  expect(lines).toContain(
-    "      requirement PROOF UNKNOWN (listing failed): The guide names the retry flag.",
-  );
-  expect(lines).not.toContain(missing);
-  expect(lines).toContain("          Records could not list proof.");
-  const observations = listed.filter((line) => line.includes("[proof "));
-  expect(observations).toHaveLength(2);
-  for (const line of observations) expect(lines).toContain(line);
-  expect(lines).toContain("    closure: open: needs a person's disposition");
-});
+        ],
+      });
+    const missing =
+      "      requirement MISSING (coverage missing): The guide names the retry flag.";
+    const listed = describePacket(second);
+    expect(listed).toContain(missing);
+    const other = incomplete("another-run");
+    expect(other).toContain(missing);
+    expect(other).toContain("  verification: 1 without proof.");
+    const lines = incomplete(fixture.runId);
+    expect(lines).toContain(
+      `  recorded verification (proof listing ${problem}): "1 without proof."`,
+    );
+    expect(lines).toContain(
+      `      requirement PROOF UNKNOWN (listing ${problem}): The guide names the retry flag.`,
+    );
+    expect(lines).not.toContain(missing);
+    expect(lines).toContain(`          ${detail}`);
+    const observations = listed.filter((line) => line.includes("[proof "));
+    expect(observations).toHaveLength(2);
+    for (const line of observations) expect(lines).toContain(line);
+    expect(lines).toContain("    closure: open: needs a person's disposition");
+  },
+);
 
 // The working words stay internal: no line a person reads names a section, a floor, a backstop, a
 // reading group or an impact kind. Over every shape the fixture takes (plain with its undecided

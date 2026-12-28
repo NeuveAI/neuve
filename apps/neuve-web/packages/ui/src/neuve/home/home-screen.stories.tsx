@@ -7,7 +7,10 @@ import {
   HOME_TIME_ZONE,
   realHome,
 } from "@workspace/ui/fixtures/real-home.fixtures"
-import { REVIEW_CONDITIONS } from "@workspace/ui/fixtures/redesigned-overview.fixtures"
+import {
+  PARTLY_LISTED_VERIFICATION,
+  REVIEW_CONDITIONS,
+} from "@workspace/ui/fixtures/redesigned-overview.fixtures"
 import {
   startAfterFailureFixture,
   startPreviewFixture,
@@ -183,6 +186,30 @@ export const ProofUnlisted: Story = {
 export const ProofUnlistedPhone: Story = {
   ...ProofUnlisted,
   globals: { viewport: { value: "phone390", isRotated: false } },
+}
+
+/**
+ * A digest written over proof Records listed only in part, at phone width:
+ * the card says that before the recorded words, and shows them whole.
+ */
+export const ProofPartlyListedPhone: Story = {
+  args: {
+    data: withFirst(realHome, {
+      batches: allReviews[0]!.batches.slice(0, 1).map((batch) => ({
+        ...batch,
+        toCheck: PARTLY_LISTED_VERIFICATION,
+        toCheckUnlisted: "partly" as const,
+      })),
+    }),
+  },
+  globals: { viewport: { value: "phone390", isRotated: false } },
+  play: async ({ canvas }) => {
+    await visible(
+      canvas.getByText(
+        /Recorded proof was listed only in part when this was written: 2 checkpoints across this batch's units: 2 unknown because the proof listing was truncated\./
+      )
+    )
+  },
 }
 
 /** The newest run failed before it published a batch. */

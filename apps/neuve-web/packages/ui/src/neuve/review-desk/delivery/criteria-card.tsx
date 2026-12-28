@@ -30,9 +30,9 @@ import {
   proofFamily,
 } from "@workspace/ui/neuve/review-desk/checkpoint-parts"
 import {
-  PROOF_UNLISTED,
   ProofRecordList,
   REJECTION_WORDS,
+  unlistedWords,
 } from "@workspace/ui/neuve/review-desk/proof-records"
 import { Disclosure } from "@workspace/ui/neuve/shared/disclosure"
 import { ReviewMark, VerdictIcon } from "@workspace/ui/neuve/shared/review-mark"
@@ -902,7 +902,9 @@ function CheckHeading({
         )}
       </p>
       {check.proofUnlisted && (
-        <p className="m-0 text-[13.5px] leading-5 text-ink">{PROOF_UNLISTED}</p>
+        <p className="m-0 text-[13.5px] leading-5 text-ink">
+          {unlistedWords(check.proofUnlisted)}
+        </p>
       )}
       {showsUnlinked(check) && (
         <p

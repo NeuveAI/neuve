@@ -23,12 +23,16 @@ import { Context, Effect, Layer, Scope } from "effect";
 import {
   Blobs,
   Computations,
+  Log,
+  Proofs,
   PublishedPackets,
   Store,
   mintUlid,
   storeLocationIn,
 } from "@neuve/records-core";
 import { graphTestPrerequisite } from "../../../scripts/graph-test-prerequisite.ts";
+import { testProof } from "../../records-core/tests/new-shape-support.ts";
+import { settleConditions } from "../src/conditions.ts";
 import { defaultConfig, type ReadingsConfig } from "../src/config.ts";
 import { applyLane } from "../src/disposition.ts";
 import type { OwnedRange } from "@neuve/records-schema";
@@ -40,6 +44,7 @@ import { disclosureGaps } from "../src/pi/review-task.ts";
 import { agentKinds } from "../src/pi/stages/kinds.ts";
 import {
   ReadingsRunDoc,
+  publicationScope,
   readingName,
   readingTask,
   structuresOf,
@@ -795,6 +800,84 @@ const allSettled = async (world: Review) => {
   });
   return { listed, batches };
 };
+
+// The next record past the cap can hide an older match while another condition still has evidence.
+test.skipIf(graph.skip)(
+  "a truncated listing keeps the returned proof and leaves an empty checkpoint unknown",
+  async () => {
+    graph.require();
+    const world = await review("proof-listing-truncated", {
+      linkCondition: true,
+    });
+    const { ctx, run } = world;
+    try {
+      const first = frame.doneWhen[0]!;
+      const second = {
+        ...first,
+        id: "D2" as const,
+        text: "The count excludes empty items.",
+      };
+      await run(
+        settleConditions(
+          ctx,
+          { ...frame, doneWhen: [first, second] },
+          undefined,
+        ),
+      );
+      const proof = await run(testProof(mintUlid(), "count passed", ctx.range));
+      const event = (text: string) => {
+        const id = mintUlid();
+        return {
+          ...proof,
+          id,
+          idempotencyKey: `proof:${id}`,
+          payload: { ...proof.payload, requirement: { text } },
+        };
+      };
+      const older = event(first.text);
+      const unmatched = Array.from({ length: Proofs.LIST_MAX - 1 }, () =>
+        event("Retired"),
+      );
+      await run(Log.append([older, ...unmatched]));
+      const full = await publicationScope(
+        { ...ctx, runId: mintUlid() },
+        run,
+        undefined,
+        false,
+      );
+      expect(full.proofListingGap).toBeUndefined();
+      expect(full.conditions?.rows[0]?.proofIds).toEqual([older.id]);
+
+      const newer = event(second.text);
+      await run(Log.append([newer]));
+      const { listed, batches } = await allSettled(world);
+      expect(listed.conditions?.rows.map((row) => row.proofIds)).toEqual([
+        [],
+        [newer.id],
+      ]);
+      expect(listed.conditions?.unmatched).toHaveLength(Proofs.LIST_MAX - 1);
+      expect(listed.gaps).toContainEqual({
+        key: "proof-listing-truncated",
+        kind: "proof-listing-truncated",
+        detail: `Records listed only the newest ${Proofs.LIST_MAX} proof records for this range. Older records were not listed.`,
+      });
+      expect(batches[0]?.digest.verification).toBe(
+        "1 checkpoint across this batch's units: 1 unknown because the proof listing was truncated.",
+      );
+      expect(
+        batches
+          .flatMap((batch) => batch.gaps ?? [])
+          .some((gap) => gap.condition?.reason === "missing"),
+      ).toBe(false);
+      const { disclosures } = await world.collect(listed.proofListingGap);
+      expect(
+        disclosures.some((gap) => gap.kind === "proof-listing-truncated"),
+      ).toBe(false);
+    } finally {
+      await world.harness.close(context);
+    }
+  },
+);
 
 // A Git error listing proof must produce one run gap without saying that the condition lacks proof.
 test.skipIf(graph.skip)(

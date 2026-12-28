@@ -11,6 +11,7 @@ import type {
 } from "@earendil-works/pi-durable";
 import {
   Computations,
+  PublishedPackets,
   canonicalJson,
   sha256Hex,
   ulidTime,
@@ -1333,6 +1334,13 @@ export const readingsPort = (
     const frame = await run(storedOutput(ctx, input.frameKey, Frame), signal);
     const recorded = await run(cycleConditions(ctx), signal);
     const conditionIds = conditionIdsOf(frame, recorded);
+    const listing =
+      input.proofListingGap === undefined && input.readings.length > 0
+        ? await listedProofs(ctx, run, signal)
+        : undefined;
+    const proofListingGap = input.proofListingGap ?? listing?.gap;
+    const listingTruncated =
+      PublishedPackets.proofListingIssue(proofListingGap?.kind) === "truncated";
     const hunks = new Map(manifest.hunks.map((hunk) => [hunk.hunkId, hunk]));
     const sectionByKey = new Map(plan.sections.map((s) => [s.key, s]));
     const ended = new Map(input.readings.map((r) => [r.name, r.outcome]));
@@ -1649,6 +1657,7 @@ export const readingsPort = (
             for (const { key: section, outcome: judged } of laneReviewOutcomes(
               stored,
               plan,
+              listingTruncated,
             ))
               if (judged.judged) {
                 set(section, "review", judged, key);
@@ -1894,6 +1903,7 @@ export const readingsPort = (
       incoming,
       collected,
       proofs,
+      listingTruncated,
       carried: carried.from,
       // The Map's list and the plan's are made by the same code (`buildMapManifest`) from the same
       // manifest, so they agree; a Map stored by another build of that rule could still differ, and
@@ -1904,13 +1914,6 @@ export const readingsPort = (
       ...(input.last === true ? { capReached: true } : {}),
     });
     const entries = decidedAll.sections;
-    const listing =
-      input.proofListingGap === undefined && input.readings.length > 0
-        ? await listedProofs(ctx, run, signal)
-        : undefined;
-    const proofListingGap =
-      input.proofListingGap ??
-      (listing?._tag === "Failure" ? listing.failure : undefined);
     const settled = settledBatches({
       planKey,
       manifestKey: input.manifestKey,
@@ -2394,7 +2397,7 @@ export const readingsPort = (
       // A dropped plan's one gap is the run's when it publishes per batch (`batches`; Link leaves
       // this out then); in the old packet, which no batch reached, it says no reading ran.
       disclosures: [
-        // A per-batch publication already has the listing failure in its run gaps.
+        // A per-batch publication already has the listing disclosure in its run gaps.
         ...(proofListingGap === undefined || input.proofListingGap !== undefined
           ? []
           : [proofListingGap]),

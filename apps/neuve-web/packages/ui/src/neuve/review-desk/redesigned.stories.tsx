@@ -35,6 +35,7 @@ import {
   humanRequiredDecidedDeskFixture,
   mixedApprovesDeskFixture,
   mixedRequestsDeskFixture,
+  proofPartlyListedDeskFixture,
   proofUnlistedDeskFixture,
   unsureOneNoteDeskFixture,
   unsureTwoNotesDeskFixture,
@@ -330,6 +331,47 @@ export const BriefedProofUnlisted: Story = {
     })
     await visible(within(list).getByText("Not listed"))
     await visible(within(list).getByText("Recorded proof couldn’t be listed."))
+    await expect(within(list).queryByText("Missing")).toBeNull()
+  },
+}
+
+/**
+ * Proof Records listed only in part: the card says that, not that the
+ * listing failed. No row is Missing, and a state the listed records show
+ * still stands.
+ */
+export const GuidedProofPartlyListed: Story = {
+  args: deskAt(proofPartlyListedDeskFixture, { stop: "guided" }),
+  play: async ({ canvasElement }) => {
+    const card = within(canvasElement).getByRole("region", { name: SCOPE })
+    await visible(
+      within(card).getByText("Recorded proof was listed only in part")
+    )
+    const [, conflicting] = rowsOf(card)
+    await visible(within(conflicting!).getByText("Conflicting"))
+    const foot = card.querySelector<HTMLElement>(
+      "[data-checkpoints-foot] summary"
+    )!
+    await expect(foot).toHaveTextContent("1 not listed")
+    await userEvent.click(foot)
+    await visible(within(card).getByText("Not listed"))
+    await expect(card).not.toHaveTextContent(
+      /missing|unmet|couldn’t be listed/i
+    )
+  },
+}
+
+/** The same at Briefed: the checkpoint no line meets says why in its own row. */
+export const BriefedProofPartlyListed: Story = {
+  args: deskAt(proofPartlyListedDeskFixture, { stop: "briefed" }),
+  play: async ({ canvasElement }) => {
+    const list = within(canvasElement).getByRole("list", {
+      name: "Checkpoints",
+    })
+    await visible(within(list).getByText("Not listed"))
+    await visible(
+      within(list).getByText("Recorded proof was listed only in part.")
+    )
     await expect(within(list).queryByText("Missing")).toBeNull()
   },
 }

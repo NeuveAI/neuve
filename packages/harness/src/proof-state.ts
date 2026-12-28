@@ -72,6 +72,7 @@ export const coverageOf = (
   requirement: RequirementProof,
   proofs: ReadonlyMap<string, NamedProof>,
   sources: ReadonlyArray<Checkpoints.SourceStatus> = [],
+  listingTruncated = false,
 ): {
   readonly coverage: "missing" | "shallow" | "solid";
   readonly note: string;
@@ -80,6 +81,7 @@ export const coverageOf = (
 } => {
   const named = recordsOf(requirement, proofs);
   const reason = checkRequirement(requirement, named, sources);
+  const proofNote = Checkpoints.stateNote(reason, listingTruncated);
   const stale = named.filter((proof) => proof.currency !== "current");
   const staleNote =
     stale.length === 0
@@ -91,7 +93,7 @@ export const coverageOf = (
   const note = (() => {
     switch (reason.state) {
       case "missing":
-        return "no proof record serves it";
+        return listingTruncated ? proofNote : "no proof record serves it";
       case "out-of-date":
         return `out of date${staleNote}${sourceNote}`;
       case "conflicting":
@@ -99,6 +101,7 @@ export const coverageOf = (
       case "proven":
         return `current ${reason.kinds.join(" + ")} agree${reason.untested === undefined ? "" : "; no test applies"}`;
       case "thin":
+        if (listingTruncated) return proofNote;
         return reason.why === "no-test-run"
           ? "no current test run, though a test can check it"
           : reason.why === "one-kind"
@@ -110,7 +113,7 @@ export const coverageOf = (
     coverage: Checkpoints.coverageOfState(reason.state),
     note,
     proofState: reason.state,
-    proofNote: Checkpoints.stateNote(reason),
+    proofNote,
   };
 };
 
@@ -219,6 +222,7 @@ export const rowProofState = (
   row: RowBasis,
   proofs: ReadonlyMap<string, RowProof>,
   cited?: ReadonlyArray<string>,
+  listingTruncated = false,
 ) => {
   const { checks, served } = rowChecks(row, proofs);
   const reason = weakest(checks, served);
@@ -233,7 +237,7 @@ export const rowProofState = (
     row: row.row,
     state: reason.state,
     proofIds,
-    proofNote: Checkpoints.stateNote(reason),
+    proofNote: Checkpoints.stateNote(reason, listingTruncated),
     available: served.size > 0,
     ...(cited === undefined ? {} : { support: { checks, records: proofs } }),
   };

@@ -10,6 +10,7 @@ import type {
   ExplainedText,
   LineRange,
   MarkerTone,
+  ProofUnlisted,
   UnprovenState,
 } from "@workspace/ui/neuve/types"
 
@@ -299,7 +300,7 @@ export interface DeliveryCriterion {
   /**
    * The item's proof state where it is short of Proven, by the rule that
    * sets a checkpoint's. The status above stays the review's answer. Absent
-   * on older rows, and for Missing where the proof couldn't be listed.
+   * on older rows, and for Missing where the proof wasn't all listed.
    */
   proofState?: UnprovenState
   /** Records' reason for the state above. */
@@ -387,8 +388,8 @@ export interface DeliveryPayload {
      * never infers it from the rows' statuses.
      */
     unlinked?: boolean
-    /** Records couldn't list the proof, so none of it is known to be missing. */
-    proofUnlisted?: true
+    /** How the proof went unlisted; absent when Records listed all of it. */
+    proofUnlisted?: ProofUnlisted
     criteria: Array<DeliveryCriterion>
     /**
      * The unit's checkpoints that rest on no item above: implied by the
