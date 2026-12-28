@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { clearCache, layout, prepare } from "@chenglou/pretext";
 
 import { useLocalAtom } from "../../hooks/use-local-atom";
@@ -519,7 +519,8 @@ function useBlockMap(
 	plan = false,
 ): Map<string, Block[]> {
 	let [tick, setTick] = useLocalAtom(() => 0);
-	let prev = useRef(new Map<string, Slot>());
+	let epoch = useSyncExternalStore(onRemeasure, () => fontEpoch);
+	let prev = useMemo(() => ({ current: new Map<string, Slot>() }), [epoch]);
 	let sig = mentionsSig(mentions) + (plan ? "\0plan" : "");
 	let memo = useMemo(() => {
 		measuredFonts ??= loadedFonts();
@@ -583,18 +584,12 @@ function useBlockMap(
 		}
 
 		return { jobs, map, next };
-	}, [expanded, expandedResults, settling, sig, tick, timeline, mentions, plan]);
+	}, [expanded, expandedResults, settling, sig, tick, timeline, mentions, plan, prev]);
 
 	// Publish the parse cache after commit so interrupted renders do not become the next baseline.
 	useEffect(() => {
 		prev.current = memo.next;
 	}, [memo]);
-
-	useEffect(() =>
-		onRemeasure(() => {
-			prev.current = new Map();
-			setTick(tick => tick + 1);
-		}), []);
 
 	// Missing markdown parses finish outside React; tick once they settle so measurement rebuilds.
 	useEffect(() => {
