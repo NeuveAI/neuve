@@ -123,14 +123,14 @@ test("direct routes list their accounts and keep their coding defaults and run k
       "anthropic",
       "claude-opus-5-5",
       "anthropic",
-      "d9ff25efaa3d8ee17aadff833e6dcf2996118dd1a256320bd259959c4fcb651a",
+      "dc7f139469242c12a35e447d0c3debc323224e2f0560d41b94cce408c6ddfe87",
     ],
     [
       "openai",
       "openai",
       "gpt-6.1-sol",
       "chatgpt",
-      "1f5ac2f6296d668cafd7f0d5bf4a9e77ae95ede9f32d80d794ef59026536a408",
+      "c1eac3d33127cdf8603f622dffa185cf21531aa4728ff5836759dbd86cdc623c",
     ],
   ] as const) {
     const direct = route(name);
