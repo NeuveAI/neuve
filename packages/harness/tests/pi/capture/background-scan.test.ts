@@ -793,8 +793,8 @@ test("the scan child refuses a sealed manifest re-presented as a legacy raw capt
   );
 }, 120000);
 
-for (const order of ["before", "after"] as const) {
-  test(`shared output survives when A expires ${order} B is filed`, async () => {
+for (const order of ["before", "after", "upgrade"] as const) {
+  test(`shared output survives cleanup in the ${order} case`, async () => {
     const { Blobs, Retention } = await import("@neuve/records-core");
     const TestClock = await import("effect/testing/TestClock");
     const location = storeLocationIn(join(root, order));
@@ -811,7 +811,11 @@ for (const order of ["before", "after"] as const) {
           Effect.gen(function* () {
             yield* TestClock.setTime(cutoff + 30 * 86400000);
             const blobs = yield* Blobs.BlobStore;
+            const sql = yield* SqlClient;
+            const links = sql`SELECT count(*) AS n FROM raw_capture_parts`;
+            const before = yield* links;
             const preview = yield* Retention.plan;
+            expect(yield* links).toEqual(before);
             const removed = yield* blobs.prune({
               cutoff: new Date(cutoff).toISOString(),
               limit: 128,
@@ -855,7 +859,20 @@ for (const order of ["before", "after"] as const) {
     if (order === "before") await prune(cutoff);
     const b = await file(order + "-b");
     value(await run(scanCaptures(location)));
-    if (order === "after") await prune(cutoff);
+    if (order === "upgrade") {
+      // Before derived files were linked, these object-free captures had no part rows.
+      value(
+        await run(
+          Effect.flatMap(
+            SqlClient,
+            (sql) =>
+              sql`DELETE FROM raw_capture_parts WHERE capture_hash IN (${a},${b})`,
+          ),
+        ),
+      );
+      await open(b);
+    }
+    if (order !== "before") await prune(cutoff);
     expect(Exit.isFailure(await run(readCapturedDump(a)))).toBe(true);
     const current = await open(b);
     // Reusing even the exact manifest bytes as data cannot authorize the old filing.

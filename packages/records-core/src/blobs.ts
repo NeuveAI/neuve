@@ -10,6 +10,7 @@ import { sha256Hex } from "./canonical.ts";
 import { CorruptRecord } from "./errors.ts";
 import type { StoreLocation } from "./location.ts";
 import { assertCompatible, type StoreError } from "./store.ts";
+import { CAPTURE_SCAN_ACTOR, captureMarkState } from "./capture-marks.ts";
 import { rawCaptureFilter } from "./raw-capture-parts.ts";
 
 export { blobPath } from "./byte-storage.ts";
@@ -21,6 +22,10 @@ export { blobPath } from "./byte-storage.ts";
  * holds the larger ones.
  */
 export const INLINE_MAX_BYTES = 131_072;
+
+export const CAPTURE_MANIFEST_BYTES = 16 * 1024 * 1024;
+export const DUMP_MEDIA_TYPE = "application/vnd.neuve.session-dump+json";
+export const RAW_CAPTURE_MEDIA_TYPE = "application/vnd.neuve.raw-capture+json";
 
 /** One entry in a blob prefix folder; `hash` is set when its name is a blob file's name. */
 export interface BlobFolderEntry {
@@ -292,6 +297,86 @@ const decodeRow = (row: unknown) => {
         new CorruptRecord({ message: `blob row: ${parsed.error.message}` }),
       );
 };
+
+/** Older scanners sealed an inventory without linking its output. Only a current clean seal
+ * can supply those links. Preview reads the same inventory without changing the store. */
+export const unlinkedCaptureParts = (
+  cutoff: string,
+  read: (
+    hash: string,
+  ) => Effect.Effect<
+    BlobRead,
+    StoreError | BlobMissing | BlobCorrupt,
+    SqlClient
+  >,
+  mode: "preview" | "prune",
+) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient;
+    const retained = new Set<string>();
+    let after = 0;
+    for (;;) {
+      const rows = yield* sql<{
+        seq: number;
+        id: string;
+        source: string;
+        record: string;
+      }>`SELECT
+          m.seq, m.id, b.hash AS source, d.hash AS record FROM events m
+        JOIN blobs b ON b.hash=json_extract(m.envelope,'$.payload.rawCapture')
+        JOIN blobs d ON d.hash=json_extract(m.envelope,'$.payload.record')
+        WHERE m.kind='capture.marked@1' AND m.seq>${after} AND m.actor_id=${CAPTURE_SCAN_ACTOR}
+          AND json_extract(m.envelope,'$.payload.outcome')='clean'
+          AND b.pruned_at IS NULL AND b.captured_at>=${cutoff} AND b.restored_after_seq<m.seq
+          AND d.pruned_at IS NULL AND d.restored_after_seq<m.seq
+          AND d.size<=${CAPTURE_MANIFEST_BYTES}
+          AND NOT EXISTS (SELECT 1 FROM raw_capture_parts WHERE capture_hash=b.hash AND part_hash=d.hash)
+        ORDER BY m.seq LIMIT 128`;
+      for (const { seq, id, source, record } of rows) {
+        after = seq;
+        const { mark, conflicted } = yield* captureMarkState(source);
+        if (conflicted || mark?.id !== id || mark.payload.outcome !== "clean")
+          continue;
+        const held = yield* read(record).pipe(
+          Effect.catchTag(["BlobMissing", "BlobCorrupt"], () =>
+            Effect.succeed(undefined),
+          ),
+        );
+        if (held?._tag !== "Present") continue;
+        const manifest = new TextDecoder().decode(held.bytes);
+        // Only project references. The existing seal determines whether an inventory is clean.
+        const files = yield* sql<{
+          hash: string;
+        }>`WITH dump AS (SELECT ${manifest} AS body)
+          SELECT DISTINCT json_extract(f.value,'$.sha256') AS hash
+          FROM dump, json_each(CASE WHEN json_valid(body) THEN body END,'$.files') f
+          WHERE f.type='object' AND json_extract(body,'$.scan.rawCapture')=${source}`;
+        if (!files.length) continue;
+        const hashes = [...files.map(({ hash }) => hash), record];
+        const parts = sql<{
+          partHash: string;
+        }>`SELECT b.hash AS capture_hash, p.hash AS part_hash
+          FROM blobs b JOIN blobs d ON d.hash=${record} AND d.pruned_at IS NULL AND d.restored_after_seq<${seq}
+            JOIN blobs p ON p.hash IN (SELECT value FROM json_each(${JSON.stringify(hashes)}))
+          WHERE b.hash=${source} AND b.pruned_at IS NULL AND b.restored_after_seq<${seq} AND b.captured_at>=${cutoff}
+            AND p.pruned_at IS NULL AND p.restored_after_seq<${seq} AND p.hash<>b.hash`;
+        if (mode === "preview") {
+          for (const part of yield* parts) retained.add(part.partHash);
+        } else {
+          // A concurrent prune, restoration or repair must not attach old links to a new source.
+          yield* sql.withTransaction(
+            Effect.gen(function* () {
+              yield* assertCompatible;
+              const current = yield* captureMarkState(source);
+              if (current.conflicted || current.mark?.id !== id) return;
+              yield* sql`INSERT OR IGNORE INTO raw_capture_parts (capture_hash, part_hash) ${parts}`;
+            }),
+          );
+        }
+      }
+      if (rows.length < 128) return [...retained];
+    }
+  });
 
 /**
  * The blob store over whatever byte storage the context provides. The leftover scan still reads the
@@ -586,6 +671,8 @@ export const layerOnStorage = (location: StoreLocation) =>
       }) =>
         Effect.gen(function* () {
           const at = new Date(yield* Clock.currentTimeMillis).toISOString();
+          yield* assertCompatible;
+          yield* unlinkedCaptureParts(options.cutoff, get, "prune");
           const pruned = yield* sql.withTransaction(
             Effect.gen(function* () {
               yield* assertCompatible;

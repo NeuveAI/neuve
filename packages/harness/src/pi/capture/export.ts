@@ -95,7 +95,7 @@ import {
  * may authorize deleting a run folder always names a capture the reader accepts.
  */
 
-export const DUMP_MEDIA_TYPE = "application/vnd.neuve.session-dump+json";
+export const DUMP_MEDIA_TYPE = Blobs.DUMP_MEDIA_TYPE;
 
 const manifestOf = (
   run: RunDump,

@@ -60,7 +60,7 @@ export class RawCapturePruned extends Data.TaggedError("RawCapturePruned")<{
     return this.reason;
   }
 }
-export const RAW_CAPTURE_MEDIA_TYPE = "application/vnd.neuve.raw-capture+json";
+export const RAW_CAPTURE_MEDIA_TYPE = Blobs.RAW_CAPTURE_MEDIA_TYPE;
 const Hash = z.string().regex(/^[0-9a-f]{64}$/);
 const RawFile = z.strictObject({
   name: z

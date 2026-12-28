@@ -53,11 +53,25 @@ export const sealScan = (
             retryable: false,
           }),
         );
-      const header = yield* blobs.get(result.record);
-      if (header._tag !== "Present")
-        return yield* prunedScan(
-          `raw capture pruned on ${header.blob.prunedAt}`,
-        );
+      const verify = (hash: string) =>
+        Effect.gen(function* () {
+          const held = yield* blobs.get(hash).pipe(
+            Effect.catchTag(["BlobCorrupt", "BlobMissing"], () =>
+              Effect.fail(
+                new ScanAttemptFailed({
+                  reason: "raw capture file unavailable or changed",
+                  retryable: false,
+                }),
+              ),
+            ),
+          );
+          if (held._tag === "Pruned")
+            return yield* prunedScan(
+              `raw capture pruned on ${held.blob.prunedAt}`,
+            );
+          return held;
+        });
+      const header = yield* verify(result.record);
       const manifest = yield* Effect.try({
         try: () =>
           readData(
@@ -71,6 +85,8 @@ export const sealScan = (
           }),
       });
       for (const file of manifest.files) outputs.add(file.sha256);
+      // The certificate lists the original files, but it does not contain the original manifest.
+      if (result.basis === "legacy-certificates") yield* verify(rawCapture);
       const source =
         result.basis === "legacy-certificates"
           ? manifest
@@ -86,20 +102,7 @@ export const sealScan = (
       for (const file of [...source.files, ...manifest.files]) {
         if (file.size <= Blobs.INLINE_MAX_BYTES || checked.has(file.sha256))
           continue;
-        const held = yield* blobs.get(file.sha256).pipe(
-          Effect.catchTag(["BlobCorrupt", "BlobMissing"], () =>
-            Effect.fail(
-              new ScanAttemptFailed({
-                reason: "raw capture file unavailable or changed",
-                retryable: false,
-              }),
-            ),
-          ),
-        );
-        if (held._tag === "Pruned")
-          return yield* prunedScan(
-            `raw capture pruned on ${held.blob.prunedAt}`,
-          );
+        yield* verify(file.sha256);
         checked.add(file.sha256);
       }
       for (const file of source.files) inputs.add(file.sha256);

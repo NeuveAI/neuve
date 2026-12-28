@@ -49,7 +49,7 @@ const fixture = () => {
     journal.close();
     return journal.directory;
   };
-  const legacy = async (runId: string) => {
+  const legacy = async (runId: string, padding = 0) => {
     const journal = source(runId);
     // A current filing would protect the same files from the legacy prune below.
     const snapshot = await exportSnapshot({
@@ -58,9 +58,12 @@ const fixture = () => {
       root,
       retention: { policy: "synthetic" },
     });
-    const { manifest, manifestBytes, files } = await readDump(
-      snapshot.directory,
-    );
+    const {
+      manifest,
+      manifestBytes: encoded,
+      files,
+    } = await readDump(snapshot.directory);
+    const manifestBytes = Buffer.concat([encoded, Buffer.alloc(padding, 32)]);
     const blob = value(
       await run(
         Effect.gen(function* () {
@@ -263,6 +266,101 @@ test("a concurrent legacy repair seals the filing Records kept", async () => {
     expect(value(await run(readCapturedDump(source.hash))).run.runId).toBe(
       "concurrent",
     );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 120000);
+
+// The new certificate is a different blob. A missing original must still invalidate the scan.
+test.each(["missing", "changed"])(
+  "a %s legacy manifest before seal keeps the export closed",
+  async (change) => {
+    const { inspectRawCapture } =
+      await import("../../../packages/harness/src/pi/capture/export.ts");
+    const { sealScan } =
+      await import("../../../packages/harness/src/pi/capture/job.ts");
+    const { root, location, run, legacy } = fixture();
+    try {
+      const { hash: rawCapture, manifestBytes } = await legacy(
+        change,
+        Blobs.INLINE_MAX_BYTES + 1,
+      );
+      const [item] = value(await run(legacyCaptures())).captures;
+      if (item?._tag !== "Filed") throw new Error("expected legacy filing");
+      value(await run(Log.append([item.event])));
+      const verdict = value(
+        await run(inspectRawCapture(location, rawCapture, () => {})),
+      );
+      const path = ByteStorage.blobPath(location, rawCapture);
+      if (change === "missing") rmSync(path);
+      else writeFileSync(path, manifestBytes.fill(33));
+      const seal = sealScan(
+        { rawCapture, filing: item.event.id },
+        { ...verdict, type: "verdict", outcome: "clean", rss: 0 },
+        undefined,
+      );
+      expect(value(await run(seal.pipe(Effect.result)))).toMatchObject({
+        _tag: "Failure",
+        failure: { retryable: false },
+      });
+      expect(
+        value(await run(CaptureRecords.markFor(rawCapture))),
+      ).toBeUndefined();
+      expect(Exit.isFailure(await run(readCapturedDump(rawCapture)))).toBe(
+        true,
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+  120000,
+);
+
+// The daily sweep also expires legacy sources that have no filing event until their first audit.
+test("a retained legacy manifest expires before its first repair", async () => {
+  const { JobQueue, Retention } = await import("@neuve/records-core");
+  const { root, run, source, legacy, audit } = fixture();
+  try {
+    const old = await legacy("older");
+    const journal = source("fresh");
+    const objects = join(journal, "objects");
+    mkdirSync(objects, { recursive: true });
+    writeFileSync(join(objects, old.hash), old.manifestBytes);
+    for (const file of old.manifest.files)
+      writeFileSync(join(objects, file.sha256), old.files.get(file.name)!);
+    const cutoff = Date.now() + 1;
+    value(
+      await run(
+        Effect.andThen(
+          TestClock.setTime(cutoff),
+          captureRunDump({ runId: "fresh", journal }),
+        ).pipe(Effect.provide(TestClock.layer())),
+      ),
+    );
+    value(
+      await run(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(cutoff + 30 * 86400000);
+          expect((yield* Retention.plan).due.blobs).toBe(0);
+          expect(
+            (yield* Retention.schedulePrune(yield* JobQueue.JobQueue))._tag,
+          ).toBe("Some");
+          expect((yield* Retention.prune).pruned.blobs).toBe(0);
+        }).pipe(
+          Effect.provide(JobQueue.layer),
+          Effect.provide(TestClock.layer()),
+        ),
+      ),
+    );
+    const { results } = await audit("--capture", old.hash, "--repair");
+    expect(results).toContainEqual(
+      expect.objectContaining({
+        rawCapture: old.hash,
+        observed: "pruned",
+        retryable: false,
+      }),
+    );
+    expect(Exit.isFailure(await run(readCapturedDump(old.hash)))).toBe(true);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
