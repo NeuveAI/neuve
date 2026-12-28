@@ -647,6 +647,15 @@ const unitLines = (
             ...(a.payload.rationale === undefined
               ? []
               : ["    rationale:", ...block(a.payload.rationale)]),
+            ...(unit.sections.some(
+              (section) =>
+                (section.origin?.assess ?? "model") === "model" &&
+                section.assess?.easeOfValidation.requirements.length,
+            )
+              ? [
+                  "    The checks below come from the change and listed evidence. The assessor did not see the request separately.",
+                ]
+              : []),
           ]
         : [
             `    ${line(a.payload.quadrant)}:`,

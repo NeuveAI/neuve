@@ -120,6 +120,15 @@ test("a new-shape packet prints each unit's lane, its sections' trails, the coun
   // Requirements per section, with the proof state set at this read.
   const checkpoints = largeUnit!.checkpoints;
   expect(checkpoints).toHaveLength(2);
+  // An assessor's uncertainty about an expected result does not mean the request left it open.
+  const scope =
+    "    The checks below come from the change and listed evidence. The assessor did not see the request separately.";
+  expect(lines.filter((line) => line === scope)).toHaveLength(1);
+  expect(lines.indexOf(scope)).toBeLessThan(retry);
+  const ruled = structuredClone(second);
+  for (const section of ruled.batches[0]!.units[0]!.sections)
+    Object.assign(section, { origin: { assess: "rule", review: "model" } });
+  expect(describePacket(ruled)).not.toContain(scope);
   for (const checkpoint of checkpoints)
     expect(lines).toContain(
       `      requirement OUT-OF-DATE (coverage shallow, recorded coverage solid): ${checkpoint.requirement} [proof ${tail(fixture.namedProof)}]`,
