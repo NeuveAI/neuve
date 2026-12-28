@@ -78,7 +78,8 @@ let stream = new Map<string, Promise<Block[]>>();
 // Pretext keeps the glyph widths it measured with whichever font was loaded at the time, so text
 // measured while a web font is still loading keeps fallback widths until every cache drops them.
 let fontEpoch = 0;
-let fontStale = false;
+/** The web fonts that text has been measured with. */
+let measuredFonts: Set<string> | undefined;
 let measureListeners = new Set<() => void>();
 
 /** Drops every height worked out so far, for when text or controls start to draw at another size. */
@@ -89,24 +90,37 @@ function remeasure() {
 	stream.clear();
 	measureCache = new WeakMap();
 	fontEpoch++;
-	fontStale = false;
 	for (let listener of measureListeners) listener();
+}
+
+function loadedFonts(): Set<string> {
+	return new Set(
+		[...document.fonts].filter(font => font.status === "loaded")
+			.map(font => `${font.family} ${font.style} ${font.weight} ${font.unicodeRange}`),
+	);
+}
+
+/** Measures again if a font has loaded since. Chrome reports every loaded font anew, as a new object, when any stylesheet changes. */
+function remeasureFonts() {
+	let known = measuredFonts;
+	let loaded = loadedFonts();
+	if (!known || [...loaded].every(font => known.has(font))) return;
+	measuredFonts = new Set([...known, ...loaded]);
+	remeasure();
 }
 
 function onRemeasure(listener: () => void): () => void {
 	if (!measureListeners.size) {
-		document.fonts.addEventListener("loadingdone", remeasure);
+		document.fonts.addEventListener("loadingdone", remeasureFonts);
 		touchScreen()?.addEventListener("change", remeasure);
 	}
 	measureListeners.add(listener);
-	// A font that the render requested can finish loading before this subscription sees its event.
-	void document.fonts.ready.then(() => {
-		if (fontStale && document.fonts.check(fonts().font)) remeasure();
-	});
+	// A font can finish loading before this subscription, or while nothing subscribes.
+	remeasureFonts();
 	return () => {
 		measureListeners.delete(listener);
 		if (measureListeners.size) return;
-		document.fonts.removeEventListener("loadingdone", remeasure);
+		document.fonts.removeEventListener("loadingdone", remeasureFonts);
 		touchScreen()?.removeEventListener("change", remeasure);
 	};
 }
@@ -508,7 +522,7 @@ function useBlockMap(
 	let prev = useRef(new Map<string, Slot>());
 	let sig = mentionsSig(mentions) + (plan ? "\0plan" : "");
 	let memo = useMemo(() => {
-		if (!document.fonts.check(fonts().font)) fontStale = true;
+		measuredFonts ??= loadedFonts();
 		let map = new Map<string, Block[]>();
 		let next = new Map<string, Slot>();
 		let jobs: Request[] = [];
