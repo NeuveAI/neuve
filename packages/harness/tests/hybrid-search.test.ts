@@ -657,6 +657,48 @@ test("excerpts never shorten what the claim check is given of the claim and its 
     body(claimTask(comment, reading, uneven, [], doneWhen)),
   );
 
+  // When only one request line fits, identify the cited row before an unrelated clause.
+  const free =
+    VERIFY_INPUT_CHARS -
+    claimTask(comment, { text: "" }, [], [], doneWhen).length;
+  const firstClause =
+    "Assignment unresolved: [File 1 · hosted.md · Done when] Unrelated work.\n";
+  const citedLabel = "D1 from [File 2 · local.md · Done when]\n";
+  const narrow = {
+    text: "z".repeat(free - firstClause.length - citedLabel.length + 1),
+  };
+  const citedLast = claimVerifyStep({
+    key: "a".repeat(64),
+    section: "limit",
+    turnLimit: 1,
+    comment,
+    reading: narrow,
+    doneWhen,
+    request: {
+      branchCycle: 1,
+      writtenAt: "cycle-open",
+      conditions: ["Unrelated work.", doneWhen.text].map((text, i) => ({
+        text,
+        conditionId: `c${i}`,
+        source: "checklist",
+        carriedFrom: null,
+        applicableKinds: [],
+        sourceRef: {
+          path: i === 0 ? "hosted.md" : "local.md",
+          section: "Done when",
+          sectionId: null,
+        },
+      })),
+      outOfScope: [],
+      omitted: { conditions: 0, outOfScope: 0 },
+    },
+  }).spec.task;
+  expect(citedLast.length).toBeLessThanOrEqual(VERIFY_INPUT_CHARS);
+  expect(body(citedLast)).toStartWith(
+    body(claimTask(comment, narrow, [], [], doneWhen)),
+  );
+  expect(citedLast).toContain(`${citedLabel}[Some request clauses omitted.]`);
+  expect(citedLast).not.toContain("Unrelated work.");
   // When evidence fills the entire task, only the system can signal omissions.
   const saturated = claimVerifyStep({
     key: "a".repeat(64),

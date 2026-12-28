@@ -325,26 +325,41 @@ export const recordedRows = (
     };
   });
 
+/** Qualify lines from the same plan together. Keep absolute directories private even for namesakes. */
+export const sourceQualifier = ({ conditions, outOfScope }: FrameLists) => {
+  const paths = [
+    ...new Set(
+      [...(conditions ?? []), ...(outOfScope ?? [])].flatMap(({ sourceRef }) =>
+        sourceRef ? [sourceRef.path] : [],
+      ),
+    ),
+  ].sort();
+  return ({ sourceRef }: FrameLine) => {
+    const heading = sourceRef?.section ?? "";
+    const path = sourceRef?.path;
+    if (!path || paths.length < 2) return oneLine(heading);
+    const file = win32.isAbsolute(path) ? win32.basename(path) : path;
+    return oneLine(
+      `File ${paths.indexOf(path) + 1} · ${file}${heading ? ` · ${heading}` : ""}`,
+    );
+  };
+};
+
 /** A carried list can be the only copy of the plan. Keep its headings with the lines they qualify. */
 const statedList = (
   rows: readonly FrameLine[],
   kind: "conditions" | "out-of-scope",
-  paths: readonly string[],
+  qualify: ReturnType<typeof sourceQualifier>,
 ) => {
   const numbered = kind === "conditions";
   const standard = numbered ? "Done when" : "Out of scope";
   let previous = standard;
   const lines: string[] = [];
-  for (const [i, { text, sourceRef }] of rows.entries()) {
-    const heading = sourceRef?.section ?? standard;
-    const path = sourceRef?.path;
-    const label =
-      paths.length > 1 && path
-        ? `File ${paths.indexOf(path) + 1} · ${win32.isAbsolute(path) ? win32.basename(path) : path} · ${heading}`
-        : heading;
-    if (label !== previous) lines.push(`[${oneLine(label)}]`);
+  for (const [i, row] of rows.entries()) {
+    const label = qualify(row) || standard;
+    if (label !== previous) lines.push(`[${label}]`);
     previous = label;
-    lines.push(numbered ? `${i + 1} ${text}` : text);
+    lines.push(numbered ? `${i + 1} ${row.text}` : row.text);
   }
   return dataBlock(kind, {}, lines.join("\n"));
 };
@@ -441,13 +456,7 @@ export const frameTask = (
         break;
       lines.push(line);
     }
-    const paths = [
-      ...new Set(
-        [...(o.conditions ?? []), ...(o.outOfScope ?? [])].flatMap(
-          ({ sourceRef }) => (sourceRef ? [sourceRef.path] : []),
-        ),
-      ),
-    ].sort();
+    const qualify = sourceQualifier(o);
     const text = [
       `Range ${ctx.manifest.range.baseOid}..${ctx.manifest.range.headOid}`,
       o.conditions === undefined
@@ -459,9 +468,9 @@ export const frameTask = (
               .map((c) => `${c.id} [${c.sectionId}] ${c.text}`)
               .join("\n"),
           )
-        : statedList(o.conditions, "conditions", paths),
+        : statedList(o.conditions, "conditions", qualify),
       ...(o.outOfScope?.length
-        ? [statedList(o.outOfScope, "out-of-scope", paths)]
+        ? [statedList(o.outOfScope, "out-of-scope", qualify)]
         : []),
       ...(o.conditions === undefined && (o.earlier ?? []).length > 0
         ? [

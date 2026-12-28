@@ -66,6 +66,7 @@ import {
   conditionsFixed,
   packetConditions,
   cycleConditions,
+  qualifiedRows,
 } from "../../conditions.ts";
 import { requirementsForRow, type RowBasis } from "../../proof-state.ts";
 import {
@@ -1841,7 +1842,7 @@ export const readingStep = async (
           }),
           goal: {
             goal: frame.goal,
-            doneWhen: frame.doneWhen.map(({ id, text }) => ({ id, text })),
+            doneWhen: qualifiedRows(frame, inForce),
           },
           tools: budget.tools,
           readingChars: LANE_REVIEW_READING_CHARS,

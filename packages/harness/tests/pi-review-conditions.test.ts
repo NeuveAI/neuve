@@ -1390,6 +1390,7 @@ test("local and incoming defects use the stated request, including unselected li
     required: string,
     range?: { baseOid: string; headOid: string },
     swapped = false,
+    files?: readonly [string, string],
   ) => {
     const cycleId = mintUlid();
     const fallback = answerer({
@@ -1397,8 +1398,8 @@ test("local and incoming defects use the stated request, including unselected li
         goal: "Greet the local caller by name",
         stratum: "nothing",
         sourceIds: [],
-        selected: [1, 3, 4, 5, swapped ? 6 : 7],
-        outside: [swapped ? 2 : 6],
+        selected: files ? [1, 2] : [1, 3, 4, 5, swapped ? 6 : 7],
+        outside: files ? [] : [swapped ? 2 : 6],
       },
       linked: ["D1"],
       rows: () => [],
@@ -1416,25 +1417,46 @@ test("local and incoming defects use the stated request, including unselected li
       readingMaxFiles: 1,
       message: "Greet the caller by name",
       configure: async (input) => {
+        const from = (file: string, section = "Done when") => ({
+          path: `/private/${file}.md`,
+          section,
+          sectionId: null,
+        });
         await openOnBranch(
           input.records as unknown as Records,
           cycleId,
           input,
-          {
-            conditions: STATED.map((text, i) => ({
-              text: i === 1 ? required : i === 5 ? guest : text,
-              source: "checklist",
-              sourceRef:
-                i === 1 || i === 5
-                  ? {
-                      path: "plan.md",
-                      section: `Acceptance for ${(i === 1) !== swapped ? "local" : "hosted"}`,
-                      sectionId: null,
-                    }
-                  : null,
-            })),
-            outOfScope: [{ text: "Changing the help page.", sourceRef: null }],
-          },
+          files
+            ? {
+                conditions: [required, guest].map((text, i) => ({
+                  text,
+                  source: "checklist",
+                  sourceRef: from(files[i]!),
+                })),
+                outOfScope: [
+                  {
+                    text: "Changing the help page.",
+                    sourceRef: from(files[1], "Out of scope"),
+                  },
+                ],
+              }
+            : {
+                conditions: STATED.map((text, i) => ({
+                  text: i === 1 ? required : i === 5 ? guest : text,
+                  source: "checklist",
+                  sourceRef:
+                    i === 1 || i === 5
+                      ? {
+                          path: "plan.md",
+                          section: `Acceptance for ${(i === 1) !== swapped ? "local" : "hosted"}`,
+                          sectionId: null,
+                        }
+                      : null,
+                })),
+                outOfScope: [
+                  { text: "Changing the help page.", sourceRef: null },
+                ],
+              },
         );
         return input.config;
       },
@@ -1581,6 +1603,54 @@ test("local and incoming defects use the stated request, including unselected li
   expect(checks(changed)).toHaveLength(2);
   for (const key of keys(changed)) expect(keys(first)).not.toContain(key);
   expect(comments(changed).some((body) => body.includes(rejected))).toBe(true);
+  // With identical headings, selection and words, only the file assigns each outcome.
+  const byFile = async (files: readonly [string, string]) => {
+    const result = await review(STATED[1]!, first.manifest.range, false, files);
+    expect(result.outcome.status).toBe("completed");
+    const file = (name: string) =>
+      `File ${name === "local" ? 2 : 1} · ${name}.md`;
+    const a = file(files[0]);
+    const b = file(files[1]);
+    const sent = (name: string) =>
+      result.sent
+        .filter(({ agent }) => agent.startsWith(name))
+        .map(({ messages }) => textOf(messages));
+    const map = sent("map")[0]!;
+    expect(map).toContain(`${a} · Done when`);
+    expect(map).toContain(`${b} · Done when`);
+    expect(map.indexOf(a)).toBeLessThan(map.indexOf(b));
+    expect(sent("assess.")).toEqual([]);
+    expect(sent("lane-review.")).toHaveLength(2);
+    for (const task of sent("lane-review.")) {
+      expect(task).toContain(`D1 [${a} · Done when] ${STATED[1]}`);
+      expect(task).toContain(`D2 [${b} · Done when] ${guest}`);
+    }
+    expect(checks(result)).toHaveLength(2);
+    for (const task of checks(result)) {
+      expect(task).toContain(
+        task.includes(rejected)
+          ? `D1 from [${a} · Done when]`
+          : `Requested D1: [${a} · Done when] ${STATED[1]}`,
+      );
+      expect(task).toContain(`Requested D2: [${b} · Done when] ${guest}`);
+      expect(task).toContain(
+        `Excluded: [${b} · Out of scope] Changing the help page.`,
+      );
+    }
+    expect(
+      textOf(result.sent.flatMap(({ messages }) => messages)),
+    ).not.toContain("/private/");
+    return keys(result);
+  };
+  const local = await byFile(["local", "hosted"]);
+  const same = await review(STATED[1]!, first.manifest.range, false, [
+    "local",
+    "hosted",
+  ]);
+  expect(checks(same)).toEqual([]);
+  expect(keys(same)).toEqual(local);
+  for (const key of await byFile(["hosted", "local"]))
+    expect(local).not.toContain(key);
   keep(
     "defect-request.json",
     [first, repeated, swapped, changed].map((result) => ({

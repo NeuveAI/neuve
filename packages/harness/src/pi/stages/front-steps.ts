@@ -1,4 +1,4 @@
-import { sha256Hex } from "@neuve/records-core";
+import { type Conditions, sha256Hex } from "@neuve/records-core";
 import { Effect } from "effect";
 import { turnLimitFor } from "../../config.ts";
 import {
@@ -47,6 +47,7 @@ import { erased, type AgentResult, type AgentStep } from "./agent.ts";
 import {
   inferredEarlier,
   inferredHere,
+  qualifiedRows,
   type ReviewConditions,
 } from "../../conditions.ts";
 
@@ -298,12 +299,14 @@ export const mapManifestStage = (
   );
 export const mapStep = (
   ctx: RunContext["Service"],
-  _view: RangeView,
+  recorded: Conditions.Recorded,
   frame: { key: string; value: Frame },
   manifest: { key: string; value: MapManifest },
 ): AgentStep<MapSubmission, ReviewMap> => {
   const rendered = renderMapManifest(manifest.value);
   const { outside: _outside, ...selected } = frame.value;
+  const doneWhen = qualifiedRows(frame.value, recorded);
+  const task = `Frame:\n${JSON.stringify({ ...selected, doneWhen })}\n\nManifest:\n${rendered}`;
   const fallback = () => fallbackMap(frame.value, manifest.value, frame.key);
   return {
     spec: {
@@ -312,7 +315,7 @@ export const mapStep = (
       turnLimit: turnLimitFor(ctx.config, "map"),
       retries: 1,
       system: mapSystem,
-      task: `Frame:\n${JSON.stringify(selected)}\n\nManifest:\n${rendered}`,
+      task,
       tools: [],
       submit: {
         schema: MapSubmission,
@@ -328,6 +331,8 @@ export const mapStep = (
     inputs: {
       frame: `computation:${frame.key}`,
       manifest: sha256Hex(rendered),
+      // The stored Frame holds the selected words and citations, but not a carried plan's label.
+      ...(doneWhen.some((row) => row.from) ? { task: sha256Hex(task) } : {}),
     },
     schema: ReviewMap,
     compose: (result) => {

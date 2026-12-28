@@ -2,7 +2,7 @@ import { Effect } from "effect";
 import type { PacketConditions } from "@neuve/records-schema";
 import { Conditions, type Proofs } from "@neuve/records-core";
 import { conditionOverall } from "@neuve/review-rules";
-import { DONE_WHEN_LIMIT, type Frame } from "./frame.ts";
+import { DONE_WHEN_LIMIT, type Frame, sourceQualifier } from "./frame.ts";
 import type { RunLogRecord } from "./run-log.ts";
 import { harnessActor, withRecords, type RunContext } from "./pipeline.ts";
 import { PROOF_WEAKEST, servesRow } from "./proof-state.ts";
@@ -176,6 +176,17 @@ export const settleConditions = (
       }),
     ),
   );
+
+/** Map and Lane see the source beside a selected line, separate from the wording that identifies it. */
+export const qualifiedRows = (frame: Frame, recorded: Conditions.Recorded) => {
+  const qualify = sourceQualifier(recorded);
+  const stated = Conditions.isProvisional(recorded) ? [] : recorded.conditions;
+  return frame.doneWhen.map((row) => {
+    const condition = stated.find((entry) => entry.text === row.text);
+    const from = condition && qualify(condition);
+    return { ...row, ...(from && from !== "Done when" ? { from } : {}) };
+  });
+};
 
 /** Each Frame row's condition id, by its wording; a row the cycle's list does not hold has none. */
 export const conditionIdsOf = (

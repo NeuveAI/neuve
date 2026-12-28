@@ -280,11 +280,11 @@ export const frontTask = (
       runtime.signal,
     );
     // The cycle's conditions are settled here, before anything reads the Frame's rows.
-    await services.run(
+    const recorded = await services.run(
       settleConditions(ctx, value, view.snapshot),
       runtime.signal,
     );
-    return { setup, view, record, key: record.key, value };
+    return { setup, recorded, record, key: record.key, value };
   };
   const manifestOf = async (
     input: FrontInput,
@@ -350,7 +350,7 @@ export const frontTask = (
     const map =
       held ??
       (await fallbackRecord(
-        mapStep(ctx, frame.view, frame, manifest),
+        mapStep(ctx, frame.recorded, frame, manifest),
         runtime,
       ));
     if (map.key === undefined) throw new Error("Map did not store an output");

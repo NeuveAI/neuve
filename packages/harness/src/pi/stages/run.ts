@@ -4,7 +4,7 @@ import { copyJson, type Context } from "@earendil-works/chord";
 import type { DocumentReader, TaskId } from "@earendil-works/pi-durable";
 import { Effect } from "effect";
 import { z } from "zod";
-import { Proofs } from "@neuve/records-core";
+import { Conditions, Proofs } from "@neuve/records-core";
 import { SourcePin } from "@neuve/records-schema";
 import {
   FRAME_DEADLINE_MS,
@@ -370,14 +370,9 @@ export const stageRun = (
       }
       case "map": {
         const params = readData(KindParams.map, input.params);
-        const setup = await setupOf(reader, context);
-        const view = await viewOf(
-          { precompute: setup.precompute, setup },
-          signal,
-        );
         const step = mapStep(
           ctx,
-          view,
+          await run(withRecords(ctx, Conditions.inForce(ctx.cycleId)), signal),
           { key: params.frame, value: await read(params.frame, Frame, signal) },
           {
             key: params.manifest,

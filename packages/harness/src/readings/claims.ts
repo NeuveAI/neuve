@@ -4,7 +4,7 @@ import { Effect } from "effect";
 import { z } from "zod";
 import { unselectedAt } from "../conditions.ts";
 import { dataBlock } from "../data-block.ts";
-import type { Frame } from "../frame.ts";
+import { type Frame, sourceQualifier } from "../frame.ts";
 import { blobTextOf } from "../lookups.ts";
 import { maskText } from "../masking.ts";
 import type { RangeView } from "../pipeline.ts";
@@ -165,13 +165,14 @@ type Excerpt = {
 };
 
 const omittedRequest = "[Some request clauses omitted.]\n";
+type RequestClause = string | { readonly cited: string };
 
 /** Divide the space left by the claim and headings evenly among the cited excerpts. */
 const verificationTask = (
   body: string,
   excerpts: ReadonlyArray<Excerpt>,
   searched = "",
-  request: readonly string[] = [],
+  request: readonly RequestClause[] = [],
 ) => {
   const wrap = (body: string) => dataBlock("verify-evidence", {}, body);
   const room = VERIFY_INPUT_CHARS - wrap("").length;
@@ -180,12 +181,19 @@ const verificationTask = (
     const primary = bounded(text, room, "\n[evidence truncated]\n");
     // Keep source first. A cut clause can reverse the meaning of the request.
     const available = room - primary.length;
-    let scope = request.join("");
+    let scope = request
+      .map((line) => (typeof line === "string" ? line : line.cited))
+      .join("");
     if (scope.length > available) {
       const limit = available - omittedRequest.length;
-      scope = "";
+      const cited = request.find((line) => typeof line !== "string")?.cited;
+      scope = cited && cited.length <= limit ? cited : "";
       for (const line of request)
-        if (line !== omittedRequest && scope.length + line.length <= limit)
+        if (
+          typeof line === "string" &&
+          line !== omittedRequest &&
+          scope.length + line.length <= limit
+        )
           scope += line;
       if (limit >= 0) scope += omittedRequest;
     }
@@ -234,7 +242,7 @@ export const claimTask = (
   evidence: ReadonlyArray<Evidence> = [],
   found: ReadonlyArray<FoundRow> = [],
   doneWhen?: DoneWhen,
-  request?: readonly string[],
+  request?: readonly RequestClause[],
 ) => {
   const searched =
     found.length === 0
@@ -375,22 +383,25 @@ export interface DefectEvidence {
 const defectRequest = ({ request, doneWhen, frame }: DefectEvidence) => {
   if (!request) return [];
   const stated = Conditions.isProvisional(request) ? [] : request.conditions;
+  const qualify = sourceQualifier({
+    conditions: stated,
+    outOfScope: request.outOfScope,
+  });
   const labels = {
     outside: "Outside this part",
     "past-the-limit": "Requested beyond the limit",
     unresolved: "Assignment unresolved",
   };
-  const line = ({
-    text,
-    sourceRef,
-  }: Pick<Conditions.ConditionDraft, "text" | "sourceRef">) =>
-    `${sourceRef?.section ? `[${oneLine(sourceRef.section)}] ` : ""}${oneLine(text)}\n`;
+  const line = (row: Pick<Conditions.ConditionDraft, "text" | "sourceRef">) => {
+    const from = qualify(row);
+    return `${from ? `[${from}] ` : ""}${oneLine(row.text)}\n`;
+  };
   return [
-    ...stated.flatMap((condition, position) => {
+    ...stated.flatMap<RequestClause>((condition, position) => {
       if (condition.text === doneWhen?.text) {
-        const section = condition.sourceRef?.section;
-        return section
-          ? [`${oneLine(doneWhen.id)} from [${oneLine(section)}]\n`]
+        const from = qualify(condition);
+        return from
+          ? [{ cited: `${oneLine(doneWhen.id)} from [${from}]\n` }]
           : [];
       }
       const selected = frame?.doneWhen.find(

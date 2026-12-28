@@ -186,6 +186,7 @@ export interface LaneReviewGoal {
   readonly doneWhen: ReadonlyArray<{
     readonly id: string;
     readonly text: string;
+    readonly from?: string;
   }>;
 }
 
@@ -202,7 +203,10 @@ export const laneReviewTask = (
       goal.doneWhen.length === 0
         ? "No conditions were selected for this reading."
         : goal.doneWhen
-            .map((row) => `${oneLine(row.id)} ${oneLine(row.text)}`)
+            .map(
+              (row) =>
+                `${oneLine(row.id)} ${row.from ? `[${oneLine(row.from)}] ` : ""}${oneLine(row.text)}`,
+            )
             .join("\n"),
     )}`,
     "Review every numbered section of this reading.",
