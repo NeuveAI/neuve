@@ -131,33 +131,6 @@ export const currentSource = (rawCapture: string, filing: string) =>
     ),
   );
 
-/** A concurrent repair may only replace the mark the audit actually observed. */
-export const repairMark = (
-  filing: string,
-  verdict: CaptureVerdict,
-  expected: string | undefined,
-  basis: z.infer<typeof CaptureScanBasis> = "source-scan",
-) =>
-  Effect.gen(function* () {
-    const sql = yield* SqlClient;
-    return yield* sql.withTransaction(
-      Effect.gen(function* () {
-        if (!(yield* currentSource(verdict.rawCapture, filing)))
-          return {
-            repaired: false,
-            reason: "raw capture was pruned; repair not applied",
-          };
-        const current = yield* markFor(verdict.rawCapture);
-        if (current?.id !== expected)
-          return {
-            repaired: false,
-            reason: "capture mark changed during audit; repair not applied",
-          };
-        yield* appendMark(verdict, expected, undefined, undefined, basis);
-        return { repaired: true };
-      }),
-    );
-  });
 export const rawCaptures = (afterSeq = 0, runId?: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient;

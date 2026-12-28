@@ -1067,6 +1067,7 @@ export const inspectRawCapture = (
       metadata._tag === "Some" &&
       metadata.value.mediaType === DUMP_MEDIA_TYPE
     ) {
+      yield* Blobs.captureSource(rawCapture);
       const held = yield* readCapturedFiles(
         rawCapture,
         DEFAULT_LIMITS,

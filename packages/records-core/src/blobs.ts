@@ -418,6 +418,10 @@ export const layerOnStorage = (location: StoreLocation) =>
                 yield* sql`UPDATE blobs SET pruned_at = NULL, captured_at = ${at},
                   content = ${content}, retention = ${upgrade ? "durable" : held.value.retention}
                   WHERE hash = ${hash}`;
+                // Before the first event the restore trigger writes zero, also the default for
+                // original bytes. Keep this restore before every event but distinct from no restore.
+                yield* sql`UPDATE blobs SET restored_after_seq = -1
+                  WHERE hash = ${hash} AND restored_after_seq = 0`;
                 return {
                   status: "restored",
                   blob: {

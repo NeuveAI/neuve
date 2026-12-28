@@ -1,12 +1,16 @@
 // Legacy inventory failures belong to one capture; a pruned source is never reported as retryable.
 import { expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Effect } from "effect";
+import { Effect, Exit } from "effect";
+import * as TestClock from "effect/testing/TestClock";
 import { SqlClient } from "effect/sql/SqlClient";
 import { Blobs, ByteStorage, storeLocationIn } from "@neuve/records-core";
 import {
+  captureRunDump,
+  exportCapturedDump,
+  readCapturedDump,
   exportSnapshot,
   openCaptureJournal,
   DUMP_MEDIA_TYPE,
@@ -19,11 +23,11 @@ import {
   runIn,
   value,
 } from "../../../packages/harness/tests/pi/capture/fixture.ts";
-test("audit continues after an unreadable legacy blob and reports a pruned legacy source", async () => {
+const fixture = () => {
   const root = mkdtempSync(join(tmpdir(), "capture-legacy-errors-"));
   const location = storeLocationIn(join(root, "store")),
     run = runIn(location);
-  const legacy = async (runId: string) => {
+  const source = (runId: string) => {
     const journal = openCaptureJournal(join(root, runId), runId);
     journal.capture({
       type: "run.start",
@@ -35,10 +39,14 @@ test("audit continues after an unreadable legacy blob and reports a pruned legac
     });
     journal.capture({ type: "run.end", scope: { runId }, status: "completed" });
     journal.close();
+    return journal.directory;
+  };
+  const legacy = async (runId: string) => {
+    const journal = source(runId);
     // A current filing would protect the same files from the legacy prune below.
     const snapshot = await exportSnapshot({
       runId,
-      journal: journal.directory,
+      journal,
       root,
       retention: { policy: "synthetic" },
     });
@@ -63,8 +71,45 @@ test("audit continues after an unreadable legacy blob and reports a pruned legac
         }),
       ),
     );
-    return { manifest, hash: blob.blob.hash };
+    return { manifest, manifestBytes, files, hash: blob.blob.hash };
   };
+  const audit = async (...args: string[]) => {
+    const child = Bun.spawn(
+      [
+        process.execPath,
+        "--no-env-file",
+        join(import.meta.dir, "../src/cli.ts"),
+        "review",
+        "audit",
+        ...args,
+        "--store",
+        location.directory,
+      ],
+      { stdout: "pipe", stderr: "pipe" },
+    );
+    const [out, err, code] = await Promise.all([
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+      child.exited,
+    ]);
+    return { results: JSON.parse(out), code, err };
+  };
+  const expire = async (cutoff: number) =>
+    value(
+      await run(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(cutoff + 30 * 86400000);
+          return yield* (yield* Blobs.BlobStore).prune({
+            cutoff: new Date(cutoff).toISOString(),
+            limit: 128,
+          });
+        }).pipe(Effect.provide(TestClock.layer())),
+      ),
+    );
+  return { root, location, run, source, legacy, audit, expire };
+};
+test("audit continues after an unreadable legacy blob and reports a pruned legacy source", async () => {
+  const { root, location, run, legacy, audit, expire } = fixture();
   try {
     const pruned = await legacy("prunedlegacy");
     const bytes = Buffer.concat([
@@ -83,6 +128,7 @@ test("audit continues after an unreadable legacy blob and reports a pruned legac
       ),
     );
     rmSync(ByteStorage.blobPath(location, broken.blob.hash));
+    const cutoff = Date.now();
     const later = await legacy("laterlegacy");
     const file = pruned.manifest.files.find(
       (file) => file.name === "run.json",
@@ -97,27 +143,9 @@ test("audit continues after an unreadable legacy blob and reports a pruned legac
       ),
     );
     expect(removed).toEqual([{ hash: file.sha256 }]);
-    const child = Bun.spawn(
-      [
-        process.execPath,
-        "--no-env-file",
-        join(import.meta.dir, "../src/cli.ts"),
-        "review",
-        "audit",
-        "--all",
-        "--repair",
-        "--store",
-        location.directory,
-      ],
-      { stdout: "pipe", stderr: "pipe" },
-    );
-    const [out, err, code] = await Promise.all([
-      new Response(child.stdout).text(),
-      new Response(child.stderr).text(),
-      child.exited,
-    ]);
+    const { results, err, code } = await audit("--all", "--repair");
     expect(code, err).toBe(1);
-    const results = JSON.parse(out);
+
     expect(results).toContainEqual(
       expect.objectContaining({
         rawCapture: broken.blob.hash,
@@ -139,7 +167,63 @@ test("audit continues after an unreadable legacy blob and reports a pruned legac
         repaired: true,
       }),
     );
+    // A repair must retain shared files even when the queued scan sees a mark and exits.
+    value(await run(readCapturedDump(later.hash)));
+    await expire(cutoff);
+    expect(value(await run(readCapturedDump(later.hash))).run.runId).toBe(
+      "laterlegacy",
+    );
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
 }, 120000);
+
+// A new journal can carry an entire old dump as data, even before its first audit.
+test.each(["filed", "unfiled"])(
+  "reused bytes cannot authorize the %s legacy capture after expiry",
+  async (state) => {
+    const { root, run, legacy, source, audit, expire } = fixture();
+    try {
+      const old = await legacy("expired");
+      const args = ["--capture", old.hash];
+      if (state === "filed") {
+        await audit(...args, "--repair");
+        value(await run(readCapturedDump(old.hash)));
+      }
+      const removed = await expire(Date.now() + 1);
+      expect(removed.some((row) => row.hash === old.hash)).toBe(true);
+      const journal = source("fresh");
+      const objects = join(journal, "objects");
+      mkdirSync(objects, { recursive: true });
+      writeFileSync(join(objects, old.hash), old.manifestBytes);
+      for (const file of old.manifest.files)
+        writeFileSync(join(objects, file.sha256), old.files.get(file.name)!);
+      value(await run(captureRunDump({ runId: "fresh", journal })));
+      for (const flags of [[], ["--repair"]]) {
+        const { results } = await audit(...args, ...flags);
+        expect(results).toContainEqual(
+          expect.objectContaining({
+            rawCapture: old.hash,
+            observed: "pruned",
+            retryable: false,
+          }),
+        );
+      }
+      expect(Exit.isFailure(await run(readCapturedDump(old.hash)))).toBe(true);
+      expect(
+        Exit.isFailure(
+          await run(
+            exportCapturedDump({
+              capture: old.hash,
+              root,
+              retention: { policy: "synthetic" },
+            }),
+          ),
+        ),
+      ).toBe(true);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+  120000,
+);

@@ -1,5 +1,5 @@
 import { readData } from "@neuve/records-core";
-import { safeRead } from "@neuve/records-schema";
+import { type CaptureFiled, safeRead } from "@neuve/records-schema";
 import { z } from "zod";
 import { DumpManifest } from "./archive.ts";
 import { DEFAULT_LIMITS } from "./types.ts";
@@ -11,9 +11,14 @@ import {
   markState,
   scanEvent,
   currentSource,
+  CaptureMarkConflict,
   appendMark,
 } from "./records.ts";
-import { runScanProcess, ScanAttemptFailed } from "./process.ts";
+import {
+  runScanProcess,
+  ScanAttemptFailed,
+  type ScanVerdict,
+} from "./process.ts";
 import { publicCloseReason } from "./close-diagnostic.ts";
 
 const markConflict = (error: unknown) =>
@@ -21,6 +26,106 @@ const markConflict = (error: unknown) =>
   error !== null &&
   "_tag" in error &&
   error._tag === "IdempotencyConflict";
+
+export const prunedScan = (reason = "raw capture was pruned") =>
+  new ScanAttemptFailed({ failureKind: "pruned", reason, retryable: false });
+
+/** Commit a scan or an explicit repair only while the filing, files and observed mark still hold. */
+export const sealScan = (
+  event: z.infer<typeof CaptureFiled>,
+  result: ScanVerdict,
+  expected: string | undefined,
+  claim?: { job: number; attempt: number; diagnostic: string },
+) =>
+  Effect.gen(function* () {
+    const blobs = yield* Blobs.BlobStore;
+    let files: string[] = [];
+    if (result.outcome === "clean") {
+      const metadata = yield* blobs.inspect(result.record);
+      if (
+        metadata._tag === "None" ||
+        metadata.value.size > DEFAULT_LIMITS.manifestBytes
+      )
+        return yield* Effect.fail(
+          new ScanAttemptFailed({
+            reason: "invalid raw capture manifest",
+            retryable: false,
+          }),
+        );
+      const header = yield* blobs.get(result.record);
+      if (header._tag !== "Present")
+        return yield* prunedScan(
+          `raw capture pruned on ${header.blob.prunedAt}`,
+        );
+      const manifest = yield* Effect.try({
+        try: () =>
+          readData(
+            DumpManifest,
+            JSON.parse(new TextDecoder().decode(header.bytes)),
+          ),
+        catch: () =>
+          new ScanAttemptFailed({
+            reason: "invalid raw capture manifest",
+            retryable: false,
+          }),
+      });
+      files = manifest.files.map((file) => file.sha256);
+    }
+    const sql = yield* SqlClient;
+    return yield* sql.withTransaction(
+      Effect.gen(function* () {
+        const current = yield* markState(event.payload.rawCapture);
+        if (claim === undefined && current.conflicted)
+          return yield* new CaptureMarkConflict();
+        if (current.mark?.id !== expected) {
+          if (claim === undefined)
+            return {
+              repaired: false,
+              reason: "capture mark changed during audit; repair not applied",
+            };
+          return yield* new ScanAttemptFailed({
+            reason: "capture mark changed during scan; seal not applied",
+            retryable: true,
+          });
+        }
+        const [record] =
+          yield* sql`SELECT 1 FROM blobs WHERE hash=${result.record} AND pruned_at IS NULL`;
+        if (
+          record === undefined ||
+          !(yield* currentSource(event.payload.rawCapture, event.id))
+        )
+          return yield* prunedScan();
+        // Legacy files are the original input. Modern output may itself have been restored by this scan.
+        const legacy = result.basis === "legacy-certificates";
+        const original = legacy
+          ? sql`AND restored_after_seq < (SELECT seq FROM events WHERE id=${event.id})`
+          : sql``;
+        const hashes = [...new Set(files)];
+        for (let i = 0; i < hashes.length; i += 128) {
+          const batch = hashes.slice(i, i + 128);
+          const rows =
+            yield* sql`SELECT hash FROM blobs WHERE ${sql.in("hash", batch)} AND pruned_at IS NULL ${original}`;
+          if (rows.length !== batch.length) return yield* prunedScan();
+          if (legacy)
+            yield* sql`INSERT OR IGNORE INTO raw_capture_parts ${sql.insert(batch.map((part_hash) => ({ capture_hash: event.payload.rawCapture, part_hash })))}`;
+        }
+        yield* appendMark(
+          {
+            rawCapture: event.payload.rawCapture,
+            detectorVersion: DETECTOR_VERSION,
+            outcome: result.outcome,
+            record: result.record,
+            ...(result.reason === undefined ? {} : { reason: result.reason }),
+          },
+          expected,
+          claim?.diagnostic,
+          claim,
+          result.basis,
+        );
+        return { repaired: true };
+      }),
+    );
+  });
 
 export const captureScanHandler =
   (options: {
@@ -48,17 +153,11 @@ export const captureScanHandler =
         });
       if (previous !== undefined && !state.conflicted) return;
       const blobs = yield* Blobs.BlobStore;
-      const raw = yield* blobs.inspect(event.payload.rawCapture);
-      if (raw._tag === "None" || raw.value.prunedAt !== null)
-        return yield* Effect.fail(
-          new ScanAttemptFailed({
-            reason:
-              raw._tag === "Some"
-                ? `raw capture pruned on ${raw.value.prunedAt}`
-                : "raw capture was pruned",
-            retryable: false,
-          }),
-        );
+      yield* Blobs.captureSource(event.payload.rawCapture).pipe(
+        Effect.catchTag("BlobPruned", (error) =>
+          Effect.fail(prunedScan(error.message)),
+        ),
+      );
       yield* runScanProcess({
         ...options,
         event,
@@ -77,95 +176,11 @@ export const captureScanHandler =
               mediaType: "application/vnd.neuve.capture-scan-diagnostic+json",
               retention: "raw-capture",
             });
-            let files: string[] = [];
-            if (result.outcome === "clean") {
-              const metadata = yield* blobs.inspect(result.record);
-              if (
-                metadata._tag === "None" ||
-                metadata.value.size > DEFAULT_LIMITS.manifestBytes
-              )
-                return yield* Effect.fail(
-                  new ScanAttemptFailed({
-                    reason: "invalid raw capture manifest",
-                    retryable: false,
-                  }),
-                );
-              const header = yield* blobs.get(result.record);
-              if (header._tag !== "Present")
-                return yield* Effect.fail(
-                  new ScanAttemptFailed({
-                    reason: `raw capture pruned on ${header.blob.prunedAt}`,
-                    retryable: false,
-                  }),
-                );
-              const manifest = yield* Effect.try({
-                try: () =>
-                  readData(
-                    DumpManifest,
-                    JSON.parse(new TextDecoder().decode(header.bytes)),
-                  ),
-                catch: () =>
-                  new ScanAttemptFailed({
-                    reason: "invalid raw capture manifest",
-                    retryable: false,
-                  }),
-              });
-              files = manifest.files.map((file) => file.sha256);
-            }
-            const sql = yield* SqlClient;
-            yield* sql.withTransaction(
-              Effect.gen(function* () {
-                const [record] =
-                  yield* sql`SELECT 1 FROM blobs WHERE hash=${result.record} AND pruned_at IS NULL`;
-                if (
-                  record === undefined ||
-                  !(yield* currentSource(event.payload.rawCapture, event.id))
-                )
-                  return yield* Effect.fail(
-                    new ScanAttemptFailed({
-                      reason: "raw capture was pruned",
-                      retryable: false,
-                    }),
-                  );
-                const hashes = [...new Set(files)];
-                for (let i = 0; i < hashes.length; i += 128) {
-                  const batch = hashes.slice(i, i + 128);
-                  const rows =
-                    yield* sql`SELECT hash FROM blobs WHERE ${sql.in("hash", batch)} AND pruned_at IS NULL`;
-                  if (rows.length !== batch.length)
-                    return yield* Effect.fail(
-                      new ScanAttemptFailed({
-                        reason: "raw capture was pruned",
-                        retryable: false,
-                      }),
-                    );
-                  if (result.basis === "legacy-certificates")
-                    yield* sql`INSERT OR IGNORE INTO raw_capture_parts ${sql.insert(batch.map((part_hash) => ({ capture_hash: event.payload.rawCapture, part_hash })))}`;
-                }
-                const current = yield* markState(event.payload.rawCapture);
-                if (current.mark?.id !== previous?.id)
-                  return yield* new ScanAttemptFailed({
-                    reason:
-                      "capture mark changed during scan; seal not applied",
-                    retryable: true,
-                  });
-                yield* appendMark(
-                  {
-                    rawCapture: event.payload.rawCapture,
-                    detectorVersion: DETECTOR_VERSION,
-                    outcome: result.outcome,
-                    record: result.record,
-                    ...(result.reason === undefined
-                      ? {}
-                      : { reason: result.reason }),
-                  },
-                  previous?.id,
-                  diagnosticBlob.blob.hash,
-                  { job: job.seq, attempt: job.attempts },
-                  result.basis,
-                );
-              }),
-            );
+            yield* sealScan(event, result, previous?.id, {
+              job: job.seq,
+              attempt: job.attempts,
+              diagnostic: diagnosticBlob.blob.hash,
+            });
           }),
       });
     }).pipe(
