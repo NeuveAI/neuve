@@ -12,6 +12,7 @@ Reach the behaviours here with `neuve query`, `neuve relations prepare`, `neuve 
 flowchart TD
     A["A commit is recorded"] -- "the commit" --> B["Commit preparation job"]
     B -- "the commit" --> C["Range manifest for the commit"]
+    B -- "another caller holds the diff" --> E
     C --> D["Search index of the commit's tree"]
     D --> E{"A branch tip or the checked-out commit?"}
     E -- yes --> F["Graph relations of the commit, then of its merge base"]
@@ -56,6 +57,7 @@ For each engine change, pin a regression case to its source revision and name th
 
 | Behaviour | Shows it working | Shows it broken | Rests on |
 | --- | --- | --- | --- |
+| A held diff skips the manifest and search index. The same tip and time checks still govern relations | The log shows the skipped diff followed by the relations result | [Held diff with the real engine](../../../packages/harness/tests/commit-relations-real.test.ts) | `prepareCommit` in [commit preparation](../../../packages/harness/src/commit-prepare.ts) |
 | A commit on a branch gets its relations read, then its merge base's | Worker log: "commit.prepare relations … commit …; merge base …" | [`commit-relations.test.ts`]: "a branch commit on top of a default-branch commit gets both read, the commit first" | `commitRelations` in [`commit-prepare.ts`] |
 | A commit that is no longer a branch tip is skipped with a log line, and nothing is read past the start budget | The log line | [`commit-relations.test.ts`]: "a commit that is no longer a branch tip nor HEAD is skipped with a log line"; "past the start budget nothing is read" | `commitRelations` in [`commit-prepare.ts`] |
 | A failed relations read is logged with its reason, stores nothing and never fails the job | "failed (…); left to the review" | [`commit-relations.test.ts`]: "a failed read is logged with its reason and stores nothing; the step never fails" | `commitRelations` in [`commit-prepare.ts`] |

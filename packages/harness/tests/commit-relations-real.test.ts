@@ -316,11 +316,9 @@ test.skipIf(graphPrerequisite.skip)(
   300_000,
 );
 
-// Why: when the commit's hunks are held by another caller, the preparation returns before the
-// relations step, on purpose: that other holder is a review, whose own relations task reads the
-// same keys. This pins it: no relations attempt at preparation on that path.
+// A diff holder need not be a review. Both relations must be available before it releases the diff.
 test.skipIf(graphPrerequisite.skip)(
-  "with the commit's hunks held by another caller, the preparation reads no relations",
+  "a held diff leaves the tip and merge base ready for review without computing the diff twice",
   async () => {
     graphPrerequisite.require();
     const s = fixture();
@@ -418,9 +416,10 @@ test.skipIf(graphPrerequisite.skip)(
       expect(output).toContain(
         "commit.prepare: hunks held by another caller; skipped",
       );
-      expect(output).not.toContain("relations");
-      expect(await s.attempts()).toBe(0);
-      expect(existsSync(relationsGraphDirectory(location))).toBe(false);
+      expect(output).toContain(`commit ${s.head.slice(0, 12)} read in`);
+      expect(output).toContain(`merge base ${s.base.slice(0, 12)} read in`);
+      expect(await s.attempts()).toBe(2);
+      expect(existsSync(relationsGraphDirectory(location))).toBe(true);
       gate.resolve();
       await holding;
     } finally {
