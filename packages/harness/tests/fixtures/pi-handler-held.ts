@@ -24,7 +24,7 @@ import {
   Worker,
   storeLocationIn,
 } from "@neuve/records-core";
-import { reviewRunHandler } from "../../src/handler.ts";
+import { JobHeld, reviewRunHandler } from "../../src/handler.ts";
 import { readCapturedDump } from "../../src/pi/capture/export.ts";
 import { requestReview } from "../../src/request.ts";
 import { SOL_ROUTE, OPUS_ROUTE } from "../../src/route.ts";
@@ -733,6 +733,13 @@ const observed = await Effect.runPromise(
           newClaimTime: claimA.startedAt !== claimB.startedAt,
         },
         outcomes: [outcomeOf(first), outcomeOf(repeated), outcomeOf(resumed)],
+        holdReasons: [first, repeated].map((exit) => {
+          if (Exit.isSuccess(exit)) return null;
+          const error = Option.getOrUndefined(
+            Cause.findErrorOption(exit.cause),
+          );
+          return error instanceof JobHeld ? error.holdReason : null;
+        }),
         requests: { afterFirst, afterRepeat, total: seen.length },
         folderWhileHeld,
         folderAfter: existsSync(runFolder(location, runId)),

@@ -77,6 +77,37 @@ for (const provider of ["claude", "openai"] as const)
       },
     );
     cleanups.push(() => write.mockRestore());
+    const inspect = async (seq: number) => {
+      output.length = 0;
+      expect(
+        await runJobsCli(["inspect", String(seq), "--json", "--repo", repo]),
+      ).toBe(0);
+      return JSON.parse(output.join(""));
+    };
+    // A matching claim and file can outlive the socket. Neither proves a worker is alive.
+    const { reach: absent } = await Effect.runPromise(
+      Worker.reachStoreWorker(location, "status"),
+    );
+    expect(absent._tag).toBe("Absent");
+    expect((await inspect(job.seq)).note).toBe(
+      "Wait reason unknown. Check neuve worker status.",
+    );
+    output.length = 0;
+    // A responding older worker can explain its holds only through the file.
+    const status = {
+      pid: process.pid,
+      startedAt: at,
+      socket: "fixture",
+      slots: { interactive: null as { seq: number } | null },
+      holds: undefined as Worker.WorkerStatusReply["holds"],
+    };
+    const reach = spyOn(Worker, "reachStoreWorker").mockImplementation(() =>
+      Effect.succeed({
+        socket: "fixture",
+        reach: { _tag: "Answered" as const, reply: JSON.stringify(status) },
+      }),
+    );
+    cleanups.push(() => reach.mockRestore());
     expect(await runJobsCli(["--repo", repo])).toBe(0);
     expect(output.join("")).toContain(
       provider === "claude"
@@ -115,13 +146,6 @@ for (const provider of ["claude", "openai"] as const)
     ]);
     expect(closed).toBe(true);
     // Terminal state wins even with an old status file. A later waiting job uses live slot and hold data.
-    const inspect = async (seq: number) => {
-      output.length = 0;
-      expect(
-        await runJobsCli(["inspect", String(seq), "--json", "--repo", repo]),
-      ).toBe(0);
-      return JSON.parse(output.join(""));
-    };
     expect((await inspect(job.seq)).note).toBeUndefined();
     const next = await execute(
       withStore(
@@ -136,20 +160,8 @@ for (const provider of ["claude", "openai"] as const)
       path,
       JSON.stringify([{ ...held, seq: next.job.seq, pid: held.pid + 1 }]),
     );
-    const status = {
-      pid: process.pid,
-      startedAt: at,
-      socket: "fixture",
-      slots: { interactive: { seq: 44 } },
-      holds: [] as Worker.WorkerStatusReply["holds"],
-    };
-    const reach = spyOn(Worker, "reachStoreWorker").mockImplementation(() =>
-      Effect.succeed({
-        socket: "fixture",
-        reach: { _tag: "Answered" as const, reply: JSON.stringify(status) },
-      }),
-    );
-    cleanups.push(() => reach.mockRestore());
+    status.slots.interactive = { seq: 44 };
+    status.holds = [];
     expect((await inspect(next.job.seq)).note).toContain(
       "Queued behind job 44",
     );

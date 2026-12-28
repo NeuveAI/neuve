@@ -346,9 +346,8 @@ export const reviewWait = (location: StoreLocation) =>
               .parse(JSON.parse(reach.reply)),
           ).pipe(Effect.orElseSucceed(() => undefined))
         : undefined;
-    if (reach?._tag === "Answered" && !status)
-      return () => "Wait reason unknown. Check neuve worker status.";
-    const holds = new Map(status?.holds?.map((h) => [h.seq, h]));
+    if (!status) return () => "Wait reason unknown. Check neuve worker status.";
+    const holds = new Map(status.holds?.map((h) => [h.seq, h]));
     const entries = new Map(
       readHeldReviews(location)
         .filter(
@@ -361,7 +360,7 @@ export const reviewWait = (location: StoreLocation) =>
       const held = entries.get(seq);
       if (
         held &&
-        (status?.holds === undefined ||
+        (status.holds === undefined ||
           (hold?.phase === "admission" &&
             !["newer-build", "cycle-unreadable", "route-policy"].includes(
               hold.reason,
@@ -377,8 +376,8 @@ export const reviewWait = (location: StoreLocation) =>
       }
       if (hold)
         return `held ${hold.phase === "handler" ? "by the running handler" : "before start"}. ${holdAction[hold.reason]}`;
-      const running = status?.slots.interactive;
-      return !follow && status?.holds && running && running.seq !== seq
+      const running = status.slots.interactive;
+      return !follow && status.holds && running && running.seq !== seq
         ? `Queued behind job ${running.seq} in the interactive slot.`
         : "Wait reason unknown. Check neuve worker status.";
     };

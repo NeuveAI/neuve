@@ -75,6 +75,8 @@ test("a lapsed credential holds the run, the same claim wakes nothing, and the n
     newClaimTime: true,
   });
   expect(observed.outcomes).toEqual(["JobHeld", "JobHeld", "completed"]);
+  // The repeated claim must still explain the hold without sending another request.
+  expect(observed.holdReasons).toEqual(["credential", "credential"]);
   expect(observed.admitted).toEqual([
     ["created", "none"],
     ["joined", "joined"],
