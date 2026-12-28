@@ -12,7 +12,14 @@ import {
 import { FileSystem } from "effect/FileSystem";
 import { SqlClient } from "effect/sql/SqlClient";
 import { decodeTime } from "ulid";
-import { BlobStore, type PrunedBlob } from "./blobs.ts";
+import {
+  BlobStore,
+  captureExpired,
+  DUMP_MEDIA_TYPE,
+  RAW_CAPTURE_MEDIA_TYPE,
+  captureInventoryParts,
+  type PrunedBlob,
+} from "./blobs.ts";
 import { describeEvict, evictDeclared } from "./evictable.ts";
 import type { JobQueue } from "./queue.ts";
 import { assertCompatible, backupDirectory } from "./store.ts";
@@ -118,6 +125,7 @@ export const previewFilter = (cutoff: string) =>
       yield* SqlClient,
       cutoff,
       pending._tag === "Checked" ? [...pending.cited.values()] : undefined,
+      yield* captureInventoryParts(cutoff, (yield* BlobStore).get, "preview"),
     );
   });
 
@@ -373,12 +381,15 @@ export const wantedPrune = Effect.gen(function* () {
   const sql = yield* SqlClient;
   const nowMillis = yield* Clock.currentTimeMillis;
   const cutoff = cutoffAt(nowMillis);
-  // A possibly cited proof due by age also warrants a job to check its publication.
+  // A retained manifest can outlive its filing. A legacy source has no event before its first audit.
   const filter = rawCaptureFilter(sql, cutoff, []);
   const [due] = yield* sql<{
     hash: string;
-  }>`SELECT hash FROM blobs
-    WHERE ${filter.due}
+  }>`SELECT hash FROM blobs WHERE ${filter.due}
+    UNION ALL
+    SELECT hash FROM blobs WHERE pruned_at IS NULL
+      AND media_type IN (${RAW_CAPTURE_MEDIA_TYPE},${DUMP_MEDIA_TYPE})
+      AND captured_at < ${cutoff} AND NOT ${captureExpired(sql)}
     LIMIT 1`;
   if (
     due === undefined &&

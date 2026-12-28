@@ -214,20 +214,23 @@ export const PROOF_WEAKEST = [
   "proven",
 ] as const;
 
-/** A disagreement about a larger set cannot be assigned to just the records that remain. */
+/** A disagreement about a larger set cannot be assigned to just the records that remain.
+ * Exact checks settle before placement. Only a narrower row can still have its own check. */
 export const agreementFor = (
   requirement: Pick<
     RowBasis["requirements"][number],
     "proof" | "agree" | "disagreement"
   >,
   kept: ReadonlyArray<string>,
+  confirmed?: ReadonlyArray<string>,
 ) => {
-  return requirement.agree === false &&
-    (requirement.disagreement ?? requirement.proof).some(
-      (id) => id.trim() !== "" && !kept.includes(id),
-    )
-    ? null
-    : requirement.agree;
+  if (requirement.agree === undefined || requirement.agree)
+    return requirement.agree;
+  const reduced = (requirement.disagreement ?? requirement.proof).some(
+    (id) => id.trim() !== "" && !kept.includes(id),
+  );
+  if (!reduced) return requirement.agree;
+  return confirmed && sameProof(kept, confirmed) ? true : null;
 };
 
 const conditionCheck = (
@@ -242,7 +245,11 @@ const conditionCheck = (
 });
 
 /** A later observation may replace a stale candidate, never a record an assessment still relies on. */
-const rowChecks = (row: RowBasis, proofs: ReadonlyMap<string, RowProof>) => {
+const rowChecks = (
+  row: RowBasis,
+  proofs: ReadonlyMap<string, RowProof>,
+  confirmed?: ReadonlyArray<string>,
+) => {
   const served = new Map(
     [...proofs].filter(([, proof]) => servesRow(proof, row)),
   );
@@ -255,7 +262,7 @@ const rowChecks = (row: RowBasis, proofs: ReadonlyMap<string, RowProof>) => {
       kinds: r.kinds,
       proof,
       unavailableProof: r.unavailableProof,
-      agree: agreementFor(r, proof) ?? null,
+      agree: agreementFor(r, proof, confirmed) ?? null,
       ...(r.disagreement && { disagreement: r.disagreement }),
       testable: r.testable ?? true,
       untested: r.untested ?? "",
@@ -325,7 +332,11 @@ export const rowProofState = (
   observation?: Observation,
   unavailable?: ReadonlySet<string>,
 ) => {
-  const { checks, served } = rowChecks(row, proofs);
+  const confirmed =
+    observation?.agree && sameProof(observation.proofIds, observation.credited)
+      ? observation.credited
+      : undefined;
+  const { checks, served } = rowChecks(row, proofs, confirmed);
   const required: RowSupport = {
     checks,
     records: proofs,
@@ -345,12 +356,12 @@ export const rowProofState = (
       )
     )
       resolved = [...checks, conditionCheck(credited, false)];
-  } else if (observation?.agree && sufficient(required, observation)) {
-    resolved = checks.map((r) =>
-      required.condition
-        ? withObservation(r, observation)
-        : { ...r, agree: true },
-    );
+  } else if (
+    !required.condition &&
+    observation?.agree &&
+    sufficient(required, observation)
+  ) {
+    resolved = checks.map((r) => ({ ...r, agree: true }));
   }
   const { weakest: reason } = support(
     resolved,
