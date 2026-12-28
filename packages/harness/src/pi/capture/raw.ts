@@ -466,19 +466,6 @@ export const fileRawCapture = (input: BuildInput) =>
       retention: "raw-capture",
     });
     input.progress?.();
-    // The complete inventory is checked, but loose objects do not extend another filing's life.
-    const parts = new Set(
-      manifest.files
-        .filter(
-          (file) => !file.name.startsWith(`capture/${OBJECTS_DIRECTORY}/`),
-        )
-        .map((file) => file.sha256),
-    );
-    if (journal._tag === "Read") {
-      for (const hash of journal.objects.keys()) parts.add(hash);
-      for (const { event } of lines)
-        if (event.type === "artifact") parts.add(event.sha256);
-    }
     const filed = yield* sql.withTransaction(
       Effect.gen(function* () {
         const prior = yield* existing;
@@ -496,9 +483,7 @@ export const fileRawCapture = (input: BuildInput) =>
             return yield* Effect.fail(
               new Error("raw capture blob unavailable before filing"),
             );
-          const linked = batch.filter(
-            (hash) => hash !== rawCapture && parts.has(hash),
-          );
+          const linked = batch.filter((hash) => hash !== rawCapture);
           if (linked.length > 0)
             yield* sql`INSERT OR IGNORE INTO raw_capture_parts ${sql.insert(linked.map((part_hash) => ({ capture_hash: rawCapture, part_hash })))}`;
         }

@@ -81,6 +81,27 @@ export const sealScan = (
                   : error,
               ),
             );
+      // SQLite protects inline content. Recheck each distinct external object before taking the writer.
+      const checked = new Set<string>();
+      for (const file of [...source.files, ...manifest.files]) {
+        if (file.size <= Blobs.INLINE_MAX_BYTES || checked.has(file.sha256))
+          continue;
+        const held = yield* blobs.get(file.sha256).pipe(
+          Effect.catchTag(["BlobCorrupt", "BlobMissing"], () =>
+            Effect.fail(
+              new ScanAttemptFailed({
+                reason: "raw capture file unavailable or changed",
+                retryable: false,
+              }),
+            ),
+          ),
+        );
+        if (held._tag === "Pruned")
+          return yield* prunedScan(
+            `raw capture pruned on ${held.blob.prunedAt}`,
+          );
+        checked.add(file.sha256);
+      }
       for (const file of source.files) inputs.add(file.sha256);
     }
     const sql = yield* SqlClient;
@@ -101,7 +122,7 @@ export const sealScan = (
           });
         }
         const [source] = yield* sql<{ seq: number }>`SELECT e.seq FROM events e
-          JOIN blobs b ON b.hash=${rawCapture} AND b.pruned_at IS NULL AND b.restored_after_seq < e.seq
+          JOIN blobs b ON b.hash=${rawCapture} AND b.pruned_at IS NULL AND b.restored_after_seq < e.seq AND NOT ${Blobs.captureExpired(sql)}
           WHERE e.id=${filing} AND e.kind='capture.filed@1' AND json_extract(e.envelope,'$.payload.rawCapture')=b.hash`;
         if (!source) return yield* prunedScan();
         // Another capture can supply an input's bytes again without restoring its original filing.

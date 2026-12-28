@@ -98,6 +98,11 @@ export class BlobPruned extends Data.TaggedError("BlobPruned")<{
   }
 }
 
+/** Cleanup expires the filing even when another capture or proof still needs the manifest bytes. */
+export const captureExpired = (sql: SqlClient) =>
+  sql`(captured_at < coalesce((SELECT strftime('%Y-%m-%dT%H:%M:%fZ', value / 1000.0, 'unixepoch')
+    FROM records_meta WHERE key='raw_capture_pruned_before_ms'), ''))`;
+
 /** Restored data can act as a source only after its own new filing. */
 export const captureSource = (hash: string) =>
   Effect.gen(function* () {
@@ -105,7 +110,8 @@ export const captureSource = (hash: string) =>
     const [row] = yield* sql<{
       capturedAt: string;
       prunedAt: string | null;
-    }>`SELECT captured_at,pruned_at FROM blobs
+      expired: number;
+    }>`SELECT captured_at,pruned_at,${captureExpired(sql)} AS expired FROM blobs
       WHERE hash=${hash} AND (restored_after_seq = 0 OR EXISTS (
         SELECT 1 FROM events WHERE seq > blobs.restored_after_seq AND kind='capture.filed@1'
           AND json_extract(envelope,'$.payload.rawCapture')=blobs.hash
@@ -113,6 +119,7 @@ export const captureSource = (hash: string) =>
     if (!row) return yield* new BlobPruned({ hash });
     if (row.prunedAt !== null)
       return yield* new BlobPruned({ hash, prunedAt: row.prunedAt });
+    if (row.expired) return yield* new BlobPruned({ hash });
     return row.capturedAt;
   });
 
@@ -597,6 +604,12 @@ export const layerOnStorage = (location: StoreLocation) =>
                   "capture_hash",
                   rows.map(({ hash }) => hash),
                 )}`;
+              // A retained part has no tombstone. Remember the completed sweep's cutoff once,
+              // including a sweep where every expired manifest was still needed as a part.
+              if (rows.length < options.limit)
+                yield* sql`INSERT INTO records_meta (key,value)
+                  VALUES ('raw_capture_pruned_before_ms',${Math.min(Date.parse(at), Date.parse(options.cutoff))})
+                  ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE value<excluded.value`;
               return rows;
             }),
           );

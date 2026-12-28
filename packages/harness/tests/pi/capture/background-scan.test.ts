@@ -50,7 +50,7 @@ const command = [
     new URL("../../../../../apps/neuve-cli/src/cli.ts", import.meta.url),
   ),
 ];
-const source = (id: string) => {
+const source = (id: string, artifacts: Uint8Array[] = []) => {
   const folder = join(root, id, "capture");
   const journal = openCaptureJournal(folder, id);
   journal.capture({
@@ -61,6 +61,14 @@ const source = (id: string) => {
     route: "openai",
     pricing: "subscription",
   });
+  for (const [index, bytes] of artifacts.entries())
+    journal.capture({
+      type: "artifact",
+      scope: { runId: id },
+      name: `evidence-${index}.txt`,
+      mediaType: "text/plain",
+      bytes,
+    });
   journal.capture({
     type: "run.end",
     scope: { runId: id },
@@ -950,49 +958,106 @@ test.each(["write", "mark"])(
   120000,
 );
 
-// An unreferenced copy in a journal's object directory grants no ownership of another filing.
-test("spare objects cannot keep the earlier source exportable", async () => {
-  const { Blobs } = await import("@neuve/records-core");
-  const TestClock = await import("effect/testing/TestClock");
-  const location = storeLocationIn(join(root, "spares"));
-  const run = runIn(location);
-  const file = (runId: string, journal: string) =>
-    run(captureRunDump({ runId, journal }));
-  const older = value(await file("old", source("old"))).capture;
-  value(await run(scanCaptures(location)));
-  const mark = value(await run(CaptureRecords.markFor(older)))!;
-  const { manifest } = value(await run(readCapturedDump(older)));
-  const cutoff = Date.now();
-  const journal = source("new");
-  const objects = join(journal, "objects");
-  mkdirSync(objects, { recursive: true });
-  for (const hash of [
-    older,
-    mark.payload.record,
-    ...manifest.files.map((file) => file.sha256),
-  ]) {
-    const held = value(
-      await run(Effect.flatMap(Blobs.BlobStore, (store) => store.get(hash))),
+// A later raw inventory needs every byte for its first scan, without inheriting the older export.
+test.each(["spare", "artifact"])(
+  "%s objects keep the complete inventory without renewing an older filing",
+  async (kind) => {
+    const { Blobs, Retention } = await import("@neuve/records-core");
+    const TestClock = await import("effect/testing/TestClock");
+    const location = storeLocationIn(join(root, kind + "-store"));
+    const run = runIn(location);
+    const old = kind + "-old";
+    const next = kind + "-next";
+    const older = value(
+      await run(
+        Effect.andThen(
+          TestClock.setTime(Date.now() - 31 * 86400000),
+          captureRunDump({ runId: old, journal: source(old) }),
+        ).pipe(Effect.provide(TestClock.layer())),
+      ),
+    ).capture;
+    value(await run(scanCaptures(location)));
+    const mark = value(await run(CaptureRecords.markFor(older)))!;
+    const { manifest } = value(await run(readCapturedDump(older)));
+    const copies = new Map<string, Uint8Array>();
+    for (const hash of new Set([
+      older,
+      mark.payload.record,
+      ...manifest.files.map((file) => file.sha256),
+      ...value(await run(readRawManifest(older))).files.map(
+        (file) => file.sha256,
+      ),
+    ])) {
+      const held = value(
+        await run(Effect.flatMap(Blobs.BlobStore, (store) => store.get(hash))),
+      );
+      if (held._tag !== "Present") throw new Error("expected live source");
+      copies.set(hash, held.bytes);
+    }
+    const journal = source(
+      next,
+      kind === "artifact" ? [...copies.values()] : [],
     );
-    if (held._tag !== "Present") throw new Error("expected live source");
-    writeFileSync(join(objects, hash), held.bytes);
-  }
-  const current = value(await file("new", journal)).capture;
-  value(await run(scanCaptures(location)));
-  value(
-    await run(
-      Effect.gen(function* () {
-        yield* TestClock.setTime(cutoff + 30 * 86400000);
-        yield* (yield* Blobs.BlobStore).prune({
-          cutoff: new Date(cutoff).toISOString(),
-          limit: 128,
-        });
-      }).pipe(Effect.provide(TestClock.layer())),
-    ),
-  );
-  expect(value(await run(CaptureRecords.scanStatus(older))).status).toBe(
-    "pruned",
-  );
-  expect(Exit.isFailure(await run(readCapturedDump(older)))).toBe(true);
-  expect(value(await run(readCapturedDump(current))).run.runId).toBe("new");
-}, 120000);
+    if (kind === "spare") {
+      const objects = join(journal, "objects");
+      mkdirSync(objects, { recursive: true });
+      for (const [hash, bytes] of copies)
+        writeFileSync(join(objects, hash), bytes);
+    }
+    const current = value(
+      await run(captureRunDump({ runId: next, journal })),
+    ).capture;
+    if (kind === "artifact") value(await run(scanCaptures(location)));
+    value(await run(Retention.prune));
+    expect(value(await run(readRawCapture(current))).manifest.runId).toBe(next);
+    if (kind === "spare") value(await run(scanCaptures(location)));
+    expect(value(await run(CaptureRecords.scanStatus(older))).status).toBe(
+      "pruned",
+    );
+    expect(Exit.isFailure(await run(readCapturedDump(older)))).toBe(true);
+    expect(
+      Exit.isFailure(await run(readCapturedDump(mark.payload.record))),
+    ).toBe(true);
+    expect(value(await run(readCapturedDump(current))).run.runId).toBe(next);
+  },
+  120000,
+);
+
+// The child has finished reading. The external object can disappear or change before the parent seals.
+test.each(["missing", "corrupt"])(
+  "a %s file after inspection prevents a clean mark",
+  async (mode) => {
+    const { Blobs } = await import("@neuve/records-core");
+    const { sealScan } = await import("../../../src/pi/capture/job.ts");
+    const location = storeLocationIn(join(root, "vanish-store-" + mode));
+    const run = runIn(location);
+    const runId = "vanish-" + mode;
+    const bytes = new TextEncoder().encode(
+      "a".repeat(Blobs.INLINE_MAX_BYTES + 1),
+    );
+    const journal = source(runId, [bytes]);
+    const { capture, raw } = value(
+      await run(captureRunDump({ runId, journal })),
+    );
+    const [filing] = value(await run(CaptureRecords.rawCaptures()));
+    if (filing?._tag !== "Filed") throw new Error("expected capture filing");
+    const verdict = value(
+      await run(inspectRawCapture(location, capture, () => {})),
+    );
+    const part = raw.files.find((file) => file.size === bytes.length)!;
+    const path = Blobs.blobPath(location, part.sha256);
+    if (mode === "missing") rmSync(path);
+    else writeFileSync(path, bytes.fill(98));
+    const sealed = sealScan(
+      { rawCapture: capture, filing: filing.event.id },
+      { ...verdict, type: "verdict", outcome: "clean", rss: 0 },
+      undefined,
+    );
+    expect(value(await run(sealed.pipe(Effect.result)))).toMatchObject({
+      _tag: "Failure",
+      failure: { retryable: false },
+    });
+    expect(value(await run(CaptureRecords.markFor(capture)))).toBeUndefined();
+  },
+  120000,
+);

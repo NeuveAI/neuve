@@ -9,6 +9,7 @@ import {
   CaptureScanBasis,
 } from "@neuve/records-schema";
 import {
+  Blobs,
   Log,
   CAPTURE_SCAN_ACTOR,
   CAPTURE_DETECTOR_VERSION,
@@ -176,7 +177,9 @@ export const scanStatus = (identity: string) =>
       lastError: string | null;
       prunedAt: string | null;
       replaced: number;
+      expired: number;
     }>`SELECT j.job_seq,j.state,j.attempts,j.last_error,e.envelope,b.pruned_at,
+    ${Blobs.captureExpired(sql)} AS expired,
     b.restored_after_seq >= e.seq AS replaced FROM events e
     JOIN jobs j ON j.event_id=e.id AND j.kind='capture.scan' JOIN blobs b ON b.hash=json_extract(e.envelope,'$.payload.rawCapture')
     WHERE e.kind='capture.filed@1' AND json_extract(e.envelope,'$.payload.rawCapture')=${rawCapture} ORDER BY j.job_seq DESC LIMIT 1`;
@@ -205,12 +208,15 @@ export const scanStatus = (identity: string) =>
         status: "refused" as const,
         reason: "raw capture was pruned",
       };
-    if (row.prunedAt !== null)
+    if (row.prunedAt !== null || row.expired)
       return {
         ...base,
         status: "pruned" as const,
         prunedAt: row.prunedAt,
-        reason: `raw capture pruned on ${row.prunedAt}`,
+        reason:
+          row.prunedAt === null
+            ? "raw capture was pruned"
+            : `raw capture pruned on ${row.prunedAt}`,
       };
     if (
       mark !== undefined &&
