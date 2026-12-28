@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
+import { channelApprovals } from "./channel-approvals";
 import { watchTurnRecovery } from "./turn-recovery";
 import { ReviewCardsDoc } from "./review-cards";
 import { type ApprovalAdmission, ApprovalRequestsDoc, Approvals, requirePerson, watchApprovals } from "./approvals";
@@ -280,6 +281,7 @@ export class Channel {
 	#pendingPlanDeliveries: PlanDelivery[][] = [];
 	#planDeliveries?: Promise<void>;
 	#approvals: Approvals;
+	#channelApprovals: ReturnType<typeof channelApprovals>;
 	/** Committed settings, maintained from pi's commit stream before native dispatch. */
 	#settings: Settings;
 	#active = 0;
@@ -329,6 +331,8 @@ export class Channel {
 			host: options.build,
 		});
 		this.#approvals = approvals;
+		this.#channelApprovals = channelApprovals(harness, options.storage, log,
+			chat => this.#conversation(chat), async chat => (await this.#readNotices(chat)).entries);
 	}
 
 	static async open(options: Options): Promise<Channel> {
@@ -574,6 +578,7 @@ export class Channel {
 			const commentMessages = channel.#observePlanCommentSends(changes);
 			const unannouncedEntries = new Set<EntryId>();
 			for (const change of changes) {
+				channel.#channelApprovals.changed(change);
 				if (change.type !== "submission") continue;
 				const submission = change.value;
 				const workMessage = isWorkMessageSubmission(submission);
@@ -2337,7 +2342,8 @@ export class Channel {
 	async #history(request: Extract<Request, { op: "history" }>): Promise<HistoryPage> {
 		const conversation = await this.#conversation(request.chat);
 		const { entries } = await conversation.context(context);
-		const end = entries.findIndex(entry => entry.id === request.before);
+		const index = entries.findIndex(entry => entry.id === (request.through ?? request.before));
+		const end = request.through === undefined ? index : index + 1;
 		if (end <= 0) return { events: [] };
 		const start = replayStart(entries.slice(0, end), request.turns);
 		const page = entries.slice(start, end);
@@ -2354,6 +2360,7 @@ export class Channel {
 
 	/** Replays the active transcript or the stored entries after a cursor, then streams. */
 	async #watch(request: Extract<Request, { op: "watch" }>, send: Send) {
+		if (request.channelApprovals) return this.#channelApprovals.watch(send);
 		const conversation = await this.#conversation(request.chat);
 		const { after, turns } = request;
 		if (after !== undefined && !await this.#options.storage.entry(conversation.id, after as EntryId, context)) {
@@ -2615,18 +2622,7 @@ type EntryEvents = (entry: EntryRecord) => Event[];
 
 /** Every event carries the turn it belongs to, even when the page starts inside a turn. */
 async function entryEvents(conversation: Conversation, page: readonly EntryRecord[], after?: number): Promise<EntryEvents> {
-	let turn: EntryId | undefined;
-	let running = false;
-	function advance(entry: EntryRecord) {
-		const message = entry.model?.[0];
-		if (message?.role === "assistant") running = message.content.some(block => block.type === "toolCall");
-		else if (entry.kind === "pi.user") {
-			if (entry.byTaskId === undefined || !running) turn = entry.id;
-			running = true;
-		}
-		return turn;
-	}
-
+	const advance = room.turnTracker();
 	const maxEntryId = (after ?? (page.find(entry => entry.head === undefined)?.id ?? 0) - 1) as EntryId;
 	if (maxEntryId > 0) {
 		const prior: EntryRecord[] = [];
