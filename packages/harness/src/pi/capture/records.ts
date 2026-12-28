@@ -212,7 +212,7 @@ export const scanStatus = (identity: string) =>
       return {
         ...base,
         status: "refused" as const,
-        reason: "raw capture was pruned; export refused",
+        reason: "raw capture was pruned",
       };
     if (row.prunedAt !== null)
       return {

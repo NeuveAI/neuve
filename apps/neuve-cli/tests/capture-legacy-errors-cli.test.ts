@@ -73,14 +73,13 @@ const fixture = () => {
     );
     return { manifest, manifestBytes, files, hash: blob.blob.hash };
   };
-  const audit = async (...args: string[]) => {
+  const review = async (...args: string[]) => {
     const child = Bun.spawn(
       [
         process.execPath,
         "--no-env-file",
         join(import.meta.dir, "../src/cli.ts"),
         "review",
-        "audit",
         ...args,
         "--store",
         location.directory,
@@ -92,6 +91,10 @@ const fixture = () => {
       new Response(child.stderr).text(),
       child.exited,
     ]);
+    return { out, code, err };
+  };
+  const audit = async (...args: string[]) => {
+    const { out, code, err } = await review("audit", ...args);
     return { results: JSON.parse(out), code, err };
   };
   const expire = async (cutoff: number) =>
@@ -106,7 +109,7 @@ const fixture = () => {
         }).pipe(Effect.provide(TestClock.layer())),
       ),
     );
-  return { root, location, run, source, legacy, audit, expire };
+  return { root, location, run, source, legacy, audit, review, expire };
 };
 test("audit continues after an unreadable legacy blob and reports a pruned legacy source", async () => {
   const { root, location, run, legacy, audit, expire } = fixture();
@@ -182,7 +185,7 @@ test("audit continues after an unreadable legacy blob and reports a pruned legac
 test.each(["filed", "unfiled"])(
   "reused bytes cannot authorize the %s legacy capture after expiry",
   async (state) => {
-    const { root, run, legacy, source, audit, expire } = fixture();
+    const { root, run, legacy, source, audit, review, expire } = fixture();
     try {
       const old = await legacy("expired");
       const args = ["--capture", old.hash];
@@ -208,6 +211,12 @@ test.each(["filed", "unfiled"])(
             retryable: false,
           }),
         );
+      }
+      // The public error must explain expiry without exposing private scanner details.
+      if (state === "filed") {
+        const denied = await review("export-dump", ...args, "--root", root);
+        expect(denied.code).toBe(1);
+        expect(denied.err.trim()).toBe("neuve: raw capture was pruned");
       }
       expect(Exit.isFailure(await run(readCapturedDump(old.hash)))).toBe(true);
       expect(
