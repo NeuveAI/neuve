@@ -2428,7 +2428,7 @@ const exactConditions = async (
     untested?: string[];
     unnamed?: Record<number, string>;
     citations?: number[][];
-    observations?: [string, string];
+    observations?: [string, string, string?];
     decision?: Parameters<typeof answerer>[0]["decision"];
     noEvidence?: boolean;
     declaredTest?: boolean;
@@ -2481,7 +2481,7 @@ const exactConditions = async (
             path,
             options.unnamed?.[cited.length * 2 + index],
             options.third && cited.length === 1 && index === 0
-              ? "Tracing enabled"
+              ? (options.observations?.[2] ?? "Tracing enabled")
               : options.observations?.[index],
           );
         cited.push([await prove(0), await prove(1)]);
@@ -2829,6 +2829,61 @@ test("only the two observed failures are attributed to a refuted claim", async (
     rejections: [{ reason: "refuted", proofIds: pair }],
   });
 }, 120_000);
+
+// Cutting the same third record cannot establish a required kind or erase two
+// complete results when no requirement depends on that record.
+test.each(["required", "optional"] as const)(
+  "a truncated %s attachment stays linked without supplying an outcome",
+  async (third) => {
+    const text = "The greeting names Ada.";
+    const required = third === "required";
+    const { rows, unit, cited, checks } = await exactConditions(
+      `truncated-${third}`,
+      [text, "A separate condition."],
+      {
+        requirements: required ? [text] : [],
+        linked: ["D1"],
+        citations: [[0, 1, 2]],
+        unnamed: { 2: text },
+        telemetryAt: 2,
+        third,
+        observations: [
+          "PASS greet(Ada) returned Hi Ada",
+          "greet(Ada) returned Hi Ada",
+          "greet(Ada) returned Hi Ada".padEnd(VERIFY_INPUT_CHARS, "."),
+        ],
+      },
+    );
+    expect(checks).toBe(1);
+    const trace = cited[1]![0]!;
+    const proofIds = [...cited[0]!, trace].sort();
+    const row = rows[0]!.units[0]!;
+    expect(row).toMatchObject({
+      status: required ? "no-evidence" : "met",
+      proofState: required ? "thin" : "proven",
+      proofIds,
+      inspections: [
+        ...cited[0]!.map((proofId) => ({ proofId, status: "inspected" })),
+        { proofId: trace, status: "truncated" },
+      ],
+      rejections: required ? [{ reason: "unconfirmed", proofIds }] : [],
+    });
+    if (required) {
+      expect(unit.checkpoints).toMatchObject([
+        { proof: "thin", note: row.proofNote },
+      ]);
+      expect(
+        unit.sections[0]!.assess!.easeOfValidation.requirements,
+      ).toMatchObject([
+        { agree: null, coverage: "shallow", unavailableProof: [trace] },
+      ]);
+    } else {
+      expect(row.proofNote).toContain("a test run and logs");
+      expect(row.proofNote).not.toContain("telemetry");
+    }
+  },
+  120_000,
+);
 
 // A pair of outcomes can contradict each other even when the remaining record has
 // no outcome. Keep every link and inspection without blaming that record for the conflict.

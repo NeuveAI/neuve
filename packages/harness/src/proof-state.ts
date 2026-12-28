@@ -369,7 +369,9 @@ export const sufficient = (
   sameProof(proofIds, condition ? credited : [...credited, ...unavailable]) &&
   checks.every(
     (check) =>
-      sameProof(check.proof, proofIds) &&
+      (condition
+        ? check.proof.every((id) => credited.includes(id))
+        : sameProof(check.proof, proofIds)) &&
       checkRequirement(
         { ...check, agree: true },
         recordsOf(check, records, new Set(unavailable)),
