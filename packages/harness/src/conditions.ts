@@ -177,15 +177,23 @@ export const settleConditions = (
     ),
   );
 
-/** Map and Lane see the source beside a selected line, separate from the wording that identifies it. */
-export const qualifiedRows = (frame: Frame, recorded: Conditions.Recorded) => {
+/** Keep a selected line's source separate from its wording. A listed row also has its recorded ID. */
+export const selectedSource = (recorded: Conditions.Recorded) => {
   const qualify = sourceQualifier(recorded);
   const stated = Conditions.isProvisional(recorded) ? [] : recorded.conditions;
-  return frame.doneWhen.map((row) => {
-    const condition = stated.find((entry) => entry.text === row.text);
+  return (text: string, id?: string) => {
+    const condition = stated.find(
+      (entry) =>
+        entry.text === text && (id === undefined || entry.conditionId === id),
+    );
     const from = condition && qualify(condition);
-    return { ...row, ...(from && from !== "Done when" ? { from } : {}) };
-  });
+    return from && from !== "Done when" ? { from } : {};
+  };
+};
+
+export const qualifiedRows = (frame: Frame, recorded: Conditions.Recorded) => {
+  const source = selectedSource(recorded);
+  return frame.doneWhen.map((row) => ({ ...row, ...source(row.text) }));
 };
 
 /** Each Frame row's condition id, by its wording; a row the cycle's list does not hold has none. */

@@ -67,6 +67,7 @@ import {
   packetConditions,
   cycleConditions,
   qualifiedRows,
+  selectedSource,
 } from "../../conditions.ts";
 import { requirementsForRow, type RowBasis } from "../../proof-state.ts";
 import {
@@ -1687,7 +1688,14 @@ export const readingStep = async (
         ),
         signal,
       );
-      return check(p, section, { met: claim, condition: row.text, excerpts });
+      return check(p, section, {
+        met: claim,
+        condition: row.text,
+        ...(row.conditionId === undefined
+          ? {}
+          : selectedSource(await conditions())(row.text, row.conditionId)),
+        excerpts,
+      });
     }
     const keys = new Set(group.keys);
     const sections = plan.sections.filter(({ key }) => keys.has(key));

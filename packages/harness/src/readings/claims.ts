@@ -353,13 +353,14 @@ export const unavailableAttachments = (
 interface MetEvidence {
   readonly met: ReturnType<typeof metClaim>;
   readonly condition: string;
+  readonly from?: string;
   readonly excerpts: ReadonlyArray<MetExcerpt>;
 }
 
-const metClaimTask = ({ met, condition, excerpts }: MetEvidence) =>
+const metClaimTask = ({ met, condition, from, excerpts }: MetEvidence) =>
   verificationTask(
     [
-      JSON.stringify({ path: met.path, row: met.answer.row }),
+      JSON.stringify({ path: met.path, row: met.answer.row, from }),
       `Done-when condition: ${oneLine(condition)}`,
       "",
     ].join("\n"),

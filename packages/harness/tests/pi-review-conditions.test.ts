@@ -1269,7 +1269,7 @@ test("the seventh stated condition carries its own proof to Verify and publicati
   expect(task("assess.")).not.toContain(lines[6]!);
   expect(task("lane-review.")).toContain(`D5 ${lines[6]}`);
   expect(task("lane-review.")).not.toContain("No conditions were selected");
-  expect(task("verify.claim.")).toContain(lines[6]!);
+  expect(task("verify.claim.")).toContain(`Done-when condition: ${lines[6]}`);
   expect(task("verify.claim.")).not.toContain(lines[4]!);
   for (const id of cites) expect(task("verify.claim.")).toContain(id);
   const packet = await runIn(records!)(PublishedPackets.readStanding(cycleId));
@@ -1293,6 +1293,128 @@ test("the seventh stated condition carries its own proof to Verify and publicati
   });
   keep("priority.json", { ids, cites, rows, judged });
 }, 120_000);
+
+// Neither the recorded words nor the proof IDs change when a different subject
+// inherits the line. An observation about the first subject cannot prove the second.
+test.each(["heading", "file"] as const)(
+  "a met check follows the assigned %s and reuses only the same assignment",
+  async (by) => {
+    const where = join(directory, `met-${by}`);
+    const cites: string[] = [];
+    const observed: [string, string][] = [];
+    let range: { baseOid: string; headOid: string } | undefined;
+    let id: string | undefined;
+    for (const [i, subject] of ["local", "hosted", "hosted"].entries()) {
+      const cycleId = mintUlid();
+      const local = subject === "local";
+      const ref = (file: string, section: string) => ({
+        path: `/private/${file}.md`,
+        section,
+        sectionId: null,
+      });
+      const heading = `Acceptance for ${subject} callers`;
+      const result = await runReview({
+        directory: where,
+        session: `${cycleId}.sqlite`,
+        cycleId,
+        base,
+        head,
+        ...(range ? { range } : {}),
+        message: "Greet callers",
+        configure: async (input) => {
+          const records = input.records as unknown as Records;
+          const [current] = await openOnBranch(records, cycleId, input, {
+            conditions: [
+              {
+                text: STATED[0]!,
+                source: "checklist",
+                sourceRef:
+                  by === "heading"
+                    ? ref("plan", heading)
+                    : ref(subject, "Done when"),
+              },
+            ],
+            outOfScope:
+              by === "heading"
+                ? []
+                : [
+                    {
+                      text: "Change the help page.",
+                      sourceRef: ref(
+                        local ? "hosted" : "local",
+                        "Out of scope",
+                      ),
+                    },
+                  ],
+          });
+          id ??= current;
+          expect(current).toBe(id);
+          if (!cites.length)
+            for (const kind of ["test-run", "log"] as const)
+              cites.push(
+                await recordProof(
+                  records,
+                  input,
+                  input.headOid,
+                  kind,
+                  current!,
+                  "src/greet.ts",
+                  undefined,
+                  kind === "test-run"
+                    ? "PASS local command greets Ada"
+                    : "local command printed Hi Ada",
+                ),
+              );
+          return input.config;
+        },
+        answer: answerer({
+          frame: {
+            goal: "Name the caller",
+            stratum: "nothing",
+            sourceIds: [],
+            selected: [1],
+            outside: [],
+          },
+          linked: ["D1"],
+          assessment: greetingAssessment,
+          rows: () => [greetingRow("D1", cites)],
+          verify: (messages) => {
+            const results = resultsOf(messages);
+            return textOf(messages).includes("hosted")
+              ? results.map(() => ({ excerpt: "", outcome: "unobserved" }))
+              : results;
+          },
+        }),
+      });
+      expect(result.outcome.status).toBe("completed");
+      range = result.manifest.range;
+      expect(await publishedRows(result)).toMatchObject([
+        {
+          conditionId: id,
+          text: STATED[0],
+          status: local ? "met" : "no-evidence",
+          proofState: local ? "proven" : "thin",
+        },
+      ]);
+      const sent = (name: string) =>
+        result.sent
+          .filter(({ agent }) => agent.startsWith(name))
+          .map(({ messages }) => textOf(messages));
+      const label = by === "heading" ? heading : `${subject}.md · Done when`;
+      expect(sent("assess.").join("")).not.toContain(label);
+      const checks = sent("verify.claim.");
+      expect(checks).toHaveLength(i === 2 ? 0 : 1);
+      for (const task of checks) observed.push([task, label]);
+    }
+    for (const [task, label] of observed) {
+      expect(task).toContain(label);
+      expect(task).not.toContain("/private/");
+      expect(task).not.toContain("Change the help page.");
+      for (const proof of cites) expect(task).toContain(proof);
+    }
+  },
+  120_000,
+);
 
 // A shortened checklist item can hide a section or cite an excluded neighbour.
 // Check the section delivered to the reader against a plan opened through the scope reader.

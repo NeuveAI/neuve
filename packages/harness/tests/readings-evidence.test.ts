@@ -3169,6 +3169,7 @@ const metCheck = (
   cites: string[],
   excerpts: ReadonlyArray<Effect.Success<ReturnType<typeof metEvidence>>>,
   condition = "Count all items.",
+  from?: string,
 ) => {
   const met = metClaim(
     "count.ts",
@@ -3182,6 +3183,7 @@ const metCheck = (
     section: "count",
     met,
     condition,
+    ...(from ? { from } : {}),
     excerpts,
     turnLimit: 1,
   });
@@ -3383,6 +3385,17 @@ test("a met check bounds each artefact and shows where it was cut", () => {
   expect(oversized.spec.task).toContain("[evidence truncated]");
   expect(oversized.spec.task).not.toContain("ok\n");
   expect(metResult(oversized).inspections).toEqual(metResult(step).inspections);
+  // The subject and the condition share the same limit. Neither can be cut and credited.
+  const cut = metCheck(
+    cites,
+    excerpts.map((e) => ({ ...e, text: "ok\n" })),
+    "Count all items.",
+    "x".repeat(VERIFY_INPUT_CHARS),
+  );
+  expect(cut.spec.task.length).toBeLessThanOrEqual(VERIFY_INPUT_CHARS);
+  expect(cut.spec.task).toContain("[evidence truncated]");
+  expect(cut.spec.task).not.toContain("ok\n");
+  expect(metResult(cut).inspections).toEqual(metResult(step).inspections);
 });
 
 // A model can keep a recorder's claim even when none of the underlying bytes reached it.
