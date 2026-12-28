@@ -3,7 +3,7 @@ import { terminalSafe } from "@neuve/runtime/failure";
 import {
   Checkpoints,
   type Dispositions,
-  type PublishedPackets,
+  PublishedPackets,
 } from "@neuve/records-core";
 
 export { terminalSafe };
@@ -20,6 +20,7 @@ type ReadPacketV2 = PublishedPackets.ReadPacketV2;
 type ReadBatch = PublishedPackets.ReadBatch;
 type ReadUnit = PublishedPackets.ReadUnit;
 type ReadSection = PublishedPackets.ReadSection;
+type ProofListingIssue = PublishedPackets.ProofListingIssue;
 
 const short = (id: string) => id.slice(0, 12);
 
@@ -358,6 +359,10 @@ const conditionLines = (
   ...(conditions.omitted === 0
     ? []
     : [`  Records omitted ${conditions.omitted} condition(s).`]),
+  ...(conditions.unmatched ?? []).map(
+    ({ proofId, reason }) =>
+      `  Unmatched proof ${line(proofId)}. ${reason === "names-no-condition-in-force" ? "Its condition ID is not in force on this branch." : "No condition has its exact wording."}`,
+  ),
   ...conditions.rows.flatMap((row) => [
     `  ${line(row.conditionId)} ${quoted(row.text)}`,
     ...(row.proofIds.length === 0
@@ -369,6 +374,15 @@ const conditionLines = (
     ),
     ...row.units.flatMap((unit) => [
       `    ${conditionUnit(unit.unitId, names)}: ${unit.status === "not-met" ? "failed" : unit.status === "no-evidence" ? "unverified" : "met"}`,
+      ...(unit.proofState
+        ? [
+            `      Proof ${unit.proofState}.${unit.proofNote ? " " + line(unit.proofNote) : ""}`,
+          ]
+        : []),
+      ...(unit.inspections ?? []).map(
+        ({ proofId, status }) =>
+          `      Verify contents ${line(proofId)}: ${status}`,
+      ),
       ...unit.rejections.map(
         (claim) =>
           `      Claim ${line(claim.claimId)} ${claim.reason}${claim.proofIds.length === 0 ? "" : ` (${claim.proofIds.map(line).join(", ")})`}`,
@@ -521,7 +535,12 @@ const treatmentLines = (section: ReadSection, names: Names) => {
   ];
 };
 
-const sectionLines = (unit: ReadUnit, section: ReadSection, names: Names) => {
+const sectionLines = (
+  unit: ReadUnit,
+  section: ReadSection,
+  names: Names,
+  listing: ProofListingIssue,
+) => {
   const lane = section.lane;
   const requirements = section.assess?.easeOfValidation.requirements ?? [];
   const checkpoints = unit.checkpoints.filter(
@@ -542,21 +561,29 @@ const sectionLines = (unit: ReadUnit, section: ReadSection, names: Names) => {
       : [
           `      not decided by an agent: ${line(section.undecided.cause)} (at the ${line(section.undecided.reading)} stage); lane ${lane === undefined ? "not recorded" : trailText(lane)}`,
         ]),
-    // Each requirement with the proof state code set at this read.
-    // A checkpoint is one distinct requirement of the unit, listed under the section that places
-    // it; its coverage is that section's word for the same requirement.
+    // The placing section's assessment can predate a currency change or disagree with another
+    // copy of the requirement folded into this checkpoint.
     ...checkpoints.map((checkpoint) => {
+      if (listing && checkpoint.records.length === 0)
+        return `      requirement PROOF UNKNOWN (listing ${listing}): ${line(checkpoint.requirement)}`;
       const identity = Checkpoints.requirementIdentity({
         requirement: checkpoint.requirement,
         cites: checkpoint.cites,
         kinds: checkpoint.kinds,
         proof: checkpoint.records.map((record) => record.eventId),
       });
-      const coverage = requirements.find(
+      const recorded = requirements.find(
         (requirement) =>
+          requirement.requirement === checkpoint.requirement &&
+          requirement.clippedConditionId === checkpoint.clippedConditionId &&
           Checkpoints.requirementIdentity(requirement) === identity,
       )?.coverage;
-      return `      requirement ${checkpoint.proof.toUpperCase()}${coverage === undefined ? "" : ` (coverage ${line(coverage)})`}: ${line(checkpoint.requirement)}${checkpoint.records.length === 0 ? "" : ` [proof ${checkpoint.records.map((record) => idText(record.eventId)).join(", ")}]`}`;
+      const coverage = Checkpoints.coverageOfState(checkpoint.proof);
+      const history =
+        recorded !== undefined && recorded !== coverage
+          ? `, recorded coverage ${line(recorded)}`
+          : "";
+      return `      requirement ${checkpoint.proof.toUpperCase()} (coverage ${coverage}${history}): ${line(checkpoint.requirement)}${checkpoint.records.length === 0 ? "" : ` [proof ${checkpoint.records.map((record) => idText(record.eventId)).join(", ")}]`}`;
     }),
     ...(section.impact ?? []).map(
       (impact) => `      impact, ${line(impact.effect)}: ${line(impact.text)}`,
@@ -597,7 +624,11 @@ const guidedLines = (guided: NonNullable<ReadUnit["content"]["guided"]>) => [
   ...(guided.proof === undefined ? [] : [`    ${line(guided.proof)}`]),
 ];
 
-const unitLines = (unit: ReadUnit, names: Names) => {
+const unitLines = (
+  unit: ReadUnit,
+  names: Names,
+  listing: ProofListingIssue,
+) => {
   const title = line(unit.recorded?.payload.title ?? "").trim();
   const a = unit.assessment;
   const lane = a?.payload.lane;
@@ -625,7 +656,9 @@ const unitLines = (unit: ReadUnit, names: Names) => {
                 `    requirement ${line(r.coverage).toUpperCase()}: ${line(r.requirement)}${r.proof.length === 0 ? "" : ` [proof ${r.proof.map(idText).join(", ")}]`}`,
             ),
           ]),
-    ...unit.sections.flatMap((section) => sectionLines(unit, section, names)),
+    ...unit.sections.flatMap((section) =>
+      sectionLines(unit, section, names, listing),
+    ),
     ...(unit.content.facts?.text === undefined
       ? []
       : ["    facts:", ...block(unit.content.facts.text)]),
@@ -678,7 +711,11 @@ const unitLines = (unit: ReadUnit, names: Names) => {
   ];
 };
 
-const batchLines = (batch: ReadBatch, names: Names) => {
+const batchLines = (
+  batch: ReadBatch,
+  names: Names,
+  listing: ProofListingIssue,
+) => {
   const digest = batch.digest;
   return [
     "",
@@ -693,7 +730,9 @@ const batchLines = (batch: ReadBatch, names: Names) => {
       : [
           `  digest (${line(digest.source ?? "?")}, advisory):`,
           ...block(digest.digest),
-          `  verification: ${line(digest.verification ?? "-")}`,
+          listing && digest.verification !== undefined
+            ? `  recorded verification (proof listing ${listing}): ${quoted(digest.verification)}`
+            : `  verification: ${line(digest.verification ?? "-")}`,
         ]),
     ...(digest?.obligations === undefined || digest.obligations.length === 0
       ? []
@@ -705,7 +744,7 @@ const batchLines = (batch: ReadBatch, names: Names) => {
           ),
         ]),
     ...citationLinesV2(batch.digestCitations, "  digest ", names),
-    ...batch.units.flatMap((unit) => unitLines(unit, names)),
+    ...batch.units.flatMap((unit) => unitLines(unit, names, listing)),
   ];
 };
 
@@ -713,6 +752,7 @@ const batchLines = (batch: ReadBatch, names: Names) => {
 const describeV2 = (packet: ReadPacketV2) => {
   const c = packet.counts;
   const added = packet.added;
+  const listings = PublishedPackets.proofListingsByRun(packet.gaps);
   const units = packet.batches.flatMap((batch) => batch.units);
   // Each change's quoted title by its key, the first a key is found under, for "same pattern as".
   const sectionTitles = new Map<string, string>();
@@ -778,7 +818,13 @@ const describeV2 = (packet: ReadPacketV2) => {
           `  ${packet.unmatched.length} earlier unit(s) no unit of this review holds a change of`,
         ]),
     ...(packet.conditions ? conditionLines(packet.conditions, names) : []),
-    ...packet.batches.flatMap((batch) => batchLines(batch, names)),
+    ...packet.batches.flatMap((batch) =>
+      batchLines(
+        batch,
+        names,
+        batch.publishedBy && listings.get(batch.publishedBy.runId),
+      ),
+    ),
   ];
   const grouped = new Set(
     packet.conditions?.rows.flatMap((row) =>

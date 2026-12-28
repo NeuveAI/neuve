@@ -45,6 +45,7 @@ const manifestOf = (packet: Packet) =>
     const read = yield* blobs.get(packet.refs[0].ref.slice("blob:".length));
     if (read._tag === "Pruned") throw new Error("pruned");
     return JSON.parse(new TextDecoder().decode(read.bytes)) as {
+      conditions?: { rows: Array<{ attachedPaths?: string[] }> };
       batches: Array<Record<string, unknown>>;
       gaps: Array<{ id: string; kind: string }>;
       sequence: { ordinal: number; base: string | null };
@@ -366,7 +367,20 @@ test("pending and unreadable conditions keep earlier proof through a follow-on",
   const conditions = (proofIds: string[]) => ({
     inferred: false,
     omitted: 0,
-    rows: [{ conditionId: "one", text: "Change names.", proofIds }],
+    unmatched: [
+      { proofId: "retired", reason: "names-no-condition-in-force" as const },
+      ...(proofIds.length
+        ? [{ proofId: "other", reason: "wording-differs" as const }]
+        : []),
+    ],
+    rows: [
+      {
+        conditionId: "one",
+        text: "Change names.",
+        proofIds,
+        ...(proofIds.length ? { attachedPaths: ["src/original.ts"] } : {}),
+      },
+    ],
   });
   const result = await store.run(
     Effect.gen(function* () {
@@ -385,6 +399,7 @@ test("pending and unreadable conditions keep earlier proof through a follow-on",
       return {
         refusal,
         earlier,
+        manifest: yield* manifestOf((yield* packetsOf(first.cycleId)).at(-1)!),
         later: yield* PublishedPackets.readStanding(first.cycleId),
       };
     }),
@@ -394,10 +409,23 @@ test("pending and unreadable conditions keep earlier proof through a follow-on",
     { reason: "pending" },
   ]);
   expect(result.later?.undecoded).toMatchObject([{ part: "guided" }]);
+  expect(result.manifest.conditions?.rows[0]?.attachedPaths).toEqual([
+    "src/original.ts",
+  ]);
   expect(result.later?.conditions?.rows[0]).toMatchObject({
     proofIds: ["held"],
     gaps: [{ reason: "unavailable" }],
   });
+  expect(result.later?.conditions?.unmatched).toEqual(
+    conditions(["held"]).unmatched,
+  );
+  const text = describePacket(result.later!).join("\n");
+  expect(text).toContain(
+    "Unmatched proof retired. Its condition ID is not in force on this branch.",
+  );
+  expect(text).toContain(
+    "Unmatched proof other. No condition has its exact wording.",
+  );
 });
 
 /** The whole chain's observable output: packets, their manifests' bytes and every keyed ID. */
@@ -733,6 +761,122 @@ test("a later sequence in the cycle writes no packet until its ending call", asy
   expect(result.ending.packetEventId).toBe(last.id);
   expect(result.read?.eventId).toBe(last.id);
   expect(result.read?.complete).toBe(true);
+});
+
+// A later complete listing cannot tell what an earlier run's batches saw.
+test.each(["failed", "truncated"])(
+  "one %s listing stays with the original run’s batches after a follow-on",
+  async (problem) => {
+    const store = scratch();
+    const { a, b, c } = threeBatches();
+    const kind = `proof-listing-${problem}`;
+    const result = await store.run(
+      Effect.gen(function* () {
+        const first = store.ctx();
+        const gaps = [
+          {
+            key: kind,
+            kind,
+            detail: `The proof listing was ${problem}.`,
+          },
+        ];
+        yield* publishSettled(first, inputOf([a], { gaps }));
+        yield* publishSettled(first, inputOf([b], { gaps }));
+        const next = store.ctx();
+        yield* publishSettled(next, inputOf([c], { ending: true }));
+        return {
+          first: first.runId,
+          next: next.runId,
+          logs: first.log
+            .read()
+            .filter((row) => row.type === "gap" && row["kind"] === kind),
+          packets: yield* Effect.forEach(
+            yield* packetsOf(first.cycleId),
+            manifestOf,
+          ),
+          packet: yield* PublishedPackets.readStanding(first.cycleId),
+        };
+      }),
+    );
+    expect(result.logs).toHaveLength(1);
+    expect(result.packets).toHaveLength(3);
+    const listed = result.packets.map((packet) =>
+      packet.gaps.filter((gap) => gap.kind === kind),
+    );
+    expect(listed[0]).toHaveLength(1);
+    expect(listed).toEqual([listed[0]!, listed[0]!, listed[0]!]);
+    if (result.packet?.kind !== "packet.published@2")
+      throw new Error("Missing published review");
+    expect(
+      result.packet.gaps
+        .filter((gap) => gap.payload.kind === kind)
+        .map((gap) => gap.attribution.runId),
+    ).toEqual([result.first]);
+    expect(
+      result.packet.batches.map((batch) => batch.publishedBy?.runId),
+    ).toEqual([result.first, result.first, result.next]);
+  },
+);
+
+// Old Assess classes could span batches. An independent assessment on a follow-on run cannot
+// move their single unanchored checkpoint or lose its own, in either path order.
+test("a follow-on keeps the original placement of spanning and independent assessments", async () => {
+  const store = scratch();
+  const batch = (path: string) => {
+    const change = section({
+      label: path,
+      path,
+      name: path,
+      where: { startLine: 1, endLine: 1 },
+      ranges: lines(path, 1, 1),
+      lane: "human-required",
+    });
+    change.entry.assess!.easeOfValidation.requirements.push({
+      requirement: "Both messages name the caller.",
+      anchors: [],
+      cites: [],
+      kinds: ["log"],
+      proof: [],
+      agree: true,
+      testable: true,
+      sources: [],
+      coverage: "missing",
+    });
+    return batchOf(
+      path,
+      [path],
+      [change],
+      [unit(path, "human-required", [change])],
+    );
+  };
+  const independent = (path: string) => ({
+    ...batch(path),
+    checkpointScope: "batch" as const,
+  });
+  const input = (batches: SettledBatch[], ending = false) =>
+    inputOf(batches, { totals: { batches: 4, sections: 4 }, ending });
+  const packets = await store.run(
+    Effect.gen(function* () {
+      const first = store.ctx();
+      yield* publishSettled(first, input([batch("b"), batch("c")]));
+      const next = store.ctx();
+      yield* publishSettled(next, input([independent("d")]));
+      yield* publishSettled(next, input([independent("a")], true));
+      return yield* Effect.forEach(yield* packetsOf(first.cycleId), (event) =>
+        PublishedPackets.readExact(event.id),
+      );
+    }),
+  );
+  const homes = packets.map((packet) =>
+    packet?.kind === "packet.published@2"
+      ? packet.batches.flatMap(({ units }) =>
+          units.flatMap((unit) =>
+            unit.checkpoints.map(() => unit.sections[0]!.parts.path),
+          ),
+        )
+      : [],
+  );
+  expect(homes).toEqual([["b"], ["b", "d"], ["b", "d", "a"]]);
 });
 
 // A follow-on run continues its sequence: its first packet starts with the earlier run's

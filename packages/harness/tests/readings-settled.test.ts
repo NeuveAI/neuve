@@ -215,6 +215,9 @@ const build = (options: {
   readonly frame?: GuidedFrame;
   /** The proof record IDs a cite may name; p1 and p2 when absent. */
   readonly proofs?: ReadonlySet<string>;
+  readonly proofListingGap?: Parameters<
+    typeof settledBatches
+  >[0]["proofListingGap"];
   readonly conditionIds?: ReadonlyMap<string, string>;
   readonly attached?: ReadonlyMap<string, ReadonlySet<string>>;
 }) => {
@@ -241,6 +244,7 @@ const build = (options: {
       sections: decided.sections,
       collected,
       conditionIds: options.conditionIds,
+      proofListingGap: options.proofListingGap,
       attached: options.attached,
       proofs: options.proofs ?? new Set(["p1", "p2"]),
     }),
@@ -2306,6 +2310,43 @@ test("an unserved condition gives one stable gap unless attached elsewhere", () 
   expect(conditionGaps(collected).gaps).toEqual([]);
 });
 
+// A candidate can be listed for a row even when no assessment links it to the requirement.
+test("a truncated listing leaves an empty requirement unknown alongside a refusal and a Thin row", () => {
+  const collected = checkedRows("refuted");
+  const entry = collected.get(count.key)!;
+  if (!entry.review.judged) throw new Error("Missing Lane review");
+  const { rows, rowProofs } = entry.review.judgement;
+  collected.set(count.key, {
+    ...entry,
+    review: judgedWith("approve", rows, {
+      fileProofs: 4,
+      rowProofs: [...rowProofs!, { row: "D3", state: "missing", proofIds: [] }],
+    }),
+  });
+  const kind = "proof-listing-truncated";
+  expect(parseRows(collected).rows[2]?.proofState).toBe("missing");
+  const { out } = build({
+    groups: [linked],
+    frame: FRAME,
+    collected,
+    proofListingGap: {
+      kind,
+      key: kind,
+      detail: "Only the newest proof was listed.",
+    },
+  });
+  const guided = out.batches[0]!.units.find((u) => u.path === count.path)!
+    .guided.rows;
+  expect(guided[0]).toMatchObject({
+    status: "no-evidence",
+    proofState: "proven",
+    rejections: [{ reason: "refuted", proofIds: ["p1", "p2"] }],
+  });
+  expect(guided[1]).toMatchObject({ proofState: "thin", proofIds: ["p3"] });
+  expect(guided[2]?.status).toBe("no-evidence");
+  expect(guided[2]?.proofState).toBeUndefined();
+});
+
 test("a refuted met gives one gap saying what the claim check found", () => {
   const { gaps, row } = conditionGaps(checkedRows("refuted"));
   expect(row).toMatchObject({
@@ -2317,7 +2358,7 @@ test("a refuted met gives one gap saying what the claim check found", () => {
 });
 
 test.each(["unconfirmed", "not-reached", "no stored claim"] as const)(
-  "a met claim with outcome %s gives one gap saying the proof was not checked",
+  "a met claim with outcome %s leaves one unconfirmed gap",
   (verify) => {
     const collected = checkedRows(
       verify === "no stored claim" ? undefined : verify,
@@ -2331,7 +2372,7 @@ test.each(["unconfirmed", "not-reached", "no stored claim"] as const)(
     expect(gaps).toEqual([
       countGap(
         "unconfirmed",
-        'The recorded proof for the condition "Count returns the number of parsed items." was not checked, so it reads no evidence.',
+        'The check could not confirm the condition "Count returns the number of parsed items.", so it reads no evidence.',
       ),
     ]);
   },

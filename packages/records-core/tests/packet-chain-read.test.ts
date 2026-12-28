@@ -8,7 +8,7 @@ import { Duration, Effect } from "effect";
 import { renameSync } from "node:fs";
 import { SqlClient } from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
-import { UNDECIDED_GAP_PREFIX } from "@neuve/records-schema";
+import { GuidedContent, UNDECIDED_GAP_PREFIX } from "@neuve/records-schema";
 import {
   Admin,
   Blobs,
@@ -208,6 +208,69 @@ for (const upgrade of [true, false])
     }
     await expire(true);
   });
+
+// Guided shows eight evidence links. Verify can name more citations, including a record whose
+// contents it could not inspect. A candidate alone must still expire.
+test.each(["publication", "cleanup"] as const)(
+  "%s keeps Guided citations beyond the evidence limit",
+  async (when) => {
+    const inspected = Array.from({ length: 9 }, () => mintUlid());
+    const unsupported = mintUlid();
+    const candidate = mintUlid();
+    const cited = [...inspected, unsupported];
+    const proofIds = [...cited, candidate];
+    const fixture = newShapeReview({
+      guidedEvidence: () => inspected.slice(0, 8),
+    });
+    const computations = fixture.computations.map((item) => {
+      if (item.label !== "guided:large") return item;
+      const row = GuidedContent.parse(JSON.parse(item.text)).rows![0]!;
+      const inspections = [
+        // A malformed entry cannot cite a candidate or hide valid entries from cleanup.
+        ...(when === "cleanup"
+          ? [null, { proofId: candidate, status: 0 }]
+          : []),
+        ...inspected.map((proofId) => ({ proofId, status: "inspected" })),
+        { proofId: unsupported, status: "unsupported" },
+      ];
+      return {
+        ...item,
+        text: canonicalJson({ rows: [{ ...row, proofIds, inspections }] }),
+      };
+    });
+    await runWithContent(
+      freshLocation(),
+      Effect.gen(function* () {
+        yield* storeContent({ ...fixture, computations });
+        const events = yield* Effect.forEach(proofIds, (id) =>
+          testProof(id, id),
+        );
+        yield* Log.append([...events, ...fixture.all]);
+        if (when === "publication")
+          expect(
+            yield* PublishedPackets.retainProof(fixture.events.first.id),
+          ).toBe(cited.length);
+        yield* TestClock.setTime(
+          Date.now() + Duration.toMillis(Duration.days(31)),
+        );
+        expect((yield* Retention.prune).pruned.blobs).toBe(1);
+        const proofs = yield* Proofs.byIds(proofIds);
+        const blobs = yield* Blobs.BlobStore;
+        for (const id of proofIds)
+          expect((yield* blobs.get(proofs.get(id)!.artefact.hash))._tag).toBe(
+            id === candidate ? "Pruned" : "Present",
+          );
+        const packet = yield* PublishedPackets.readStanding(fixture.cycleId);
+        const { citations } = packet!.batches[0]!.units[0]!;
+        expect(
+          citations.cited
+            .filter((c) => c.stops.includes("guided"))
+            .map((c) => c.id),
+        ).toEqual(cited);
+      }).pipe(Effect.provide(TestClock.layer())),
+    );
+  },
+);
 
 // A compatible retry can restore the bytes without appending a proof. A later recording must
 // not change which bytes were present when the review cited them, even within one millisecond.

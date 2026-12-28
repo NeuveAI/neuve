@@ -1,5 +1,5 @@
-import { Effect } from "effect"
-import { HumanCommands, PublishedPackets } from "@neuve/records-core"
+import { Effect, Option } from "effect"
+import { HumanCommands, Log, PublishedPackets } from "@neuve/records-core"
 import type { ReviewList } from "@neuve/records-core"
 import type {
   HomeBatch,
@@ -8,14 +8,19 @@ import type {
   HomeReview,
 } from "@workspace/ui/neuve/home/home-data"
 import type {
+  ProofUnlisted,
   ReviewConditions,
   ReviewLane,
   ReviewSummary,
 } from "@workspace/ui/neuve/types"
 
 import { LANE_FACTS } from "./lane-facts"
-import type { LaneFacts } from "./lane-facts"
-import { reviewConditionsOf, withoutLocalIds } from "./projection"
+import type { DeskPacket, LaneFacts } from "./lane-facts"
+import {
+  proofUnlisted,
+  reviewConditionsOf,
+  withoutLocalIds,
+} from "./projection"
 import { conditionProofsOf } from "./desk.server"
 import { gitPerson } from "./feedback.server"
 import { sharedRecordsRead, writeRecords } from "./records.server"
@@ -60,6 +65,11 @@ export const plainDigest = (text: string | undefined): string | undefined => {
   return plain === "" ? undefined : plain
 }
 
+/** What the page reads of a packet: its digests, and its gaps for proof that wasn't all listed. */
+interface HomePacket extends Pick<DeskPacket, "gaps"> {
+  readonly batches: ReadonlyArray<PublishedPackets.DigestBatch>
+}
+
 /** One listed batch with what its packet says of it. */
 export const homeBatchOf = (
   listed: ReviewList.ListedBatch,
@@ -67,7 +77,9 @@ export const homeBatchOf = (
   packet: PublishedPackets.DigestBatch | undefined,
   standing: UnitStanding,
   newer: boolean,
-  facts: LaneFacts = LANE_FACTS
+  facts: LaneFacts = LANE_FACTS,
+  /** How the batch's proof went unlisted (`proofUnlisted`). */
+  unlisted?: ProofUnlisted
 ): HomeBatch => {
   const counts = new Map<ReviewLane, number>()
   for (const unit of listed.units) {
@@ -96,16 +108,42 @@ export const homeBatchOf = (
     }),
     ...(digest ? { digest } : {}),
     ...(toCheck ? { toCheck } : {}),
+    ...(toCheck && unlisted ? { toCheckUnlisted: unlisted } : {}),
     ...(removes.length > 0 ? { removes } : {}),
     asked: asked.length,
     ...(deskUnitId ? { deskUnitId } : {}),
   }
 }
 
+/** A review's gaps for proof that wasn't all listed, by its manifest; only the gap itself says whose run it is. */
+const listingGaps = ({ publication }: Listed) =>
+  Effect.forEach(
+    (publication?.manifest?.gaps ?? []).filter((gap) =>
+      PublishedPackets.proofListingIssue(gap.kind)
+    ),
+    (gap) => Log.get(gap.id)
+  ).pipe(
+    Effect.map((held) =>
+      held
+        .flatMap(Option.toArray)
+        .flatMap(({ event }) =>
+          event.kind === "gap.disclosed@1" ? [event] : []
+        )
+    )
+  )
+
 const readDigests = sharedRecordsRead(
   "web.load.home.digests",
   (reviews: ReadonlyArray<Listed>) =>
     PublishedPackets.digests(reviews.map((review) => review.publication)).pipe(
+      Effect.flatMap((held) =>
+        Effect.forEach(reviews, (review, at) =>
+          Effect.map(listingGaps(review), (gaps): HomePacket | undefined => {
+            const digests = held[at]
+            return digests && { ...digests, gaps }
+          })
+        )
+      ),
       // Isolate a failed packet so the other reviews keep their digests.
       Effect.catch(() =>
         Effect.forEach(reviews, (review) =>
@@ -201,21 +239,30 @@ const conditionsOf = async (
 export const homeBatchesOf = (
   summary: ReviewSummary,
   listed: Listed | undefined,
-  packet:
-    | { readonly batches: ReadonlyArray<PublishedPackets.DigestBatch> }
-    | undefined,
+  packet: HomePacket | undefined,
   standing: UnitStanding,
   requiredFirst: boolean
 ): Array<HomeBatch> => {
+  const listings = PublishedPackets.proofListingsByRun(packet?.gaps ?? [])
   const byId = new Map(
     (packet?.batches ?? []).map((batch) => [batch.batchId, batch])
   )
   const newer = summary.newer === true
   const batches = summary.batches.map((batch, at) => {
     const own = listed?.batches.at(at)
+    // Listed batches keep the manifest's order.
+    const published = listed?.publication?.manifest?.batches.at(at)
     return {
       shown: own
-        ? homeBatchOf(own, batch, byId.get(batch.id), standing, newer)
+        ? homeBatchOf(
+            own,
+            batch,
+            byId.get(batch.id),
+            standing,
+            newer,
+            LANE_FACTS,
+            published && proofUnlisted(published, listings)
+          )
         : { ...batch, lanes: [], asked: 0 },
       required:
         !newer &&

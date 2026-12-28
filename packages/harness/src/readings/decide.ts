@@ -14,7 +14,11 @@ import {
   type FloorOptions,
   type Move,
 } from "../lane-rule.ts";
-import { coverageOf, type NamedProof } from "../proof-state.ts";
+import {
+  coverageOf,
+  testableRequirement,
+  type NamedProof,
+} from "../proof-state.ts";
 import type {
   Anchor,
   AssessJudgement,
@@ -123,6 +127,7 @@ export interface DecideInput {
   readonly proof: {
     /** The proof records a requirement may name, with their currency for this section's file. */
     readonly records: ReadonlyMap<string, NamedProof>;
+    readonly listingTruncated?: boolean;
     /** The pinned sources this section's requirements rest on, by their snapshot IDs. */
     readonly sources: ReadonlyArray<{
       readonly id: string;
@@ -139,6 +144,7 @@ export interface DecideInput {
 /** A requirement as stored: as the reading wrote it, with what code set. */
 export interface StoredRequirement {
   readonly requirement: string;
+  readonly clippedConditionId?: string | null;
   readonly cites: ReadonlyArray<string>;
   readonly coverage: "missing" | "shallow" | "solid";
   readonly proof: ReadonlyArray<string>;
@@ -369,15 +375,23 @@ const storedAssess = (
     easeOfValidation: {
       level: judgement.easeOfValidation.level,
       requirements: judgement.easeOfValidation.requirements.map((r) => {
-        const proof = coverageOf(r, input.proof.records, statuses);
+        const proof = coverageOf(
+          r,
+          input.proof.records,
+          statuses,
+          input.proof.listingTruncated,
+        );
         return {
           requirement: r.requirement,
+          ...(r.clippedConditionId === undefined
+            ? {}
+            : { clippedConditionId: r.clippedConditionId }),
           cites: r.cites,
           coverage: proof.coverage,
           proof: r.proof,
           kinds: r.kinds,
           agree: r.agree,
-          testable: r.testable,
+          testable: testableRequirement(r),
           untested: r.untested,
           proofState: proof.proofState,
           coverageNote: proof.note,

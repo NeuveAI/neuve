@@ -3,6 +3,7 @@ import type {
   AssessedSection,
   CheckpointState,
   Citation,
+  CycleCondition,
   ProofKind,
   RecordEvent,
 } from "@neuve/records-schema";
@@ -51,6 +52,8 @@ export type StateReason =
   | {
       readonly state: "thin";
       readonly why: "one-kind" | "kind-not-recorded" | "no-test-run";
+      /** The condition whose own proof falls short even though the combined kinds suffice. */
+      readonly conditionId?: string;
       readonly kinds: ReadonlyArray<ProofKind>;
       /** Applicable kinds no record holds. */
       readonly absent: ReadonlyArray<ProofKind>;
@@ -67,6 +70,7 @@ export interface StateInput {
   readonly records: ReadonlyArray<{
     readonly kind: ProofKind;
     readonly currency: RecordCurrency;
+    readonly conditionId?: string | undefined;
   }>;
   /** The applicable kinds the agent named and whether the records agree. */
   readonly applicable: {
@@ -90,7 +94,8 @@ export interface StateInput {
  * Out of date when any record it rests on is not current for the unit, or a pinned source it rests
  * on changed or could not be checked (a refresh comes before any judgement of what the records say);
  * Conflicting when the records disagree; Proven when two or more kinds rest on it, every applicable
- * kind is recorded and, wherever a test can check the behaviour, a current test run is among them;
+ * kind is recorded and, wherever a test can check the behaviour, a current test run is among them.
+ * Each condition served by the cited records must meet that same standard on its own;
  * Thin otherwise. Missing, Out of date and Conflicting are unmet.
  */
 export const proofState = (input: StateInput): StateReason => {
@@ -106,14 +111,34 @@ export const proofState = (input: StateInput): StateReason => {
       records: staleRecords,
       sources: staleSources,
     };
-  const kinds = [...new Set(input.records.map((record) => record.kind))];
-  if (!input.applicable.agree) return { state: "conflicting", kinds };
-  const absent = input.applicable.kinds.filter((kind) => !kinds.includes(kind));
-  const tested = !input.applicable.testable || kinds.includes("test-run");
+  const combined = kindsOf(input.records);
+  if (!input.applicable.agree) return { state: "conflicting", kinds: combined };
+  const result = supportOf(combined, input.applicable);
+  if (result.state !== "proven") return result;
+  const groups = Map.groupBy(input.records, (record) => record.conditionId);
+  if (groups.size === 1) return result;
+  for (const [conditionId, records] of groups) {
+    if (conditionId === undefined) continue;
+    const own = supportOf(kindsOf(records), input.applicable);
+    if (own.state === "thin") return { ...own, conditionId };
+  }
+  return result;
+};
+
+const kindsOf = (records: StateInput["records"]) => [
+  ...new Set(records.map((record) => record.kind)),
+];
+
+const supportOf = (
+  kinds: ProofKind[],
+  applicable: StateInput["applicable"],
+): StateReason => {
+  const absent = applicable.kinds.filter((kind) => !kinds.includes(kind));
+  const tested = !applicable.testable || kinds.includes("test-run");
   if (kinds.length >= 2 && absent.length === 0 && tested)
-    return input.applicable.testable
+    return applicable.testable
       ? { state: "proven", kinds }
-      : { state: "proven", kinds, untested: input.applicable.untested };
+      : { state: "proven", kinds, untested: applicable.untested };
   return {
     state: "thin",
     why:
@@ -175,9 +200,11 @@ const SOURCE_WORDS: Readonly<Record<SourceStatus, string | undefined>> = {
  * What a state rests on, in plain words for the reader (the plain-text rule: no codes, IDs or
  * handles). Out of date names every reason, so the reader sees what a refresh needs.
  */
-export const stateNote = (reason: StateReason) => {
+export const stateNote = (reason: StateReason, listingTruncated = false) => {
   switch (reason.state) {
     case "missing":
+      if (listingTruncated && !reason.named)
+        return "No proof was linked from the truncated listing.";
       return reason.named
         ? "No proof record it names is in Records."
         : "Nothing names what proves it.";
@@ -194,15 +221,30 @@ export const stateNote = (reason: StateReason) => {
       return `Its records disagree: ${listed(reason.kinds.map((k) => KIND_WORDS[k]))}.`;
     case "proven":
       return `Its kinds of proof agree and are current: ${listed(reason.kinds.map((k) => KIND_WORDS[k]))}.${reason.untested === undefined ? "" : ` No test can check it: ${reason.untested.trim().replace(/\.$/, "")}.`}`;
-    case "thin":
+    case "thin": {
+      const absent = listed(reason.absent.map((k) => KIND_WORDS[k]));
+      if (reason.conditionId !== undefined) {
+        const needed =
+          reason.why === "no-test-run"
+            ? "a current test run"
+            : absent || "another kind of proof";
+        return `For one condition the cited proof includes ${listed(reason.kinds.map((k) => KIND_WORDS[k]))}. It still needs ${needed}.`;
+      }
       switch (reason.why) {
         case "no-test-run":
-          return "No current test run is recorded, and a test can check it.";
+          return listingTruncated
+            ? "The listed proof contains no current test run, and a test can check it."
+            : "No current test run is recorded, and a test can check it.";
         case "one-kind":
-          return `One kind of proof alone: ${KIND_WORDS[reason.kinds[0]!]}${reason.absent.length === 0 ? "" : `; not recorded: ${listed(reason.absent.map((k) => KIND_WORDS[k]))}`}.`;
+          return listingTruncated
+            ? `The listed proof contains only ${KIND_WORDS[reason.kinds[0]!]}.${absent ? ` It lacks ${absent}.` : ""}`
+            : `One kind of proof alone: ${KIND_WORDS[reason.kinds[0]!]}${absent ? `; not recorded: ${absent}` : ""}.`;
         case "kind-not-recorded":
-          return `Not recorded: ${listed(reason.absent.map((k) => KIND_WORDS[k]))}.`;
+          return listingTruncated
+            ? `The listed proof lacks ${absent}.`
+            : `Not recorded: ${absent}.`;
       }
+    }
   }
 };
 
@@ -308,6 +350,9 @@ const checkpointsOf = (
   ownedPaths: ReadonlyArray<string>,
   pinList: ReadonlyArray<PinView>,
   check: Checker,
+  attached?: ReadonlyMap<string, ReadonlyArray<string>>,
+  listingTruncated = false,
+  conditionByProof?: ReadonlyMap<string, string>,
 ) =>
   Effect.gen(function* () {
     const currencyOf = new Map<
@@ -329,10 +374,17 @@ const checkpointsOf = (
         continue;
       }
       const proof = held.value.event;
+      const conditionId = proof.payload.requirement.scopeItem;
+      const earlier =
+        conditionId == null ? undefined : attached?.get(conditionId);
+      const paths =
+        earlier === undefined
+          ? ownedPaths
+          : [...new Set([...ownedPaths, ...earlier])].sort();
       const currency: RecordCurrency =
         check === undefined || ownedPaths.length === 0
           ? { status: "unchecked" }
-          : yield* check(proof.payload.revision, ownedPaths).pipe(
+          : yield* check(proof.payload.revision, paths).pipe(
               Effect.orElseSucceed((): RecordCurrency => ({
                 status: "unchecked",
               })),
@@ -362,7 +414,13 @@ const checkpointsOf = (
         const reason = proofState({
           records: records.flatMap((record) =>
             record.held
-              ? [{ kind: record.kind!, currency: record.currency! }]
+              ? [
+                  {
+                    kind: record.kind!,
+                    currency: record.currency!,
+                    conditionId: conditionByProof?.get(record.eventId),
+                  },
+                ]
               : [],
           ),
           applicable: r.applicable,
@@ -373,7 +431,7 @@ const checkpointsOf = (
           number: index + 1,
           requirement: r.requirement,
           proof: reason.state,
-          note: stateNote(reason),
+          note: stateNote(reason, listingTruncated),
           kinds: r.kinds,
           records,
           anchors: r.anchors,
@@ -445,12 +503,9 @@ export const unitCheckpoints = (options: {
  * citations are the local IDs the judgement holds.
  */
 export interface SectionCheckpoint extends Omit<Checkpoint, "cites"> {
-  /**
-   * The key of the section that places it: the unit's first, in section order, that ties it to
-   * lines, or, for a requirement no section ties to a line, the packet's first section holding it
-   * in the order units are listed in.
-   */
+  /** The key of the section that {@link placeRequirements} selects for this checkpoint. */
   readonly section: string;
+  readonly clippedConditionId?: string | null;
   readonly cites: ReadonlyArray<string>;
 }
 
@@ -458,9 +513,30 @@ type JudgedRequirement = NonNullable<
   AssessedSection["assess"]
 >["easeOfValidation"]["requirements"][number];
 
-/** A section as the placement reads it: its judgement entry and its owned ranges, for line order. */
-export interface PlacedSection {
-  readonly entry: AssessedSection;
+/** Placement needs the same fields before and after the proof state is written. */
+type Requirement = Pick<
+  JudgedRequirement,
+  "requirement" | "clippedConditionId" | "agree" | "testable" | "untested"
+> & {
+  readonly cites: ReadonlyArray<string>;
+  readonly kinds: ReadonlyArray<ProofKind>;
+  readonly proof: ReadonlyArray<string>;
+  readonly anchors: ReadonlyArray<AnchorLines>;
+};
+
+/** A section as the placement reads it: its requirements and owned ranges, for line order. */
+export interface PlacedSection<R extends Requirement = JudgedRequirement> {
+  /** The batch that assessed this section independently. Absent for a shared assessment. */
+  readonly checkpointBatch?: string | undefined;
+  /** All conditions in force for this assessment. Omitted where placement ignored condition IDs. */
+  readonly conditions?:
+    ReadonlyArray<Pick<CycleCondition, "conditionId" | "text">> | undefined;
+  readonly entry: {
+    readonly key: string;
+    readonly assess: {
+      readonly easeOfValidation: { readonly requirements: ReadonlyArray<R> };
+    } | null;
+  };
   readonly ownedRanges: ReadonlyArray<{
     readonly path: string;
     readonly side: string;
@@ -471,9 +547,23 @@ export interface PlacedSection {
 const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 const asSet = (values: ReadonlyArray<string>) => [...new Set(values)].sort();
 
+/** A clipped display string cannot name a condition, even one that ends in a literal ellipsis. */
+export const namesCondition = (
+  r: Pick<Requirement, "requirement" | "clippedConditionId">,
+  condition: {
+    readonly text: string;
+    readonly conditionId?: string | undefined;
+  },
+) =>
+  r.clippedConditionId === undefined
+    ? r.requirement === condition.text
+    : r.clippedConditionId !== null &&
+      r.clippedConditionId === condition.conditionId;
+
 /**
- * What identifies a requirement among a batch's sections: its text trimmed, with each run of
+ * What identifies copies of a requirement: its text trimmed, with each run of
  * whitespace made one space, and lower-cased, and its cites, kinds and proof, each as a set.
+ * Placement also distinguishes the condition whose exact words the requirement repeats.
  * Anchors are not part of it: every section of a class holds the class's requirements, each tied
  * to its own lines.
  */
@@ -491,7 +581,7 @@ export const requirementIdentity = (r: {
   ]);
 
 /** A section's place in the order units are listed in: its path, then its first new-side line. */
-const lineOrder = (section: PlacedSection) => {
+const lineOrder = (section: Pick<PlacedSection, "ownedRanges">) => {
   const first = section.ownedRanges
     .filter((range) => range.side === "new" && range.startLine !== undefined)
     .sort((a, b) => compare(a.path, b.path) || a.startLine! - b.startLine!)[0];
@@ -511,23 +601,28 @@ const byLines = (a: AnchorLines, b: AnchorLines) =>
  * Where each distinct requirement of a packet's version 4 units lands, one list per unit: once on
  * each unit where some section ties it to lines, anchored by the union of those sections' lines in
  * that unit, in line order, under the unit's first section in section order that ties it. A unit
- * whose sections hold it on no line gets none of it. A requirement no section of the packet ties to
- * a line is kept once, with no anchors (its unit as a whole), on the unit holding the packet's
- * first section that holds it, in the order units are listed in (path, then the new side's start
- * line; a tie keeps the earlier). The whole packet is read at once, since an Assess class can span
- * batches: reading groups follow directories, not Map groups. A unit's requirements keep the order
+ * whose sections hold it on no line gets none of it. Within each independently assessed batch,
+ * a requirement no section ties to a line is kept once, with no anchors (its unit as a whole),
+ * on the first section that holds it in the order units are listed in (path, then the new side's
+ * start line; a tie keeps the earlier). Sections without a checkpoint batch are placed together:
+ * earlier Assess classes could span batches. A unit's requirements keep the order
  * of their first appearance in its sections. Copies of one requirement are folded strictest first:
  * it agrees only when every copy agrees, is testable when any copy is, and its reason no test
  * applies is the first copy's that gives one; the placing section's copy gives the rest.
  */
-export const placeRequirements = (
-  units: ReadonlyArray<ReadonlyArray<PlacedSection>>,
+export const placeRequirements = <R extends Requirement>(
+  units: ReadonlyArray<ReadonlyArray<PlacedSection<R>>>,
 ) => {
   const occurrences = units.map((sections) =>
     sections.flatMap((section, at) =>
       (section.entry.assess?.easeOfValidation.requirements ?? []).map(
         (requirement) => ({
-          id: requirementIdentity(requirement),
+          id: JSON.stringify([
+            section.checkpointBatch,
+            section.conditions?.find((c) => namesCondition(requirement, c))
+              ?.conditionId,
+            requirementIdentity(requirement),
+          ]),
           section,
           at,
           requirement,
@@ -565,7 +660,7 @@ export const placeRequirements = (
       if (order < 0) home.set(o.id, here);
     }
   });
-  const withFold = (id: string, requirement: JudgedRequirement) => {
+  const withFold = (id: string, requirement: R) => {
     const fold = folded.get(id)!;
     return {
       ...requirement,
@@ -622,9 +717,12 @@ export const placeRequirements = (
  * `ownedPaths` are its own, from its sections blob; none leaves every record's currency unchecked.
  */
 export const sectionCheckpoints = (options: {
+  readonly attached?: ReadonlyMap<string, ReadonlyArray<string>>;
   readonly units: ReadonlyArray<{
     readonly sections: ReadonlyArray<PlacedSection>;
     readonly ownedPaths: ReadonlyArray<string>;
+    readonly listingTruncated?: boolean;
+    readonly conditionByProof?: ReadonlyMap<string, string>;
     /** The pins of the unit's batch. */
     readonly pins: ReadonlyArray<PinView>;
   }>;
@@ -651,13 +749,21 @@ export const sectionCheckpoints = (options: {
         [...new Set(unit.ownedPaths)],
         unit.pins,
         options.check,
+        options.attached,
+        unit.listingTruncated,
+        unit.conditionByProof,
       );
       return {
-        checkpoints: checkpoints.map((checkpoint, at): SectionCheckpoint => ({
-          ...checkpoint,
-          section: requirements[at]!.section,
-          cites: requirements[at]!.requirement.cites,
-        })),
+        checkpoints: checkpoints.map((checkpoint, at): SectionCheckpoint => {
+          const { section, requirement } = requirements[at]!;
+          const { clippedConditionId, cites } = requirement;
+          return {
+            ...checkpoint,
+            section,
+            ...(clippedConditionId === undefined ? {} : { clippedConditionId }),
+            cites,
+          };
+        }),
         proofCurrency,
       };
     }),

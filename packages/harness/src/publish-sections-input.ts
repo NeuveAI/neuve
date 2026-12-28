@@ -11,6 +11,7 @@ import {
   GapKind,
   ImpactEffect,
   Lane,
+  ManifestBatch,
   OwnedRange,
   SectionContent,
   SectionSide,
@@ -168,6 +169,7 @@ const SettledObligation = z.strictObject({
 });
 
 export const SettledBatch = z.strictObject({
+  checkpointScope: ManifestBatch.shape.checkpointScope,
   /** The Map group's label. */
   title: z.string(),
   focus: z.string(),

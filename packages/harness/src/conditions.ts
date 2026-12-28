@@ -5,7 +5,7 @@ import { conditionOverall } from "@neuve/review-rules";
 import { DONE_WHEN_LIMIT, type Frame } from "./frame.ts";
 import type { RunLogRecord } from "./run-log.ts";
 import { harnessActor, withRecords, type RunContext } from "./pipeline.ts";
-import { servesRow } from "./proof-state.ts";
+import { PROOF_WEAKEST, servesRow } from "./proof-state.ts";
 import type { ScopeSnapshot } from "./scope.ts";
 
 /**
@@ -192,48 +192,73 @@ export const conditionIdsOf = (
     }),
   );
 
-const skippedAt = (position: number) =>
+const skippedAt = (position: number): "past-the-limit" | "no-frame-row" =>
   position >= DONE_WHEN_LIMIT ? "past-the-limit" : "no-frame-row";
+
+/** The files a record naming this condition must remain current on across reviews. */
+export const attachedPathsByCondition = (
+  conditions: Pick<ReviewConditions, "attached">,
+) => {
+  const paths = new Map<string, Set<string>>();
+  for (const { conditionId, path } of conditions.attached)
+    paths.set(conditionId, (paths.get(conditionId) ?? new Set()).add(path));
+  return paths;
+};
 
 /** The ordered list before any batch publishes. A candidate is a link, never a proof judgment. */
 export const packetConditions = (
-  recorded: Conditions.Recorded,
+  recorded: ReviewConditions,
   frame: Pick<Frame, "doneWhen">,
   proofs: ReadonlyArray<Proofs.ProofRecordView>,
 ): PacketConditions => {
   const handles = new Set(conditionIdsOf(frame, recorded).values());
-  const ids = new Set(
-    recorded.conditions.map(({ conditionId }) => conditionId),
-  );
+  const attached = attachedPathsByCondition(recorded);
+  const named = new Set(proofs.map((p) => p.requirement.scopeItem));
+  const unmatched = new Set(proofs);
+  const rows = recorded.conditions.map(({ conditionId, text }, position) => ({
+    conditionId,
+    text,
+    ...(named.has(conditionId) && attached.has(conditionId)
+      ? { attachedPaths: [...attached.get(conditionId)!].sort() }
+      : {}),
+    ...(!handles.has(conditionId) ? { skipped: skippedAt(position) } : {}),
+    proofIds: proofs.flatMap((proof) => {
+      const { id, requirement } = proof;
+      if (
+        !servesRow(
+          {
+            id,
+            requirement: requirement.text,
+            scopeItem: requirement.scopeItem,
+          },
+          { conditionId, text, row: conditionId, requirements: [] },
+        )
+      )
+        return [];
+      unmatched.delete(proof);
+      return [id];
+    }),
+  }));
   return {
     inferred: Conditions.isProvisional(recorded),
     omitted: recorded.omitted.conditions,
-    rows: recorded.conditions.map(({ conditionId, text }, position) => ({
-      conditionId,
-      text,
-      ...(!handles.has(conditionId) ? { skipped: skippedAt(position) } : {}),
-      proofIds: proofs
-        .filter(({ id, requirement }) =>
-          servesRow(
-            {
-              id,
-              requirement: requirement.text,
-              scopeItem:
-                requirement.scopeItem && ids.has(requirement.scopeItem)
-                  ? requirement.scopeItem
-                  : null,
-            },
-            { conditionId, text, row: conditionId, requirements: [] },
-          ),
-        )
-        .map(({ id }) => id),
-    })),
+    rows,
+    ...(unmatched.size === 0
+      ? {}
+      : {
+          unmatched: [...unmatched].map(({ id, requirement }) => ({
+            proofId: id,
+            reason:
+              requirement.scopeItem == null
+                ? ("wording-differs" as const)
+                : ("names-no-condition-in-force" as const),
+          })),
+        }),
   };
 };
 
 /** The statuses a unit's row takes, and the proof states weakest first, for the overall figure. */
 const STATUS_WORST = ["not-met", "no-evidence", "met"] as const;
-const PROOF_WEAKEST = ["missing", "out-of-date", "thin", "proven"] as const;
 
 /** One unit's published row for a condition, in IDs and labels only. */
 export interface JudgedOnUnit {

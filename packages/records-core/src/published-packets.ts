@@ -14,6 +14,7 @@ import {
   FactsContent,
   GuidedContent,
   PacketManifest,
+  ProofInspection,
   SectionContent,
   SectionSide,
   Ulid,
@@ -21,7 +22,9 @@ import {
   lineCiteOf,
   phraseLinks,
   type ManifestBatch,
+  type CheckpointState,
   type ConditionGap,
+  type PacketConditions,
   type RejectedClaim,
   type ManifestUnit,
   type OwnedRange,
@@ -697,7 +700,7 @@ const deliveryCitationIds = (
     case "guided": {
       const rows = Array.isArray(v["rows"]) ? v["rows"] : [];
       const outside = Array.isArray(v["outside"]) ? v["outside"] : [];
-      // Guided can name more proof than fits on the assessment. proofIds lists candidates only.
+      // Guided can name more proof than fits on the assessment. A row's proofIds are candidates.
       const proof = (requirements: unknown) =>
         includeProof && Array.isArray(requirements)
           ? requirements.flatMap((r) => list(r?.proof))
@@ -718,6 +721,13 @@ const deliveryCitationIds = (
             : []),
           ...list(reading["cites"]),
           ...links(reading["text"]),
+          // Verify receives only cited records, even when it cannot inspect their contents.
+          ...(Array.isArray(row["inspections"])
+            ? row["inspections"].flatMap((inspection) => {
+                const read = safeRead(ProofInspection, inspection);
+                return read.success ? [read.data.proofId] : [];
+              })
+            : []),
           ...proof(row["requirements"]),
         ];
       });
@@ -1814,7 +1824,9 @@ export interface PublishedCondition {
     readonly required: boolean;
     readonly status: "met" | "not-met" | "no-evidence";
     readonly proofIds: ReadonlyArray<string>;
-    readonly proofState: "missing" | "thin" | "proven" | "out-of-date" | null;
+    readonly proofState: CheckpointState | null;
+    readonly proofNote?: string;
+    readonly inspections?: ReadonlyArray<ProofInspection>;
     readonly rejections: ReadonlyArray<RejectedClaim>;
   }>;
   readonly gaps: ReadonlyArray<{
@@ -1834,6 +1846,7 @@ export interface PublishedConditions {
   readonly cycleId: string;
   readonly inferred: boolean;
   readonly omitted: number;
+  readonly unmatched?: PacketConditions["unmatched"];
   readonly rows: ReadonlyArray<PublishedCondition>;
 }
 
@@ -1883,6 +1896,10 @@ const publishedConditions = (
           status,
           required: row.required !== false,
           proofState: row.proofState ?? null,
+          ...(row.proofNote === undefined ? {} : { proofNote: row.proofNote }),
+          ...(row.inspections === undefined
+            ? {}
+            : { inspections: row.inspections }),
           proofIds: row.proofIds ?? [],
           rejections: row.rejections ?? [],
         });
@@ -1910,6 +1927,9 @@ const publishedConditions = (
       cycleId: packet.attribution.cycleId,
       inferred: snapshot.inferred,
       omitted: snapshot.omitted,
+      ...(snapshot.unmatched === undefined
+        ? {}
+        : { unmatched: snapshot.unmatched }),
       rows: rows.map(({ skipped, gaps, units, ...row }) => ({
         ...row,
         units: [...units.values()],
@@ -2304,6 +2324,27 @@ export const retainProof = (packetId: string) =>
     return saved.filter((p) => p.result === "promoted").length;
   });
 
+/** Either run gap leaves absence unknown, even when some records were listed. */
+export const proofListingIssue = (kind: string | undefined) =>
+  kind === "proof-listing-failed"
+    ? "failed"
+    : kind === "proof-listing-truncated"
+      ? "truncated"
+      : undefined;
+
+export type ProofListingIssue = ReturnType<typeof proofListingIssue>;
+
+/** Frozen batches keep the listing of the run that published them. */
+export const proofListingsByRun = (
+  gaps: ReadonlyArray<Of<"gap.disclosed@1">>,
+) =>
+  new Map(
+    gaps.flatMap((gap) => {
+      const issue = proofListingIssue(gap.payload.kind);
+      return issue ? [[gap.attribution.runId, issue] as const] : [];
+    }),
+  );
+
 /** Reads a `packet.published@2`: its manifest's batches, each unit whole, and the gaps it names. */
 const readPacketV2 = (
   packet: Of<"packet.published@2">,
@@ -2348,11 +2389,20 @@ const readPacketV2 = (
         }
         return found;
       });
-    yield* gapsNamed(manifest?.gaps ?? [], "the manifest");
+    const listings = proofListingsByRun(
+      yield* gapsNamed(manifest?.gaps ?? [], "the manifest"),
+    );
+    const conditionByProof = new Map(
+      manifest?.conditions?.rows.flatMap(({ conditionId, proofIds }) =>
+        proofIds.map((id) => [id, conditionId] as const),
+      ),
+    );
     const batches: Array<ReadBatch> = [];
     const placing: Array<{
       readonly units: Array<ReadUnit>;
       readonly at: number;
+      readonly listingTruncated: boolean;
+      readonly conditionByProof?: ReadonlyMap<string, string>;
       readonly sections: ReadonlyArray<PlacedSection>;
       readonly ownedPaths: ReadonlyArray<string>;
       readonly pins: ReadonlyArray<PinView>;
@@ -2502,10 +2552,19 @@ const readPacketV2 = (
           for (const section of blobSections)
             if (!byKey.has(section.key)) byKey.set(section.key, section);
           const joined: PlacedSection[] = [];
-          for (const entry of judgements?.values() ?? []) {
-            const section = byKey.get(entry.key);
+          for (const judgement of judgements?.values() ?? []) {
+            const section = byKey.get(judgement.key);
             if (section)
-              joined.push({ entry, ownedRanges: section.ownedRanges });
+              joined.push({
+                entry: judgement,
+                ownedRanges: section.ownedRanges,
+                ...(entry.checkpointScope === "batch"
+                  ? {
+                      checkpointBatch: entry.batchId,
+                      conditions: manifest?.conditions?.rows,
+                    }
+                  : {}),
+              });
           }
           if (judged) {
             // An entry that did not decode was already disclosed.
@@ -2525,10 +2584,14 @@ const readPacketV2 = (
                 ...of,
               });
           }
-          // An assessment can span batches. Place requirements across the whole packet.
+          // A packet can contain both an earlier spanning assessment and independent batches.
           placing.push({
             units,
             at: units.length,
+            ...(entry.checkpointScope === "batch" ? { conditionByProof } : {}),
+            listingTruncated:
+              entry.publishedBy !== undefined &&
+              listings.get(entry.publishedBy.runId) === "truncated",
             pins,
             sections: joined,
             ownedPaths: ownedRanges.map((range) => range.path),
@@ -2627,7 +2690,17 @@ const readPacketV2 = (
       });
     }
     // Once over the whole packet, written back to each unit by its batch and place.
-    const placed = yield* sectionCheckpoints({ units: placing, check });
+    const placed = yield* sectionCheckpoints({
+      units: placing,
+      check,
+      attached: new Map(
+        manifest?.conditions?.rows.flatMap(({ conditionId, attachedPaths }) =>
+          attachedPaths === undefined
+            ? []
+            : [[conditionId, attachedPaths] as const],
+        ),
+      ),
+    });
     placing.forEach(({ units, at }, index) => {
       units[at] = { ...units[at]!, ...placed[index]! };
     });
