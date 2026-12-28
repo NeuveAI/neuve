@@ -1,3 +1,4 @@
+import { Meter } from "@ace/ui";
 import { age } from "@ace/ui/time";
 import { accountDescription, accountsCopy, accountTime, currentLimits } from "@neuve/runtime/account-wording";
 import { freshReport, remainingPercent } from "@neuve/runtime/allowance";
@@ -74,7 +75,7 @@ export function Limits({ accounts, loading, now = Date.now() }: {
 function Window({ window, now }: { window: LimitWindow; now: number }) {
 	const facts = windowFacts(window, now);
 	const used = window.status === "rejected" ? 100 : facts.left === undefined ? undefined : 100 - facts.left;
-	const track = "col-span-2 h-1.5 overflow-hidden rounded-full bg-muted @md:col-span-1";
+	const place = "col-span-2 @md:col-span-1";
 	return (
 		<div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 text-xs @md:grid-cols-[9rem_minmax(0,1fr)_8rem]">
 			<span className="min-w-0 [overflow-wrap:anywhere]">{facts.label}</span>
@@ -83,26 +84,18 @@ function Window({ window, now }: { window: LimitWindow; now: number }) {
 			>
 				{facts.amount}
 			</span>
-			{used === undefined ? <span aria-hidden className={track} /> : (
-				<span
-					role="meter"
+			{used === undefined ? <span aria-hidden className={`${place} h-1.5 rounded-full bg-muted`} /> : (
+				<Meter
 					aria-label={`${facts.label} used`}
-					aria-valuemin={0}
-					aria-valuemax={100}
-					aria-valuenow={used}
-					className={track}
-				>
-					<span
-						className={`block h-full rounded-full ${
-							window.status === "rejected" || used >= 90
-								? "bg-destructive"
-								: window.status === "warning" || used >= 75
-								? "bg-warning"
-								: "bg-foreground/70"
-						}`}
-						style={{ width: `${used}%` }}
-					/>
-				</span>
+					value={used}
+					format={{ style: "percent", maximumFractionDigits: 3, roundingMode: "trunc" }}
+					tone={window.status === "rejected" || used >= 90
+						? "destructive"
+						: window.status === "warning" || used >= 75
+						? "warning"
+						: "default"}
+					className={place}
+				/>
 			)}
 			<span className="col-span-2 text-muted-foreground @md:col-start-2 @md:col-end-4">
 				{window.resetsAt && (

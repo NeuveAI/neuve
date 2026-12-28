@@ -3,7 +3,6 @@ import {
 	createContext,
 	type CSSProperties,
 	type Dispatch,
-	type PointerEvent,
 	type ReactNode,
 	type Ref,
 	type SetStateAction,
@@ -20,6 +19,7 @@ import { useLocalAtom } from "../../hooks/use-local-atom";
 import { useMedia } from "../../hooks/use-media";
 import { media } from "../../lib/screens";
 import { useSuppressMotion } from "../../hooks/use-suppress-motion";
+import { ResizeGrip } from "../../ui/resize-grip";
 
 type ToggleContextValue = {
 	open: boolean;
@@ -38,10 +38,8 @@ type LeftWidthContextValue = {
 	setWidth: (value: number) => void;
 	/** Reset the width to its default. */
 	reset: () => void;
-	/** Signal the start of an interactive drag (disables the grid transition). */
-	begin: () => void;
-	/** Signal the end of an interactive drag. */
-	end: () => void;
+	/** Draw a width without keeping it, while the grip is dragged. */
+	show: (value: number) => void;
 };
 
 type LayoutContextValue = {
@@ -250,7 +248,6 @@ function Layout({
 	let rightCompact = !lg && layout.right.open;
 
 	let [internalWidth, setInternalWidth] = useLocalAtom(() => defaultLeftWidth);
-	let [resizing, setResizing] = useLocalAtom(() => false);
 	let rawWidth = leftWidth ?? internalWidth;
 	let width = clamp(rawWidth, minLeftWidth, maxLeftWidth);
 	let leftWidthValue = useMemo<LeftWidthContextValue>(() => {
@@ -265,8 +262,7 @@ function Layout({
 			max: maxLeftWidth,
 			setWidth: commit,
 			reset: () => commit(defaultLeftWidth),
-			begin: () => setResizing(true),
-			end: () => setResizing(false),
+			show: value => shell.current?.style.setProperty("--panel-left-width", `${value}px`),
 		};
 	}, [width, minLeftWidth, maxLeftWidth, defaultLeftWidth, leftWidth, onLeftWidthChange]);
 
@@ -322,8 +318,8 @@ function Layout({
 		>
 			<div
 				ref={shell}
-				data-resizing={resizing || undefined}
-				className="layout:shell p-2 relative h-full"
+				// The sidebar slides open and closed, but follows its grip at once.
+				className="layout:shell p-2 relative h-full in-[:root[style*=--resize-cursor]]:transition-none has-[>*>[data-slot=resize-grip]:focus-visible]:transition-none"
 				style={{ "--panel-left-width": `${width}px` } as CSSProperties}
 			>
 				{appearance === "native" && (
@@ -417,67 +413,38 @@ function LeftDivider() {
 	);
 }
 
-/** Cursor to show while dragging the left resize grip, based on the clamp bounds. */
-function resizeCursor(value: number, ctx: LeftWidthContextValue) {
-	if (value <= ctx.min) return "east";
-	if (value >= ctx.max) return "west";
-	return "col";
-}
-
-/** Draggable grip on the right edge of the left sidebar that resizes its width. */
+/** Grip on the right edge of the left sidebar that resizes its width. */
 function LeftResize() {
 	let left = useLayoutLeft();
 	let width = useLayoutLeftWidth();
 	let sm = useMedia(media.sm);
-	let start = useRef<{ x: number; width: number } | null>(null);
 
 	// The sidebar is a fixed grid column only on desktop; below `sm` it's an
 	// overlay of fixed size, so dragging doesn't apply.
 	if (!width || !sm) return null;
 
-	function down(event: PointerEvent<HTMLButtonElement>) {
-		if (!width || event.button !== 0) return;
-		event.preventDefault();
-		event.currentTarget.setPointerCapture(event.pointerId);
-		start.current = { x: event.clientX, width: width.width };
-		width.begin();
-		document.documentElement.dataset.sessionResize = "col";
-	}
-
-	function move(event: PointerEvent<HTMLButtonElement>) {
-		let origin = start.current;
-		if (!origin || !width) return;
-		let next = origin.width + (event.clientX - origin.x);
-		width.setWidth(next);
-		document.documentElement.dataset.sessionResize = resizeCursor(next, width);
-	}
-
-	function up(event: PointerEvent<HTMLButtonElement>) {
-		if (!start.current || !width) return;
-		start.current = null;
-		width.end();
-		delete document.documentElement.dataset.sessionResize;
-		event.currentTarget.releasePointerCapture?.(event.pointerId);
-	}
-
 	return (
-		<button
-			type="button"
+		<ResizeGrip
+			axis="col"
+			measure={() => ({
+				value: width.width,
+				min: width.min,
+				max: width.max,
+				show: width.show,
+				keep: width.setWidth,
+			})}
 			aria-label="Resize sidebar"
-			onPointerDown={down}
-			onPointerMove={move}
-			onPointerUp={up}
-			onPointerCancel={up}
+			aria-valuemin={width.min}
+			aria-valuemax={width.max}
+			aria-valuenow={width.width}
 			onDoubleClick={() => width.reset()}
 			// Hidden rather than unmounted when closed, so a focused grip is still inside the sidebar
 			// when it hands focus to its toggle.
 			className={cn(
-				"group absolute inset-y-0 right-0 z-10 hidden w-3 -outline-offset-2 cursor-col-resize touch-none select-none bg-transparent",
+				"absolute inset-y-0 right-0 z-10 hidden before:right-0 before:left-auto before:translate-x-0 before:bg-transparent",
 				left.open && "sm:block",
 			)}
-		>
-			<span className="pointer-events-none absolute inset-y-0 right-0 w-px bg-primary opacity-0 transition-opacity duration-150 group-hover:opacity-100" />
-		</button>
+		/>
 	);
 }
 
