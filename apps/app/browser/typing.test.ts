@@ -81,13 +81,22 @@ describeAce("Lists while typing", (use) => {
 	}));
 
 	// The menu leaves Option+Enter to the message box, which would send the half typed name.
-	test("Option+Enter picks from an open list, and does not send", use(async (page) => {
+	test("Option+Enter picks the current item of an open list, and does not send", use(async (page) => {
 		await empty(page);
 		await page.type("ask @neu");
 		await page.find("listbox");
 		await page.key("Enter", ALT);
 		await page.gone("listbox");
 		await becomes(page, "ask neuve");
+		await empty(page);
+		await page.type(":smi");
+		await page.find("listbox");
+		const first = await page.tab.evaluate<string>(`document.querySelector("[role=listbox] [role=option]").textContent`);
+		await page.key("ArrowDown");
+		await page.wait("another item current", async () => ![null, first].includes((await read(page)).current));
+		const { current } = await read(page);
+		await page.key("Enter", ALT);
+		await becomes(page, current!.split(" ")[0]!);
 	}));
 
 	// The menu knows a closed list by its place, so it must hear that the sent text is gone.
