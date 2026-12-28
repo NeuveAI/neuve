@@ -190,6 +190,17 @@ export const PROOF_WEAKEST = [
   "proven",
 ] as const;
 
+/** A disagreement about a larger set cannot be assigned to just the records that remain. */
+export const agreementFor = (
+  requirement: Pick<RowBasis["requirements"][number], "proof" | "agree">,
+  kept: ReadonlyArray<string>,
+) => {
+  return requirement.agree === false &&
+    requirement.proof.some((id) => id.trim() !== "" && !kept.includes(id))
+    ? null
+    : requirement.agree;
+};
+
 /** A later observation may replace a stale candidate, never a record an assessment still relies on. */
 const rowChecks = (row: RowBasis, proofs: ReadonlyMap<string, RowProof>) => {
   const served = new Map(
@@ -198,13 +209,16 @@ const rowChecks = (row: RowBasis, proofs: ReadonlyMap<string, RowProof>) => {
   const current = [...served.keys()].filter(
     (id) => served.get(id)?.currency === "current",
   );
-  const checks: RequirementProof[] = row.requirements.map((r) => ({
-    kinds: r.kinds,
-    proof: r.proof.filter((id) => served.has(id)),
-    agree: r.agree ?? null,
-    testable: r.testable ?? true,
-    untested: r.untested ?? "",
-  }));
+  const checks: RequirementProof[] = row.requirements.map((r) => {
+    const proof = r.proof.filter((id) => served.has(id));
+    return {
+      kinds: r.kinds,
+      proof,
+      agree: agreementFor(r, proof) ?? null,
+      testable: r.testable ?? true,
+      untested: r.untested ?? "",
+    };
+  });
   if (checks.length === 0)
     checks.push({
       proof: current.length > 0 ? current : [...served.keys()],
@@ -228,6 +242,13 @@ const support = (
   return { weakest, eligible: reasons.every(Checkpoints.canVerify) };
 };
 
+/** A keep can establish only the complete set of observations that was checked. */
+export const sameProof = (
+  proof: ReadonlyArray<string>,
+  checked: ReadonlyArray<string>,
+) =>
+  proof.length === checked.length && proof.every((id) => checked.includes(id));
+
 export const rowProofState = (
   row: RowBasis,
   proofs: ReadonlyMap<string, RowProof>,
@@ -244,7 +265,9 @@ export const rowProofState = (
     observation?.agree != null &&
     sufficient(checks, served, observation.credited)
       ? checks.map((r) =>
-          r.agree === false ? r : { ...r, agree: observation.agree },
+          r.agree !== false && sameProof(r.proof, observation.credited)
+            ? { ...r, agree: observation.agree }
+            : r,
         )
       : checks;
   const { weakest: reason } = support(resolved, served);

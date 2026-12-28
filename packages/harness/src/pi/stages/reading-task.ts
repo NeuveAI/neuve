@@ -63,6 +63,7 @@ import {
   attachedByPath,
   attachedPathsByCondition,
   conditionIdsOf,
+  conditionsFixed,
   packetConditions,
   cycleConditions,
 } from "../../conditions.ts";
@@ -1328,6 +1329,7 @@ const proofsFor = async (
   const conditions = new Set(
     inForce.conditions.map((condition) => condition.conditionId),
   );
+  const settled = afterFrame || conditionsFixed(ctx.cycleId, inForce);
   // The files each condition in force is attached to, by an earlier review.
   const attachedPaths = attachedPathsByCondition(inForce);
   const setAside = listed
@@ -1355,7 +1357,7 @@ const proofsFor = async (
   for (const proof of listed) {
     const byPath: Record<string, string> = {};
     const scopeItem = proof.requirement.scopeItem;
-    if (afterFrame && scopeItem != null && !conditions.has(scopeItem)) continue;
+    if (settled && scopeItem != null && !conditions.has(scopeItem)) continue;
     const alsoAttached = [
       ...(scopeItem == null ? [] : (attachedPaths.get(scopeItem) ?? [])),
     ];

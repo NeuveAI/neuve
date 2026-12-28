@@ -41,7 +41,11 @@ import {
   type ReadingIndex,
 } from "./answers.ts";
 import type { ReadingOutcome } from "./decide.ts";
-import { servesRow, testableRequirement } from "../proof-state.ts";
+import {
+  agreementFor,
+  servesRow,
+  testableRequirement,
+} from "../proof-state.ts";
 import {
   READING_RECIPE,
   READING_RECIPE_SCOPE_AND_TESTS,
@@ -90,7 +94,7 @@ export const READING_RETRIES = 1;
  * `LaneReviewStored`): one of both steps' key inputs (`stored`), so an output stored under an older
  * meaning is never reused as this one.
  */
-export const READING_STORED_VERSION = 4;
+export const READING_STORED_VERSION = 5;
 
 /**
  * The review that produced a stored reading: its run key (what a packet calls its review), the run,
@@ -411,9 +415,11 @@ export const assessStep = (p: {
       // Assess can precede Frame. Repair keeps requirement positions, even when it clips text.
       const given = result.repairedFrom ?? result.output;
       for (const [i, r] of stored.answer.requirements.entries()) {
-        const text = given?.requirements[i]?.t;
-        if (text !== undefined && text !== r.t)
-          r.wordingDigest = sha256Hex(text);
+        const original = given?.requirements[i];
+        if (!original) continue;
+        if (original.t !== r.t) r.wordingDigest = sha256Hex(original.t);
+        if (agreementFor(original, r.proof) === null)
+          r.agreementUnverified = true;
       }
       return stored;
     },
@@ -629,7 +635,10 @@ export const assessOutcomes = (
       };
     }),
   };
-  return outcomesOf(stored, assessExpand(answer, index, clipped));
+  return outcomesOf(
+    stored,
+    assessExpand(answer, index, clipped, stored.answer.requirements),
+  );
 };
 
 /** Each section's Lane review outcome from a stored step output and the plan: an unanswered section is not judged (`failed`). */

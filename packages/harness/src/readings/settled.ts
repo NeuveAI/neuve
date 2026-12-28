@@ -23,6 +23,7 @@ import {
   PROOF_WEAKEST,
   requirementsForRow,
   rowProofState,
+  sameProof,
   sufficient,
   type NamedProof,
   type RowProof,
@@ -1168,7 +1169,9 @@ const metChecks = (
         (check) => check.row === answer.row,
       )?.support;
       const agree =
-        support && sufficient(support.checks, support.records, credited)
+        support &&
+        sameProof(proofIds, credited) &&
+        sufficient(support.checks, support.records, credited)
           ? checked?.verify === "confirmed"
             ? true
             : checked?.verify === "refuted" && checked.conflict
@@ -1204,12 +1207,11 @@ const observedAssessment = (path: string, held: CollectedSection) => {
   const requirements = easeOfValidation.requirements.map((r) => {
     if (r.agree !== null) return r;
     const match = checks.find(
-      ({ condition, agree, proofIds, credited }) =>
+      ({ condition, agree, credited }) =>
         agree !== null &&
         condition &&
         Checkpoints.namesCondition(r, condition) &&
-        r.proof.length === proofIds.length &&
-        r.proof.every((id) => credited.includes(id)),
+        sameProof(r.proof, credited),
     );
     return match ? { ...r, agree: match.agree } : r;
   });

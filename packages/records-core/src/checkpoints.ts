@@ -534,7 +534,12 @@ type JudgedRequirement = NonNullable<
 /** Placement needs the same fields before and after the proof state is written. */
 type Requirement = Pick<
   JudgedRequirement,
-  "requirement" | "clippedConditionId" | "agree" | "testable" | "untested"
+  | "requirement"
+  | "clippedConditionId"
+  | "agree"
+  | "agreementUnverified"
+  | "testable"
+  | "untested"
 > & {
   readonly cites: ReadonlyArray<string>;
   readonly kinds: ReadonlyArray<ProofKind>;
@@ -656,13 +661,16 @@ export const placeRequirements = <R extends Requirement>(
   for (const o of occurrences.flat()) {
     if (o.requirement.anchors.length > 0) tied.add(o.id);
     const was = folded.get(o.id);
+    const agree = o.requirement.agreementUnverified
+      ? null
+      : o.requirement.agree;
     folded.set(o.id, {
       agree:
-        was?.agree === false || o.requirement.agree === false
+        was?.agree === false || agree === false
           ? false
           : was?.agree === null
             ? null
-            : o.requirement.agree,
+            : agree,
       testable: (was?.testable ?? false) || o.requirement.testable,
       untested: was?.untested || o.requirement.untested || undefined,
     });
