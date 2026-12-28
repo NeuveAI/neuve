@@ -97,8 +97,8 @@ export class BlobPruned extends Data.TaggedError("BlobPruned")<{
 }
 
 export interface PutRequest {
-  /** Derived captures must never restart an expired source's retention clock. */
-  readonly restore?: "never";
+  /** A capture part may be stored again only for a live source, using that source's age. */
+  readonly restore?: "never" | { readonly rawCapture: string };
   readonly bytes: Uint8Array;
   readonly mediaType: string;
   /** The producer sets the class; durable wins when the same bytes arrive as both. */
@@ -311,13 +311,19 @@ export const layerOnStorage = (location: StoreLocation) =>
           const hash = sha256Hex(request.bytes);
           const size = request.bytes.byteLength;
           const placement = size <= INLINE_MAX_BYTES ? "inline" : "file";
-          const at = new Date(yield* Clock.currentTimeMillis).toISOString();
+          const source =
+            typeof request.restore === "object"
+              ? request.restore.rawCapture
+              : undefined;
+          const now = new Date(yield* Clock.currentTimeMillis).toISOString();
           const content = placement === "inline" ? request.bytes : null;
           // Store new bytes ahead of this put's transaction. A caller may already hold a transaction.
           // Not when an eviction's removal of the hash is pending: that removal could delete them
           // before this row commits, so they are stored under the lock instead.
           // A store not yet migrated has no such table; the transaction's version gate says so.
+          // A capture can expire before commit. Its part must never land without a row.
           const storedAhead =
+            source === undefined &&
             placement === "file" &&
             Option.isNone(yield* inspect(hash)) &&
             !(yield* removalPending(hash).pipe(
@@ -327,6 +333,24 @@ export const layerOnStorage = (location: StoreLocation) =>
           return yield* sql.withTransaction(
             Effect.gen(function* () {
               yield* assertCompatible;
+              let at = now;
+              if (source !== undefined) {
+                const raw = yield* inspect(source);
+                if (
+                  Option.isNone(raw) ||
+                  source === hash ||
+                  request.retention !== "raw-capture"
+                )
+                  return yield* new CorruptRecord({
+                    message: "invalid capture part source",
+                  });
+                if (raw.value.prunedAt !== null)
+                  return yield* new BlobPruned({
+                    hash: source,
+                    prunedAt: raw.value.prunedAt,
+                  });
+                at = raw.value.capturedAt;
+              }
               const held = yield* inspect(hash);
               if (
                 request.restore === "never" &&
@@ -402,7 +426,14 @@ export const layerOnStorage = (location: StoreLocation) =>
                   ? { ...held.value, retention: "durable" }
                   : held.value,
               } satisfies PutResult;
-            }),
+            }).pipe(
+              Effect.tap(
+                Effect.gen(function* () {
+                  if (source !== undefined)
+                    yield* sql`INSERT OR IGNORE INTO raw_capture_parts (capture_hash, part_hash) VALUES (${source}, ${hash})`;
+                }),
+              ),
+            ),
           );
         });
 

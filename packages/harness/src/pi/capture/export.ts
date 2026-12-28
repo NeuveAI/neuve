@@ -221,17 +221,7 @@ export const sealCapturedDump = (
         };
       }
       const put = (request: Blobs.PutRequest) =>
-        Effect.gen(function* () {
-          const raw = yield* blobs.inspect(scan.rawCapture);
-          if (Option.isNone(raw) || raw.value.prunedAt !== null)
-            return yield* Effect.fail(
-              new DumpRefused({
-                capture: scan.rawCapture,
-                reason: "raw capture was pruned",
-              }),
-            );
-          return yield* blobs.put({ ...request, restore: "never" });
-        });
+        blobs.put({ ...request, restore: { rawCapture: scan.rawCapture } });
       for (const content of dump.contents) {
         yield* put({
           bytes: content.bytes,
@@ -1117,7 +1107,7 @@ export const inspectRawCapture = (
           bytes,
           mediaType: DUMP_MEDIA_TYPE,
           retention: "raw-capture",
-          restore: "never",
+          restore: { rawCapture },
         });
       return { record: sha256Of(bytes), basis: "legacy-certificates" as const };
     }

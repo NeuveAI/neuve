@@ -31,6 +31,7 @@ export const auditCapture = (input: {
     const repair =
       input.repair === true && disagrees
         ? yield* repairMark(
+            input.event.id,
             {
               rawCapture,
               detectorVersion: DETECTOR_VERSION,

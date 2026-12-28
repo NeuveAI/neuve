@@ -88,6 +88,16 @@ test("close files malformed raw bytes exactly and queues without inspecting", as
     value(await run(CaptureRecords.scanStatus(first.capture))).status,
   ).toBe("pending");
   expect(Exit.isFailure(await run(readCapturedDump(first.capture)))).toBe(true);
+  value(await run(scanCaptures(location)));
+  value(await run(scanCaptures(location)));
+  expect(
+    value(await run(CaptureRecords.scanStatus(first.capture))),
+  ).toMatchObject({
+    status: "refused",
+    attempts: 1,
+    reason: expect.stringContaining("invalid JSON"),
+  });
+  expect(Exit.isFailure(await run(readCapturedDump(first.capture)))).toBe(true);
 }, 120000);
 
 test("the isolated child scans after source removal; exports read its mark and audit repairs by superseding", async () => {
@@ -781,6 +791,10 @@ for (const order of ["before", "after"] as const) {
     const a = await file(order + "-a");
     value(await run(scanCaptures(location)));
     const original = await open(a);
+    const raw = value(
+      await run(Effect.flatMap(Blobs.BlobStore, (store) => store.get(a))),
+    );
+    if (raw._tag !== "Present") throw new Error("missing original source");
     const cutoff = Date.now();
     if (order === "before") await prune(cutoff);
     const b = await file(order + "-b");
@@ -788,6 +802,22 @@ for (const order of ["before", "after"] as const) {
     if (order === "after") await prune(cutoff);
     expect(Exit.isFailure(await run(readCapturedDump(a)))).toBe(true);
     const current = await open(b);
+    // Reusing even the exact manifest bytes as data cannot authorize the old filing.
+    value(
+      await run(
+        Effect.flatMap(Blobs.BlobStore, (store) =>
+          store.put({
+            bytes: raw.bytes,
+            mediaType: raw.blob.mediaType,
+            retention: "raw-capture",
+          }),
+        ),
+      ),
+    );
+    expect(Exit.isFailure(await run(readCapturedDump(a)))).toBe(true);
+    expect(value(await run(CaptureRecords.scanStatus(a))).status).toBe(
+      "refused",
+    );
     const shared = current.filter((file) =>
       original.some((prior) => prior.sha256 === file.sha256),
     );

@@ -122,8 +122,18 @@ export const markFor = (identity: string) =>
       : Effect.succeed(state.mark),
   );
 
+/** A restore after filing supplies bytes for another use, never authority for this scan. */
+export const currentSource = (rawCapture: string, filing: string) =>
+  Effect.flatMap(SqlClient, (sql) =>
+    sql`SELECT 1 FROM blobs WHERE hash=${rawCapture} AND pruned_at IS NULL
+    AND restored_after_seq < (SELECT seq FROM events WHERE id=${filing})`.pipe(
+      Effect.map((rows) => rows.length === 1),
+    ),
+  );
+
 /** A concurrent repair may only replace the mark the audit actually observed. */
 export const repairMark = (
+  filing: string,
   verdict: CaptureVerdict,
   expected: string | undefined,
   basis: z.infer<typeof CaptureScanBasis> = "source-scan",
@@ -132,6 +142,11 @@ export const repairMark = (
     const sql = yield* SqlClient;
     return yield* sql.withTransaction(
       Effect.gen(function* () {
+        if (!(yield* currentSource(verdict.rawCapture, filing)))
+          return {
+            repaired: false,
+            reason: "raw capture was pruned; repair not applied",
+          };
         const current = yield* markFor(verdict.rawCapture);
         if (current?.id !== expected)
           return {
@@ -196,7 +211,9 @@ export const scanStatus = (identity: string) =>
       envelope: string;
       lastError: string | null;
       prunedAt: string | null;
-    }>`SELECT j.job_seq,j.state,j.attempts,j.last_error,e.envelope,b.pruned_at FROM events e
+      replaced: number;
+    }>`SELECT j.job_seq,j.state,j.attempts,j.last_error,e.envelope,b.pruned_at,
+    b.restored_after_seq >= e.seq AS replaced FROM events e
     JOIN jobs j ON j.event_id=e.id AND j.kind='capture.scan' JOIN blobs b ON b.hash=json_extract(e.envelope,'$.payload.rawCapture')
     WHERE e.kind='capture.filed@1' AND json_extract(e.envelope,'$.payload.rawCapture')=${rawCapture} ORDER BY j.job_seq DESC LIMIT 1`;
     if (row === undefined) return { status: "unknown" as const };
@@ -217,6 +234,12 @@ export const scanStatus = (identity: string) =>
           observed.failure instanceof CaptureMarkConflict
             ? observed.failure.reason
             : "capture scan has not passed; export refused",
+      };
+    if (row.replaced)
+      return {
+        ...base,
+        status: "refused" as const,
+        reason: "raw capture was pruned; export refused",
       };
     if (row.prunedAt !== null)
       return {

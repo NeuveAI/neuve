@@ -483,15 +483,9 @@ export const fileRawCapture = (input: BuildInput) =>
             return yield* Effect.fail(
               new Error("raw capture blob unavailable before filing"),
             );
-          if (journal._tag === "Read" && journal.objects.size > 0) {
-            const parts = batch.filter(
-              (hash) =>
-                hash !== rawCapture &&
-                (hash === journalFile?.sha256 || journal.objects.has(hash)),
-            );
-            if (parts.length > 0)
-              yield* sql`INSERT OR IGNORE INTO raw_capture_parts ${sql.insert(parts.map((part_hash) => ({ capture_hash: rawCapture, part_hash })))}`;
-          }
+          const parts = batch.filter((hash) => hash !== rawCapture);
+          if (parts.length > 0)
+            yield* sql`INSERT OR IGNORE INTO raw_capture_parts ${sql.insert(parts.map((part_hash) => ({ capture_hash: rawCapture, part_hash })))}`;
         }
         yield* Log.append([
           {

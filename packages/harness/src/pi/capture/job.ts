@@ -10,6 +10,7 @@ import {
   DETECTOR_VERSION,
   markState,
   scanEvent,
+  currentSource,
   appendMark,
 } from "./records.ts";
 import { runScanProcess, ScanAttemptFailed } from "./process.ts";
@@ -116,9 +117,10 @@ export const captureScanHandler =
               Effect.gen(function* () {
                 const [record] =
                   yield* sql`SELECT 1 FROM blobs WHERE hash=${result.record} AND pruned_at IS NULL`;
-                const [source] =
-                  yield* sql`SELECT 1 FROM blobs WHERE hash=${event.payload.rawCapture} AND pruned_at IS NULL`;
-                if (record === undefined || source === undefined)
+                if (
+                  record === undefined ||
+                  !(yield* currentSource(event.payload.rawCapture, event.id))
+                )
                   return yield* Effect.fail(
                     new ScanAttemptFailed({
                       reason: "raw capture was pruned",
@@ -137,6 +139,8 @@ export const captureScanHandler =
                         retryable: false,
                       }),
                     );
+                  if (result.basis === "legacy-certificates")
+                    yield* sql`INSERT OR IGNORE INTO raw_capture_parts ${sql.insert(batch.map((part_hash) => ({ capture_hash: event.payload.rawCapture, part_hash })))}`;
                 }
                 const current = yield* markState(event.payload.rawCapture);
                 if (current.mark?.id !== previous?.id)
