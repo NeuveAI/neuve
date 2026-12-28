@@ -190,6 +190,10 @@ export interface LaneReviewGoal {
   }>;
 }
 
+/** The condition exactly as Lane review and its independent check read it. */
+export const conditionLine = (row: LaneReviewGoal["doneWhen"][number]) =>
+  `${oneLine(row.id)} ${row.from ? `[${oneLine(row.from)}] ` : ""}${oneLine(row.text)}`;
+
 /** The Lane review task: the goal and the done-when conditions first, then the reading. */
 export const laneReviewTask = (
   reading: Reading<"lane-review">,
@@ -202,12 +206,7 @@ export const laneReviewTask = (
       {},
       goal.doneWhen.length === 0
         ? "No conditions were selected for this reading."
-        : goal.doneWhen
-            .map(
-              (row) =>
-                `${oneLine(row.id)} ${row.from ? `[${oneLine(row.from)}] ` : ""}${oneLine(row.text)}`,
-            )
-            .join("\n"),
+        : goal.doneWhen.map(conditionLine).join("\n"),
     )}`,
     "Review every numbered section of this reading.",
     reading.text,

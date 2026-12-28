@@ -30,6 +30,7 @@ import {
   type CrossBatchReport,
 } from "../cross-batch-claims.ts";
 import { Frame } from "../../frame.ts";
+import { conditionIntroductions } from "../../scope.ts";
 import { lsTree, readBlobs, type TreeEntry } from "../../git-objects.ts";
 import {
   captureOutlineSource,
@@ -91,6 +92,7 @@ import {
   commentKey,
   metEvidence,
   reviewClaims,
+  type scopeGaps,
   type ClaimEvidence,
   type DefectEvidence,
 } from "../../readings/claims.ts";
@@ -334,6 +336,7 @@ export type ReadingTaskResult = {
     readonly key: string;
     readonly section: string;
     readonly verifyKey: string | null;
+    readonly scopeGap?: keyof typeof scopeGaps;
     /** False when the cut-off (or the run's stop) kept its check from running: not reached. */
     readonly reached: boolean;
   }>;
@@ -1579,6 +1582,30 @@ export const readingStep = async (
       ),
       p.effort,
     );
+  const claimScope = async (p: KindParams<"verify-claim">) => {
+    const request =
+      p.crossBatch === undefined || p.crossBatch.comment.kind === "defect"
+        ? await conditions()
+        : undefined;
+    const frame =
+      request && p.frame !== undefined ? await frameOf(p.frame) : undefined;
+    const introductions =
+      request &&
+      (await remembered(
+        ctx,
+        "condition-introductions",
+        (shared) =>
+          run(
+            withRecords(
+              ctx,
+              conditionIntroductions(ctx.repository, ctx.location, request),
+            ),
+            shared,
+          ),
+        signal,
+      ));
+    return { request, frame, introductions };
+  };
   const verifyClaim = async (
     p: KindParams<"verify-claim">,
     section: string,
@@ -1603,20 +1630,14 @@ export const readingStep = async (
             claimEvidence(ctx.repository, anchors, await view()),
             signal,
           );
-    const request =
-      p.crossBatch === undefined || p.crossBatch.comment.kind === "defect"
-        ? await conditions()
-        : undefined;
-    const frame =
-      request && p.frame !== undefined ? await frameOf(p.frame) : undefined;
+    const scope = await claimScope(p);
     return check(p, section, {
       comment,
       reading,
       evidence,
       found,
-      doneWhen: frame?.doneWhen.find(({ id }) => id === row),
-      request,
-      frame,
+      doneWhen: scope.frame?.doneWhen.find(({ id }) => id === row),
+      ...scope,
     });
   };
   if (input.kind === "verify-claim" && input.params.crossBatch !== undefined) {
@@ -1683,12 +1704,14 @@ export const readingStep = async (
         ),
         signal,
       );
+      const scope =
+        row.conditionId === undefined ? undefined : await claimScope(p);
       return check(p, section, {
         met: claim,
         condition: row.text,
-        ...(row.conditionId === undefined
-          ? {}
-          : selectedSource(await conditions())(row.text, row.conditionId)),
+        ...scope,
+        ...(scope?.request &&
+          selectedSource(scope.request)(row.text, row.conditionId)),
         excerpts,
       });
     }
@@ -2300,13 +2323,12 @@ export const readingTask = (
         cause: second.state === "failed" ? "failed" : "not-reached",
       });
     }
-    const claimRecords: Array<StageRecord | undefined> = [];
+    const claimOutcomes: Array<TaskOutcome<StageRecord> | undefined> = [];
     for (const claim of claims)
-      claimRecords.push(
-        claim.task === null
-          ? undefined
-          : settledRecord(await outcomeOf(claim.task)),
+      claimOutcomes.push(
+        claim.task === null ? undefined : await outcomeOf(claim.task),
       );
+    const claimRecords = claimOutcomes.map(settledRecord);
     return {
       kind: input.kind,
       group: input.group,
@@ -2315,7 +2337,11 @@ export const readingTask = (
       ),
       claims: claims.map((claim, at) => {
         const record = claimRecords[at];
+        const gap = failureLabel(claimOutcomes[at]);
         return {
+          ...(gap === "MissingDigest" || gap === "ScopeTooLarge"
+            ? { scopeGap: gap }
+            : {}),
           key: claim.key,
           section: claim.section,
           verifyKey:

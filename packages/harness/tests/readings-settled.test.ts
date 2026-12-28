@@ -217,6 +217,7 @@ const build = (options: {
   readonly frame?: GuidedFrame;
   /** The proof record IDs a cite may name; p1 and p2 when absent. */
   readonly proofs?: ReadonlySet<string>;
+  readonly scopeNotes?: ReadonlyMap<string, string> | undefined;
   readonly proofListingGap?: Parameters<
     typeof settledBatches
   >[0]["proofListingGap"];
@@ -246,6 +247,7 @@ const build = (options: {
       sections: decided.sections,
       collected,
       conditionIds: options.conditionIds,
+      scopeNotes: options.scopeNotes,
       proofListingGap: options.proofListingGap,
       attached: options.attached,
       proofs: options.proofs ?? new Set(["p1", "p2"]),
@@ -2338,8 +2340,10 @@ test.each([
 const conditionGaps = (
   collected: ReadonlyMap<string, CollectedSection>,
   pluralPath = drop.path,
+  scopeNotes?: ReadonlyMap<string, string>,
 ) => {
   const batch = build({
+    scopeNotes,
     groups: [group("m1", [count.path], linked.doneWhen)],
     frame: FRAME,
     collected,
@@ -2466,6 +2470,26 @@ test.each(["unconfirmed", "not-reached", "no stored claim"] as const)(
     ]);
   },
 );
+
+// A missing subject is a limit on this check. It says nothing about the linked observations.
+test("only the unconfirmed claim carries its scope gap", () => {
+  const collected = checkedRows("unconfirmed");
+  const id = collected.get(count.key)!.claims[0]!.id;
+  const note = "The originating request digest was unavailable.";
+  const notes = new Map([[id, note]]);
+  const { gaps, row } = conditionGaps(collected, drop.path, notes);
+  expect(gaps).toEqual([
+    countGap(
+      "unconfirmed",
+      'The check could not confirm the condition "Count returns the number of parsed items.", so it reads no evidence. ' +
+        note,
+    ),
+  ]);
+  expect(row.proofIds).toEqual(["p1", "p2"]);
+  expect(conditionGaps(checkedRows("refuted"), drop.path, notes).gaps).toEqual([
+    refutedGap,
+  ]);
+});
 
 test("an unserved condition takes precedence over an unconfirmed met", () => {
   const collected = checkedRows("unconfirmed", { served: false });

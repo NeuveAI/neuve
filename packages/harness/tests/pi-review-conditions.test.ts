@@ -34,6 +34,7 @@ import { testProof } from "../../records-core/tests/new-shape-support.ts";
 import type { AssessTestedAnswer } from "../src/readings/answers.ts";
 import { recordedLane, type RecordedEntry } from "../src/lane-rule.ts";
 import { describePacket } from "../src/packet-view.ts";
+import { ClaimStored } from "../src/readings/claims.ts";
 import { VERIFY_INPUT_CHARS } from "../src/verify.ts";
 import {
   runReview,
@@ -451,20 +452,23 @@ test("a review judges its cycle's recorded conditions by id, and proof counts on
   // Verify sees each observation once. The proposal and recorder's conclusions stay
   // with the reading and the recorded proof, outside the question it must decide.
   const reading = "The function returns the name in the greeting.";
-  expect(task).toContain(
-    JSON.stringify({ path: "src/greet.ts", row: "D1", from: "plan.md" }),
-  );
+  expect(task).toContain("src/greet.ts\nD1 [plan.md] " + STATED[0]);
   expect(task).not.toContain(reading);
-  for (const [name, kind] of [
+  const checksByName = [
     ["name-test", "test-run"],
     ["name-types", "static-analysis"],
     ["name-log", "log"],
     ["name-screen", "screenshot"],
     ["name-trace", "telemetry"],
-  ] as const) {
-    expect(task).toContain(proofs[name]!);
-    expect(task).toContain(`"kind":"${kind}"`);
-    expect(task).toContain(`Check ${name}`);
+  ] as const;
+  const ordered = checksByName.toSorted(([a], [b]) =>
+    proofs[a]!.localeCompare(proofs[b]!),
+  );
+  for (const [name, kind] of ordered) {
+    expect(task).not.toContain(proofs[name]!);
+    expect(
+      task.split(kind + "\nRequirement: Check " + name + "\nArtefact:\n"),
+    ).toHaveLength(2);
     expect(task).not.toContain(`${name}: the check passed.`);
     expect(task).toContain(
       name === "name-log" || name === "name-screen"
@@ -472,21 +476,13 @@ test("a review judges its cycle's recorded conditions by id, and proof counts on
         : `${name} ok`,
     );
   }
-  const offered = [
-    "name-test",
-    "name-types",
-    "name-log",
-    "name-screen",
-    "name-trace",
-  ]
-    .map((name) => proofs[name]!)
-    .sort();
-  const positions = offered.map((id) => task.indexOf(id));
+  const offered = ordered.map(([name]) => proofs[name]!);
+  const positions = ordered.map(([name]) => task.indexOf("Check " + name));
   expect(positions).toEqual(positions.toSorted((a, b) => a - b));
-  for (const id of offered) expect(task.split(id)).toHaveLength(2);
   expect(task).not.toContain("name-log ok");
   expect(task).not.toContain("name-screen ok");
-  expect(task).not.toContain(proofs["exit-test"]!);
+  expect(task).not.toContain("Check exit-test");
+  expect(task).not.toContain("exit-test ok");
   keep("met-check.json", checks);
   const rows = await publishedRows(result);
   const row = (handle: string) => rows.find((entry) => entry["row"] === handle);
@@ -1347,15 +1343,22 @@ test("the seventh stated condition carries its own proof to Verify and publicati
   expect(result.outcome.status).toBe("completed");
   expect(callsOf(result)["frame"]).toBe(1);
   const task = (agent: string) =>
-    textOf(result.sent.find((call) => call.agent.startsWith(agent))!.messages);
+    linesOf(
+      result.sent.find((call) => call.agent.startsWith(agent))!.messages,
+    ).join("\n");
   expect(task("frame")).toContain(lines[6]!);
   expect(task("map")).toContain(lines[6]!);
   expect(task("assess.")).not.toContain(lines[6]!);
   expect(task("lane-review.")).toContain(`D5 [plan.md] ${lines[6]}`);
   expect(task("lane-review.")).not.toContain("No conditions were selected");
-  expect(task("verify.claim.")).toContain(`Done-when condition: ${lines[6]}`);
+  expect(task("verify.claim.")).toContain(
+    "src/greet.ts\nD5 [plan.md] " + lines[6],
+  );
   expect(task("verify.claim.")).not.toContain(lines[4]!);
-  for (const id of cites) expect(task("verify.claim.")).toContain(id);
+  for (const kind of ["test-run", "static-analysis"])
+    expect(task("verify.claim.")).toContain(
+      kind + " ok at " + result.manifest.range.headOid + " for " + ids[6],
+    );
   const packet = await runIn(records!)(PublishedPackets.readStanding(cycleId));
   expect(describePacket(packet!).join("\n")).toContain(
     "A named caller receives a greeting.",
@@ -1365,7 +1368,13 @@ test("the seventh stated condition carries its own proof to Verify and publicati
   expect(rows?.[4]?.gaps).toMatchObject([{ reason: "past-the-limit" }]);
   expect(rows?.[5]?.gaps).toMatchObject([{ reason: "no-frame-row" }]);
   expect(rows?.[6]?.units).toMatchObject([
-    { status: "met", proofIds: [...cites].sort() },
+    {
+      status: "met",
+      proofIds: [...cites].sort(),
+      inspections: cites
+        .toSorted()
+        .map((proofId) => ({ proofId, status: "inspected" })),
+    },
   ]);
   const judged = judgedRows(result);
   expect(judged[4]?.["why"]).toBe("past-the-limit");
@@ -1478,17 +1487,21 @@ test.each(["heading", "file", "single plan", "directory"] as const)(
           text: STATED[0],
           status: local ? "met" : "no-evidence",
           proofState: local ? "proven" : "thin",
+          proofIds: cites.toSorted(),
+          inspections: cites
+            .toSorted()
+            .map((proofId) => ({ proofId, status: "inspected" })),
         },
       ]);
       const sent = (name: string) =>
         result.sent
           .filter(({ agent }) => agent.startsWith(name))
-          .map(({ messages }) => textOf(messages));
+          .map(({ messages }) => linesOf(messages).join("\n"));
       const label =
         by === "heading"
           ? `plan.md · ${heading}`
           : by === "file"
-            ? `${subject}.md · Done when`
+            ? `File ${local ? 2 : 1} · ${subject}.md · Done when`
             : by === "directory"
               ? `${subject}/plan.md`
               : `${subject}.md`;
@@ -1501,10 +1514,11 @@ test.each(["heading", "file", "single plan", "directory"] as const)(
       for (const task of checks) observed.push([task, label]);
     }
     for (const [task, label] of observed) {
-      expect(task).toContain(label);
+      expect(task).toContain("src/greet.ts\nD1 [" + label + "] " + STATED[0]);
       expect(task).not.toContain("/private/");
       expect(task).not.toContain("Change the help page.");
-      for (const proof of cites) expect(task).toContain(proof);
+      expect(task).toContain("PASS local command greets Ada");
+      expect(task).toContain("local command printed Hi Ada");
     }
   },
   120_000,
@@ -2565,10 +2579,26 @@ for (const fixed of [true, false])
         active = await infer(first, text);
         const other = await infer(second, "Blank names are refused.");
         await openOnBranch(records, cycleId, input, fixed ? [text] : []);
-        const prove = (kind: "test-run" | "log" | "telemetry", id: string) =>
-          recordProof(records!, input, input.headOid, kind, id, "src/greet.ts");
-        pair.push(await prove("test-run", active), await prove("log", active));
-        retired = await prove("telemetry", other);
+        const prove = (
+          kind: "test-run" | "log" | "telemetry",
+          id: string,
+          observation: string,
+        ) =>
+          recordProof(
+            records!,
+            input,
+            input.headOid,
+            kind,
+            id,
+            "src/greet.ts",
+            undefined,
+            observation,
+          );
+        pair.push(
+          await prove("test-run", active, "PASS greeting for ada@example.org"),
+          await prove("log", active, "Printed Hi ada@example.org"),
+        );
+        retired = await prove("telemetry", other, "Blank name refused.");
         return input.config;
       },
       answer: (agent, messages, hunks) => {
@@ -2589,8 +2619,26 @@ for (const fixed of [true, false])
       agent.startsWith("verify.claim."),
     );
     expect(checked).toHaveLength(1);
-    for (const id of pair) expect(textOf(checked[0]!.messages)).toContain(id);
-    expect(textOf(checked[0]!.messages)).not.toContain(retired);
+    const task = linesOf(checked[0]!.messages).join("\n");
+    const ids = pair.toSorted();
+    const bodies = ids.map((id) =>
+      id === pair[0]
+        ? "test-run\nArtefact:\nPASS greeting for <email>\n"
+        : "log\nArtefact:\nPrinted Hi <email>\n",
+    );
+    expect(task).toContain(bodies.join(""));
+    expect(task).not.toContain("ada@example.org");
+    expect(task).not.toContain("Blank name refused.");
+    const checks = await result.lookup("harness.verify-claim");
+    expect(checks).toHaveLength(1);
+    const inspections = ids.map((proofId) => ({
+      proofId,
+      status: "inspected",
+    }));
+    expect(await result.read(checks[0]!.key, ClaimStored)).toMatchObject({
+      inspections,
+      observed: ids,
+    });
     const packet = await runIn(records!)(
       PublishedPackets.readStanding(cycleId, {
         repository: join(where, "repo"),
@@ -2604,7 +2652,12 @@ for (const fixed of [true, false])
     ]);
     expect(section.lane?.applied).toBe("human-suggested");
     expect(packet.conditions?.rows).toMatchObject([
-      { conditionId: active, units: [{ status: "met", proofState: "proven" }] },
+      {
+        conditionId: active,
+        units: [
+          { status: "met", proofState: "proven", proofIds: ids, inspections },
+        ],
+      },
     ]);
     expect(packet.conditions?.unmatched).toEqual([
       { proofId: retired, reason: "names-no-condition-in-force" },

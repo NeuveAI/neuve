@@ -74,7 +74,13 @@ import type {
   SettledBriefings,
 } from "./briefing-settle.ts";
 import type { LaneReviewJudgement } from "./answers.ts";
-import { ClaimStored, claimKey, claimVerdict, reviewClaims } from "./claims.ts";
+import {
+  ClaimStored,
+  claimKey,
+  claimVerdict,
+  reviewClaims,
+  scopeGaps,
+} from "./claims.ts";
 import {
   gapKindOf,
   type CarriedFrom,
@@ -1394,6 +1400,7 @@ export const readingsPort = (
     const stages: Array<StageRecord> = [];
     const stepKeys: Array<string> = [];
     const verifyKeys: Array<string> = [];
+    const scopeNotes = new Map<string, string>();
     const figures: Array<Record<string, unknown>> = [];
     const calls: Array<Record<string, unknown>> = [];
     const reviewComments = new Map<string, LaneReviewJudgement>();
@@ -1701,6 +1708,8 @@ export const readingsPort = (
         >();
         for (const claim of result.claims) {
           if (claim.verifyKey !== null) verifyKeys.push(claim.verifyKey);
+          if (claim.scopeGap)
+            scopeNotes.set(claim.key, scopeGaps[claim.scopeGap]);
           if (checked.has(claim.key)) continue;
           const stored =
             claim.verifyKey === null
@@ -1952,6 +1961,7 @@ export const readingsPort = (
       collected,
       proofs: proofIds,
       proofRecords: proofs,
+      scopeNotes,
       proofListingGap,
       ...(dropped === false ? {} : { dropped: true }),
       ...(briefings === undefined ? {} : { briefings }),

@@ -3212,19 +3212,142 @@ const metResult = (
     }),
   );
 
+// A carried request may change only the caller named in the opening or the exclusions.
+// Both checks must see the actual words. Evidence alone cannot restore the missing subject.
+test("Verify keeps the recorded subject separate from the observed result", () => {
+  const condition = "An empty name is rejected.";
+  const from = "plan.md";
+  const sourceRef = { path: from, section: "Done when", sectionId: null };
+  const path = "src/greet.ts";
+  const met = metClaim(
+    path,
+    { row: "D1", status: "met", cites: ["log"] },
+    { rowProofs: [{ row: "D1", state: "thin", proofIds: ["log"] }] },
+  );
+  const check = (
+    kind: "met" | "defect",
+    lead?: string,
+    exclusion = "",
+    section = "Out of scope",
+  ) => {
+    const input = {
+      key: met.key,
+      section: "greet",
+      turnLimit: 1,
+      introductions: new Map(lead === undefined ? [] : [[from, lead]]),
+      request: {
+        branchCycle: 1,
+        writtenAt: "cycle-open" as const,
+        conditions: [
+          {
+            text: condition,
+            conditionId: "c1",
+            source: "request-digest" as const,
+            sourceRef,
+            applicableKinds: [],
+            carriedFrom: null,
+          },
+        ],
+        outOfScope: exclusion
+          ? [
+              {
+                itemId: "x",
+                text: exclusion,
+                sourceRef: { ...sourceRef, section },
+              },
+            ]
+          : [],
+        omitted: { conditions: 0, outOfScope: 0 },
+      },
+    };
+    return kind === "met"
+      ? claimVerifyStep({
+          ...input,
+          met,
+          condition,
+          from,
+          excerpts: [
+            {
+              heading: "log\nArtefact:\n",
+              text: "local exit 2\n",
+              inspection: { proofId: "log", status: "inspected" },
+            },
+          ],
+        })
+      : claimVerifyStep({
+          ...input,
+          comment: {
+            path,
+            side: "new",
+            startLine: 2,
+            endLine: 2,
+            text: "Hosted callers cannot sign in.",
+            fails: "No guest greeting.",
+          },
+          reading: { text: "2: if (!name) exit(2)" },
+        });
+  };
+  const local = "Reject empty names for local callers only.";
+  const hosted = "Reject empty names for hosted callers only.";
+  const excluded = "Changes to the hosted caller.";
+  for (const kind of ["met", "defect"] as const) {
+    const step = check(kind, local);
+    expect(step.spec.task).toContain("Scope: " + local);
+    expect(keyOf(step)).toBe(keyOf(check(kind, local)));
+    expect(keyOf(step)).not.toBe(keyOf(check(kind, hosted)));
+    const limited = check(kind, local, excluded);
+    expect(limited.spec.task).toContain(
+      "Excluded: " + (kind === "met" ? "" : "[plan.md] ") + excluded,
+    );
+    expect(keyOf(limited)).not.toBe(
+      keyOf(check(kind, local, "Changes to the local caller.")),
+    );
+    expect(
+      check(kind, local, excluded, "Mobile · Out of scope").spec.task,
+    ).toContain("Excluded: [plan.md · Mobile · Out of scope] " + excluded);
+  }
+  expect(check("met", local).spec.task).toContain(
+    path +
+      "\nD1 [plan.md] " +
+      condition +
+      "\nlog\nArtefact:\nlocal exit 2\nScope: " +
+      local,
+  );
+  expect(() => check("met")).toThrow("originating request digest");
+  expect(() =>
+    check("met", hosted, excluded.repeat(VERIFY_INPUT_CHARS / 10)),
+  ).toThrow("full scope did not fit");
+  const source = check("defect").spec.task;
+  expect(source).toContain("2: if (!name) exit(2)");
+  expect(source).toContain("[Some request clauses omitted.]");
+});
+
 // A claimed result can occur in an assertion, in a different artefact, or past a cut.
 // Only the matching complete body can contribute proof, even when marked as supporting it.
 test("a met check credits exact results in the corresponding inspected artefact only", () => {
   const ids = ["test", "log"];
   const results = ["PASS counts all items", "returned 2"];
-  const step = metCheck(
-    ids,
-    ids.map((proofId, i) => ({
-      heading: "Recorder says returned 3\n",
-      text: `run\n${results[i]}\n`,
-      inspection: { proofId, status: "inspected" as const },
-    })),
-  );
+  const withCitations = (proofs: string[]) =>
+    metCheck(
+      proofs,
+      proofs.map((proofId, i) => ({
+        heading: "Recorder says returned 3\n",
+        text: `run\n${results[i]}\n`,
+        inspection: { proofId, status: "inspected" as const },
+      })),
+    );
+  const step = withCitations(ids);
+  // Identical displayed bodies with new bindings cannot reuse the former proof IDs.
+  const swapped = withCitations(ids.toReversed());
+  expect(swapped.spec.task).toBe(step.spec.task);
+  expect(keyOf(swapped)).not.toBe(keyOf(step));
+  expect(
+    metResult(
+      swapped,
+      false,
+      results.map((excerpt) => ({ excerpt, outcome: "supports" })),
+    ).observed,
+  ).toEqual(ids.toReversed());
   const checked = (...excerpts: string[]) =>
     metResult(
       step,
@@ -3473,7 +3596,13 @@ test("Verify sees masked outcomes without the recorder's answer and discloses un
     "image/png",
   );
   const records = [
-    await proof("test", "Counted 3 for example@company.com", "test-run"),
+    {
+      ...(await proof("test", "Counted 3 for example@company.com", "test-run")),
+      requirement: {
+        text: "Count for example@company.com\nnext",
+        scopeItem: null,
+      },
+    },
     screen,
     await proof("video", "private pixels", "video", "video/mp4"),
     pruned,
@@ -3508,7 +3637,9 @@ test("Verify sees masked outcomes without the recorder's answer and discloses un
   expect(step.spec.task.length).toBeLessThanOrEqual(VERIFY_INPUT_CHARS);
   expect(step.spec.task).not.toContain("Count is three.");
   expect(step.spec.task.split("Count all items.")).toHaveLength(2);
-  expect(step.spec.task).toContain("Counted 3 for <email>");
+  expect(step.spec.task).toContain(
+    "test-run\nRequirement: Count for <email>⏎next\nArtefact:\nCounted 3 for <email>",
+  );
   expect(step.spec.task).toContain("sk-<masked>\n[context truncated]");
   expect(step.spec.task).not.toContain("example@company.com");
   expect(step.spec.task).not.toContain("private pixels");

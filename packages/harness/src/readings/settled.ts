@@ -1610,6 +1610,8 @@ export interface SettledInput {
   readonly proofs: ReadonlySet<string>;
   /** Currency by file when Records folds different copies of the same requirement. */
   readonly proofRecords?: ReadonlyMap<string, ReadonlyMap<string, RowProof>>;
+  /** Why a proposed met claim could not be checked against the full request. */
+  readonly scopeNotes?: ReadonlyMap<string, string> | undefined;
   readonly proofListingGap?: RunGap | undefined;
   /**
    * The readings' plan was dropped, so no reading was made and the run's gap says why
@@ -3299,12 +3301,18 @@ export const settledBatches = (input: SettledInput): SettledOutput => {
         disclosed.add(id);
         const [prefix, ending] = CONDITION_GAP[reason];
         const { inspections, proofIds } = row;
-        const suffix =
-          reason === "unconfirmed" &&
-          inspections?.length &&
-          proofIds?.some((id) => !inspections.some((i) => i.proofId === id))
-            ? `${ending} Some linked records have no inspection result.`
-            : ending;
+        let suffix: string = ending;
+        if (reason === "unconfirmed") {
+          const note = row.rejections
+            ?.map((r) => input.scopeNotes?.get(r.claimId))
+            .find(Boolean);
+          if (note) suffix += " " + note;
+          if (
+            inspections?.length &&
+            proofIds?.some((id) => !inspections.some((i) => i.proofId === id))
+          )
+            suffix += " Some linked records have no inspection result.";
+        }
         const text = clipText(row.text, 2_000 - prefix.length - suffix.length);
         gaps.push({
           key: `review-gap:${unitTag(unit)}:${id}`,

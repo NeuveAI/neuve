@@ -47,9 +47,9 @@ const indentOf = (line: string) =>
 /**
  * The list items under the headings `wanted` matches, to the next heading of the same or a higher
  * level. Only the section's outermost items are items: one indented deeper than the section's first
- * item is a detail of the item above it, never one of its own. A deeper heading that `unwanted`
- * matches takes its own section out, so a list of what is left out, written under "Done when", is
- * no part of it. Lines inside a fenced code block are text, never items. Either line ending is read.
+ * item is a detail of the item above it, never one of its own. A heading that `unwanted` matches
+ * excludes its whole section, including any nested checklist, even before the first wanted heading.
+ * Lines inside a fenced code block are text, never items. Either line ending is read.
  */
 const itemsUnder = (text: string, wanted: RegExp, unwanted?: RegExp) => {
   const out: Array<ChecklistItem> = [];
@@ -82,7 +82,7 @@ const itemsUnder = (text: string, wanted: RegExp, unwanted?: RegExp) => {
       headings.push(digest ? "" : title);
       if (excluded !== undefined && depth <= excluded) excluded = undefined;
       if (open !== undefined && depth <= open.level) open = undefined;
-      if (open !== undefined && unwanted?.test(title) === true)
+      if (unwanted?.test(title) === true)
         excluded = Math.min(excluded ?? depth, depth);
       else if (excluded === undefined && wanted.test(title))
         open = { level: depth, heading: title };

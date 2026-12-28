@@ -31,7 +31,12 @@ import {
 import { conditionsJudged, overallFigure } from "../src/conditions.ts";
 import { defaultConfig } from "../src/config.ts";
 import { requestReview } from "../src/request.ts";
-import { type LocalScopeRead, statedScope } from "../src/scope.ts";
+import {
+  conditionIntroductions,
+  keepLocalScope,
+  readLocalScope,
+  statedScope,
+} from "../src/scope.ts";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -139,7 +144,18 @@ const fixture = () => {
           event.kind === "cycle.conditions-recorded@1" ? [event] : [],
         ),
     );
-  return { repository, base, head, commit, git, read, request, run, events };
+  return {
+    repository,
+    location,
+    base,
+    head,
+    commit,
+    git,
+    read,
+    request,
+    run,
+    events,
+  };
 };
 
 test("the checklist finder gives each line whole, and what the plan leaves out", () => {
@@ -184,6 +200,10 @@ test("a sub-item under a condition is part of it, not a condition", () => {
 // can no longer be left to a model to sort out.
 test("the finder leaves out what a sub-heading marks out of scope and what a code fence holds, and reads either line ending", () => {
   const plan = [
+    "## Out of scope",
+    "### Acceptance for hosted callers",
+    "- A.",
+    "- Hosted only.",
     "## Callers",
     "### Done when",
     "- A.",
@@ -213,7 +233,7 @@ test("the finder leaves out what a sub-heading marks out of scope and what a cod
   ];
   for (const ending of ["\n", "\r\n"]) {
     const text = plan.join(ending);
-    // A heading qualifies its descendants only, even after a fence or a skipped level.
+    // The earlier excluded A must not claim the later condition before Records deduplicates it.
     expect(
       doneWhenItems(text).map(({ text, heading }) => [text, heading]),
     ).toEqual([
@@ -224,6 +244,8 @@ test("the finder leaves out what a sub-heading marks out of scope and what a cod
     expect(
       outOfScopeItems(text).map(({ text, heading }) => [text, heading]),
     ).toEqual([
+      ["A.", "Out of scope · Acceptance for hosted callers"],
+      ["Hosted only.", "Out of scope · Acceptance for hosted callers"],
       ["Not C.", "Callers · Done when · Out of scope · Hosted"],
       ["Not E.", "Out of scope"],
     ]);
@@ -1296,7 +1318,7 @@ test("a condition attached on a branch is not attached again by a later cycle", 
 
 // Why: work with no ticket or plan is scoped by a digest the implementer writes of the person's
 // request. Its lines are recorded as the digest's, so a reader can tell them from a plan's.
-test("a named file whose first heading is Request digest is recorded as the request digest's, any other as a checklist", () => {
+test("a named file whose first heading is Request digest is recorded as the request digest's, any other as a checklist", async () => {
   const digest =
     "# Request digest\n\nLet a caller greet someone by name.\n\n## Done when\n\n- The greeting prints the name.\n\n## Out of scope\n\n- Localised greetings.\n";
   const plan = "# Plan\n\n## Done when\n\n- The farewell prints the name.\n";
@@ -1304,21 +1326,19 @@ test("a named file whose first heading is Request digest is recorded as the requ
   expect(isRequestDigest("# request DIGEST\n")).toBe(true);
   expect(isRequestDigest(plan)).toBe(false);
   expect(isRequestDigest("# Plan\n\n## Request digest\n")).toBe(false);
-  const read = {
-    sources: [
-      {
-        kind: "working-file",
-        path: "request.md",
-        bytes: new TextEncoder().encode(digest),
-      },
-      {
-        kind: "working-file",
-        path: "plan.md",
-        bytes: new TextEncoder().encode(plan),
-      },
-    ],
-    contents: new Map(),
-  } as unknown as LocalScopeRead;
+  const repo = fixture();
+  const { repository, location, run } = repo;
+  writeFileSync(join(repository, "request.md"), digest);
+  writeFileSync(join(repository, "plan.md"), plan);
+  repo.git("add", "plan.md");
+  const baseOid = repo.commit("commit the plan");
+  const read = await run(
+    readLocalScope(repository, baseOid, ["request.md", "plan.md"]),
+  );
+  expect(read.sources.map((s) => s.kind)).toEqual([
+    "working-file",
+    "repository-document",
+  ]);
   const stated = statedScope(read);
   expect(
     stated.conditions.map((entry) => [entry.source, entry.sourceRef?.path]),
@@ -1334,4 +1354,33 @@ test("a named file whose first heading is Request digest is recorded as the requ
   expect(stated.outOfScope.map((entry) => entry.text)).toEqual([
     "Localised greetings.",
   ]);
+  // The subject can survive only in the opening words of a plan carried into a new cycle.
+  // A new working copy with the same condition must not silently change that subject.
+  const opened = await run(
+    Cycles.openOrJoinCycle(
+      { baseOid, baseRef: baseOid, branch: "feature", branchTipOid: baseOid },
+      Identity.UNRESOLVED_ACTOR,
+      (cycleId) => keepLocalScope({ location, cycleId }, read, () => {}),
+      stated,
+    ),
+  );
+  writeFileSync(
+    join(repository, "request.md"),
+    digest.replace("a caller", "the hosted caller"),
+  );
+  writeFileSync(
+    join(repository, "plan.md"),
+    plan.replace("# Plan", "# Plan\nHosted callers only."),
+  );
+  await run(repo.request(repo.commit("change"), baseOid));
+  const next = await run(repo.read(undefined, baseOid));
+  const held = await run(Conditions.inForce(next.cycleId));
+  expect(next.cycleId).not.toBe(opened.cycleId);
+  expect(held.statedIn).toBe(opened.cycleId);
+  expect(await run(conditionIntroductions(repository, location, held))).toEqual(
+    new Map([
+      ["request.md", "Let a caller greet someone by name."],
+      ["plan.md", ""],
+    ]),
+  );
 });

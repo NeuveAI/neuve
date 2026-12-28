@@ -39,6 +39,7 @@ import {
   outOfScopeItems,
 } from "./checklist.ts";
 import { git, resolveCommit } from "./git.ts";
+import { maskText } from "./masking.ts";
 import {
   commitTexts,
   type CommitText,
@@ -1095,6 +1096,53 @@ const selectedLocalScope = (cycleId: string) =>
         ? entry.event.payload
         : undefined,
   );
+
+/**
+ * A named source's opening prose can qualify a checklist without appearing in its headings.
+ * Read only the pinned copy from the cycle that stated it. A later read has no such pin.
+ * A present empty introduction is distinct from a missing source.
+ */
+export const conditionIntroductions = (
+  repository: string,
+  location: StoreLocation,
+  held: Conditions.InForce,
+) =>
+  Effect.gen(function* () {
+    const introductions = new Map<string, string>();
+    const cycleId = held.statedIn;
+    if (!cycleId || held.writtenAt !== "cycle-open") return introductions;
+    const pins = yield* selectedLocalScope(cycleId);
+    if (!pins) return introductions;
+    const paths = new Set(held.conditions.map((row) => row.sourceRef?.path));
+    const named = pins.sources.filter((s) => paths.has(s.path));
+    const blobs = yield* readBlobs(
+      repository,
+      named.flatMap((s) => (s.kind === "repository-document" ? [s.blob] : [])),
+    ).pipe(Effect.orElseSucceed(() => new Map<string, Uint8Array>()));
+    for (const pin of named) {
+      if (pin.kind === "gap") continue;
+      const { text } =
+        pin.kind === "working-file"
+          ? heldLocalText({ location, cycleId }, pin.sourceId, pin.sha256)
+          : gitBlobText(pin.blob, blobs.get(pin.blob));
+      if (text === undefined) continue;
+      const section = sectionsOf("S1", text)[0];
+      if (!section) continue;
+      const first = text
+        .split("\n")
+        .slice(section.startLine - 1, section.endLine);
+      const body = first.join("\n");
+      const lead =
+        doneWhenItems(body).length || outOfScopeItems(body).length
+          ? ""
+          : first
+              .slice(section.title ? 1 : 0)
+              .join("\n")
+              .trim();
+      introductions.set(pin.path, maskText(lead));
+    }
+    return introductions;
+  });
 
 const fetchCycleLocalScope = (
   repository: string,
