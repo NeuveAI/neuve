@@ -75,7 +75,7 @@ export const runScanChild = async (input: {
         reason:
           result.failure instanceof RawCapturePruned
             ? result.failure.reason
-            : `raw capture pruned on ${result.failure.prunedAt}`,
+            : result.failure.message,
         retryable: false,
       };
     const failureKind = scanFailureKind(result.failure);
@@ -133,7 +133,7 @@ export const runScanChild = async (input: {
         error instanceof RawCapturePruned
           ? error.reason
           : error instanceof Blobs.BlobPruned
-            ? `raw capture pruned on ${error.prunedAt}`
+            ? error.message
             : publicCloseReason(error),
       retryable: !pruned,
     });

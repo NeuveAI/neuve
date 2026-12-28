@@ -13,12 +13,14 @@ export const rawCaptureFilter = (
   sql: SqlClient,
   cutoff: string,
   preview?: ReadonlyArray<string>,
+  parts: ReadonlyArray<string> = [],
 ) => {
   const live = sql`retention = 'raw-capture' AND pruned_at IS NULL`;
   // A preview accounts for citations without writing. Writers wait for the checked position.
   const pending = preview === undefined ? sql.unsafe(unchecked) : sql`0`;
-  const uncited = preview?.length
-    ? sql`AND hash NOT IN (SELECT value FROM json_each(${JSON.stringify(preview)}))`
+  const kept = [...(preview ?? []), ...parts];
+  const uncited = kept.length
+    ? sql`AND hash NOT IN (SELECT value FROM json_each(${JSON.stringify(kept)}))`
     : sql``;
   // Use the time Records accepted the observation. Replaying a proof adds no event.
   const expired = sql`captured_at < ${cutoff} ${uncited} AND NOT EXISTS (
