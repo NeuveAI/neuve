@@ -293,7 +293,12 @@ export function Terminal({ channel, chat, active, terminal, onTerminal }: Props)
 
 	useEffect(() => {
 		if (!active) return;
-		const frame = requestAnimationFrame(() => shell.current?.focus());
+		const frame = requestAnimationFrame(() => {
+			// This view can load after the person has gone on to write elsewhere, and a shell must not get those words.
+			// The page can't see what has the keyboard inside a frame, such as a canvas, so all of a frame counts.
+			const writing = "input, textarea:not(.xterm-helper-textarea), [contenteditable], iframe";
+			if (!document.activeElement?.matches(writing)) shell.current?.focus();
+		});
 		return () => cancelAnimationFrame(frame);
 	}, [active]);
 

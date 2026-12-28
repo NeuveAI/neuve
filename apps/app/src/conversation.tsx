@@ -721,6 +721,7 @@ export const Conversation = memo(function Conversation(
 							members={members}
 							builds={transcript.builds}
 							plan={planned}
+							canAttach={!edited}
 						/>
 						{hosted && transcript.live && !transcript.items.length && <TeamNotice what="this channel" host={channel.host} />}
 					</div>

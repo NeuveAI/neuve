@@ -2,7 +2,7 @@ import {existsSync, statSync} from "node:fs";
 import { join } from "node:path";
 import type { ModelOption } from "@ace/channel";
 import type { RouteCandidate, RouteDecision, RouteRef, RoutingConfig, RoutingTask } from "@neuve/runtime/routing";
-import type { NativeReviewCallbacks, ReviewHistoryQuery, ReviewReceipt } from "./extension-protocol";
+import type { NativeReviewCallbacks, ReviewSetting, ReviewSettings, ReviewHistoryQuery, ReviewReceipt } from "./extension-protocol";
 import type { Review } from "./review";
 import { config, configure } from "./host-config";
 import { acquireHome } from "./ownership";
@@ -40,6 +40,7 @@ export type HostOptions = NativeReviewCallbacks & {
 		defaultModel(): RouteRef | undefined;
 	};
 	review?: Review;
+	reviewSettings?(change?: ReviewSetting): Promise<ReviewSettings>;
 	reviewLink?(project: string, reference: string): Promise<string>;
 	reviewHistory?(query: ReviewHistoryQuery): Promise<ReviewReceipt[]>;
 	loopback?: boolean;

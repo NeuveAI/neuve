@@ -36,6 +36,8 @@ const KEYS: Record<string, { code: string; key: string; windowsVirtualKeyCode: n
 	Backspace: { code: "Backspace", key: "Backspace", windowsVirtualKeyCode: 8 },
 	Home: { code: "Home", key: "Home", windowsVirtualKeyCode: 36 },
 	End: { code: "End", key: "End", windowsVirtualKeyCode: 35 },
+	ArrowLeft: { code: "ArrowLeft", key: "ArrowLeft", windowsVirtualKeyCode: 37 },
+	ArrowRight: { code: "ArrowRight", key: "ArrowRight", windowsVirtualKeyCode: 39 },
 	ArrowDown: { code: "ArrowDown", key: "ArrowDown", windowsVirtualKeyCode: 40 },
 	ArrowUp: { code: "ArrowUp", key: "ArrowUp", windowsVirtualKeyCode: 38 },
 	PageDown: { code: "PageDown", key: "PageDown", windowsVirtualKeyCode: 34 },
