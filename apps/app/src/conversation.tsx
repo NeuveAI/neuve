@@ -628,7 +628,7 @@ export const Conversation = memo(function Conversation(
 						{notice || transition || (transcript.restarting ? "Channel is restarting…" : retrying)}
 					</p>
 				)}
-				{transcript.live && !beside && (
+				{transcript.live && !transcript.left && !beside && (
 					<Announcements
 						who={own ? agentName(own.agent) : AGENT_ALIAS.label}
 						reply={finishedReply(transcript.items, transcript.busy, transcript.turn)}

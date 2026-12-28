@@ -42,6 +42,8 @@ export type Tool = {
 		text: string;
 		/** Each image's bytes stay on the host, read from its route by the chat that stored them. */
 		images?: (Pick<Image, "mimeType"> & { chat: ChatId })[];
+		/** Someone stopped the run while the call ran or before it began. */
+		stopped?: boolean;
 		interrupted?: boolean;
 		handoff?: boolean;
 	};
@@ -153,6 +155,8 @@ export type Transcript = {
 	turnRetry?: TurnRetry;
 	/** The entry of the input that started the newest turn, which the draft belongs to. */
 	turn?: number;
+	/** Drawn as it was when the chat was left, until the watch has replayed what the chat holds now. */
+	left?: true;
 	/** Text streamed for the reply being generated. */
 	draft: string;
 	busy: boolean;
@@ -357,6 +361,7 @@ export function apply(state: Transcript, event: Event): Transcript {
 											...(event.images
 												? { images: event.images.map((image) => ({ ...image, chat: event.chat })) }
 												: {}),
+											...(event.stopped ? { stopped: true } : {}),
 											...(event.interrupted ? { interrupted: true } : {}),
 											...(event.handoff ? { handoff: true } : {}),
 										},
@@ -512,7 +517,7 @@ const kept = new Map<string, Kept & { at: number }>();
 export function keep(key: string, value: Kept, now = Date.now()) {
 	for (const [other, { at }] of kept) if (now - at > KEPT) kept.delete(other);
 	if (!value.transcript.live) return void kept.delete(key);
-	const transcript = { ...value.transcript, draft: "", typing: {}, returned: [] };
+	const transcript = { ...value.transcript, draft: "", typing: {}, returned: [], left: true as const };
 	kept.set(key, { ...value, transcript, at: now });
 }
 

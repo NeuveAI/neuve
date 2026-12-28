@@ -1592,6 +1592,10 @@ function useTimeline(
 		if (pressed.current) scroll.current?.keep(pressed.current);
 		pressed.current = null;
 	}, [expanded, expandedResults]);
+	// A row that folds or goes takes the keyboard on it away. While the chat scrolls, its end puts it back.
+	useLayoutEffect(() => {
+		if (!suppress.current) keys.recover();
+	});
 	let requested = useRef<string | null>(null);
 	let resolved = useRef<string | null>(null);
 
@@ -1630,6 +1634,8 @@ function useTimeline(
 	}, [finalWorkingKey, scheduleWorkingSettle]);
 
 	// Resolve the target against the latest virtual-scroll frame, then center it and give it the keyboard, once.
+	// Until the list reports what it shows it has no width, so it can go nowhere.
+	let drawn = !!range;
 	useEffect(() => {
 		if (requested.current !== target) {
 			requested.current = target || null;
@@ -1639,7 +1645,7 @@ function useTimeline(
 			resolved.current = null;
 			return;
 		}
-		if (resolved.current === target) return;
+		if (!drawn || resolved.current === target) return;
 		let place = find(timeline, target);
 		if (!place) return;
 
@@ -1652,6 +1658,8 @@ function useTimeline(
 			setExpanded(prev => new Set(prev).add(step.id));
 		}
 		requestAnimationFrame(() => {
+			// The person may have moved on before the frame came.
+			if (requested.current !== target) return;
 			scroll.current?.scrollTo(index);
 			let row = scroll.current?.viewport()?.querySelector<HTMLElement>(
 				work ? `[data-step="${CSS.escape(work.step.id)}"] > *` : `[data-message-id="${CSS.escape(target)}"]`,
@@ -1659,7 +1667,7 @@ function useTimeline(
 			row?.scrollIntoView({ block: "center" });
 			if (row) keys.go(row);
 		});
-	}, [target, timeline]);
+	}, [target, timeline, drawn]);
 
 	let notify = useEffectEvent((value: TimelineVisibility) => onVisibilityChange?.(value));
 	useLayoutEffect(() => {

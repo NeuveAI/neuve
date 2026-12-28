@@ -24,11 +24,12 @@ const say = (at: number, content: object[]): SeedItem => ({
 		}],
 	},
 } as SeedItem);
-const ran = (at: number, id: string): SeedItem => ({
+/** A command's result, an error when `code` says why it ended. */
+const ran = (at: number, id: string, code?: string): SeedItem => ({
 	agent: {
 		kind: "pi.tool-result",
-		data: { diagnostics: [] },
-		model: [{ role: "toolResult", toolCallId: id, toolName: "bash", content: [{ type: "text", text: "ok" }], isError: false, timestamp: at }],
+		data: { diagnostics: code ? [{ code, message: code, severity: "error" }] : [] },
+		model: [{ role: "toolResult", toolCallId: id, toolName: "bash", content: [{ type: "text", text: "ok" }], isError: !!code, timestamp: at }],
 	},
 });
 
@@ -62,19 +63,55 @@ const wrapped: Seed = {
 	}],
 };
 
+/** How a command ended, by the code its result is stored with, and what its step and its turn then say. A call with no result says nothing. */
+const ENDS = {
+	aborted: ["Stopped", ", 1 step stopped"],
+	interrupted: ["Stopped", ", 1 step stopped"],
+	handoff: ["Stopped", ", 1 step stopped"],
+	failed: ["Failed", ", ran 1 step"],
+	missing: ["", ""],
+} as const;
+const ended: Seed = {
+	format: "ace-seed",
+	version: 1,
+	name: "ended",
+	chats: [{
+		model: { provider: "faux", modelId: "coder" },
+		items: Object.keys(ENDS).flatMap((code, turn): SeedItem[] => {
+			const at = AT + turn * 5 * MINUTE;
+			return [
+				{ author: "owner", text: `Case ${code}`, at: new Date(at).toISOString(), invoke: true },
+				say(at + 1000, [{ type: "toolCall", id: code, name: "bash", arguments: { command: `run ${code}` } }]),
+				...(code === "missing" ? [] : [ran(at + 2000, code, code)]),
+				say(at + 3000, [{ type: "text", text: `End ${code}` }]),
+			];
+		}),
+	}],
+};
+
+/** What a step's line tells a screen reader after its command, and whether it is marked as a failure. */
+const step = (page: Page, id: string) =>
+	page.wait(`the step ${id}`, () => page.tab.evaluate<[string, boolean] | false>(`(() => {
+		const line = document.querySelector('[data-step="${id}"]')?.firstElementChild;
+		return !!line && [(line.ariaLabel ?? line.textContent).split(", ").slice(1).join(", "), !!line.querySelector(".text-destructive")];
+	})()`));
+
 /** The space the chat leaves under each row. */
 const GAP = 4;
 
-/** Every drawn row whose content does not take the height the chat gave it, and by how much. */
+/** Every drawn row whose content does not take the height the chat gave it, and by how much. A turn's head is drawn at a height worked out too, so its words are let take their own. */
 const misplaced = (page: Page) =>
 	page.tab.evaluate<string[]>(`(() => {
 		const rows = [...document.querySelectorAll("[data-slot=scroll-view] [style*='content-visibility']")].filter((row) => row.querySelector("[data-message-id]"));
 		if (rows.length < 8) return [rows.length + " rows drawn"];
 		return rows.flatMap((row) => {
 			const given = row.getBoundingClientRect().height, css = row.style.cssText;
+			const head = row.querySelector("button[aria-controls$='-working']"), set = head?.style.cssText;
 			Object.assign(row.style, { height: "auto", contain: "none", contentVisibility: "visible" });
+			if (head) Object.assign(head.style, { blockSize: "auto", minBlockSize: matchMedia("(pointer: coarse)").matches ? "44px" : "36px" });
 			const taken = row.getBoundingClientRect().height;
 			row.style.cssText = css;
+			if (head) head.style.cssText = set;
 			return Math.abs(taken + ${GAP} - given) < 1 ? [] : [row.textContent.slice(0, 40) + ": " + given + " given, " + taken + " taken"];
 		});
 	})()`);
@@ -92,14 +129,20 @@ const forget = (page: Page) => page.tab.evaluate("localStorage.clear()");
 /** The name of what the keyboard is on. */
 const at = (page: Page) => page.tab.evaluate<string>(`document.activeElement.ariaLabel || document.activeElement.textContent.trim().slice(0, 40)`);
 
-/** Collects each line the page tells a screen reader from here on. */
+/** Whether the keyboard is on a message, a card or something on one. */
+const inRow = (page: Page) => page.tab.evaluate<boolean>("!!document.activeElement.closest('[data-row]')");
+
+/** Collects each line the page tells a screen reader from here on, and each it already holds when it is drawn. */
 const listen = (page: Page) =>
 	page.tab.evaluate(`(() => {
 		window.__told = [];
 		new MutationObserver((records) => {
-			for (const { target, addedNodes } of records)
+			for (const { target, addedNodes } of records) {
+				for (const node of addedNodes)
+					if (node.nodeType === 1) for (const line of node.querySelectorAll("[aria-live=polite].sr-only > *")) __told.push(line.textContent);
 				if ((target.nodeType === 1 ? target : target.parentElement)?.closest("[aria-live=polite].sr-only"))
 					__told.push(...(addedNodes.length ? [...addedNodes].map((node) => node.textContent) : target.nodeType === 3 ? [target.data] : []));
+			}
 		}).observe(document.body, { subtree: true, childList: true, characterData: true });
 	})()`);
 const told = (page: Page) => page.tab.evaluate<string[]>("__told");
@@ -172,8 +215,10 @@ describeAce("Ace's chat", (use, ace) => {
 	}));
 
 	test("a screen reader is told once of each finished reply, question and permission request", use(async (page) => {
-		await open(page, "short", "Answer 2");
 		await listen(page);
+		await open(page, "wrapped", "quoted");
+		await open(page, "short", "Answer 2");
+		expect(await told(page)).toEqual([]);
 		ace().play([]);
 		await send(page, "go");
 		await stream(page, "first");
@@ -200,6 +245,90 @@ describeAce("Ace's chat", (use, ace) => {
 		await page.wait("the end of the third run", async () => (await told(page)).length > 4);
 		await page.rest();
 		expect(await told(page)).toEqual(["Neuve replied", "Neuve needs your input", "Neuve replied", "Neuve needs permission: Asked to run a command", "Neuve stopped"]);
+	}));
+
+	test("a reply that ended while the person was in another chat is not told when they come back", use(async (page) => {
+		await page.size(4000);
+		await open(page, "ended", "End missing");
+		await listen(page);
+		ace().play([]);
+		await send(page, "leave");
+		await stream(page, "away");
+		await open(page, "wrapped", "quoted");
+		ace().reply(null);
+		await open(page, "ended", "End missing");
+		await page.gone("button", "Stop response");
+		await page.rest();
+		expect(await told(page)).toEqual([]);
+	}));
+
+	test("a step cut short says Stopped and not Failed, as it happens and after a reload", use(async (page) => {
+		await page.size(4000);
+		await open(page, "ended", "End missing");
+		for (const [code, [word, turn]] of Object.entries(ENDS)) {
+			const head = await page.wait(`the turn ${code}`, () => page.tab.evaluate<string>(`(() => {
+				const row = [...document.querySelectorAll("[data-slot=scroll-view] [style*='content-visibility']")].find((each) => each.textContent.includes("End ${code}"));
+				const head = row?.querySelector("button[aria-controls$='-working']");
+				if (head?.ariaExpanded === "false") head.click();
+				return head?.textContent;
+			})()`));
+			expect(head).toEndWith(`Worked for 2 seconds${turn}`);
+			expect([code, ...(await step(page, code))]).toEqual([code, word, code === "failed"]);
+		}
+		ace().play([{ tool: "bash", id: "slow", args: { command: "sleep 60" } }]);
+		await send(page, "wait");
+		await page.wait("the command to run", () => page.tab.evaluate<boolean>(`document.querySelector("[data-step=slow]")?.textContent.startsWith("Running") ?? false`));
+		await page.rest();
+		await page.press("button", "Stop response");
+		await page.gone("button", "Stop response");
+		await page.rest();
+		expect(await step(page, "slow")).toEqual(["Stopped", false]);
+		await page.tab.send("Page.reload");
+		await step(page, "slow");
+		await page.rest();
+		expect(await step(page, "slow")).toEqual(["Stopped", false]);
+	}));
+
+	test("the keyboard reaches a step's Details, and stays in the chat when what it is on folds or scrolls away", use(async (page) => {
+		await page.size(4000);
+		await open(page, "ended", "End missing");
+		ace().play([{ tool: "bash", id: "refused", args: { command: "git push origin main" } }]);
+		await send(page, "push");
+		await page.press("button", "Deny");
+		await stream(page, "going");
+		await page.press("generic", "Message");
+		await page.key("Tab", 8);
+		for (let presses = 0; presses < 40 && !(await inRow(page)); presses++) await page.key("Tab", 8);
+		for (let presses = 0; presses < 10 && !(await at(page)).startsWith("git push"); presses++) await page.key("ArrowDown");
+		expect(await at(page)).toStartWith("git push origin main, Denied");
+		await page.key("Space");
+		await page.find("DisclosureTriangle", "Details");
+		await page.key("ArrowDown");
+		expect(await at(page)).toBe("Details");
+		ace().reply(null);
+		await page.gone("button", "Stop response");
+		await page.wait("the turn to fold", () => page.tab.evaluate<boolean>("!document.querySelector('[data-step=refused]')"));
+		expect(await inRow(page)).toBe(true);
+		await page.key("ArrowUp");
+		expect(await page.tab.evaluate<boolean>("document.activeElement.matches('button[aria-controls$=\"-working\"]')")).toBe(true);
+
+		// A long scroll that ends inside one tall message draws nothing at its end, so only its end puts the keyboard back.
+		await page.size(600);
+		ace().play([{ text: Array.from({ length: 200 }, (_, line) => `- line ${line}`).join("\n") }]);
+		await send(page, "tall");
+		await page.text("line 199");
+		ace().play([]);
+		await send(page, "after it");
+		await page.gone("button", "Stop response");
+		await page.rest();
+		await page.press("generic", "Message");
+		await page.key("Tab", 8);
+		for (let presses = 0; presses < 40 && !(await inRow(page)); presses++) await page.key("Tab", 8);
+		await page.tab.evaluate("void (window.__from = document.activeElement)");
+		await page.tab.send("Input.synthesizeScrollGesture", { x: 760, y: 200, yDistance: 2000, speed: 1000, gestureSourceType: "mouse" });
+		await page.rest();
+		expect(await page.tab.evaluate<boolean>("__from.isConnected")).toBe(false);
+		expect(await inRow(page)).toBe(true);
 	}));
 
 	test("a message on its way says Sending and moves nothing, and one the host refuses stays in the box", use(async (page) => {
@@ -253,9 +382,27 @@ describeAce("Ace's chat", (use, ace) => {
 		expect(cost.parts).toBeLessThan(400);
 	}));
 
+	test("a message's reactions fit under it for a finger when the browser's text is twice as large", use(async (page) => {
+		await page.touch();
+		await page.tab.send("Page.setFontSizes", { fontSizes: { standard: 32, fixed: 26 } });
+		await open(page, "wrapped", "quoted");
+		await page.size(4000, 320);
+		await page.rest();
+		const [last, end] = await page.tab.evaluate<[number, number]>(`(() => {
+			const chips = [...document.querySelectorAll("[data-message-id] button[aria-pressed]")];
+			const row = chips[0].closest("[style*='content-visibility']");
+			return [chips.at(-1).getBoundingClientRect().bottom, row.getBoundingClientRect().bottom];
+		})()`);
+		await page.tab.send("Page.setFontSizes", { fontSizes: { standard: 16, fixed: 13 } });
+		await forget(page);
+		expect(last).toBeLessThanOrEqual(end);
+	}));
+
 	test("everything to press in the chat is large enough for a finger and covers nothing else", use(async (page) => {
 		await page.touch();
 		await open(page, "wrapped", "quoted");
+		// A pointer left over a reaction would open what it says.
+		await page.moveTo(0, 0);
 		for (const width of [1280, 320]) {
 			await page.size(4000, width);
 			await page.rest();
@@ -273,4 +420,4 @@ describeAce("Ace's chat", (use, ace) => {
 		}
 		await forget(page);
 	}));
-}, [wrapped]);
+}, [wrapped, ended]);

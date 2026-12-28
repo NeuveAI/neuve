@@ -17,6 +17,20 @@ test("a step keeps its result's time, and shows none when an older channel sent 
 	expect(result()).toStrictEqual([{ error: false, text: "" }]);
 });
 
+// Why: the channel marks a call that was cut short as an error too, and says why beside it. Reading only
+// the error calls work that a person, a restart or a handoff ended a failure of its own.
+test("a call that was cut short is stopped, and one with no result says nothing of how it ended", () => {
+	const status = (busy: boolean, ended?: object) => {
+		let state = { items: [] } as unknown as Transcript;
+		state = apply(state, { kind: "tool", chat: 1, at: 1, model: "m", call: "c", name: "bash", args: {} });
+		if (ended) state = apply(state, { kind: "result", chat: 1, at: 2, call: "c", error: true, text: "half of it", ...ended });
+		return toEvents(state.items, "t", busy, { text: "" }, {}, new Map(), {}, {}, {}, () => undefined)
+			.flatMap((event) => event.type === "message" ? event.content.flatMap((part) => part.type === "tool" ? [part.status] : []) : [])[0];
+	};
+	expect([{ stopped: true }, { interrupted: true }, { handoff: true }].map((why) => status(false, why))).toEqual(["stopped", "stopped", "stopped"]);
+	expect([status(false, {}), status(false, { error: false }), status(true), status(false)]).toEqual(["error", "success", "start", "unknown"]);
+});
+
 // Why: the input that starts planning draws no row, so only its turn keeps what follows out of the block before.
 test("planning's first calls and its streaming text are drawn in planning's own turn", () => {
 	const call = (call: string, turn: number) =>

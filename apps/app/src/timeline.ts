@@ -185,6 +185,13 @@ function ownWork({ name, args }: Tool): { name: string; summary?: string; paths?
 	}
 }
 
+/** How a call stands. One a person, a restart or a handoff cut short was stopped, and one with no result left nothing to tell. */
+function statusOf({ result }: Tool, busy: boolean): Event.Message.Content.Tool["status"] {
+	if (!result) return busy ? "start" : "unknown";
+	if (result.stopped || result.interrupted || result.handoff) return "stopped";
+	return result.error ? "error" : "success";
+}
+
 /** The name, words and result a call's row shows in place of its own. */
 function shownAs(call: Tool, reviews: ReviewCards): { name: string; summary?: string; result?: string; paths?: string[] } | undefined {
 	return reviewTool(call, reviews) ?? planTool(call) ?? panelTool(call) ?? ownWork(call);
@@ -199,7 +206,6 @@ function tool(
 	recap?: string,
 	shownAt?: number,
 ): Event.Message.Content.Tool {
-	const status = tool.result ? (tool.result.error ? "error" : "success") : busy ? "start" : "error";
 	// Neuve's review tools and the tools that write plans and canvases read as one plain line; their state lives in their card.
 	const review = shownAs(tool, reviews);
 	return {
@@ -209,7 +215,7 @@ function tool(
 		arguments: review
 			? { ...(review.summary ? { summary: review.summary } : {}), ...(review.paths ? { paths: review.paths } : {}) }
 			: (tool.args ?? {}) as Record<string, unknown>,
-		status,
+		status: statusOf(tool, busy),
 		...(caption ? { caption } : {}),
 		...(recap ? { recap } : {}),
 		...(tool.requests ? { requests: tool.requests } : {}),

@@ -1,3 +1,5 @@
+import { useLocalAtom } from "@ace/ui/local-atom";
+
 import type { ApprovalCardView } from "./approval-card";
 import type { Item, Tool } from "./transcript";
 
@@ -20,9 +22,11 @@ export function Announcements({ who, reply, question, approvals }: {
 	question?: Tool | false;
 	approvals: readonly ApprovalCardView[];
 }) {
+	const id = reply && (reply.turn ?? reply.key);
+	const [held] = useLocalAtom(() => id);
 	return (
 		<div aria-live="polite" className="sr-only">
-			{reply && <p key={reply.turn ?? reply.key}>{reply.error ? `${who} failed` : reply.stopped ? `${who} stopped` : `${who} replied`}</p>}
+			{reply && id !== held && <p key={id}>{reply.error ? `${who} failed` : reply.stopped ? `${who} stopped` : `${who} replied`}</p>}
 			{question && <p key={question.call}>{who} needs your input</p>}
 			{approvals.map((view) => <p key={view.request}>{who} needs permission: {view.title}</p>)}
 		</div>

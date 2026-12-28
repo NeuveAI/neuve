@@ -398,7 +398,7 @@ test("each request is drawn once, an open one only on the step it holds: on its 
 	const patch = { ...step("work-b", 9000), args: { kind: "file-change", input: { changes: [{ path: "/repo/src/a.ts", kind: "update" }] } } };
 	const items: Item[] = [
 		{ kind: "message", key: "e1", entry: 1, at: 2000, author: "me", text: "go", invoked: true },
-		{ kind: "reply", key: "t1", turn: 1, at: 3000, model: "m", text: "", tools: [step("work-a", 4000), patch, { ...step("work-d", 9500), result: { at: 9500, error: true, text: "denied" } }, { ...step("work-e", 0), result: undefined }] },
+		{ kind: "reply", key: "t1", turn: 1, at: 3000, model: "m", text: "", tools: [step("work-a", 4000), patch, { ...step("work-d", 9500), result: { at: 9500, error: true, text: "denied" } }, { ...step("work-e", 0), result: undefined }, { ...step("work-f", 9700), result: { at: 9700, error: true, text: "no route" } }] },
 		{ kind: "reply", key: "e2", entry: 2, turn: 1, at: 10000, model: "m", text: "I’ll delete it. It is still there.", tools: [] },
 	];
 	const requests = [
@@ -410,6 +410,8 @@ test("each request is drawn once, an open one only on the step it holds: on its 
 		asked("refused", "c", 10500),
 		asked("never", "d", 5000),
 		asked("held", "e", 9600, { kind: "open" }),
+		// A command asks for the network while it runs.
+		{ ...asked("network", "f", 9650), asked: { ...command, network: { host: "example.com", protocol: "https" } } } as ApprovalRequest,
 	];
 	const events = toEvents(
 		withRequests(items, requests, name, true), "t", true, { text: "" }, {}, new Map(), {}, {}, {}, () => undefined, {},
@@ -421,6 +423,7 @@ test("each request is drawn once, an open one only on the step it holds: on its 
 		["work-b", "patch a.ts in /repo/src", "success", undefined, undefined],
 		["work-d", "bash work-d", "error", ["Denied by me"], true],
 		["work-e", "bash work-e", "start", ["Waiting for an answer"], true],
+		["work-f", "bash work-f", "error", ["Denied by me"], undefined],
 		["refused", "Asked to run a command git push origin lane", "success", ["Denied by me"], true],
 	]);
 	// The answer the turn ends on stays its last words, or the turn would never fold.

@@ -25,7 +25,7 @@ type ToolNode = {
 type ToolGroup = {
 	id: string;
 	uid: string;
-	/** What the tools did, are doing and failed at; empty when none of them ran. */
+	/** What the tools did, are doing, failed at and were stopped at; empty when there is none of these. */
 	summary: string;
 	/** The newest caption among the group's tools. */
 	caption?: string;
@@ -173,7 +173,7 @@ function stepTitle(
 	return `${verb[tense]} ${args}`;
 }
 
-/** What the tools did, then what is under way, then how many failed. A command that failed still ran. */
+/** What the tools did, then what is under way, then how many failed and were stopped. A command that failed still ran. */
 function summarizeTools(tools: readonly ToolNode[]): string {
 	let steps = ran(tools);
 	let running = steps.filter(tool => isLoading(tool.status));
@@ -183,6 +183,7 @@ function summarizeTools(tools: readonly ToolNode[]): string {
 		...phrases(done, ["Edited", "Explored", "Ran", "Used"]),
 		...phrases(running, ["Editing", "Exploring", "Running", "Using"]),
 		...(failed.length ? [`${plural(failed.length, "step")} failed`] : []),
+		...stopped(tools),
 	].join(", ");
 }
 
@@ -219,14 +220,21 @@ function summarizeAnswers(tools: readonly ToolNode[]): string | undefined {
 		.join(", ") || undefined;
 }
 
+/** The steps that are known to have run. One that was stopped may never have begun. */
 function ran(tools: readonly ToolNode[]): ToolNode[] {
-	return tools.filter(tool => !tool.unrun);
+	return tools.filter(tool => !tool.unrun && tool.status !== "stopped" && tool.status !== "unknown");
 }
 
-/** How long the work took and how many steps ran, or that it only asked for permission. */
+function stopped(tools: readonly ToolNode[]): string[] {
+	let count = tools.filter(tool => !tool.unrun && tool.status === "stopped").length;
+	return count ? [`${plural(count, "step")} stopped`] : [];
+}
+
+/** How long the work took and how many steps ran and were stopped, or that it only asked for permission. */
 function summarizeWorkingTools(tools: readonly ToolNode[], start: number, end: number): string {
 	let steps = ran(tools).length;
-	if (!steps && tools.some(tool => tool.requests)) return "Asked for permission";
+	let cut = stopped(tools);
+	if (!steps && !cut.length && tools.some(tool => tool.requests)) return "Asked for permission";
 	let seconds = Math.max(0, Math.round(end - start));
 	let minutes = Math.floor(seconds / 60);
 	let remaining = seconds % 60;
@@ -235,7 +243,7 @@ function summarizeWorkingTools(tools: readonly ToolNode[], start: number, end: n
 		: minutes === 0
 		? plural(seconds, "second")
 		: `${plural(minutes, "minute")}${remaining ? ` ${plural(remaining, "second")}` : ""}`;
-	return `Worked for ${duration}${steps ? `, ran ${plural(steps, "step")}` : ""}`;
+	return [`Worked for ${duration}`, ...(steps ? [`ran ${plural(steps, "step")}`] : []), ...cut].join(", ");
 }
 
 function captionTools(tools: readonly ToolNode[]): string | undefined {

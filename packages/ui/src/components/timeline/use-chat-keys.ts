@@ -4,10 +4,7 @@ import type { ScrollViewHandle } from "../scroll-view/scroll-view";
 
 /** What a message or a card in the chat has on it, so the keyboard stops there as one row. */
 const ROW = "[data-row]";
-const CONTROL =
-	"a[href], button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), summary, [data-scroller]";
-/** Controls that use the arrow keys themselves. */
-const OWN_ARROWS = "input, textarea, select, [contenteditable], [role=tab]";
+const CONTROL = "a[href], button:not(:disabled), summary, [data-scroller]";
 
 const seen = (element: HTMLElement) =>
 	element.checkVisibility({ visibilityProperty: true })
@@ -80,7 +77,7 @@ export function useChatKeys({ view, keep, onMove }: Options) {
 			leaving.current = false;
 			return;
 		}
-		if (event.shiftKey || target.matches(OWN_ARROWS)) return;
+		if (event.shiftKey) return;
 		let row = target.closest<HTMLElement>(ROW);
 		let next: HTMLElement | undefined;
 		if (event.key === "ArrowDown" || event.key === "ArrowUp") {
@@ -129,7 +126,7 @@ export function useChatKeys({ view, keep, onMove }: Options) {
 		/** Whether the person last used the keyboard here, and not the pointer. */
 		active,
 		go,
-		/** Scrolling takes away a message out of view, and the keyboard with it; this puts it back on one in view. */
+		/** Puts the keyboard back on a row in view when what it was on has gone, scrolled away or folded. */
 		recover() {
 			if (!active.current || !place.current || place.current.isConnected) return;
 			if (document.activeElement !== document.body) return;

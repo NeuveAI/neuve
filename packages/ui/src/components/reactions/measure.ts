@@ -6,7 +6,7 @@ export const LIMIT = 8;
 /** Pill block-size — matches `h-5.5` in the rendered chip. */
 const PILL_HEIGHT = 22;
 const OVERLAP = 8;
-/** For a finger, every chip is this wide and tall with a gap between, and the row wraps: `touch:mt-1 touch:w-14 touch:h-touch touch:gap-0.5`. */
+/** For a finger, every chip is this wide and tall with a gap between, and the row wraps. They are drawn in px, so larger browser text leaves the height measured here. */
 const TOUCH_WIDTH = 56;
 const TOUCH_HEIGHT = 44;
 const TOUCH_GAP = 2;
