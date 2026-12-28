@@ -181,7 +181,7 @@ To tell this from a defect that Lane review raised and Verify dropped, read the 
 
 **Traps.**
 
-- Assess and Lane review see an index of proof records. It names each requirement and shows which files are unchanged. Neither reader sees the recorder’s claim or the observation. Assess names one independently checkable behaviour per requirement. Lane review describes the code and tests in its reading and puts proof IDs in its citations. It leaves the verification status to the later check. A defect needs the lines that establish the failure, including in another file. Code alone leaves a run-time claim at no evidence.
+- Assess and Lane review see an index of proof records. It names each requirement and shows which files are unchanged. Neither reader sees the recorder’s claim or the observation. Assess names one independently checkable behaviour per requirement. It takes the expected outcome from a listed requirement, a contract or a test. When the implementation is the only evidence, Assess names what to check and leaves the expected outcome open. Lane review describes the code and tests in its reading and puts proof IDs in its citations. It leaves the verification status to the later check. A defect needs the lines that establish the failure, including in another file. Code alone leaves a run-time claim at no evidence.
 - A "could not check" note is Lane review's unsure answer. It can be false: the code may settle the question and the reviewer did not look, or ran out of lookups.
 - A test that calls the changed code is shown as context. It lifts no gap and lowers no lane.
 

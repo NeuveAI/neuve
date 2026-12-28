@@ -49,6 +49,7 @@ import { readingsConfig } from "../src/request.ts";
 import { zeroUsage } from "../src/route.ts";
 import { Settings } from "../src/settings.ts";
 import {
+  ANSWER_BOUNDS,
   AssessAnswer,
   AssessTestedAnswer,
   LaneReviewAnswer,
@@ -311,7 +312,7 @@ test("every setting admits comprehensive readings while historical answers and p
       [
         assess,
         {
-          opVersion: 17,
+          opVersion: 19,
           answer: 8,
           system: assessSystem,
           schema: AssessAnswer,
@@ -1230,11 +1231,21 @@ test("on, neither prompt nor reading shows the lane, the lane rule, or that an a
     expect(assessTask(assess)).not.toContain(word);
   // On, the steps key apart from off, on their own versions.
   const on = { assess: assessOf(src.id, true), review: reviewOf(src.id, true) };
+  // Without the goal, either Assess form could mistake the implementation for the request.
+  for (const { spec } of [assessOf(src.id), on.assess]) {
+    expect(spec.system).toContain(
+      "Use a listed requirement, contract or test for the expected outcome.",
+    );
+    expect(spec.system).toContain("leave the expected outcome open.");
+    expect(spec.system).toContain(
+      `requirement ${ANSWER_BOUNDS.requirementText},`,
+    );
+  }
   expect([
     on.assess.opVersion,
     on.assess.inputs["answer"],
     on.assess.inputs["recipe"],
-  ]).toEqual([18, 9, READING_RECIPE_SCOPE_AND_TESTS]);
+  ]).toEqual([20, 9, READING_RECIPE_SCOPE_AND_TESTS]);
   expect([
     on.review.opVersion,
     on.review.inputs["answer"],
