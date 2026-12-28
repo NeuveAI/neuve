@@ -1055,7 +1055,7 @@ const recordProof = async (
   records: Records,
   input: { readonly repository: string; readonly baseOid: string },
   headOid: string,
-  kind: "test-run" | "static-analysis" | "log" | "screenshot",
+  kind: "test-run" | "static-analysis" | "log" | "screenshot" | "telemetry",
   scopeItem: string,
   path: string,
 ) =>
@@ -1683,16 +1683,28 @@ test("Assess respects condition IDs and test exemptions, and Verify receives eve
   });
 }, 120_000);
 
-/** Each condition has two candidates. Only the named requirement relies on them. */
+/** Each condition has two candidates. Assess names them only for the specified requirements. */
 const exactConditions = async (
   name: string,
   stated: string[],
-  requirements = stated,
-  backed?: string,
+  options: {
+    requirements?: string[];
+    backed?: string[];
+    linked?: string[];
+    untested?: string[];
+  } = {},
 ) => {
+  const {
+    requirements = stated,
+    backed = [],
+    linked = ["D1", "D2", "D3"],
+    untested,
+  } = options;
+  const kinds = untested
+    ? (["log", "telemetry"] as const)
+    : (["test-run", "log"] as const);
   const cycleId = mintUlid();
   const where = join(directory, name);
-  const linked = ["D1", "D2", "D3"];
   const cited: string[][] = [];
   let records: Records | undefined;
   const result = await runReview({
@@ -1704,9 +1716,9 @@ const exactConditions = async (
     configure: async (input) => {
       records = input.records as unknown as Records;
       for (const id of await openOnBranch(records, cycleId, input, stated)) {
-        const prove = (kind: "test-run" | "log") =>
+        const prove = (kind: (typeof kinds)[number]) =>
           recordProof(records!, input, input.headOid, kind, id, "src/greet.ts");
-        cited.push([await prove("test-run"), await prove("log")]);
+        cited.push([await prove(kinds[0]), await prove(kinds[1])]);
       }
       return input.config;
     },
@@ -1727,14 +1739,14 @@ const exactConditions = async (
         ],
         factors: [],
         impact: [],
-        requirements: requirements.map((t) => ({
+        requirements: requirements.map((t, i) => ({
           t,
-          kinds: ["test-run", "log"],
+          kinds: [...kinds],
           cites: ["1n1"],
           testedBy: [],
-          testable: true,
-          untested: "",
-          proof: t === backed ? cited[stated.indexOf(t)]! : [],
+          testable: untested === undefined,
+          untested: untested?.[i] ?? "",
+          proof: backed.includes(t) ? cited[stated.indexOf(t)]! : [],
           agree: true,
         })),
       }),
@@ -1755,7 +1767,11 @@ const exactConditions = async (
     throw new Error("Missing published review");
   const unit = packet.batches[0]!.units[0]!;
   const rows = packet.conditions!.rows;
+  const checks = result.sent.filter(({ agent }) =>
+    agent.startsWith("verify.claim."),
+  ).length;
   keep(`${name}.json`, {
+    checks,
     cited,
     rows,
     unit,
@@ -1763,6 +1779,7 @@ const exactConditions = async (
     judged: judgedRows(result),
   });
   return {
+    checks,
     rows,
     unit,
     cited,
@@ -1771,6 +1788,35 @@ const exactConditions = async (
     digest: packet.batches[0]!.digest,
   };
 };
+
+// The limit must neither turn whitespace into an exemption nor hide a real explanation.
+test("a test exemption needs an explanation before and after the text limit", async () => {
+  const reason = "Requires manual observation.";
+  const blanks = [" ".repeat(80), " ".repeat(81), "\u00a0\t".repeat(41)];
+  const untested = [...blanks, reason, " ".repeat(81) + reason];
+  const stated = untested.map((_, i) => `Greeting ${i + 1} names the caller.`);
+  const { rows, unit, checks } = await exactConditions(
+    "test-exemptions",
+    stated,
+    {
+      linked: ["D1", "D2", "D3", "D4", "D5"],
+      backed: stated,
+      untested,
+    },
+  );
+  expect(unit.checkpoints).toHaveLength(stated.length);
+  for (const [i, checkpoint] of unit.checkpoints.entries()) {
+    const exempt = i >= blanks.length;
+    expect(checkpoint.proof).toBe(exempt ? "proven" : "thin");
+    expect(rows[i]!.units[0]).toMatchObject({
+      status: exempt ? "met" : "no-evidence",
+      proofState: checkpoint.proof,
+      proofNote: checkpoint.note,
+    });
+    if (exempt) expect(checkpoint.note).toContain(reason);
+  }
+  expect(checks).toBe(2);
+}, 120_000);
 
 // A condition's exact spelling can be the behaviour under test. Folding it into a different
 // row would let Lane's listed candidates stand in for proof that Assess explicitly left empty.
@@ -1814,8 +1860,7 @@ test("clipped requirements keep their original conditions and never match by the
   const { rows, unit, result, records, digest, cited } = await exactConditions(
     "clipped-conditions",
     [first, second, short, "Greet once.", "End on a newline.", last],
-    [first, second, other, last],
-    last,
+    { requirements: [first, second, other, last], backed: [last] },
   );
   expect(unit.checkpoints.map((c) => [c.requirement, c.proof])).toEqual([
     [short, "missing"],

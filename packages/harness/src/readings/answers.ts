@@ -1295,7 +1295,7 @@ function repairParsed(
       requirements: requirementsOf(answer).map((r) => ({
         ...r,
         t: clip(r.t, B.requirementText),
-        untested: clip(r.untested, B.untestedText),
+        untested: clip(r.untested.trim(), B.untestedText),
         cites: known(index, r.cites),
         proof: r.proof.filter((id) => proofs.has(id)),
         // The tested form only: a cite that is not a shown test row is dropped.
