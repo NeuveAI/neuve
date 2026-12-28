@@ -50,6 +50,7 @@ import {
   type UndecidedCause,
   type CarriedFrom,
   type Claim,
+  type DecideInput,
   type DecideOutput,
   type ExcludedReason,
   type ReadingOutcome,
@@ -1239,6 +1240,7 @@ const observedAssessment = (path: string, held: CollectedSection) => {
 export const decideSections = (input: {
   readonly plan: ReadingPlan;
   readonly hunks: ReadonlyMap<string, ManifestHunk>;
+  readonly conditions?: Checkpoints.PlacedSection["conditions"];
   readonly groups: ReadonlyArray<Pick<MapGroup, "id" | "hunkIds">>;
   readonly incoming?: ReadonlyMap<string, ReadonlyArray<CrossBatchReport>>;
   readonly collected: ReadonlyMap<string, CollectedSection>;
@@ -1284,6 +1286,7 @@ export const decideSections = (input: {
     outcomes: Pick<CollectedSection, "assess" | "review" | "claims">,
     excluded?: ExcludedReason,
     carried?: CarriedFrom,
+    proof?: Pick<DecideInput["proof"], "placed" | "unavailable">,
   ): DecideOutput => {
     return decideSection({
       ...(excluded === undefined ? {} : { excluded: { reason: excluded } }),
@@ -1320,7 +1323,7 @@ export const decideSections = (input: {
       ...(carried === undefined ? {} : { carried }),
       proof: {
         records: input.proofs.get(section.path) ?? new Map(),
-        unavailable: unavailableFor(input.collected.get(section.key)),
+        ...proof,
         listingTruncated: input.listingTruncated === true,
         sources: [],
       },
@@ -1345,17 +1348,43 @@ export const decideSections = (input: {
         });
     return [...claims.values()];
   };
-  const sections: Array<DecidedSection> = [];
-  for (const section of plan.sections) {
+  // Place the observations before choosing a lane. The section owning a checkpoint must
+  // meet the combined requirement, while every reading keeps its own judgement.
+  const assessed = plan.sections.map((section) => {
     const held = input.collected.get(section.key);
+    const assess = held && observedAssessment(section.path, held);
+    const unavailable = unavailableFor(held);
+    const requirements = assess?.judged
+      ? assess.judgement.easeOfValidation.requirements.map((r, index) => ({
+          ...r,
+          index,
+          unavailableProof: r.proof.filter((id) => unavailable.has(id)),
+        }))
+      : [];
+    const entry = {
+      key: section.key,
+      assess: { easeOfValidation: { requirements } },
+    };
+    return { section, held, assess, unavailable, entry };
+  });
+  const assigned = Checkpoints.placeRequirements(
+    assessed.map(({ section, entry }) => [
+      {
+        entry,
+        checkpointBatch: mapGroupOf.get(section.hunkIds[0] ?? ""),
+        conditions: input.conditions,
+        ownedRanges: ownedRangesOf(section, hunks),
+      },
+    ]),
+  );
+  const sections: Array<DecidedSection> = [];
+  for (const [
+    i,
+    { section, held, assess, unavailable },
+  ] of assessed.entries()) {
     const claims = claimsOf(section.key);
     const outcomes = {
-      assess: held
-        ? observedAssessment(section.path, held)
-        : {
-            judged: false as const,
-            cause: "failed" as const,
-          },
+      assess: assess ?? { judged: false as const, cause: "failed" as const },
       review: held?.review ?? {
         judged: false as const,
         cause: "failed" as const,
@@ -1372,6 +1401,12 @@ export const decideSections = (input: {
         outcomes,
         undefined,
         input.carried?.get(section.key),
+        {
+          unavailable,
+          placed: new Map(
+            assigned[i]!.map(({ requirement: r }) => [r.index, r]),
+          ),
+        },
       ),
       claims,
     });
@@ -2053,6 +2088,7 @@ const guidedOf = (input: {
   readonly unit: SectionUnit;
   readonly generated: boolean;
   readonly rows: ReadonlyArray<GuidedFrame["doneWhen"][number]>;
+  readonly checkpoints: ReadonlyArray<StoredRequirement>;
   readonly requirements: ReadonlyArray<StoredRequirement>;
   readonly records: ReadonlyMap<string, RowProof> | undefined;
   readonly stratum: string;
@@ -2291,18 +2327,17 @@ const guidedOf = (input: {
       };
     });
   const implied = new Map<string, SettledRequirement>();
-  for (const entry of input.entries)
-    for (const r of entry.assess?.easeOfValidation.requirements ?? []) {
-      const requirement = {
-        requirement: r.requirement,
-        ...(r.clippedConditionId === undefined
-          ? {}
-          : { clippedConditionId: r.clippedConditionId }),
-        kinds: [...r.kinds],
-        proof: [...new Set(r.proof)].sort(),
-      };
-      implied.set(JSON.stringify(requirement), requirement);
-    }
+  for (const r of input.checkpoints) {
+    const requirement = {
+      requirement: r.requirement,
+      ...(r.clippedConditionId === undefined
+        ? {}
+        : { clippedConditionId: r.clippedConditionId }),
+      kinds: [...r.kinds],
+      proof: [...new Set(r.proof)].sort(),
+    };
+    implied.set(JSON.stringify(requirement), requirement);
+  }
   // A section an agent decided: a verdict, and not undecided (an excluded file has neither).
   const decidedAt = input.entries.map(
     (entry) => entry.undecided === undefined && entry.verdict !== null,
@@ -2631,8 +2666,8 @@ export const settledBatches = (input: SettledInput): SettledOutput => {
     (s) => s.cause === "excluded" && s.decision === null,
   );
   const placed = input.sections.filter((s) => !unnamed.includes(s));
-  // Keep the full class for the recorded lane trail. The proof text, citations and digest
-  // speak only for requirements Records places here, across this Map batch's readings.
+  // The checkpoint feeds Guided and the digest once. Each approval and its proof text
+  // keep the assessment for this section, including a requirement shared without a line.
   const assessed = placed.flatMap(({ section, decision, mapGroup }) =>
     decision?.settled && decision.entry.assess !== null
       ? [
@@ -2646,10 +2681,11 @@ export const settledBatches = (input: SettledInput): SettledOutput => {
         ]
       : [],
   );
-  const checkpoints = Checkpoints.placeRequirements(
+  const { checkpoints, local } = Checkpoints.requirementPlacement(
     assessed.map((section) => [section]),
   );
   const fileRequirements = new Map<string, StoredRequirement[]>();
+  const sectionRequirements = new Map<string, StoredRequirement[]>();
   const reports = new Map(
     assessed.map(({ entry, path }, i) => {
       const assess = entry.assess!;
@@ -2662,13 +2698,17 @@ export const settledBatches = (input: SettledInput): SettledOutput => {
       const onFile = fileRequirements.get(path) ?? [];
       onFile.push(...requirements);
       fileRequirements.set(path, onFile);
+      sectionRequirements.set(entry.key, requirements);
       return [
         entry.key,
         {
           ...entry,
           assess: {
             ...assess,
-            easeOfValidation: { ...assess.easeOfValidation, requirements },
+            easeOfValidation: {
+              ...assess.easeOfValidation,
+              requirements: local(i),
+            },
           },
         },
       ] as const;
@@ -3177,6 +3217,9 @@ export const settledBatches = (input: SettledInput): SettledOutput => {
       );
       const guided = guidedOf({
         unit,
+        checkpoints: unit.sectionKeys.flatMap(
+          (key) => sectionRequirements.get(key) ?? [],
+        ),
         requirements: fileRequirements.get(unit.path) ?? [],
         records: input.proofRecords?.get(unit.path),
         generated: group.id === GENERATED_GROUP.id,
@@ -3393,16 +3436,11 @@ export const settledBatches = (input: SettledInput): SettledOutput => {
       code: codeDigest,
       verification: verificationOf(
         members.flatMap((m) =>
-          m.decision?.settled === true
-            ? (
-                reporting(m.decision.entry).assess?.easeOfValidation
-                  .requirements ?? []
-              ).map((r) => ({
-                requirement: r.requirement,
-                clippedConditionId: r.clippedConditionId,
-                state: r.proofState,
-              }))
-            : [],
+          (sectionRequirements.get(m.section.key) ?? []).map((r) => ({
+            requirement: r.requirement,
+            clippedConditionId: r.clippedConditionId,
+            state: r.proofState,
+          })),
         ),
         listing,
       ),

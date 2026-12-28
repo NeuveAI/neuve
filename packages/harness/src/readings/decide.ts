@@ -18,6 +18,7 @@ import {
   coverageOf,
   testableRequirement,
   type NamedProof,
+  type RequirementProof,
 } from "../proof-state.ts";
 import type {
   Anchor,
@@ -128,6 +129,8 @@ export interface DecideInput {
     /** The proof records a requirement may name, with their currency for this section's file. */
     readonly records: ReadonlyMap<string, NamedProof>;
     readonly unavailable?: ReadonlySet<string> | undefined;
+    /** Checkpoints this section owns, by index in its own assessment. */
+    readonly placed?: ReadonlyMap<number, RequirementProof> | undefined;
     readonly listingTruncated?: boolean;
     /** The pinned sources this section's requirements rest on, by their snapshot IDs. */
     readonly sources: ReadonlyArray<{
@@ -377,9 +380,9 @@ const storedAssess = (
     codeFactors: judgement.codeFactors,
     easeOfValidation: {
       level: judgement.easeOfValidation.level,
-      requirements: judgement.easeOfValidation.requirements.map((r) => {
+      requirements: judgement.easeOfValidation.requirements.map((r, index) => {
         const proof = coverageOf(
-          r,
+          input.proof.placed?.get(index) ?? r,
           input.proof.records,
           statuses,
           input.proof.listingTruncated,

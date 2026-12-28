@@ -2417,34 +2417,47 @@ test("a shared Assess class places each file’s requirements with its checkpoin
     ]);
     expect(unit.content.guided?.proof).toContain(requirements[i]!);
     expect(unit.content.guided?.proof).not.toContain(requirements[1 - i]!);
+    // Both assessments cite the first pair for the unanchored requirement. Only B cites its log.
+    if (unit.disposition?.kind !== "disposition.recorded@2")
+      throw new Error("Missing agent decision");
+    expect(new Set(unit.disposition.payload.proof)).toEqual(
+      new Set(i === 0 ? byFile[0] : byFile.flat()),
+    );
   }
 }, 120_000);
 
-/** Two readings name the same records without a line anchor. Only one considers them sufficient. */
+/** Two readings name the same records without a line anchor. Documents can close on proof alone. */
 const twoReadings = async (
-  state: "conflicting" | "thin" | "unverified",
+  state:
+    "conflicting" | "thin" | "unverified" | "reduced" | "confirmed" | "agreed",
   {
     firstBatch,
     exemptB,
+    documents,
   }: {
     firstBatch?: "src/a.ts" | "src/b.ts";
     exemptB?: "without-test" | "uncited-test";
+    documents?: boolean;
   } = {},
 ) => {
   const cycleId = mintUlid();
   const where = join(
     directory,
     `folded-${state}`,
-    firstBatch ?? exemptB ?? "together",
+    firstBatch ?? exemptB ?? (documents ? "documents" : "together"),
   );
-  const first = firstBatch ?? (exemptB ? "src/b.ts" : "src/a.ts");
+  const a = documents ? "src/a.md" : "src/a.ts";
+  const b = documents ? "src/b.md" : "src/b.ts";
+  const first = firstBatch ?? (exemptB ? b : a);
   const published = Promise.withResolvers<void>();
   const text = "Both messages name the caller.";
   let records: Records | undefined;
   const ids: string[] = [];
   let other: string | undefined;
+  const reduceFirst = state === "reduced" || state === "confirmed";
+  const reduceSecond = state === "unverified" || state === "confirmed";
   const stated =
-    state === "unverified"
+    reduceFirst || reduceSecond
       ? [text, "Both messages end in punctuation."]
       : [text];
   const script = (first: boolean) =>
@@ -2466,13 +2479,19 @@ const twoReadings = async (
             testable: state !== "thin" || !first,
             untested:
               state === "thin" && first ? "Requires manual observation." : "",
-            proof: !first && other ? [...ids, other] : ids,
-            agree: state === "thin" || first,
+            proof: (first ? reduceFirst : reduceSecond)
+              ? [...ids, other!]
+              : ids,
+            agree:
+              state === "thin" || state === "agreed" || (first && !reduceFirst),
           },
         ],
       }),
       rows: () => [
-        greetingRow("D1", !first && other ? undefined : ids),
+        greetingRow(
+          "D1",
+          !first && other && state !== "confirmed" ? undefined : ids,
+        ),
         ...(other ? [greetingRow("D2")] : []),
       ],
     });
@@ -2480,7 +2499,19 @@ const twoReadings = async (
   const dispute = script(false);
   const result = await runReview({
     directory: where,
-    ...two,
+    ...(documents
+      ? {
+          base: {
+            ".gitattributes": "*.md linguist-documentation=true\n",
+            [a]: "# Greeting\n\nHi.\n",
+            [b]: "# Farewell\n\nBye.\n",
+          },
+          head: {
+            [a]: "# Greeting\n\nHi Ada.\n",
+            [b]: "# Farewell\n\nBye Ada.\n",
+          },
+        }
+      : two),
     cycleId,
     message: "Greet and part by name",
     readingMaxFiles: 1,
@@ -2494,21 +2525,14 @@ const twoReadings = async (
           input.headOid,
           "log",
           second,
-          "src/b.ts",
+          b,
         );
       for (const kind of [
         state === "thin" ? "static-analysis" : "test-run",
         "log",
       ] as const)
         ids.push(
-          await recordProof(
-            records,
-            input,
-            input.headOid,
-            kind,
-            id!,
-            "src/a.ts",
-          ),
+          await recordProof(records, input, input.headOid, kind, id!, a),
         );
       if (exemptB === "uncited-test")
         await recordProof(
@@ -2542,7 +2566,7 @@ const twoReadings = async (
           },
         ]);
       const readsFirst =
-        textOf(messages).match(/path: (src\/[ab]\.ts)/)?.[1] === first;
+        textOf(messages).match(/path: (src\/[ab]\.(?:ts|md))/)?.[1] === first;
       if (firstBatch && agent.startsWith("lane-review.") && !readsFirst)
         await published.promise;
       const reading =
@@ -2607,6 +2631,86 @@ test.each(["conflicting", "thin", "unverified"] as const)(
       { path: "src/b.ts", status: "no-evidence", proofState: state },
     ]);
     expect(await attachedEvents(records)).toEqual([]);
+  },
+  120_000,
+);
+
+// The checkpoint has one home. Each independent approval still cites the records it used.
+test("both source approvals keep their proof when only one unit holds the checkpoint", async () => {
+  const { packet, ids } = await twoReadings("agreed");
+  const { units, digest } = packet.batches[0]!;
+  keep("shared-approvals.json", { units, digest, ids });
+  expect(units[0]!.checkpoints).toMatchObject([
+    { proof: "proven", anchors: [] },
+  ]);
+  expect(units[1]!.checkpoints).toEqual([]);
+  expect(units[0]!.content.guided?.implied).toHaveLength(1);
+  expect(units[1]!.content.guided?.implied).toEqual([]);
+  expect(digest?.verification).toContain(
+    "1 checkpoint across this batch's units: 1 proven",
+  );
+  for (const unit of units) {
+    expect(unit.judgement.lane).toBe("human-suggested");
+    expect(unit.content.guided?.rows?.[0]).toMatchObject({
+      status: "met",
+      proofState: "proven",
+    });
+    expect(unit.disposition?.payload).toMatchObject({
+      verdict: "approve",
+      proof: [...ids].sort(),
+      note: unit.content.guided?.proof,
+    });
+    expect(unit.content.guided?.proof).toContain("2 proof record(s) (solid)");
+  }
+}, 120_000);
+
+// On declared documents a locally solid assessment can close a unit without a disposition.
+// The placed requirement must already include the second reading's dispute or required test.
+test.each(["reduced", "unverified", "thin", "confirmed"] as const)(
+  "a shared checkpoint constrains static automation on documents (%s)",
+  async (reason) => {
+    const { packet, result, ids } = await twoReadings(reason, {
+      documents: true,
+    });
+    const units = packet.batches[0]!.units;
+    const [a, b] = units;
+    const proven = reason === "confirmed";
+    const state = proven
+      ? "proven"
+      : reason === "reduced"
+        ? "conflicting"
+        : "thin";
+    keep(`declared-${reason}.json`, {
+      units,
+      judged: judgedRows(result),
+      calls: callsOf(result),
+    });
+    expect(a!.checkpoints).toMatchObject([{ proof: state, anchors: [] }]);
+    expect(b!.checkpoints).toEqual([]);
+    expect(a!.content.guided?.rows?.[0]).toMatchObject({
+      proofState: state,
+      status: proven ? "met" : "no-evidence",
+    });
+    for (const unit of units) {
+      expect(unit.judgement).toMatchObject(
+        proven
+          ? { lane: "static-automation", needs: "no-disposition" }
+          : { lane: "agentic", needs: "a-disposition" },
+      );
+      expect(unit.disposition?.kind).toBe(
+        proven ? undefined : "disposition.recorded@2",
+      );
+      expect(unit.content.guided?.proof).toContain(
+        `2 proof record(s) (${proven ? "solid" : "shallow"})`,
+      );
+    }
+    const [owner] = a!.sections[0]!.assess!.easeOfValidation.requirements;
+    expect(owner).toMatchObject({
+      proof: ids,
+      agree: true,
+      proofState: state,
+      coverage: proven ? "solid" : "shallow",
+    });
   },
   120_000,
 );
