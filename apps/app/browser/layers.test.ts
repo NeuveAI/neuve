@@ -199,7 +199,7 @@ describeAce("Ace's layers", (use, ace) => {
 
 	// The palette goes as the dialog comes, so the dialog must return past it.
 	test("an address typed for a link is still there after the command palette", use(async (page) => {
-		await page.press("generic", "Message");
+		await page.press("textbox", "Message");
 		await page.press("button", "Link");
 		await page.focuses("textbox", "Link");
 		await page.type("https://example.com");
@@ -311,7 +311,7 @@ describeAce("Ace's layers", (use, ace) => {
 	test("a refused first message stays until it is closed", use(async (page) => {
 		await answer(page, { ask: new Error("Reconnect the lanes folder at /Volumes/Work and retry.") });
 		await page.press("link", "Dashboard");
-		await page.press("generic", "Message");
+		await page.press("textbox", "Message");
 		await page.type("go");
 		await page.press("button", "Send");
 		await page.text("Could not invoke agent");
@@ -397,7 +397,7 @@ describeAce("Ace's layers", (use, ace) => {
 
 	// The emoji library keeps the first Escape for its own search field.
 	test("Escape gives focus back to the button whose popup the keyboard opened", use(async (page) => {
-		await page.press("generic", "Message");
+		await page.press("textbox", "Message");
 		await page.focus("button", "Link");
 		await page.key("Space");
 		await page.find("textbox", "Link");
@@ -419,7 +419,7 @@ describeAce("Ace's layers", (use, ace) => {
 
 	test("an opened picture's menu copies it", use(async (page) => {
 		await page.press("button", "Channel other");
-		const { x: across, y: down } = await page.find("generic", "Message");
+		const { x: across, y: down } = await page.find("textbox", "Message");
 		await page.rest();
 		await page.wheel(across, down - 200, -10_000);
 		await page.rest();
@@ -439,7 +439,7 @@ describeAce("Ace's layers", (use, ace) => {
 		await page.find("listbox");
 		await page.tap(await page.find("option", "Automatic (coder)"));
 		await page.gone("listbox");
-		await page.focuses("generic", "Message");
+		await page.focuses("textbox", "Message");
 	}));
 
 	test("a tapped model picker opens at the chosen model, wherever it was last scrolled", use(async (page) => {
@@ -479,14 +479,14 @@ describeAce("Ace's layers", (use, ace) => {
 		await page.rest();
 	}));
 
-	// The list is a layer that never takes focus, so Escape is the message box's to share out.
+	// The list is a layer that never takes focus, so Escape reaches it from the message box.
 	test("Escape in the message box closes the mention list and keeps the draft", use(async (page) => {
-		await page.press("generic", "Message");
+		await page.press("textbox", "Message");
 		await page.type("draft @");
-		await page.find("dialog");
+		await page.find("listbox");
 		await page.key("Escape");
-		await page.gone("dialog");
-		await page.focuses("generic", "Message");
+		await page.gone("listbox");
+		await page.focuses("textbox", "Message");
 		await page.text(" draft ");
 		await page.text("@");
 	}));
@@ -560,7 +560,7 @@ describeAce("Ace's layers", (use, ace) => {
 		})()`));
 		const at = () => page.tab.evaluate<number>(`${view}.scrollTop`);
 		const write = async (text: string) => {
-			await page.press("generic", "Message");
+			await page.press("textbox", "Message");
 			await page.type(text);
 		};
 		const lines = (word: string) => Array.from({ length: 60 }, (_, line) => `${word}${line + 1}\n\n`).join("");
@@ -578,7 +578,7 @@ describeAce("Ace's layers", (use, ace) => {
 		ace().reply(lines("b"));
 		await shows("b60");
 
-		const { x, y } = await page.find("generic", "Message");
+		const { x, y } = await page.find("textbox", "Message");
 		await page.wheel(x, y - 300, -1_500);
 		await page.rest();
 		const reading = await at();
@@ -617,13 +617,13 @@ describeAce("Ace's layers", (use, ace) => {
 		await page.press("button", "Channel long");
 		await page.find("tab", "long");
 		await page.rest();
-		await page.press("generic", "Message");
+		await page.press("textbox", "Message");
 		await page.type("push");
 		ace().play([{ tool: "bash", args: { command: "git push origin main" }, id: "asked" }, { text: "Done" }]);
 		await page.key("Enter");
 		await page.find("button", "Allow");
 		await answer(page, { ask: new Error("Reconnect the lanes folder at /Volumes/Work and retry.") });
-		await page.press("generic", "Message");
+		await page.press("textbox", "Message");
 		await page.type("go");
 		await page.key("Enter");
 		await page.find("button", "Close toast");
@@ -657,7 +657,7 @@ describeAce("Ace's layers", (use, ace) => {
 	// A person must see what they are about to confirm, with a toast there first or brought by the dialog.
 	test("a dialog that asks one thing opens clear of the longest refusal at every width", use(async (page) => {
 		await answer(page, { ask: new Error("Reconnect the lanes folder. ".repeat(60)) });
-		await page.press("generic", "Message");
+		await page.press("textbox", "Message");
 		await page.type("go");
 		await page.press("button", "Send");
 		await page.find("button", "Close toast");
@@ -673,7 +673,7 @@ describeAce("Ace's layers", (use, ace) => {
 		await page.gone("dialog");
 		await page.press("button", "Close toast");
 		await page.gone("button", "Close toast");
-		await page.press("generic", "Message");
+		await page.press("textbox", "Message");
 		for (let letter = 0; letter < 2; letter++) await page.key("Backspace");
 		// Ace remembers for the tabs after it that so narrow a window closed the sidebar.
 		await page.size(HEIGHT);

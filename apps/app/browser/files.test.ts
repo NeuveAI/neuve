@@ -78,7 +78,7 @@ describeAce("Files in the message box", (use, ace) => {
 		await page.press("button", "More");
 		await page.press("menuitem", "Edit");
 		await page.find("button", "Cancel edit");
-		const { x, y } = await page.find("generic", "Message");
+		const { x, y } = await page.find("textbox", "Message");
 		await drop(page, x, y);
 		await drop(page, 700, 200);
 		await page.press("button", "Cancel edit");
