@@ -119,6 +119,9 @@ const answerer = (script: {
   readonly files?: number;
   readonly assessment?: () => Args;
   readonly defect?: Args;
+  readonly verify?: (
+    messages: Parameters<Answer>[1],
+  ) => ReturnType<typeof resultsOf>;
   readonly decision?:
     | "keep"
     | "drop"
@@ -186,13 +189,15 @@ const answerer = (script: {
       });
     if (agent.startsWith("verify.claim."))
       return submit("submit_verify", {
-        results: resultsOf(
-          _messages,
-          typeof script.decision === "function"
-            ? script.decision(textOf(_messages))
-            : script.decision,
-          script.withoutResult,
-        ),
+        results:
+          script.verify?.(_messages) ??
+          resultsOf(
+            _messages,
+            typeof script.decision === "function"
+              ? script.decision(textOf(_messages))
+              : script.decision,
+            script.withoutResult,
+          ),
       });
     if (agent.startsWith("brief.") || agent.startsWith("digest."))
       return fauxAssistantMessage("No briefing.");
@@ -2967,6 +2972,7 @@ test.each(["exact", "inferred"] as const)(
 
 // Only a section with a line anchor can earn static automation here. A dispute
 // on either file reaches every owner, even if the disputing file owns no checkpoint.
+// Where both disagree, the records that establish each dispute can differ.
 test.each([
   ["owner", "one", "neither"],
   ["copy", "one", "neither"],
@@ -2975,6 +2981,8 @@ test.each([
   ["both", "two", "neither"],
   ["both", "two", "owner"],
   ["both", "two", "copy"],
+  ["both", "two", "distinct pairs"],
+  ["both", "two", "pair and full set"],
 ] as const)(
   "shared requirement with evidence from %s, %s file anchors and %s disputing",
   async (offered, anchors, dispute) => {
@@ -2986,8 +2994,21 @@ test.each([
     const text = "The greeting names the caller.";
     const a = "tests/greet.test.ts";
     const b = "tests/part.test.ts";
-    const disputed = dispute === "owner" ? a : dispute === "copy" ? b : null;
-    const log = `greet.test.ts returned Hi ${disputed === a ? "Bob" : "Ada"}, part.test.ts returned Bye ${disputed === b ? "Bob" : "Ada"} for Ada`;
+    const disputed = dispute !== "neither";
+    const both =
+      dispute === "distinct pairs" || dispute === "pair and full set";
+    const disputes = (path: string) =>
+      both || dispute === (path === a ? "owner" : "copy");
+    const log =
+      dispute === "distinct pairs"
+        ? "greet(Ada) returned Hi Bob"
+        : `greet.test.ts returned Hi ${disputes(a) ? "Bob" : "Ada"}, part.test.ts returned Bye ${dispute === "copy" ? "Bob" : "Ada"} for Ada`;
+    const telemetry = "part(Ada) returned Bye Bob";
+    const observations: [Parameters<typeof recordProof>[3], string][] = [
+      ["test-run", "PASS each greeting names the caller"],
+      ["log", log],
+    ];
+    if (both) observations.push(["telemetry", telemetry]);
     let records: Records | undefined;
     const ids: string[] = [];
     const result = await runReview({
@@ -3005,7 +3026,7 @@ test.each([
       configure: async (input) => {
         records = input.records as unknown as Records;
         const [id] = await openOnBranch(records, cycleId, input, [text]);
-        for (const kind of ["test-run", "log"] as const)
+        for (const [kind, observation] of observations)
           ids.push(
             await recordProof(
               records,
@@ -3015,7 +3036,7 @@ test.each([
               id!,
               offered === "both" ? [a, b] : a,
               undefined,
-              kind === "test-run" ? "PASS each greeting names the caller" : log,
+              observation,
             ),
           );
         return input.config;
@@ -3024,8 +3045,20 @@ test.each([
         frame: { goal: "Name the caller", stratum: "nothing", sourceIds: [] },
         linked: ["D1"],
         files: 2,
-        decision: (task) =>
-          disputed && task.includes(disputed) ? "conflict" : "keep",
+        verify: (messages) => {
+          const task = textOf(messages);
+          const path = [a, b].find((path) => task.includes(path));
+          if (!path) throw new Error("Missing file in Verify task");
+          if (!both)
+            return resultsOf(messages, disputes(path) ? "conflict" : "keep");
+          return path === a
+            ? resultsOf(messages, "conflict", telemetry)
+            : resultsOf(
+                messages,
+                "third-refutes",
+                dispute === "distinct pairs" ? log : undefined,
+              );
+        },
         assessment: () => ({
           classes: [
             {
@@ -3097,13 +3130,34 @@ test.each([
             })),
           },
         ]);
-        const reason = disputed === path ? "refuted" : "unconfirmed";
-        expect(unit.content.guided?.rows?.[0]?.rejections ?? []).toMatchObject(
-          disputed ? [{ reason, proofIds }] : [],
+        const reason = disputes(path) ? "refuted" : "unconfirmed";
+        const pair =
+          both && (i === 0 || dispute === "distinct pairs")
+            ? [ids[0]!, ids[i + 1]!].sort()
+            : undefined;
+        const credited = pair ?? proofIds;
+        const row = unit.content.guided?.rows?.[0];
+        expect(row?.rejections ?? []).toMatchObject(
+          disputed ? [{ reason, proofIds: credited }] : [],
         );
-        expect(
-          unit.sections[0]!.assess!.easeOfValidation.requirements,
-        ).toMatchObject([{ proofState: state, agree: !disputed }]);
+        const { requirements } = unit.sections[0]!.assess!.easeOfValidation;
+        expect(requirements).toMatchObject([
+          { proofState: state, agree: !disputed },
+        ]);
+        if (both) {
+          expect(requirements[0]!.proof).toEqual(proofIds);
+          expect(requirements[0]!.disagreement).toEqual(pair);
+          const note = unit.checkpoints[0]!.note;
+          expect(note).toContain("a test run");
+          expect(note.includes("logs")).toBe(credited.includes(ids[1]!));
+          expect(note.includes("telemetry")).toBe(credited.includes(ids[2]!));
+          expect(requirements[0]!.proofNote).toBe(note);
+          expect(row?.proofNote).toBe(note);
+          const shown = packet.conditions!.rows[0]!.units.find(
+            (u) => u.unitId === unit.unitId,
+          );
+          expect(shown?.proofNote).toBe(note);
+        }
         expect(unit.sections[0]!.lane).toMatchObject({
           judged: lane,
           applied: lane,

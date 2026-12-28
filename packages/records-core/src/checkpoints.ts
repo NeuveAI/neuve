@@ -658,7 +658,8 @@ const byLines = (a: AnchorLines, b: AnchorLines) =>
  * start line; a tie keeps the earlier). Sections without a checkpoint batch are placed together:
  * earlier Assess classes could span batches. A unit's requirements keep the order
  * of their first appearance in its sections. Only the placing section can confirm agreement.
- * A disagreement or a need for a test on any copy still applies. The first reason given
+ * A disagreement or a need for a test on any copy still applies. A file's own dispute names
+ * its records, even when another copy disputes a different subset. The first reason given
  * for not testing supplies the explanation. Inspection limits apply only on their own file.
  */
 export const placeRequirements = <R extends Requirement>(
@@ -686,6 +687,8 @@ export const placeRequirements = <R extends Requirement>(
   const unavailable = new Map<string, Set<string>>();
   const onFile = (o: Occurrence) =>
     JSON.stringify([o.id, lineOrder(o.section).path]);
+  const disputeOf = (r: R) =>
+    r.agree === false && !r.agreementUnverified ? r : undefined;
   const folded = new Map<
     string,
     {
@@ -705,11 +708,7 @@ export const placeRequirements = <R extends Requirement>(
     }
     const was = folded.get(o.id);
     folded.set(o.id, {
-      dispute:
-        was?.dispute ??
-        (o.requirement.agree === false && !o.requirement.agreementUnverified
-          ? o.requirement
-          : undefined),
+      dispute: was?.dispute ?? disputeOf(o.requirement),
       unverified: !!(was?.unverified || o.requirement.agreementUnverified),
       testable: (was?.testable ?? false) || o.requirement.testable,
       untested: was?.untested || o.requirement.untested || undefined,
@@ -733,18 +732,13 @@ export const placeRequirements = <R extends Requirement>(
   });
   const withFold = (o: Occurrence) => {
     const fold = folded.get(o.id)!;
+    const dispute = disputeOf(o.requirement) ?? fold.dispute;
     const ids = unavailable.size ? unavailable.get(onFile(o)) : undefined;
     return {
       ...o.requirement,
       ...(ids ? { unavailableProof: [...ids].sort() } : {}),
-      ...(fold.dispute?.disagreement && {
-        disagreement: fold.dispute.disagreement,
-      }),
-      agree: fold.dispute
-        ? false
-        : fold.unverified
-          ? null
-          : o.requirement.agree,
+      ...(dispute?.disagreement && { disagreement: dispute.disagreement }),
+      agree: dispute ? false : fold.unverified ? null : o.requirement.agree,
       testable: fold.testable,
       ...(fold.untested === undefined ? {} : { untested: fold.untested }),
     };
