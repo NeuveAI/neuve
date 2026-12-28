@@ -8,6 +8,8 @@ import type { Found, Page } from "./page";
 import { describeAce } from "./setup";
 
 const HEIGHT = 800;
+const CTRL = 2;
+const META = 4;
 const SHIFT = 8;
 
 /** The element is wholly inside a window this high. */
@@ -189,12 +191,100 @@ describeAce("Ace's layers", (use, ace) => {
 	}));
 
 	// The palette has no button of its own to return to, only what had focus before.
-	test("the command palette gives focus back to where it was", use(async (page) => {
+	test("the command palette closes by Escape or its own key, and gives focus back to where it was", use(async (page) => {
+		for (const [close, modifiers] of [["Escape", 0], ["k", CTRL], ["k", META]] as const) {
+			await page.key("k", modifiers || CTRL);
+			await page.focuses("combobox", "Command Palette");
+			await page.type("set");
+			await page.key(close, modifiers);
+			await page.gone("dialog", "Command Palette");
+			await page.focuses("button", "Channel short");
+		}
+	}));
+
+	test("holding the command palette's key opens it once", use(async (page) => {
+		await page.hold("k", CTRL);
+		await page.rest();
+		expect(await page.all("dialog", "Command Palette")).toHaveLength(1);
+		await page.hold("k", CTRL);
+		await page.rest();
+		expect(await page.all("dialog", "Command Palette")).toHaveLength(0);
+	}));
+
+	// Chrome marks the key as composing; Safari ends the composition first and only the key's code tells.
+	test("Enter that confirms composed text runs no command", use(async (page) => {
 		await page.palette();
-		await page.focuses("textbox", "Command Palette");
-		await page.key("Escape");
+		await page.focuses("combobox", "Command Palette");
+		await page.tab.send("Input.imeSetComposition", { text: "settings", selectionStart: 8, selectionEnd: 8 });
+		await page.rest();
+		await page.key("Enter");
+		await page.rest();
+		expect(await page.all("dialog", "Command Palette")).toHaveLength(1);
+		await page.tab.send("Input.insertText", { text: "settings" });
+		await page.tab.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 229 });
+		await page.rest();
+		expect(await page.all("dialog", "Command Palette")).toHaveLength(1);
+		await page.key("Enter");
 		await page.gone("dialog", "Command Palette");
-		await page.focuses("button", "Channel short");
+		await page.find("dialog", "Settings");
+	}));
+
+	test("the rail and the command palette show the keys of the person's own system", use(async (page) => {
+		for (const [platform, keys] of [["MacIntel", ["⌘1", "⇧⌘B"]], ["Win32", ["Ctrl+1", "Ctrl+Shift+B"]]] as const) {
+			await page.tab.send("Emulation.setUserAgentOverride", { userAgent: "", platform });
+			await page.tab.navigate(ace().url);
+			await page.find("button", "Channel short");
+			await page.palette();
+			await page.focuses("combobox", "Command Palette");
+			const shown = await page.tab.evaluate<string[]>(`[
+				...document.querySelectorAll("nav a[href='#dashboard'] kbd"),
+				...[...document.querySelectorAll("[role=option]")].filter(({ textContent }) => /Dashboard|channels sidebar/.test(textContent)).map((option) => option.lastElementChild),
+			].map(({ textContent }) => textContent.replace(/[\u2066\u2069]/g, ""))`);
+			expect(shown).toEqual([keys[0], ...keys]);
+		}
+	}));
+
+	test("the command palette's items start under its field, and the last one scrolls into a short window", use(async (page) => {
+		const height = 320;
+		await page.palette();
+		const field = await page.find("combobox", "Command Palette");
+		await page.rest();
+		const [first] = await page.all("option");
+		expect(first!.top - field.bottom).toBeLessThan(16);
+		await page.size(height);
+		await page.rest();
+		await page.key("ArrowUp");
+		await page.rest();
+		const last = (await page.all("option")).at(-1)!;
+		expect(last.top).toBeGreaterThan(field.bottom);
+		expect(inside(last, height)).toBe(true);
+	}));
+
+	// The announcement waits for typing to pause, and by then the palette and its items are gone.
+	test("a command run right after its search is not announced as no results", use(async (page) => {
+		await page.palette();
+		await page.focuses("combobox", "Command Palette");
+		await page.tab.evaluate(`{
+			window.said = [];
+			new MutationObserver(() => said.push(...[...document.querySelectorAll("[role=status]")].map(({ textContent }) => textContent).filter(Boolean)))
+				.observe(document.body, { childList: true, characterData: true, subtree: true });
+		}`);
+		const heard = () => page.tab.evaluate<string[]>("new Promise((done) => setTimeout(() => done(said.splice(0)), 1000))");
+		await page.type("settings");
+		expect(await heard()).toContain("2 results");
+		await page.type(" ");
+		await page.key("Enter");
+		await page.find("dialog", "Settings");
+		expect(await heard()).not.toContain("No results");
+	}));
+
+	test("a search in the command palette selects its first match, whatever was selected before", use(async (page) => {
+		await page.palette();
+		await page.focuses("combobox", "Command Palette");
+		for (let press = 0; press < 4; press++) await page.key("ArrowDown");
+		await page.type("settings");
+		await page.key("Enter");
+		await page.find("dialog", "Settings");
 	}));
 
 	// The palette goes as the dialog comes, so the dialog must return past it.
@@ -215,10 +305,10 @@ describeAce("Ace's layers", (use, ace) => {
 		for (const command of ["Settings", "Clone from URL"]) {
 			await page.focus("button", "New tab");
 			await page.palette();
-			await page.focuses("textbox", "Command Palette");
+			await page.focuses("combobox", "Command Palette");
 			await page.type(command);
 			await page.key("Enter");
-			await page.gone("textbox", "Command Palette");
+			await page.gone("combobox", "Command Palette");
 			await page.find("dialog");
 			await page.key("Escape");
 			await page.gone("dialog");

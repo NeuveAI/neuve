@@ -1,18 +1,10 @@
-export type CommandPaletteModifier = "meta" | "ctrl" | "mod" | "alt" | "shift";
-
-export type CommandPaletteShortcut = {
-	key: string;
-	modifiers?: CommandPaletteModifier[];
-	when?: "native" | "web";
-	label?: string;
-};
-
 export type CommandPaletteCommandItem = {
 	kind: "command";
 	id: string;
 	label: string;
 	group: string;
-	shortcut?: CommandPaletteShortcut;
+	/** The command's keys, as `mod+shift+b`, shown for the person's own system. */
+	shortcut?: string;
 	keywords?: string[];
 	disabled?: boolean;
 	hiddenUntilSearch?: boolean;

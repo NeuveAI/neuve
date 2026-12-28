@@ -36,6 +36,7 @@ const KEYS: Record<string, { code: string; key: string; windowsVirtualKeyCode: n
 	Home: { code: "Home", key: "Home", windowsVirtualKeyCode: 36 },
 	End: { code: "End", key: "End", windowsVirtualKeyCode: 35 },
 	ArrowDown: { code: "ArrowDown", key: "ArrowDown", windowsVirtualKeyCode: 40 },
+	ArrowUp: { code: "ArrowUp", key: "ArrowUp", windowsVirtualKeyCode: 38 },
 	PageDown: { code: "PageDown", key: "PageDown", windowsVirtualKeyCode: 34 },
 	Tab: { code: "Tab", key: "Tab", windowsVirtualKeyCode: 9 },
 	Space: { code: "Space", key: " ", windowsVirtualKeyCode: 32 },
@@ -344,6 +345,12 @@ export class Page {
 
 	async key(name: keyof typeof KEYS, modifiers = 0): Promise<void> {
 		for (const type of ["rawKeyDown", "keyUp"]) await this.tab.send("Input.dispatchKeyEvent", { type, modifiers, ...KEYS[name] });
+	}
+
+	/** Holds a key until it has repeated three times, then lifts it. */
+	async hold(name: keyof typeof KEYS, modifiers = 0): Promise<void> {
+		for (const autoRepeat of [false, true, true, true]) await this.tab.send("Input.dispatchKeyEvent", { type: "rawKeyDown", modifiers, autoRepeat, ...KEYS[name] });
+		await this.tab.send("Input.dispatchKeyEvent", { type: "keyUp", modifiers, ...KEYS[name] });
 	}
 
 	/** Opens the command palette from the keyboard. */
