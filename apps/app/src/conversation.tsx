@@ -23,6 +23,7 @@ import { Approval } from "./approval";
 import { approvalView, withRequests } from "./approval-card";
 import { AGENT_ALIAS, isAgentAlias } from "./agent-mention";
 import { agentAuthor, agentAuthors, agentName, buildBranches, buildCards, mentionName, readOnly } from "./build-card";
+import { retryRequests } from "./channel-requests";
 import { Checks } from "./checks";
 import { Composer, TeamNotice } from "./composer";
 import { usePlanReturn } from "./composer-mode";
@@ -120,6 +121,21 @@ export const Conversation = memo(function Conversation(
 	const openPlan = useDetail(channel.id, "plan");
 	const openWork = useDetail(channel.id, "work");
 	const openCanvas = useDetail(channel.id, "canvas");
+	const sought = useDetail(channel.id, "target");
+	const target = sought?.chat === id ? sought : undefined;
+	const { live, before, more } = transcript;
+	useEffect(() => {
+		if (target && live && before !== undefined && target.entry < before) more();
+	}, [target, live, before]);
+	// The step stays outlined until the person's next press or key, which still does what it does.
+	useEffect(() => {
+		if (!target) return;
+		const listening = new AbortController();
+		for (const type of ["pointerdown", "keydown"]) {
+			addEventListener(type, () => publish(channel.id, { target: null }), { capture: true, signal: listening.signal });
+		}
+		return () => listening.abort();
+	}, [target, channel.id]);
 	// Once live, the chat's own builds are used, so the ones it publishes need not draw it again.
 	const known = useDetail(transcript.live ? "" : channel.id, "builds");
 	// The work log shows only agents' chats; elsewhere the channel's last known builds say so while
@@ -538,6 +554,7 @@ export const Conversation = memo(function Conversation(
 											working={transcript.busy || undefined}
 											currentUser={{ login: user, own: [user] }}
 											unread={first}
+											target={target?.call}
 											summary={channel.summary}
 											mentioned={mentioned}
 											actions={actions}
@@ -606,7 +623,16 @@ export const Conversation = memo(function Conversation(
 										? "Starting channel…"
 										: "Loading chat…")}
 							</p>
-							{failed && <Button onClick={transcript.retry}>Try again</Button>}
+							{failed && (
+								<Button
+									onClick={() => {
+										transcript.retry();
+										retryRequests(channel.id);
+									}}
+								>
+									Try again
+								</Button>
+							)}
 						</div>
 					)}
 			</div>

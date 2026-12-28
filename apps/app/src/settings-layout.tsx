@@ -316,15 +316,15 @@ export function KeyRow({ id, label, subject, status, disabled, onSave, onRemove,
 
 export function Segmented<T extends string>({ value, options, onChange, ...props }: {
 	value: T;
-	options: { value: T; label: string }[];
+	/** `count` is how many things the choice holds, read after its label. */
+	options: { value: T; label: string; count?: number }[];
 	onChange: (value: T) => void;
-	"aria-labelledby": string;
-}) {
+} & ({ "aria-labelledby": string } | { "aria-label": string })) {
 	const selected = Math.max(0, options.findIndex((option) => option.value === value));
 	return (
 		<div
 			role="radiogroup"
-			className="inline-flex h-7 rounded-md bg-muted p-0.5"
+			className="inline-flex h-7 rounded-md bg-muted p-0.5 touch:h-12"
 			onKeyDown={(event) => {
 				if (event.metaKey || event.altKey || event.ctrlKey) return;
 				const forward = event.key === "ArrowRight" || event.key === "ArrowDown";
@@ -345,9 +345,10 @@ export function Segmented<T extends string>({ value, options, onChange, ...props
 					tabIndex={index === selected ? 0 : -1}
 					aria-checked={option.value === value}
 					onClick={() => onChange(option.value)}
-					className="rounded-sm px-2.5 text-xs text-muted-foreground transition-colors hover:text-foreground aria-checked:bg-background aria-checked:text-foreground aria-checked:shadow-xs motion-reduce:transition-none"
+					className="rounded-sm px-2.5 text-xs text-muted-foreground transition-colors hover:text-foreground aria-checked:bg-background aria-checked:text-foreground aria-checked:shadow-[inset_0_0_0_1px_var(--input)] motion-reduce:transition-none"
 				>
 					{option.label}
+					{option.count !== undefined && <span className="ms-0.5 font-normal tabular-nums"> {option.count}</span>}
 				</button>
 			))}
 		</div>

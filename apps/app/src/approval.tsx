@@ -1,6 +1,8 @@
 import { Button, Code, Diff, patchFile, RequestCard, RequestCardBody, RequestCardFooter, RequestCardHead, RequestDetails } from "@ace/ui";
 import { IconHand } from "@ace/ui/icons";
-import { useLocalAtom } from "@ace/ui/local-atom";
+import { atom, createStore, type PrimitiveAtom } from "jotai";
+import { useAtomValueRawSync } from "jotai/react";
+import { type ComponentProps, type ReactNode, useMemo } from "react";
 
 import type { ApprovalCardView } from "./approval-card";
 import { host } from "./host";
@@ -25,7 +27,7 @@ async function answerApproval(
 	}
 }
 
-const CODE =
+export const CODE =
 	"rounded-md bg-code px-3 py-2 text-xs/4.5 [&_pre]:!whitespace-pre-wrap [&_pre]:[overflow-wrap:anywhere]";
 
 /** A file's diff in the app's diff view, or as diff text when the view would drop any of it. */
@@ -36,12 +38,66 @@ function Change({ patch }: { patch: string }) {
 		: <Code className={CODE} source={patch} language="diff" />;
 }
 
+type Fact = { key: string; value: string };
+
+/**
+ * Everything a request asks. `named` leaves out the command or message where the line above already
+ * says it, and `facts` tell what became of the request, after what it asked for.
+ */
+export function ApprovalBody({ view, named, facts = [] }: { view: ApprovalCardView; named?: boolean; facts?: Fact[] }) {
+	return (
+		<>
+			{view.notes.map((note) => (
+				<p key={note} className="text-xs font-medium text-warning-strong">{note}</p>
+			))}
+			{!named && view.code && <Code className={CODE} source={view.code.text} language={view.code.language} />}
+			{view.changes.map((change, index) => (
+				<div key={index} className="flex min-w-0 flex-col gap-1">
+					<p className="min-w-0 font-mono text-xs [overflow-wrap:anywhere]">
+						<span className="text-muted-foreground">{change.kind}</span> {change.path}
+					</p>
+					{change.to !== undefined && (
+						<p className="min-w-0 font-mono text-xs [overflow-wrap:anywhere]">
+							<span className="text-muted-foreground">Moved to</span> {change.to}
+						</p>
+					)}
+					{change.patch && <Change patch={change.patch} />}
+				</div>
+			))}
+			{view.rows.length + facts.length > 0 && (
+				<dl className="grid grid-cols-[minmax(4.5rem,auto)_1fr] gap-x-3 gap-y-1 text-xs/4.5">
+					{view.rows.map((row, index) => (
+						<div key={index} className="contents">
+							<dt className="text-muted-foreground">{row.key}</dt>
+							<dd className="min-w-0 font-mono break-all whitespace-pre-wrap">{row.value}</dd>
+						</div>
+					))}
+					{facts.map((fact) => (
+						<div key={fact.key} className="contents">
+							<dt className="text-muted-foreground">{fact.key}</dt>
+							<dd className="min-w-0 [overflow-wrap:anywhere]">{fact.value}</dd>
+						</div>
+					))}
+				</dl>
+			)}
+			{!named && view.text !== undefined && <p className="text-xs leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">{view.text}</p>}
+			{view.reason !== undefined && (
+				<p className="text-xs leading-relaxed whitespace-pre-wrap text-muted-foreground [overflow-wrap:anywhere]">{view.reason}</p>
+			)}
+			{view.note && <p className="text-xs text-muted-foreground">{view.note}</p>}
+			<RequestDetails open={view.partial}>
+				<Code className={CODE} source={view.details} language="json" />
+			</RequestDetails>
+		</>
+	);
+}
+
 /**
  * One open request's card. Someone who may not answer reads that it waits for `owner`. `sending`
  * and `error` belong to this request's own answer; `requester` names a plan's agent whose request
- * shows in the chat that planned it.
+ * shows in the chat that planned it. `aside` stays at the end of the head.
  */
-export function ApprovalCard({ view, mayAnswer, owner, sending, error, answer, requester }: {
+export function ApprovalCard({ view, mayAnswer, owner, sending, error, answer, requester, aside, className = "mb-2" }: {
 	view: ApprovalCardView;
 	mayAnswer: boolean;
 	owner: string;
@@ -49,50 +105,19 @@ export function ApprovalCard({ view, mayAnswer, owner, sending, error, answer, r
 	error?: string;
 	answer: (decision: Decision) => void;
 	requester?: string;
+	aside?: ReactNode;
+	className?: string;
 }) {
 	return (
-		<RequestCard aria-label={view.title} className="mb-2 overflow-hidden">
+		<RequestCard aria-label={view.title} className={`overflow-hidden ${className}`}>
 			<RequestCardHead
 				icon={IconHand}
 				title={<span className="min-w-0 [overflow-wrap:anywhere]">{view.title}</span>}
 				meta={requester === undefined ? undefined : <>Requested by {requester}</>}
+				aside={aside}
 			/>
 			<RequestCardBody className="flex flex-col gap-2">
-				{view.notes.map((note) => (
-					<p key={note} className="text-xs font-medium text-warning-strong">{note}</p>
-				))}
-				{view.code && <Code className={CODE} source={view.code.text} language={view.code.language} />}
-				{view.changes.map((change, index) => (
-					<div key={index} className="flex min-w-0 flex-col gap-1">
-						<p className="min-w-0 font-mono text-xs [overflow-wrap:anywhere]">
-							<span className="text-muted-foreground">{change.kind}</span> {change.path}
-						</p>
-						{change.to !== undefined && (
-							<p className="min-w-0 font-mono text-xs [overflow-wrap:anywhere]">
-								<span className="text-muted-foreground">Moved to</span> {change.to}
-							</p>
-						)}
-						{change.patch && <Change patch={change.patch} />}
-					</div>
-				))}
-				{view.rows.length > 0 && (
-					<dl className="grid grid-cols-[minmax(4.5rem,auto)_1fr] gap-x-3 gap-y-1 text-xs/4.5">
-						{view.rows.map((row, index) => (
-							<div key={index} className="contents">
-								<dt className="text-muted-foreground">{row.key}</dt>
-								<dd className="min-w-0 font-mono break-all whitespace-pre-wrap">{row.value}</dd>
-							</div>
-						))}
-					</dl>
-				)}
-				{view.text !== undefined && <p className="text-xs leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">{view.text}</p>}
-				{view.reason !== undefined && (
-					<p className="text-xs leading-relaxed whitespace-pre-wrap text-muted-foreground [overflow-wrap:anywhere]">{view.reason}</p>
-				)}
-				{view.note && <p className="text-xs text-muted-foreground">{view.note}</p>}
-				<RequestDetails open={view.partial}>
-					<Code className={CODE} source={view.details} language="json" />
-				</RequestDetails>
+				<ApprovalBody view={view} />
 			</RequestCardBody>
 			{!mayAnswer && (
 				<RequestCardFooter>
@@ -127,36 +152,43 @@ export function ApprovalCard({ view, mayAnswer, owner, sending, error, answer, r
 	);
 }
 
+const store = createStore();
+type Answer = { sending?: Decision; error?: string };
+const answers = new Map<string, PrimitiveAtom<Answer>>();
+
+/** The answer this window sent to one request, or its refusal, for as long as any card of it is on screen. */
+function answerAtom(channel: string, chat: number, request: string) {
+	const key = `${channel}/${chat}/${request}`;
+	const known = answers.get(key);
+	if (known) return known;
+	const answer = atom<Answer>({});
+	answer.onMount = (set) => () => set({});
+	answers.set(key, answer);
+	return answer;
+}
+
 /**
- * Answers one request. After a sent answer the buttons stay disabled until the channel's event
+ * Answers one request, however many cards of it are on screen: they all show the answer going out,
+ * and only one goes. After a sent answer the buttons stay disabled until the channel's event
  * changes the request; a refusal shows its reason and lets the person answer again.
  */
-export function Approval({ channel, chat, user, view, mayAnswer, owner, requester }: {
+export function Approval({ channel, chat, user, ...card }: {
 	channel: string;
 	chat: number;
 	user: string;
-	view: ApprovalCardView;
-	mayAnswer: boolean;
-	owner: string;
-	requester?: string;
-}) {
-	const [sending, setSending] = useLocalAtom<Decision | undefined>(() => undefined);
-	const [error, setError] = useLocalAtom<string | undefined>(() => undefined);
+} & Omit<ComponentProps<typeof ApprovalCard>, "sending" | "error" | "answer">) {
+	const { request } = card.view;
+	const own = useMemo(() => answerAtom(channel, chat, request), [channel, chat, request]);
+	const answer = useAtomValueRawSync(own, { store });
 	return (
 		<ApprovalCard
-			view={view}
-			requester={requester}
-			mayAnswer={mayAnswer}
-			owner={owner}
-			sending={sending}
-			error={error}
+			{...card}
+			{...answer}
 			answer={(decision) => {
-				setSending(decision);
-				setError(undefined);
-				void answerApproval(channel, chat, user, view.request, decision).then((refused) => {
-					if (refused === undefined) return;
-					setError(refused);
-					setSending(undefined);
+				if (store.get(own).sending) return;
+				store.set(own, { sending: decision });
+				void answerApproval(channel, chat, user, request, decision).then((error) => {
+					if (error !== undefined) store.set(own, { error });
 				});
 			}}
 		/>

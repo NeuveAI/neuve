@@ -26,6 +26,9 @@ export type Ask =
 	| "merge"
 	| "close";
 
+/** A step in chat `chat`: its call, and the entry that made it. */
+export type ShownStep = { chat: number; entry: number; call: string };
+
 /** What an open channel's views know, shared with its details sidebar outside their tree. */
 export type Details = {
 	info?: ChannelInfo;
@@ -65,6 +68,10 @@ export type Details = {
 	canvas?: (id: string) => void;
 	/** Shows the channel's Work log tab, opening one when none is open, at agent chat `chat`. */
 	work?: (chat?: number) => void;
+	/** Shows a step: in the Chat tab, or on the Work log when another chat holds it. */
+	step?: (step: ShownStep) => void;
+	/** The step its chat should bring into view; `null` once the person has moved on. */
+	target?: ShownStep | null;
 	/** A file the chat's Diff should show once its changes list it; `null` once shown. */
 	reveal?: { chat: number; file: string; key: number } | null;
 };
@@ -91,9 +98,9 @@ export function publish(channel: string, patch: Details) {
 	for (const listener of listeners) listener();
 }
 
-/** Drops the Diff, Plan, canvas and Work log openers, which only work while the channel's tabs are mounted. */
+/** Drops the tab openers and the step they sought, which only work while the channel's tabs are mounted. */
 export function forget(channel: string) {
-	const { diff: _, plan: __, work: ___, canvas: ____, ...rest } = values.get(channel) || {};
+	const { diff: _, plan: __, work: ___, canvas: ____, step: _____, target: ______, ...rest } = values.get(channel) || {};
 	values.set(channel, rest);
 	for (const listener of listeners) listener();
 }

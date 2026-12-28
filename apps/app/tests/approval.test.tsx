@@ -98,6 +98,23 @@ test("an answer the channel refuses shows the refusal on the card and can be sen
 	await card.unmount();
 });
 
+// Why: the chat and the Permission requests tab can show one request at once. Each card keeping its
+// own answer would let a person allow it in one and deny it in the other.
+test("two cards of one request send one answer and both show it going out", async () => {
+	refusal = undefined;
+	const open = request({ kind: "open" }, "shared");
+	const cards = [mount(open), mount(open)];
+	for (const card of cards) await card.show(open);
+	const count = sent.length;
+	await act(async () => {
+		cards[0]!.button("Allow").click();
+		cards[1]!.button("Deny").click();
+	});
+	expect(sent.slice(count)).toEqual([{ op: "approval-answer", chat: 1, author: "me", requestId: "shared", decision: "allow" }]);
+	for (const card of cards) expect(card.button("Allowing").getAttribute("aria-disabled")).toBe("true");
+	for (const card of cards) await card.unmount();
+});
+
 // Why: one piece of work can ask twice (a command, then wider access for it). Cards keyed by
 // the call would merge them, and an Allow meant for one would answer the other.
 test("two requests for one call are two cards, each answered by its own id", async () => {

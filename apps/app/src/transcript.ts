@@ -493,8 +493,8 @@ export function prepend(state: Transcript, events: Event[], before: number | und
 }
 
 /** Automatic re-watches allowed before a watch stays open for `STABLE` ms. */
-const RECOVERIES = 3;
-const STABLE = 60_000;
+export const RECOVERIES = 3;
+export const STABLE = 60_000;
 
 /** A chat opens with its newest turns and loads older ones a page at a time, as T3 Code pages a thread. */
 const TURNS = 10;
@@ -527,6 +527,17 @@ export function reopen(key: string, now = Date.now()): Kept | undefined {
  * log's watch of an agent's chat releases only when the channel's own chat is not watched too.
  */
 const watching = new Map<string, number>();
+
+/** Counts one more view watching `channel` until the returned function ends it. */
+export function hold(channel: string): () => void {
+	watching.set(channel, (watching.get(channel) ?? 0) + 1);
+	return () => {
+		const left = watching.get(channel)! - 1;
+		if (left) return void watching.set(channel, left);
+		watching.delete(channel);
+		host.request({ op: "release", channel }).catch(() => {});
+	};
+}
 
 /**
  * Watches one chat of a channel. Owns the watch: re-watches after the host reconnects, the watch
@@ -598,7 +609,7 @@ export function useTranscript(
 	useEffect(() => {
 		if (!enabled) return;
 		setOpened(true);
-		watching.set(channel, (watching.get(channel) ?? 0) + 1);
+		const release = hold(channel);
 		let active = true;
 		let generation = 0;
 		let recoveries = 0;
@@ -725,10 +736,7 @@ export function useTranscript(
 			active = false;
 			off();
 			if (latest.current) keep(`${channel}/${chat}`, latest.current);
-			const left = watching.get(channel)! - 1;
-			if (left) return void watching.set(channel, left);
-			watching.delete(channel);
-			host.request({ op: "release", channel }).catch(() => {});
+			release();
 		};
 	}, [channel, chat, enabled, placement, attempt]);
 	// Runs after the watch's effect, so a watch that just started has cleared its error and is not started twice.
