@@ -50,9 +50,17 @@ const command = [
     new URL("../../../../../apps/neuve-cli/src/cli.ts", import.meta.url),
   ),
 ];
-const source = (id: string, artifacts: Uint8Array[] = []) => {
+const source = (
+  id: string,
+  artifacts: Uint8Array[] = [],
+  allowCredentialLoss = false,
+) => {
   const folder = join(root, id, "capture");
-  const journal = openCaptureJournal(folder, id);
+  const journal = openCaptureJournal(
+    folder,
+    id,
+    allowCredentialLoss ? { allowCredentialLoss: true } : undefined,
+  );
   journal.capture({
     type: "run.start",
     scope: { runId: id },
@@ -793,16 +801,21 @@ test("the scan child refuses a sealed manifest re-presented as a legacy raw capt
   );
 }, 120000);
 
-for (const order of ["before", "after", "upgrade"] as const) {
+for (const order of ["before", "after", "upgrade", "pending"] as const) {
   test(`shared output survives cleanup in the ${order} case`, async () => {
     const { Blobs, Retention } = await import("@neuve/records-core");
     const TestClock = await import("effect/testing/TestClock");
+    const previousBuild = order === "upgrade" || order === "pending";
     const location = storeLocationIn(join(root, order));
     const run = runIn(location);
     const file = async (runId: string) =>
       value(
         await run(
-          captureRunDump({ runId, journal: source(runId), close: "ended" }),
+          captureRunDump({
+            runId,
+            journal: source(runId, [], previousBuild),
+            close: "ended",
+          }),
         ),
       ).capture;
     const prune = async (cutoff: number) =>
@@ -858,8 +871,8 @@ for (const order of ["before", "after", "upgrade"] as const) {
     const cutoff = Date.now();
     if (order === "before") await prune(cutoff);
     const b = await file(order + "-b");
-    value(await run(scanCaptures(location)));
-    if (order === "upgrade") {
+    if (order !== "pending") value(await run(scanCaptures(location)));
+    if (previousBuild) {
       // Before derived files were linked, these object-free captures had no part rows.
       value(
         await run(
@@ -870,9 +883,18 @@ for (const order of ["before", "after", "upgrade"] as const) {
           ),
         ),
       );
-      await open(b);
+      if (order === "upgrade") await open(b);
     }
     if (order !== "before") await prune(cutoff);
+    // The empty loss reserve is a shared raw input even though the clean export omits it.
+    if (previousBuild) {
+      expect(
+        value(await run(readRawCapture(b))).manifest.files.map(
+          (file) => file.name,
+        ),
+      ).toContain("capture/credential-loss.reserve");
+    }
+    if (order === "pending") value(await run(scanCaptures(location)));
     expect(Exit.isFailure(await run(readCapturedDump(a)))).toBe(true);
     const current = await open(b);
     // Reusing even the exact manifest bytes as data cannot authorize the old filing.
@@ -957,16 +979,17 @@ test.each(["write", "mark"])(
       ),
     );
     expect(removed).toHaveLength(1);
+    // A compatible older writer prunes by age without consulting the new inventory reader.
     const expire = Effect.gen(function* () {
+      const sql = yield* SqlClient;
       const now = Date.now() + 29 * 86400000;
-      yield* TestClock.setTime(now);
-      const store = yield* Blobs.BlobStore;
-      const pruned = yield* store.prune({
-        cutoff: new Date(now - 30 * 86400000).toISOString(),
-        limit: 128,
-      });
+      const pruned = yield* sql<{
+        hash: string;
+      }>`UPDATE blobs SET pruned_at=${new Date(now).toISOString()}, content=NULL
+        WHERE hash=${hash} AND pruned_at IS NULL AND retention='raw-capture'
+        AND captured_at<${new Date(now - 30 * 86400000).toISOString()} RETURNING hash`;
       expect(pruned.map((row) => row.hash)).toEqual([hash]);
-    }).pipe(Effect.provide(TestClock.layer()));
+    });
     if (boundary === "write") {
       const attempt = scanRawCapture({
         location,
@@ -1089,7 +1112,10 @@ test.each(["spare", "artifact"])(
       value(await run(readCapturedDump(older).pipe(Effect.result))),
     ).toMatchObject({
       _tag: "Failure",
-      failure: { _tag: "DumpRefused", reason: "raw capture was pruned" },
+      failure: {
+        _tag: "DumpRefused",
+        reason: "raw capture was pruned; export refused",
+      },
     });
     const [filed] = value(await run(CaptureRecords.rawCaptures(0, old)));
     if (filed?._tag !== "Filed") throw new Error("expected capture filing");

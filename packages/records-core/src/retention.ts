@@ -17,7 +17,7 @@ import {
   captureExpired,
   DUMP_MEDIA_TYPE,
   RAW_CAPTURE_MEDIA_TYPE,
-  unlinkedCaptureParts,
+  captureInventoryParts,
   type PrunedBlob,
 } from "./blobs.ts";
 import { describeEvict, evictDeclared } from "./evictable.ts";
@@ -125,7 +125,7 @@ export const previewFilter = (cutoff: string) =>
       yield* SqlClient,
       cutoff,
       pending._tag === "Checked" ? [...pending.cited.values()] : undefined,
-      yield* unlinkedCaptureParts(cutoff, (yield* BlobStore).get, "preview"),
+      yield* captureInventoryParts(cutoff, (yield* BlobStore).get, "preview"),
     );
   });
 

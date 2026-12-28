@@ -365,3 +365,68 @@ test("a retained legacy manifest expires before its first repair", async () => {
     rmSync(root, { recursive: true, force: true });
   }
 }, 120000);
+
+// An unchanged repair writes the certificate without replacing a clean older mark.
+test("rechecking an older legacy certificate preserves all shared files", async () => {
+  const { root, run, legacy, audit, expire } = fixture();
+  try {
+    const older = await legacy("older");
+    const cutoff = Date.now();
+    const current = await legacy("current");
+    const args = ["--capture", current.hash, "--repair"];
+    expect((await audit(...args)).results).toContainEqual(
+      expect.objectContaining({ observed: "clean", repaired: true }),
+    );
+    value(await run(readCapturedDump(current.hash)));
+    // A previous scanner did not link the clean inventory to its files.
+    value(
+      await run(
+        Effect.flatMap(
+          SqlClient,
+          (sql) =>
+            sql`DELETE FROM raw_capture_parts WHERE capture_hash=${current.hash}`,
+        ),
+      ),
+    );
+    expect((await audit(...args)).results).toContainEqual(
+      expect.objectContaining({
+        observed: "clean",
+        repaired: false,
+        disagrees: false,
+      }),
+    );
+    expect((await expire(cutoff)).some((row) => row.hash === older.hash)).toBe(
+      true,
+    );
+    expect(value(await run(readCapturedDump(current.hash))).run.runId).toBe(
+      "current",
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 120000);
+
+// A read-only audit can precede a legacy source's first filing by an entire cleanup.
+test("a legacy source awaiting its first repair retains its shared files", async () => {
+  const { root, run, legacy, audit, expire } = fixture();
+  try {
+    const older = await legacy("older");
+    const cutoff = Date.now();
+    const current = await legacy("current");
+    const args = ["--capture", current.hash];
+    expect((await audit(...args)).results).toContainEqual(
+      expect.objectContaining({ observed: "clean", repaired: false }),
+    );
+    expect((await expire(cutoff)).some((row) => row.hash === older.hash)).toBe(
+      true,
+    );
+    expect((await audit(...args, "--repair")).results).toContainEqual(
+      expect.objectContaining({ observed: "clean", repaired: true }),
+    );
+    expect(value(await run(readCapturedDump(current.hash))).run.runId).toBe(
+      "current",
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 120000);

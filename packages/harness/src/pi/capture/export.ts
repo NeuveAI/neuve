@@ -593,9 +593,11 @@ export const readCapturedDump = (
         new DumpRefused({
           capture,
           reason:
-            mark.status === "refused" || mark.status === "pruned"
-              ? (mark.reason ?? "capture scan refused; export refused")
-              : "capture scan has not passed; export refused",
+            mark.status === "pruned"
+              ? `${mark.reason}; export refused`
+              : mark.status === "refused"
+                ? (mark.reason ?? "capture scan refused; export refused")
+                : "capture scan has not passed; export refused",
         }),
       );
     const held = yield* readCapturedFiles(mark.capture, limits);
@@ -1149,9 +1151,7 @@ export const legacyCaptures = (after = 0, runId?: string) =>
       cursor: number;
       hash: string;
       prunedAt: string | null;
-    }>`SELECT rowid AS cursor,hash,pruned_at FROM blobs b WHERE rowid>${after} AND media_type=${DUMP_MEDIA_TYPE}
-    AND NOT EXISTS (SELECT 1 FROM events e WHERE e.kind='capture.filed@1' AND json_extract(CASE WHEN json_valid(e.envelope) THEN e.envelope ELSE '{}' END,'$.payload.rawCapture')=b.hash)
-    AND NOT EXISTS (SELECT 1 FROM events e WHERE e.kind='capture.sealed@1' AND json_extract(CASE WHEN json_valid(e.envelope) THEN e.envelope ELSE '{}' END,'$.payload.record')=b.hash) ORDER BY rowid LIMIT 128`;
+    }>`SELECT rowid AS cursor,hash,pruned_at FROM blobs b WHERE rowid>${after} AND ${Blobs.legacyDump(sql)} ORDER BY rowid LIMIT 128`;
     const captures = [];
     for (const row of rows) {
       if (row.prunedAt !== null) {
