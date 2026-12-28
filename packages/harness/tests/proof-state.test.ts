@@ -7,6 +7,7 @@ import {
   metProblem,
   rowProofState,
   servesRow,
+  sufficient,
   type NamedProof,
   type RowProof,
 } from "../src/proof-state.ts";
@@ -373,3 +374,58 @@ test("the row and its cited subset must support every matching requirement indep
     shared(["second-run", "log"], [...pair, "second-run", "log"]),
   ).toBeUndefined();
 });
+
+// Naming a test run and requiring one through testability impose the same
+// obligation. Two other observed kinds cannot replace the shared test.
+test.each(["local", "shared"])(
+  "a test run named by the %s check is still required by both",
+  (named) => {
+    const text = "It works";
+    const held = new Map(
+      (["test-run", "log", "telemetry", "static-analysis"] as const).map(
+        (kind) => [
+          kind,
+          { id: kind, kind, currency: "current", requirement: text },
+        ],
+      ),
+    );
+    const cites = ["test-run", "log", "telemetry"];
+    const requirementFor = (where: string) =>
+      named === where
+        ? {
+            kinds: ["test-run"] as const,
+            testable: false,
+            untested: "Needs direct observation.",
+          }
+        : { kinds: [], testable: true };
+    const row = {
+      row: "D1",
+      text,
+      requirements: [
+        {
+          requirement: text,
+          proof: cites,
+          agree: true,
+          ...requirementFor("local"),
+        },
+        {
+          requirement: "Another assertion",
+          proof: ["test-run", "static-analysis"],
+          agree: true,
+          sharedTestable: named === "local",
+          ...requirementFor("shared"),
+        },
+      ],
+    };
+    expect(metProblem({ row: row.row, cites }, row, held)).toBeUndefined();
+    const checked = rowProofState(row, held, cites);
+    expect(checked.proofIds).toEqual([...cites].sort());
+    expect(
+      sufficient(checked.support!.checks, held, ["log", "telemetry"]),
+    ).toBe(false);
+    expect(
+      rowProofState(row, held, cites, false, undefined, new Set(["test-run"]))
+        .state,
+    ).toBe("thin");
+  },
+);

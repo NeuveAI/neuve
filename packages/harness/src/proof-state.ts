@@ -267,6 +267,8 @@ const rowChecks = (
   // Every requirement stands on its own proof. A separate local claim need not
   // cite another file's agreeing records for a different assertion when its own
   // check already requires the same kinds and test. Never combine the sets.
+  const requiredKinds = (r: RequirementProof): ReadonlyArray<ProofKind> =>
+    testableRequirement(r) ? [...r.kinds, "test-run"] : r.kinds;
   const claims = checks.filter((check, i) => {
     const r = row.requirements[i];
     if (
@@ -284,8 +286,9 @@ const rowChecks = (
         other.proof.some(
           (id) => cited.includes(id) && !check.proof.includes(id),
         ) &&
-        (!testableRequirement(check) || testableRequirement(other)) &&
-        check.kinds.every((kind) => other.kinds.includes(kind)),
+        requiredKinds(check).every((kind) =>
+          requiredKinds(other).includes(kind),
+        ),
     );
   });
   return { checks, claims, served };
