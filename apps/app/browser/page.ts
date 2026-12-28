@@ -174,12 +174,14 @@ export class Page {
 
 	/** Waits for `look` to answer something, and fails naming `what`. */
 	async wait<T>(what: string, look: () => Promise<T | undefined | false | void>): Promise<T> {
-		const deadline = Date.now() + WAIT_MS;
+		// Chrome may leave a look unanswered, and that look must not outlast the wait.
+		const late = Bun.sleep(WAIT_MS).then(() => {
+			throw new Error(`${what}: not within ${WAIT_MS / 1000} s`);
+		});
 		for (;;) {
-			const seen = await look().catch(() => undefined);
+			const seen = await Promise.race([look().catch(() => undefined), late]);
 			if (seen) return seen;
-			if (Date.now() > deadline) throw new Error(`${what}: not within ${WAIT_MS / 1000} s`);
-			await Bun.sleep(25);
+			await Promise.race([Bun.sleep(25), late]);
 		}
 	}
 
