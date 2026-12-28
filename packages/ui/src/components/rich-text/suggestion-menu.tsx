@@ -12,7 +12,7 @@ import { useLocalAtom } from "../../hooks/use-local-atom";
 import { cn } from "../../lib/utils";
 import type { AgentLineView } from "../../types";
 import { menuLayer } from "../../ui/dropdown-menu";
-import { motion } from "../../ui/popup";
+import { keptOnLeave, motion } from "../../ui/popup";
 import { AgentLine } from "../agents/agents";
 import type { TextEditor } from "./text-editor";
 
@@ -30,6 +30,7 @@ const TRIGGERS = ["@", "&", ":"].map((char) => ({
 	char,
 	boundary: "anywhere" as const,
 	pattern: /[\w.+-]/,
+	maxLength: Infinity,
 	filter: false as const,
 }));
 
@@ -56,9 +57,8 @@ function SuggestionMenu({ editor, suggestions }: { editor: TextEditor; suggestio
 				setMoved(!!event);
 			}}
 			onOpenChange={(open, details) => {
-				// The menu closes for a press in a canvas's frame and for another window alike. It stays for the second.
-				if (details.reason === "window-blur" && !document.hasFocus()) details.cancel();
-				else if (!open) setMoved(false);
+				if (keptOnLeave(details)) return;
+				if (!open) setMoved(false);
 			}}
 		>
 			<TriggerMenuStatus className="sr-only" />

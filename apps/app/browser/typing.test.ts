@@ -66,6 +66,12 @@ describeAce("Lists while typing", (use) => {
 		await becomes(page, items[1]!.split(" ")[0]!);
 		await page.gone("listbox");
 		expect(await read(page)).toMatchObject({ list: null, current: null });
+		// The menu counts its items as it reads a letter, which is before the letter's search answers.
+		await page.type(":rock");
+		await page.rest();
+		expect((await read(page)).said).toStartWith("8 suggestions");
+		await page.type("e");
+		await page.wait("the new count said", async () => (await read(page)).said.startsWith("3 suggestions"));
 	}));
 
 	// The menu takes Escape and Enter from the moment it reads a match, so it must never read one it has nothing for.
@@ -195,6 +201,17 @@ describeAce("Lists while typing", (use) => {
 		await current(page, "reviewer-api");
 		await page.key("Enter");
 		await becomes(page, "ask reviewer-api");
+	}));
+
+	// An agent is named for its role and what it works on, and the menu ends a match at 50 characters by itself.
+	test("an agent with a long name is listed and picked once its name is typed out", use(async (page) => {
+		await twoComposers(page);
+		await empty(page);
+		const name = "implementer-packages-ui-src-components-rich-text-text-editor-ts";
+		await page.type(`ask @${name}`);
+		await current(page, name);
+		await page.key("Enter");
+		await becomes(page, `ask ${name}`);
 	}));
 
 	// Quoting puts a part before the line and one after it, and the menu ends a list at a change its text is not in.
