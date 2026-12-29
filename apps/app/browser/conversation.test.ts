@@ -675,7 +675,7 @@ describeAce("Ace's chat", (use, ace) => {
 			await page.size(4000, width);
 			await page.rest();
 			// What is scrolled out of view is not judged, so none of the chat may be.
-			expect(await page.tab.evaluate<boolean>("(({ scrollHeight, clientHeight }) => scrollHeight === clientHeight)(document.querySelector('[data-slot=scroll-view]'))")).toBe(true);
+			expect(await page.tab.evaluate<boolean>("(({ scrollHeight, clientHeight, scrollWidth, clientWidth }) => scrollHeight === clientHeight && scrollWidth === clientWidth)(document.querySelector('[data-slot=scroll-view]'))")).toBe(true);
 			expect(await page.missed("[data-slot=scroll-view]")).toEqual([]);
 		}
 		await forget(page);
