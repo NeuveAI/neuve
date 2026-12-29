@@ -430,7 +430,7 @@ export interface DefectEvidence extends ClaimScope {
   readonly doneWhen?: DoneWhen | undefined;
 }
 
-/** Another supplied file can assign the subject of this check, even in its own checklist. */
+/** Any stated line can qualify the subject of a check, even one beyond the five selected. */
 const requestClauses = (p: ClaimEvidence): RequestClause[] => {
   const { request, frame } = p;
   if (!request) return [];
@@ -475,7 +475,7 @@ const requestClauses = (p: ClaimEvidence): RequestClause[] => {
   };
   return [
     ...stated.flatMap<RequestClause>((condition, position) => {
-      if (met && condition.sourceRef?.path === path) return [];
+      if (condition === subject) return [];
       if (condition.text === doneWhen?.text) {
         const from = qualify(condition);
         return from
@@ -486,7 +486,7 @@ const requestClauses = (p: ClaimEvidence): RequestClause[] => {
         ({ text }) => text === condition.text,
       );
       const label = selected
-        ? `Requested ${oneLine(selected.id)}`
+        ? `${met ? "Scope" : "Requested"} ${oneLine(selected.id)}`
         : labels[unselectedAt(frame, position)];
       return [`${label}: ${line(condition)}`];
     }),
@@ -503,9 +503,7 @@ const requestClauses = (p: ClaimEvidence): RequestClause[] => {
       return `Excluded: ${same ? oneLine(row.text) + "\n" : line(row)}`;
     }),
     ...scope,
-    ...(missing ||
-    (!met && request.omitted.conditions) ||
-    request.omitted.outOfScope
+    ...(missing || request.omitted.conditions || request.omitted.outOfScope
       ? [omittedRequest]
       : []),
   ];

@@ -1397,13 +1397,18 @@ test("the seventh stated condition carries its own proof to Verify and publicati
   expect(task("assess.")).not.toContain(lines[6]!);
   expect(task("lane-review.")).toContain(`D5 [plan.md] ${lines[6]}`);
   expect(task("lane-review.")).not.toContain("No conditions were selected");
-  expect(task("verify.claim.")).toContain(
-    "src/greet.ts\nD5 [plan.md] " + lines[6],
-  );
-  expect(task("verify.claim.")).toContain(priority);
-  expect(task("verify.claim.")).not.toContain(lines[4]!);
+  const check = task("verify.claim.");
+  expect(check).toContain("src/greet.ts\nD5 [plan.md] " + lines[6]);
+  expect(check).toContain(priority);
+  // A deferred line can qualify the seventh. It is context only, never the claim or its proof.
+  const deferred = "Requested beyond the limit: [plan.md] " + lines[4];
+  expect(check).toContain(deferred);
+  expect(check.replace(deferred, "")).not.toContain(lines[4]!);
+  expect(check).not.toContain(ids[4]!);
+  expect(check).toContain("Outside this part: [plan.md] " + lines[5]);
+  expect(check.split(lines[6]!)).toHaveLength(2);
   for (const kind of ["test-run", "static-analysis"])
-    expect(task("verify.claim.")).toContain(
+    expect(check).toContain(
       kind + " ok at " + result.manifest.range.headOid + " for " + ids[6],
     );
   const packet = await runIn(records!)(PublishedPackets.readStanding(cycleId));
@@ -1443,12 +1448,14 @@ const subjects = [
   "directory",
   "caller",
   "other checklist",
+  "sibling condition",
 ] as const;
 test.each(subjects)(
   "a met check follows the assigned %s and reuses only the same assignment",
   async (by) => {
     const where = join(directory, `met-${by}`);
-    const second = by === "other checklist";
+    const sibling = by === "sibling condition";
+    const second = sibling || by === "other checklist";
     const cites: string[] = [];
     const observed: [string, string][] = [];
     let range: { baseOid: string; headOid: string } | undefined;
@@ -1482,8 +1489,9 @@ test.each(subjects)(
               "## Out of scope\n- Change the help page.";
           // A separate assignment can have the same basename as the checklist.
           if (by === "caller") plans["/other/plan.md"] = assignment;
-          // A plain list can carry the only copy of the assignment in its heading.
-          if (second) {
+          // Either another item or another checklist's heading can be the only assignment.
+          if (sibling) plans[path(named)] += "\n- " + assignment;
+          else if (second) {
             plans[path(named)] =
               "Use the caller specified by [the assignment](assignment.md).\n" +
               plans[path(named)];
@@ -1550,7 +1558,9 @@ test.each(subjects)(
             .toSorted()
             .map((proofId) => ({ proofId, status: "inspected" })),
         },
-        ...(second ? [{ text: STATED[1], status: "no-evidence" }] : []),
+        ...(second
+          ? [{ text: sibling ? assignment : STATED[1], status: "no-evidence" }]
+          : []),
       ]);
       const sent = (name: string) =>
         result.sent
@@ -1561,9 +1571,9 @@ test.each(subjects)(
           ? `plan.md · ${heading}`
           : by === "file"
             ? `File ${local ? 2 : 1} · ${subject}.md · Done when`
-            : second
+            : by === "other checklist"
               ? "File 2 · plan.md · Done when"
-              : by === "caller"
+              : by === "caller" || sibling
                 ? "plan.md"
                 : by === "directory"
                   ? `${subject}/plan.md`
@@ -1584,7 +1594,9 @@ test.each(subjects)(
       }
       if (second && i !== 2) {
         expect(checks[0]).toContain(
-          `Requested D2: [File 1 · assignment.md · ${assignment} · Done when] ${STATED[1]}`,
+          sibling
+            ? "Scope D2: [plan.md] " + assignment
+            : `Scope D2: [File 1 · assignment.md · ${assignment} · Done when] ${STATED[1]}`,
         );
         expect(checks[0]!.split(assignment)).toHaveLength(2);
         expect(sent("assess.").join("")).not.toContain(assignment);

@@ -3230,6 +3230,7 @@ test("Verify keeps the recorded subject separate from the observed result", () =
     exclusion = "",
     section = "Out of scope",
     source: "request-digest" | "checklist" = "request-digest",
+    omitted = 0,
   ) => {
     const input = {
       key: met.key,
@@ -3261,7 +3262,7 @@ test("Verify keeps the recorded subject separate from the observed result", () =
               },
             ]
           : [],
-        omitted: { conditions: 0, outOfScope: 0 },
+        omitted: { conditions: omitted, outOfScope: 0 },
       },
     };
     return kind === "met"
@@ -3345,6 +3346,10 @@ test("Verify keeps the recorded subject separate from the observed result", () =
   expect(() =>
     check("met", supplied(hosted.repeat(VERIFY_INPUT_CHARS / 10))),
   ).toThrow("full scope did not fit");
+  // An item left out of the recorded list could limit the subject just as an exclusion can.
+  expect(() => check("met", local, "", "Out of scope", "checklist", 1)).toThrow(
+    "full scope did not fit",
+  );
   const source = check("defect").spec.task;
   expect(source).toContain("2: if (!name) exit(2)");
   expect(source).toContain("[Some request clauses omitted.]");
