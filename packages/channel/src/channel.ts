@@ -1530,9 +1530,14 @@ export class Channel {
 		if (request.canvas) {
 			if (room.isAgent(request.author)) throw new ChannelRefusal("person_required", "Only a person can ask from a canvas.");
 			const { id } = request.canvas;
-			const chat = await this.#harness.commit(async tx => (await findPanel(tx, id))?.chat, context);
-			if (chat === undefined) throw new Error(unknownCanvas);
-			request = { ...request, chat };
+			const received = await this.#harness.commit(async tx => {
+				const panel = await findPanel(tx, id);
+				if (panel) return { chat: panel.chat, title: panel.title, suggestionOpen: !!panel.suggestion };
+			}, context);
+			if (!received) throw new Error(unknownCanvas);
+			const { chat, ...canvas } = received;
+			const target = { ...request.canvas, ...canvas };
+			return this.#admitted(chat, settled => this.#admit({ ...request, chat }, settled, target));
 		}
 		return this.#admitted(request.chat, settled => this.#admit(request, settled));
 	}
@@ -1704,7 +1709,9 @@ export class Channel {
 		}
 	}
 
-	async #admit(request: Extract<ChannelRequest, { op: "ask" }>, settled: Promise<unknown>) {
+	async #admit(request: Extract<ChannelRequest, { op: "ask" }>, settled: Promise<unknown>,
+		canvas?: { id: string; part?: string; title: string; suggestionOpen: boolean },
+	) {
 		this.#author(request.author);
 		if (request.model !== undefined || request.effort !== undefined || request.automatic !== undefined) {
 			this.#maySelect(request.author);
@@ -1715,7 +1722,7 @@ export class Channel {
 		const label = room.label(request.author, this.#options.people);
 		const mention = this.#mention(request, conversation.id, label);
 		const requestId = mention?.requestId ?? request.requestId;
-		const { author, text, images, files, model, automatic, effort, mode, attended, agents, canvas } = request;
+		const { author, text, images, files, model, automatic, effort, mode, attended, agents } = request;
 		let bound: ((tx: Tx) => Promise<void>) | undefined;
 		if (requestId) {
 			const value = await digest({ op: "ask", author, text, images, files, model, automatic, effort, mode, attended, agents });
@@ -1730,17 +1737,16 @@ export class Channel {
 		}
 		if (mode !== undefined && room.isAgent(author)) throw new ChannelRefusal("person_required", "Only a person can set the chat's mode.");
 		if (attended !== undefined && room.isAgent(author)) throw new ChannelRefusal("person_required", "Only a person can set the chat's attendance.");
-		const startCanvas = canvas?.part === undefined ? canvas?.id : undefined;
+		const start = canvas !== undefined && canvas.part === undefined;
 		let selection: ModelSelection = request;
 		let inputRequestId = requestId;
 		if (canvas?.part !== undefined) {
-			const { id, part } = canvas;
-			const title = await this.#harness.commit(async tx => (await findPanel(tx, id))?.title, context);
-			if (title === undefined) throw new Error(unknownCanvas);
-			selection = { ...request, files: [{ name: `${title} › ${part}`, text: `Canvas ${id} › ${part}` }] };
+			const { id, part, title } = canvas;
+			const name = `${title} › ${part}`.replace(/[\r\n\u0085\u2028\u2029]+/g, " ");
+			selection = { ...request, files: [{ name, text: `Canvas ${id} › ${part}` }] };
 			room.checkAttachments(selection);
-		} else if (startCanvas !== undefined) {
-			const key = CANVAS_REQUEST_PREFIX + await digest({ version: 1, canvas: startCanvas, text });
+		} else if (canvas) {
+			const key = CANVAS_REQUEST_PREFIX + await digest({ version: 1, canvas: canvas.id, text });
 			for (const status of ["queued", "placed"] as const) {
 				const query = { conversationId: conversation.id, status };
 				for await (const submissions of pages(cursor => this.#options.storage.scanSubmissions(query, 256, cursor, context))) {
@@ -1748,8 +1754,7 @@ export class Channel {
 					if (existing) return this.#messagePosted(existing.id);
 				}
 			}
-			const suggestionOpen = await this.#harness.commit(async tx => !!(await findPanel(tx, startCanvas))?.suggestion, context);
-			if (suggestionOpen) throw new Error("Keep or put back the suggestion first.");
+			if (canvas.suggestionOpen) throw new Error("Keep or put back the suggestion first.");
 			inputRequestId = `${key}:${crypto.randomUUID()}`;
 		}
 		const input: InputSubmissionDraft = {
@@ -1758,7 +1763,7 @@ export class Channel {
 			whenBusy: "steer",
 			...(inputRequestId ? { requestId: inputRequestId } : {}),
 		};
-		const ownerText = startCanvas === undefined && author === this.#options.owner ? text : undefined;
+		const ownerText = !start && author === this.#options.owner ? text : undefined;
 		const submission = await this.#afterMentionStops(() => this.#invoke(conversation, {
 			bound, mode, attended, input, settled, selection, ownerText,
 			localOwner: ownerText !== undefined && !!request.localOwner && !!attended && !mention && !agents && conversation.id === ROOT_CONVERSATION_ID,

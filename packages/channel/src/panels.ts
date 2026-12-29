@@ -125,7 +125,7 @@ export function canvasTool(point: (author: string, panel: string, part: string) 
 					if (movedOn) return success(`${CANVAS_MOVED_ON}\n${told(panel, current)}`);
 					if (source !== undefined && !change) return refuse("Say what you changed in change.text when you replace the interface.");
 					if (!change) {
-						const settled = panel.suggestion ? undefined : panel.changes.findLast(line => line.keptBy !== undefined || !line.ops.length);
+						const settled = panel.changes.findLast(line => line.keptBy !== undefined || !line.ops.length);
 						const putBack = settled?.ops.length === 0 ? settled.text : undefined;
 						return success(told(panel, { ...current, putBack }));
 					}

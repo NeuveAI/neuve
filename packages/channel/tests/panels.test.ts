@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
+import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall, getCurrentTools, type TranscriptContext } from "@earendil-works/pi-ai";
-import type { JsonObject, JsonValue } from "@earendil-works/pi-durable";
+import type { Harness, JsonObject, JsonValue } from "@earendil-works/pi-durable";
 import { parseFrame } from "@ace/channel/frame";
 import { RequestSchema } from "@ace/channel/parse";
 import { applyOps, difference, type RequestedOp } from "@ace/channel/panel-change";
@@ -14,12 +15,12 @@ isolateClaudeConfig();
 
 const canvas = { title: "Queue", source: "export default () => () => null", state: { jobs: {}, floor: 12 } };
 
-async function toolResult(watch: Watch, name: string, args: JsonObject) {
+async function toolResult(watch: Watch, name: string, args: JsonObject, chat?: number) {
 	fixture.script(
 		fauxAssistantMessage(fauxToolCall("live_canvas", args, { id: name }), { stopReason: "toolUse" }),
 		fauxAssistantMessage("Ready"),
 	);
-	const { submission } = await fixture.request<{ submission: number }>({ op: "ask", author: OWNER, text: name });
+	const { submission } = await fixture.request<{ submission: number }>({ op: "ask", author: OWNER, text: name, chat });
 	expect(await fixture.request({ op: "wait", submission })).toBe("done");
 	return watch.until("result", event => event.call === name);
 }
@@ -210,15 +211,15 @@ test("a suggestion with the values already stored succeeds and leaves the open s
 	await watch.stop();
 });
 
-test("a read reports Put back as the last settlement when no suggestion is open", async () => {
+test("a read reports Put back as the last settlement even with another suggestion open", async () => {
 	const { watch, panel: id, change } = await open();
 	const first = await propose(watch, id);
 	await settle(id, first.suggestion.id, false);
 	const unrelated = await call(watch, "elsewhere", { id, change: { text: "Added A", ops: [{ path: ["jobs", "a"], now: true }] } });
 	expect(unrelated).not.toHaveProperty("putBack");
 	expect(await call(watch, "read-put-back", { id })).toHaveProperty("putBack", `Put back “${suggestionText}”`);
-	await propose(watch, id, "another-suggestion");
-	expect(await call(watch, "read-open", { id })).not.toHaveProperty("putBack");
+	const { suggestion } = await propose(watch, id, "another-suggestion");
+	expect(await call(watch, "read-open", { id })).toMatchObject({ suggestion, putBack: `Put back “${suggestionText}”` });
 	await change("jo", "drop", limits(20));
 	expect(await call(watch, "read-after-drop", { id })).toHaveProperty("putBack", `Put back “${suggestionText}”`);
 	const next = await propose(watch, id, "suggest-again");
@@ -229,6 +230,55 @@ test("a read reports Put back as the last settlement when no suggestion is open"
 
 const startRequest = (id: string, author = OWNER, text = "Run 20 more") =>
 	({ op: "ask" as const, author, text, canvas: { id } });
+
+test.each(["put back", "made"])("Start uses the canvas it received when a suggestion is %s during admission", async action => {
+	let harness!: Harness;
+	let pause = false;
+	const entered = Promise.withResolvers<void>();
+	const release = Promise.withResolvers<void>();
+	const { watch, panel } = await open({
+		extension: { attach: async value => { harness = value; } },
+		prepareModels: async () => {
+			if (!pause) return;
+			pause = false;
+			entered.resolve();
+			await release.promise;
+		},
+	});
+	const { chat } = await fixture.request<{ chat: number }>({ op: "chat", author: OWNER });
+	const other = await fixture.watch({ op: "watch", chat });
+	const suggestion = action === "put back" ? (await propose(watch, panel)).suggestion : undefined;
+	pause = true;
+	const older = fixture.request<{ submission: number }>({ op: "ask", author: OWNER, text: "Check the queue" });
+	try {
+		await entered.promise;
+		const start = fixture.request<{ submission: number }>(startRequest(panel));
+		// The receipt's read is on the commit line before this barrier, while admission is still blocked.
+		await harness.commit(() => {}, context);
+		if (suggestion) {
+			expect(await settle(panel, suggestion.id, false)).toEqual({ recorded: true });
+		} else {
+			const result = await toolResult(other, "suggest from the other chat", {
+				id: panel, change: { suggest: true, text: suggestionText, ops: [{ path: ["floor"], now: 24 }] },
+			}, chat);
+			expect(result.error).toBe(false);
+		}
+		fixture.script(fauxAssistantMessage("Checked"), fauxAssistantMessage("Ran again"));
+		release.resolve();
+		if (suggestion) {
+			await expect(start).rejects.toThrow("Keep or put back the suggestion first.");
+			expect(watch.of("message").some(event => event.text === startRequest(panel).text)).toBe(false);
+		} else {
+			const { submission } = await start;
+			expect(await fixture.request({ op: "wait", submission })).toBe("done");
+		}
+		expect(await fixture.request({ op: "wait", submission: (await older).submission })).toBe("done");
+	} finally {
+		release.resolve();
+		await other.stop();
+		await watch.stop();
+	}
+});
 
 test.each(["at once", "while running", "while its agent's suggestion is open"])("two people starting the same canvas %s share one submission and result", async timing => {
 	const { watch, panel } = await open();
@@ -429,6 +479,22 @@ test.each(["Start", "Point"])("%s only notifies teammates named in the person's 
 	expect(await fixture.request({ op: "wait", submission })).toBe("done");
 	expect(watch.of("message").at(-1)?.text).toBe(request.text);
 	expect(said.slice(before).map(event => event.mentions)).toEqual([start ? ["start"] : ["typed"]]);
+	await watch.stop();
+});
+
+test.each([
+	["title", "Queue\nby week", "floor", "Queue by week › floor"],
+	["part", "Queue", "minimum\r\nsize", "Queue › minimum size"],
+] as const)("Point folds line breaks in the %s of the attachment name and preserves the exact part", async (_label, title, part, name) => {
+	const { watch, panel } = await open({}, { ...canvas, title });
+	fixture.script(fauxAssistantMessage("Ready"));
+	const text = "Why this value?";
+	const { submission } = await fixture.request<{ submission: number }>({
+		op: "ask", author: OWNER, text, canvas: { id: panel, part },
+	});
+	expect(await fixture.request({ op: "wait", submission })).toBe("done");
+	expect(await watch.until("message", event => event.text === text))
+		.toMatchObject({ files: [{ name, text: `Canvas ${panel} › ${part}` }] });
 	await watch.stop();
 });
 
