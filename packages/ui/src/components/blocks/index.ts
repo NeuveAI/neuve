@@ -25,6 +25,6 @@ export { buildCard } from "./build";
 export { canvasCard } from "./canvas";
 export { planCard } from "./plan";
 export { reviewCard } from "./review";
-export { text } from "./text";
+export { text, words } from "./text";
 export { tool, type ToolData } from "./tool";
 export { ToolProvider } from "./tool-context";

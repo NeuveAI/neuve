@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 
 import { MENTION } from "@ace/channel/protocol";
 import {
@@ -18,9 +18,10 @@ import { useLocalAtom } from "@ace/ui/local-atom";
 import { AgentAsks } from "./agent-asks";
 import { origin } from "./address";
 import { useAgentAvatar } from "./agent-avatar";
+import { Announcements, finishedReply } from "./announcements";
 import { Approval } from "./approval";
 import { approvalView, withRequests } from "./approval-card";
-import { isAgentAlias } from "./agent-mention";
+import { AGENT_ALIAS, isAgentAlias } from "./agent-mention";
 import { agentAuthor, agentAuthors, agentName, buildBranches, buildCards, mentionName, readOnly } from "./build-card";
 import { Checks } from "./checks";
 import { Composer, TeamNotice } from "./composer";
@@ -46,6 +47,9 @@ import { newestReview, reviewActions, reviewTab, finishedReviews, withCards } fr
 import { AGENT, chatNames, credit, linkedFile, panelAuthor, sources, toEvents } from "./timeline";
 import { type TurnRetry, useTranscript } from "./transcript";
 import { Usage } from "./usage";
+
+/** The message box, which a reply still being written leaves as it is. */
+const MessageBox = memo(Composer);
 
 /** Whether `@name` can name this person: logins without a domain can, and a team's own label only as one word. */
 const mentionable = (name: string) => githubNames ? !name.includes("@") : /^[\w-]+$/.test(name);
@@ -142,8 +146,7 @@ export const Conversation = memo(function Conversation(
 		? "Starting channel"
 		: "Sending";
 	const retrying = retryLine(transcript.turnRetry);
-	const reply = transcript.items.findLast((item) => item.kind === "reply");
-	const question = reply?.kind === "reply" && pendingQuestion(reply.tools, transcript.busy);
+	const question = pendingQuestion(transcript);
 	const last = transcript.items.at(-1);
 	const failure = !transcript.busy && last?.kind === "reply" ? last.error : undefined;
 	const senders = useMemo(() => sources(channels, channel.host), [channels, channel.host]);
@@ -249,6 +252,7 @@ export const Conversation = memo(function Conversation(
 				connected,
 				builds,
 				canvases,
+				transcript.turn,
 			),
 		[
 			drawn,
@@ -276,7 +280,7 @@ export const Conversation = memo(function Conversation(
 	);
 	const timeline = useRef<ScrollViewHandle>(null);
 	/** Brings the person's own message into view, wherever they had scrolled. */
-	const follow = () => timeline.current?.follow();
+	const follow = useCallback(() => timeline.current?.follow(), []);
 	const returnFromPlan = usePlanReturn(channel.id, id);
 	const planActions = useMemo(
 		() => ({
@@ -367,7 +371,7 @@ export const Conversation = memo(function Conversation(
 		const stored = item?.entry !== undefined && !(item.kind === "message" && item.deleted);
 		// An archived channel refuses changes to its history, and a build's agent's chat any person's edit.
 		const open = stored && channel.state !== "archived";
-		return { react: open, copy: stored && !!item.text, delete: open && !locked, permalink: false };
+		return { react: open, copy: stored && !!item.text, delete: open && !locked };
 	};
 	const [deleting, setDeleting] = useLocalAtom<string | undefined>(() => undefined);
 	// Only a person's own stored messages are edited, and an archived channel refuses edits. Plan
@@ -449,6 +453,7 @@ export const Conversation = memo(function Conversation(
 			.filter((name) => name !== self && !isAgentAlias(name) && mentionable(name))
 			.map((name) => ({ name, avatar: avatars[name] }));
 	}, [people, user, presence, channel, transcript.items, roster, avatars]);
+	const usage = useMemo(() => chat?.usage && <Usage value={chat.usage} context={chat.context} />, [chat?.usage, chat?.context]);
 	const typing = useFresh(transcript.typing, (at) => at).map(([author]) => author).filter((author) => author !== user)
 		.map((author) => names[author] || unnamed(author));
 	const results = useMemo(
@@ -465,11 +470,13 @@ export const Conversation = memo(function Conversation(
 	const items = transcript.live ? transcript.items : undefined;
 	useEffect(() => {
 		if (beside) return;
-		const { info, shared, sharedLive, desktop, desktopLive, permissions, permissionsLive, isolated } =
+		const { info, turn, shared, sharedLive, desktop, desktopLive, permissions, permissionsLive, isolated } =
 			transcript;
 		publish(channel.id, {
 			info,
 			items,
+			turn,
+			busy: transcript.live ? transcript.busy : undefined,
 			shared,
 			sharedLive,
 			desktop,
@@ -483,6 +490,9 @@ export const Conversation = memo(function Conversation(
 		channel.id,
 		transcript.info,
 		items,
+		transcript.turn,
+		transcript.live,
+		transcript.busy,
 		transcript.shared,
 		transcript.sharedLive,
 		transcript.desktop,
@@ -616,12 +626,20 @@ export const Conversation = memo(function Conversation(
 			)}
 			<div className="utils:max-width relative z-20 shrink-0 px-3 pb-3">
 				{typing.length > 0 && (
-					<ChatStatus className="absolute inset-x-5 bottom-full" typing={typing} disclaimer="" />
+					<ChatStatus data-typing className="absolute inset-x-5 bottom-full" typing={typing} disclaimer="" />
 				)}
 				{transcript.live && (notice || transition || transcript.restarting || retrying) && (
 					<p className="pb-2 text-center text-xs text-muted-foreground" role="status">
 						{notice || transition || (transcript.restarting ? "Channel is restarting…" : retrying)}
 					</p>
+				)}
+				{transcript.live && !transcript.left && !beside && (
+					<Announcements
+						who={own ? agentName(own.agent) : AGENT_ALIAS.label}
+						reply={finishedReply(transcript.items, transcript.busy, transcript.turn)}
+						question={question}
+						approvals={approvals}
+					/>
 				)}
 				{transcript.live && question && (
 					<Question
@@ -698,7 +716,7 @@ export const Conversation = memo(function Conversation(
 				{/* Hidden rather than unmounted, so its draft and attachments wait out the edit. */}
 				{!locked && (
 					<div className={edited ? "hidden" : "contents"}>
-						<Composer
+						<MessageBox
 							channel={channel}
 							chat={id}
 							chatMode={chat && (chat.mode ?? "ace")}
@@ -717,7 +735,7 @@ export const Conversation = memo(function Conversation(
 							returned={transcript.returned}
 							failure={failure}
 							onProviders={onProviders}
-							accessory={chat?.usage && <Usage value={chat.usage} context={chat.context} />}
+							accessory={usage}
 							members={members}
 							builds={transcript.builds}
 							plan={planned}

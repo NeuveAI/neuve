@@ -7,6 +7,7 @@ import type { ReviewCard } from "@ace/channel/review-cards";
 
 import { openReview } from "./review-destination";
 import type { Item, Tool } from "./transcript";
+import { underWay } from "./under-way";
 
 /**
  * One chat's review cards as the host feed sends them, keyed by the start call that made each, or
@@ -395,7 +396,7 @@ export function reviewTool(
 		const card = cards[tool.call];
 		const admitted = admission(value);
 		return {
-			name: "Start Neuve review",
+			name: card?.kind === "refused" || refusal(value) ? "Ask for Neuve review" : "Start Neuve review",
 			summary: card?.kind === "review"
 				? card.label
 				: admitted
@@ -438,6 +439,7 @@ export function withCards(
 	connected: boolean,
 	builds: ReadonlyMap<string, BuildCardView> = new Map(),
 	canvases: ReadonlyMap<string, CanvasCardView> = new Map(),
+	turn?: number,
 ): Event[] {
 	const out: Event[] = [];
 	let pending: Event[] = [];
@@ -488,7 +490,7 @@ export function withCards(
 					card: canvas,
 				});
 			}
-			const card = reviewCard(tool, cards, busy, connected);
+			const card = reviewCard(tool, cards, underWay(item, busy, turn), connected);
 			if (!card) continue;
 			pending = pending.filter((value) => value.uid !== `review:${tool.call}`);
 			pending.push({

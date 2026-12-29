@@ -16,15 +16,16 @@ type ToolNode = {
 	input?: Record<string, unknown>;
 	result?: string;
 	images?: string[];
+	at?: string;
 	children?: ToolNode[];
 	requests?: Tool["requests"];
-	requestOnly?: true;
+	unrun?: true;
 };
 
 type ToolGroup = {
 	id: string;
 	uid: string;
-	/** What the tools did; empty when the group holds only permission requests. */
+	/** What the tools did, are doing, failed at and were stopped at; empty when there is none of these. */
 	summary: string;
 	/** The newest caption among the group's tools. */
 	caption?: string;
@@ -55,6 +56,7 @@ const EDIT_KEYS = new Set([
 	"writeToFile",
 	"applyDiff",
 	"applyPatch",
+	"patch",
 ].map(compact));
 const CREATE_KEYS = new Set([
 	...CREATE_TOOLS,
@@ -65,12 +67,12 @@ const CREATE_KEYS = new Set([
 const READ_KEYS = new Set(
 	["cat", "open", "read", "readFile", "view", "viewFile", "viewRange", "NotebookRead"].map(compact),
 );
+/** Tools whose one argument is a command, which names the step by itself. */
+const COMMAND_KEYS = new Set(["bash", "powershell", "local_shell", "exec", "execute", "run", "shell", "terminal"].map(compact));
 const SEARCH_KEYS = new Set(["grep", "rg", "ripgrep", "search"].map(compact));
 const LIST_KEYS = new Set(["find", "findFiles", "glob", "list", "listFiles", "ls"].map(compact));
 const RUN_KEYS = new Set([
-	"bash",
-	"powershell",
-	"local_shell",
+	...COMMAND_KEYS,
 	"read_bash",
 	"write_bash",
 	"stop_bash",
@@ -79,11 +81,6 @@ const RUN_KEYS = new Set([
 	"write_powershell",
 	"stop_powershell",
 	"list_powershell",
-	"exec",
-	"execute",
-	"run",
-	"shell",
-	"terminal",
 ].map(compact));
 const SUBAGENT_KEYS = new Set(["task", "subagent"].map(compact));
 const AGENT_KEYS = new Set(
@@ -129,27 +126,87 @@ function toToolNode(t: Tool): ToolNode {
 	if (t.result?.images?.length) node.images = t.result.images;
 	if (t.children?.length) node.children = t.children.map(toToolNode);
 	if (t.requests) node.requests = t.requests;
-	if (t.requestOnly) node.requestOnly = true;
+	if (t.result?.at) node.at = t.result.at;
+	if (t.unrun) node.unrun = true;
 	return node;
 }
 
+function isLoading(status: Status | "running"): boolean {
+	return status === "pending" || status === "start" || status === "running";
+}
+
+/** A verb for a step under way, one that did its work, and any other. */
+type Verb = [doing: string, done: string, plain: string];
+
+/** The verbs that start the names Neuve gives its own tools. */
+const OWN_VERBS: Record<string, Verb> = {
+	Ask: ["Asking", "Asked", "Ask"],
+	Build: ["Building", "Built", "Build"],
+	Change: ["Changing", "Changed", "Change"],
+	Check: ["Checking", "Checked", "Check"],
+	Read: ["Reading", "Read", "Read"],
+	Start: ["Starting", "Started", "Start"],
+	Write: ["Writing", "Wrote", "Write"],
+};
+const VERBS: Partial<Record<ToolKind, Verb>> = {
+	explore: ["Reading", "Read", "Read"],
+	search: ["Searching", "Searched", "Search"],
+	list: ["Listing", "Listed", "List"],
+	edit: ["Editing", "Edited", "Edit"],
+};
+const CREATE_VERB: Verb = ["Creating", "Created", "Create"];
+const WEB_VERB: Verb = ["Searching the web for", "Searched the web for", "Search the web for"];
+
+/**
+ * What a step did to `args`, with the verb in the tense of its state: only work that succeeded is
+ * told as done. A command stands for itself, and a tool with no verb here goes by its own name.
+ */
+function stepTitle(
+	tool: Pick<ToolNode, "name" | "agent"> & { status: Status | "running"; unrun?: boolean },
+	args = "",
+): string {
+	let name = compact(tool.name);
+	if (args && COMMAND_KEYS.has(name)) return args;
+	let tense = tool.unrun ? 2 : isLoading(tool.status) ? 0 : tool.status === "success" ? 1 : 2;
+	let verb = CREATE_KEYS.has(name) ? CREATE_VERB : name === "websearch" ? WEB_VERB : VERBS[kind(tool)];
+	if (!args || !verb) return `${tool.name.replace(/^[A-Z][a-z]+(?= )/, word => OWN_VERBS[word]?.[tense] ?? word)} ${args}`.trim();
+	return `${verb[tense]} ${args}`;
+}
+
+/** What the tools did, then what is under way, then how many failed and were stopped. A command that failed still ran. */
 function summarizeTools(tools: readonly ToolNode[]): string {
-	let counts = countTools(ran(tools));
-	let parts: string[] = [];
-	let discovery: string[] = [];
+	let steps = ran(tools);
+	let running = steps.filter(tool => isLoading(tool.status));
+	let failed = steps.filter(tool => tool.status === "error");
+	let done = steps.filter(tool => tool.status === "success" || (tool.status === "error" && kind(tool) === "run"));
+	return [
+		...phrases(done, ["Edited", "Explored", "Ran", "Used"]),
+		...phrases(running, ["Editing", "Exploring", "Running", "Using"]),
+		...(failed.length ? [`${plural(failed.length, "step")} failed`] : []),
+		...stopped(tools),
+	].join(", ");
+}
 
-	if (counts.explore) discovery.push(plural(counts.explore, "file"));
-	if (counts.search) discovery.push(plural(counts.search, "search", "searches"));
-	if (counts.list) discovery.push(plural(counts.list, "list"));
+function phrases(tools: readonly ToolNode[], [edit, explore, run, use]: [string, string, string, string]): string[] {
+	let counts = countTools(tools);
+	let discovery = [
+		counts.explore && plural(counts.explore, "file"),
+		counts.search && plural(counts.search, "search", "searches"),
+		counts.list && plural(counts.list, "list"),
+	].filter(Boolean);
+	return [
+		counts.edit && `${edit} ${plural(counts.edit, "file")}`,
+		discovery.length && `${explore} ${discovery.join(", ")}`,
+		counts.run && `${run} ${plural(counts.run, "command")}`,
+		counts.subagent && `${use} ${plural(counts.subagent, "sub-agent")}`,
+		counts.agent && `${use} ${plural(counts.agent, "agent tool")}`,
+		counts.tool && `${use} ${plural(counts.tool, "tool")}`,
+	].filter(part => typeof part === "string");
+}
 
-	if (counts.edit) parts.push(`Edited ${plural(counts.edit, "file")}`);
-	if (discovery.length) parts.push(`Explored ${discovery.join(", ")}`);
-	if (counts.run) parts.push(`Ran ${plural(counts.run, "command")}`);
-	if (counts.subagent) parts.push(`Used ${plural(counts.subagent, "sub-agent")}`);
-	if (counts.agent) parts.push(`Used ${plural(counts.agent, "agent tool")}`);
-	if (counts.tool) parts.push(`Used ${plural(counts.tool, "tool")}`);
-
-	return parts.join(", ");
+/** Whether `id` names this step or a permission request about it. */
+function isStep(step: { id: string; requests?: Tool.Request[] }, id: string): boolean {
+	return step.id === id || !!step.requests?.some(request => request.id === id);
 }
 
 /** What became of the permission requests among these tools, such as `1 denied by you`. */
@@ -163,15 +220,21 @@ function summarizeAnswers(tools: readonly ToolNode[]): string | undefined {
 		.join(", ") || undefined;
 }
 
-/** The tools that ran, without the rows that are only a permission request. */
+/** The steps that are known to have run. One that was stopped may never have begun. */
 function ran(tools: readonly ToolNode[]): ToolNode[] {
-	return tools.filter(tool => !tool.requestOnly);
+	return tools.filter(tool => !tool.unrun && tool.status !== "stopped" && tool.status !== "unknown");
 }
 
-/** How long the work took and what it ran, or that it only asked for permission. */
+function stopped(tools: readonly ToolNode[]): string[] {
+	let count = tools.filter(tool => !tool.unrun && tool.status === "stopped").length;
+	return count ? [`${plural(count, "step")} stopped`] : [];
+}
+
+/** How long the work took and how many steps ran and were stopped, or that it only asked for permission. */
 function summarizeWorkingTools(tools: readonly ToolNode[], start: number, end: number): string {
-	let calls = ran(tools).length;
-	if (tools.length && !calls) return "Asked for permission";
+	let steps = ran(tools).length;
+	let cut = stopped(tools);
+	if (!steps && !cut.length && tools.some(tool => tool.requests)) return "Asked for permission";
 	let seconds = Math.max(0, Math.round(end - start));
 	let minutes = Math.floor(seconds / 60);
 	let remaining = seconds % 60;
@@ -180,7 +243,7 @@ function summarizeWorkingTools(tools: readonly ToolNode[], start: number, end: n
 		: minutes === 0
 		? plural(seconds, "second")
 		: `${plural(minutes, "minute")}${remaining ? ` ${plural(remaining, "second")}` : ""}`;
-	return `Worked for ${duration}, ran ${plural(calls, "tool call")}`;
+	return [`Worked for ${duration}`, ...(steps ? [`ran ${plural(steps, "step")}`] : []), ...cut].join(", ");
 }
 
 function captionTools(tools: readonly ToolNode[]): string | undefined {
@@ -189,6 +252,13 @@ function captionTools(tools: readonly ToolNode[]): string | undefined {
 
 function editsFile(tool: ToolNode): boolean {
 	return kind(tool) === "edit";
+}
+
+/** The files an edit names: each of its `paths`, or else the one it was given. */
+function editedPaths(tool: ToolNode): string[] {
+	let paths = tool.input?.paths;
+	if (Array.isArray(paths)) return paths.filter(path => typeof path === "string");
+	return tool.args ? [tool.args] : [];
 }
 
 function createsFile(tool: ToolNode): boolean {
@@ -212,7 +282,7 @@ function compact(name: string): string {
 	return name.toLowerCase().replace(/[^a-z0-9]/g, "");
 }
 
-function kind(tool: ToolNode): ToolKind {
+function kind(tool: Pick<ToolNode, "name" | "agent">): ToolKind {
 	let name = compact(tool.name);
 	if (tool.agent?.kind === "subagent" || SUBAGENT_KEYS.has(name)) return "subagent";
 	if (AGENT_KEYS.has(name)) return "agent";
@@ -243,7 +313,8 @@ function countTools(tools: readonly ToolNode[]): Record<ToolKind, number> {
 	for (let tool of tools) {
 		let k = kind(tool);
 		counts[k]++;
-		if ((k === "explore" || k === "edit") && tool.args) paths[k].add(tool.args);
+		if (k === "explore" && tool.args) paths.explore.add(tool.args);
+		if (k === "edit") for (let path of editedPaths(tool)) paths.edit.add(path);
 	}
 
 	return {
@@ -258,9 +329,14 @@ function plural(count: number, one: string, many = one + "s"): string {
 }
 
 export {
+	isStep,
 	captionTools,
 	createsFile,
+	editedPaths,
 	editsFile,
+	isLoading,
+	kind,
+	stepTitle,
 	summarizeAnswers,
 	summarizeTools,
 	summarizeWorkingTools,

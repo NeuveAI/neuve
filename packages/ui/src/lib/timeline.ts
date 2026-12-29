@@ -3,6 +3,7 @@ import type { BuildCardView, CanvasCardView, Event, PlanCardView, ReviewCardView
 import {
 	captionTools,
 	createsFile,
+	editedPaths,
 	editsFile,
 	summarizeAnswers,
 	summarizeTools,
@@ -381,21 +382,25 @@ function collectFiles(items: WorkingItem[]): EditedFile[] {
 	for (let item of items) {
 		if (item.type !== "tools") continue;
 		for (let tool of item.tools) {
-			if (!editsFile(tool)) continue;
+			if (!editsFile(tool) || !successful(tool) || tool.unrun) continue;
 
-			let path = tool.args ? repoPath(tool.args) : undefined;
-			if (!path || isPlan(path)) continue;
+			let paths = editedPaths(tool);
+			for (let raw of paths) {
+				let path = repoPath(raw);
+				if (!path || isPlan(path)) continue;
 
-			let file = files.get(path);
-			if (!file) {
-				file = { path, name: basename(path) };
-				files.set(path, file);
-			}
+				let file = files.get(path);
+				if (!file) {
+					file = { path, name: basename(path) };
+					files.set(path, file);
+				}
 
-			let stats = diffStats(tool.result);
-			if (stats) {
-				file.adds = (file.adds ?? 0) + stats.adds;
-				file.dels = (file.dels ?? 0) + stats.dels;
+				// A result that covers several files doesn't say which lines are whose.
+				let stats = paths.length === 1 ? diffStats(tool.result) : undefined;
+				if (stats) {
+					file.adds = (file.adds ?? 0) + stats.adds;
+					file.dels = (file.dels ?? 0) + stats.dels;
+				}
 			}
 		}
 	}

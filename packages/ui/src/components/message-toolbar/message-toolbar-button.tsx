@@ -1,47 +1,34 @@
 import type { ComponentPropsWithRef, ReactNode } from "react";
+import { ToolbarButton } from "@ui-sdk/react/toolbar";
 
 import { cn } from "../../lib/utils";
 import { Button } from "../../ui/button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "../../ui/tooltip";
 
 type MessageToolbarButtonProps =
-	& Omit<ComponentPropsWithRef<typeof Button>, "children" | "size" | "variant">
+	& Omit<ComponentPropsWithRef<typeof Button>, "children" | "size" | "variant" | "aria-label">
 	& {
-		active?: boolean;
-		destructive?: boolean;
 		icon: ReactNode;
+		label: string;
 	};
 
-function MessageToolbarButton(
-	{
-		active,
-		className,
-		destructive,
-		icon,
-		title,
-		type = "button",
-		...props
-	}: MessageToolbarButtonProps,
-) {
-	let label = typeof props["aria-label"] === "string" ? props["aria-label"] : undefined;
-
+/** One action on a message: an icon in the message toolbar, named in its tooltip unless its popup is open. */
+function MessageToolbarButton({ className, icon, label, ...props }: MessageToolbarButtonProps) {
 	return (
-		<Button
-			{...props}
-			type={type}
-			variant="ghost"
-			size="icon-sm"
-			aria-pressed={active || undefined}
-			title={title || label}
-			className={cn(
-				"duration-75 hover:bg-secondary/70 aria-pressed:bg-secondary aria-pressed:text-foreground",
-				!destructive && "text-muted-foreground",
-				destructive
-					&& "text-destructive hover:bg-destructive/10 hover:text-destructive",
-				className,
-			)}
-		>
-			{icon}
-		</Button>
+		<Tooltip disabled={props["aria-expanded"] === "true"}>
+			<TooltipTrigger
+				render={
+					<ToolbarButton
+						{...props}
+						aria-label={label}
+						render={<Button variant="ghost" size="icon-sm" className={cn("text-muted-foreground", className)} />}
+					/>
+				}
+			>
+				{icon}
+			</TooltipTrigger>
+			<TooltipContent>{label}</TooltipContent>
+		</Tooltip>
 	);
 }
 

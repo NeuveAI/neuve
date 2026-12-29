@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useSyncExternalStore } from "react";
-import { clearCache, layout, prepare } from "@chenglou/pretext";
+import { clearCache } from "@chenglou/pretext";
 
 import { useLocalAtom } from "../../hooks/use-local-atom";
 import {
@@ -17,16 +17,16 @@ import {
 	reviewTold as reviewToldBlock,
 	text as textBlock,
 	tool as toolBlock,
+	words,
 } from "../blocks";
 import { fonts, parseSegments, VERSION } from "../blocks/parse";
-import { detailsId, heightBelow, ROW_HEIGHT as TOOL_ROW_HEIGHT } from "../blocks/tool-layout";
-import { touchScreen } from "../../lib/control-height";
-import { SMALL_FONT } from "../blocks/constants";
+import { belowHeight, detailsId, NAME_INDENT, ROW_PAD_X, rowHeight } from "../blocks/tool-layout";
+import { controlHeight, touchScreen } from "../../lib/control-height";
+import { EMOJI_SIZE, SMALL_CODE_FONT, SMALL_FONT, SMALL_LINE_HEIGHT, UI_FONT, UI_LINE_HEIGHT } from "../blocks/constants";
 import { measureReactions } from "../reactions/measure";
 import { TURN_SUMMARY_CARD_GAP, turnSummaryHeight } from "../turn-summary/layout";
 import type { Block, Measurement } from "../../lib/block";
 import { turnKey } from "../../lib/timeline";
-import { width as textWidth } from "../../lib/truncate";
 import type { AgentTurn, Chunk, TimelineItem, ToolNode, WorkingItem } from "../../lib/timeline";
 
 // -- Layout constants --
@@ -34,28 +34,32 @@ import type { AgentTurn, Chunk, TimelineItem, ToolNode, WorkingItem } from "../.
 const PAD = 12;
 const GAP = 12;
 const LINE = 22;
-const BYLINE_HEIGHT = 16;
+const BYLINE_HEIGHT = 20;
 const AVATAR = 28;
 const AVATAR_GAP = 8;
 // Avatar has a 2px (mt-0.5) baseline nudge — included so the floor doesn't clip it.
 const AVATAR_NUDGE = 2;
 const CONTENT_GAP = 4;
 const TURN_GAP = TURN_SUMMARY_CARD_GAP;
-const HEADER_GAP = 4;
+const HEADER_GAP = 2;
 const BUBBLE_GAP = 2;
-const BUBBLE_BORDER = 1;
 const BUBBLE_PAD_X = 12;
-const BUBBLE_PAD_Y = 5;
+const BUBBLE_PAD_Y = 6;
 // Bubbles in a message group leave room beside them for an earlier message's time.
 const STAMP = 52;
-const TOOL_GROUP_ROW_HEIGHT = TOOL_ROW_HEIGHT;
-const TOOL_GROUP_PAD_Y = 6;
-const TOOL_LIST_INDENT = 12;
-const WORKING_SUMMARY_HEIGHT = TOOL_GROUP_ROW_HEIGHT;
-const WORKING_SUMMARY_PAD_END = 6;
-const WORKING_SUMMARY_GAP = 6;
-const WORKING_SUMMARY_CHEVRON = 12;
-const DAY_HEIGHT = 40;
+/** The space between one step and the next. */
+const STEP_GAP = 2;
+/** A group's steps start under its words. */
+const GROUP_INDENT = NAME_INDENT - ROW_PAD_X;
+/** The card a turn's work is in: its border, its head and the steps under it. */
+const WORK_BORDER = 1;
+const WORK_HEAD_PAD_X = 13;
+const WORK_HEAD_PAD_Y = 8;
+const WORK_HEAD_GAP = 8;
+const WORK_HEAD_CHEVRON = 12;
+const WORK_RECAP_GAP = 2;
+const WORK_BODY_PAD = 8;
+const DAY_HEIGHT = 32;
 const REACTION_GAP = 4;
 const LANE = 52 * 16;
 const TAIL = 40;
@@ -89,6 +93,7 @@ function remeasure() {
 	parsed.clear();
 	stream.clear();
 	measureCache = new WeakMap();
+	headCache = new WeakMap();
 	fontEpoch++;
 	for (let listener of measureListeners) listener();
 }
@@ -150,7 +155,6 @@ function key(
 	chunk: Payload,
 	expanded: Set<string>,
 	expandedResults: Set<string>,
-	settling: Set<string>,
 	streaming: boolean,
 ): string {
 	let mode = streaming ? "stream" : "settled";
@@ -182,7 +186,6 @@ function key(
 					...(t.images || []),
 					expanded.has(t.id),
 					expandedResults.has(t.id),
-					settling.has(t.id),
 				]),
 			);
 		case "review-card":
@@ -208,7 +211,6 @@ function tools(
 	items: ToolNode[],
 	expanded: Set<string>,
 	expandedResults: Set<string>,
-	settling: Set<string> = new Set(),
 ): Block[] {
 	return items.map(t =>
 		toolBlock(
@@ -220,6 +222,8 @@ function tools(
 				args: t.args,
 				result: t.result,
 				images: t.images,
+				at: t.at,
+				unrun: t.unrun,
 				requests: t.requests?.map((request, index) => ({
 					...request,
 					open: expandedResults.has(detailsId(t.id, index)) !== request.partial,
@@ -227,7 +231,6 @@ function tools(
 			},
 			expanded.has(t.id),
 			expandedResults.has(t.id),
-			settling.has(t.id),
 		)
 	);
 }
@@ -237,7 +240,6 @@ function build(
 	chunk: Payload,
 	expanded: Set<string>,
 	expandedResults: Set<string>,
-	settling: Set<string>,
 	streaming = false,
 ): Block[] {
 	switch (chunk.kind) {
@@ -252,7 +254,7 @@ function build(
 		case "file":
 			return [fileBlock(chunk.name, chunk.text)];
 		case "tool-group":
-			return tools(chunk.tools, expanded, expandedResults, settling);
+			return tools(chunk.tools, expanded, expandedResults);
 		case "review-card":
 			return [reviewCardBlock(chunk.call, chunk.card)];
 		case "plan-card":
@@ -452,17 +454,16 @@ function toBlocks(
 	chunk: Payload,
 	expanded: Set<string>,
 	expandedResults: Set<string>,
-	settling: Set<string> = new Set(),
 	streaming = false,
 ): Block[] {
-	let k = key(chunk, expanded, expandedResults, settling, streaming);
+	let k = key(chunk, expanded, expandedResults, streaming);
 	let hit = cache.get(k);
 	if (hit) {
 		sync(hit, streaming);
 		bump(cache, k, hit, CACHE_MAX);
 		return hit;
 	}
-	let blocks = build(chunk, expanded, expandedResults, settling, streaming);
+	let blocks = build(chunk, expanded, expandedResults, streaming);
 	bump(cache, k, blocks, CACHE_MAX);
 	return blocks;
 }
@@ -512,7 +513,6 @@ function useBlockMap(
 	mentions?: Mention[],
 	expanded: Set<string> = new Set(),
 	expandedResults: Set<string> = new Set(),
-	settling: Set<string> = new Set(),
 	plan = false,
 ): Map<string, Block[]> {
 	let [tick, setTick] = useLocalAtom(() => 0);
@@ -548,7 +548,7 @@ function useBlockMap(
 						plan,
 					));
 				} else {
-					out.push(...toBlocks(chunk, expanded, expandedResults, settling, streaming));
+					out.push(...toBlocks(chunk, expanded, expandedResults, streaming));
 				}
 			}
 			return out;
@@ -566,7 +566,7 @@ function useBlockMap(
 				for (let w of turn.working) {
 					if (w.type === "text") map.set(w.id, convert(w.chunks, w.id));
 					else {
-						map.set(w.id, tools(w.tools, expanded, expandedResults, settling));
+						map.set(w.id, tools(w.tools, expanded, expandedResults));
 					}
 				}
 				if (turn.final) {
@@ -581,7 +581,7 @@ function useBlockMap(
 		}
 
 		return { jobs, map, next };
-	}, [expanded, expandedResults, settling, sig, tick, timeline, mentions, plan, prev]);
+	}, [expanded, expandedResults, sig, tick, timeline, mentions, plan, prev]);
 
 	// Publish the parse cache after commit so interrupted renders do not become the next baseline.
 	useEffect(() => {
@@ -639,20 +639,15 @@ function itemHeight(
 		let children = 0;
 
 		if (turn.working.length) {
-			let working = content - BUBBLE_PAD_X * 2;
-			let header = turn.final ? workingHeaderHeight(turn, working) : 0;
 			let expanded = !turn.final || openWorking.has(turnKey(group, turn));
-			h += workingSectionHeight(turn.working, blocks, working, open, header, expanded, !turn.final);
+			h += workHeight(turn, blocks, content, open, expanded);
 			children++;
 		}
 
 		if (turn.final) {
 			let b = blocks.get(turn.final.uid);
 			let inner = content - BUBBLE_PAD_X * 2;
-			if (b) {
-				h += measureRow(b, inner).height;
-				if (b.length > 1) h += (b.length - 1) * CONTENT_GAP;
-			}
+			if (b) h += measureRow(b, inner).height;
 			h += BUBBLE_PAD_Y * 2;
 			if (turn.final.reactions?.length) {
 				h += REACTION_GAP + measureReactions(turn.final.reactions, content);
@@ -692,26 +687,64 @@ function itemHeight(
 	return Math.max(h, AVATAR + AVATAR_NUDGE);
 }
 
-function workingSectionHeight(
-	items: WorkingItem[],
+/** The height of the card a turn's work is in: its head once the turn is done, and its steps while `expanded`. */
+function workHeight(
+	turn: AgentTurn,
 	blocks: Map<string, Block[]>,
-	width: number,
+	content: number,
 	open: Set<string>,
-	header: number,
 	expanded: boolean,
-	live: boolean,
 ): number {
-	let h = BUBBLE_PAD_Y * 2 + BUBBLE_BORDER * 2 + header;
+	let live = !turn.final;
+	let h = WORK_BORDER * 2 + (live ? 0 : workHeadHeight(turn, content));
 	if (!expanded) return h;
-	let content = 0;
-	let count = 0;
-	for (let item of items) {
-		content += workingHeight(item, blocks, width, open, live);
-		count++;
-	}
-	if (count > 1) content += (count - 1) * CONTENT_GAP;
-	if (header && count) content += CONTENT_GAP;
-	return h + content;
+	if (!live) h += WORK_BORDER;
+	h += WORK_BODY_PAD * 2 + (turn.working.length - 1) * CONTENT_GAP;
+	for (let item of turn.working) h += workingHeight(item, blocks, workWidth(content), open, live);
+	return h;
+}
+
+/** The width of the steps in a turn's card. */
+function workWidth(content: number): number {
+	return content - (WORK_BORDER + WORK_BODY_PAD) * 2;
+}
+
+let headCache = new WeakMap<AgentTurn, { recap?: Block; summary: Block }>();
+
+/** The words over a finished turn's work: its recap when it has one, and what it did. */
+function workHead(turn: AgentTurn): { recap?: Block; summary: Block } {
+	let hit = headCache.get(turn);
+	if (hit) return hit;
+	let small = { font: SMALL_FONT, codeFont: SMALL_CODE_FONT, lineHeight: SMALL_LINE_HEIGHT, emojiSize: EMOJI_SIZE };
+	let label = [turn.summary, turn.answers].filter(Boolean).join(", ");
+	let head = turn.recap
+		? { recap: words(turn.recap, fonts()), summary: words(label, small) }
+		: { summary: words(label, { ...small, font: `500 ${UI_FONT}`, lineHeight: UI_LINE_HEIGHT }) };
+	headCache.set(turn, head);
+	return head;
+}
+
+/** The width of those words, beside the card's chevron. */
+function workHeadWidth(content: number): number {
+	return content - (WORK_BORDER + WORK_HEAD_PAD_X) * 2 - WORK_HEAD_GAP - WORK_HEAD_CHEVRON;
+}
+
+function workHeadHeight(turn: AgentTurn, content: number): number {
+	let { recap, summary } = workHead(turn);
+	let width = workHeadWidth(content);
+	let h = (recap ? measureBlock(recap, width).height + WORK_RECAP_GAP : 0) + measureBlock(summary, width).height;
+	return Math.max(controlHeight(36), h + WORK_HEAD_PAD_Y * 2);
+}
+
+/** Whether a row of its own stands over the steps. One step says by itself what it did. */
+function isGroup(item: WorkingItem): item is Extract<WorkingItem, { type: "tools" }> {
+	return item.type === "tools" && !!item.summary && (item.tools.length > 1 || !!item.caption);
+}
+
+/** Whether a step of the group is under way, and the height its counts add below its name. */
+function groupHead(item: Extract<WorkingItem, { type: "tools" }>, width: number) {
+	let running = item.tools.some(tool => !tool.unrun && (tool.status === "start" || tool.status === "pending"));
+	return { running, below: item.caption ? belowHeight(item.summary, item.caption, UI_FONT, width, running) : 0 };
 }
 
 /**
@@ -727,22 +760,6 @@ function toolGroupKey(id: string, live: boolean): string {
 	return live ? id + ":live" : id;
 }
 
-/** The folded turn's label row, below its recap when there is one, and any answers below that. */
-function workingHeaderHeight(turn: AgentTurn, width: number): number {
-	let row = WORKING_SUMMARY_HEIGHT + turnAnswersHeight(turn, width);
-	if (!turn.recap) return row;
-	let { font, lineHeight } = fonts();
-	return layout(prepare(turn.recap, font), width - WORKING_SUMMARY_PAD_END, lineHeight).height + row;
-}
-
-/** The height a folded turn's answers add below its summary, or 0 when they fit beside all of it. */
-function turnAnswersHeight({ answers, recap, summary }: AgentTurn, width: number): number {
-	if (!answers) return 0;
-	let below = width - WORKING_SUMMARY_PAD_END;
-	let label = Math.ceil(textWidth(`${summary},`, recap ? SMALL_FONT : fonts().font));
-	return heightBelow(answers, below - label - WORKING_SUMMARY_GAP * 2 - WORKING_SUMMARY_CHEVRON, below);
-}
-
 function workingHeight(
 	item: WorkingItem,
 	blocks: Map<string, Block[]>,
@@ -751,24 +768,20 @@ function workingHeight(
 	live: boolean,
 ): number {
 	let b = blocks.get(item.id) || [];
-	if (item.type === "text" || !item.summary) {
-		let h = measureRow(b, width).height;
-		if (b.length > 1) h += (b.length - 1) * CONTENT_GAP;
-		return h;
+	if (item.type === "text") {
+		return measureRow(b, width - ROW_PAD_X * 2).height + Math.max(0, b.length - 1) * CONTENT_GAP;
 	}
-
-	let h = TOOL_GROUP_ROW_HEIGHT + TOOL_GROUP_PAD_Y * 2;
-	if (!toolGroupOpen(item.id, open, live) || !b.length) return h;
-	h += measureRow(b, width - TOOL_LIST_INDENT).height;
-	h += b.length * CONTENT_GAP;
-	return h;
+	let gaps = Math.max(0, b.length - 1) * STEP_GAP;
+	if (!isGroup(item)) return measureRow(b, width).height + gaps;
+	let head = rowHeight() + groupHead(item, width).below;
+	if (!toolGroupOpen(item.id, open, live) || !b.length) return head;
+	return head + STEP_GAP + measureRow(b, width - GROUP_INDENT).height + gaps;
 }
 
 export {
 	AVATAR,
 	AVATAR_GAP,
 	AVATAR_NUDGE,
-	BUBBLE_BORDER,
 	BUBBLE_GAP,
 	BUBBLE_PAD_X,
 	BUBBLE_PAD_Y,
@@ -776,7 +789,10 @@ export {
 	CONTENT_GAP,
 	DAY_HEIGHT,
 	GAP,
+	GROUP_INDENT,
+	groupHead,
 	HEADER_GAP,
+	isGroup,
 	itemHeight,
 	LANE,
 	LINE,
@@ -784,18 +800,22 @@ export {
 	PAD,
 	REACTION_GAP,
 	STAMP,
+	STEP_GAP,
 	summaryId,
 	TAIL,
 	toBlocks,
-	TOOL_GROUP_PAD_Y,
-	TOOL_GROUP_ROW_HEIGHT,
-	TOOL_LIST_INDENT,
 	toolGroupKey,
 	toolGroupOpen,
 	TURN_GAP,
-	turnAnswersHeight,
 	useBlockMap,
-	WORKING_SUMMARY_GAP,
-	WORKING_SUMMARY_HEIGHT,
-	WORKING_SUMMARY_PAD_END,
+	WORK_BODY_PAD,
+	WORK_BORDER,
+	WORK_HEAD_GAP,
+	WORK_HEAD_PAD_X,
+	WORK_HEAD_PAD_Y,
+	WORK_RECAP_GAP,
+	workHead,
+	workHeadHeight,
+	workHeadWidth,
+	workWidth,
 };

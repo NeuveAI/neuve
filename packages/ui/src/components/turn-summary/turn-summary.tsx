@@ -5,8 +5,7 @@ import {
 	FILE_HEADER_PAD_Y,
 	fileHeaderHeight,
 	FILE_PREVIEW,
-	FILE_ROW,
-	SHOW_MORE_HEIGHT,
+	rowHeight,
 } from "./layout";
 
 import type { Artifact, EditedFile } from "../../lib/timeline";
@@ -16,7 +15,6 @@ import { buttonVariants } from "../../lib/button-variants";
 import {
 	IconChevronDownMicro,
 	IconExternal,
-	IconFileDiff,
 	IconFileText,
 	IconHash,
 	IconIssue,
@@ -101,7 +99,7 @@ function ArtifactCard({
 		<div className="flex min-w-0 flex-col items-center">
 			<section
 				aria-label="Generated artifacts"
-				className="w-full overflow-hidden rounded-lg border border-border bg-background"
+				className="w-full overflow-hidden rounded-lg border border-edge bg-card"
 			>
 				{visible.map((artifact, index) => (
 					<ArtifactRow
@@ -142,27 +140,24 @@ function ArtifactRow({
 }) {
 	let Icon = artifactIcon(artifact);
 	let actionable = Boolean(artifact.url || artifact.path && onFileOpen);
-	let actionLabel = "Open";
 	let content = (
 		<>
-			<span className="flex shrink-0 items-center justify-center rounded-sm bg-muted p-2.5 text-muted-foreground">
-				<Icon className="size-4" aria-hidden />
-			</span>
+			<Icon className="size-4 shrink-0" aria-hidden />
 			<span className="flex min-w-0 flex-1 flex-col">
-				<span className="block truncate text-xs text-muted-foreground">{artifact.meta}</span>
-				<span className="block truncate text-sm font-medium text-foreground">{artifact.title}</span>
+				<span className="block truncate text-sm/5.5 font-medium">{artifact.title}</span>
+				<span className="block truncate text-xs/4.5 text-muted-foreground">{artifact.meta}</span>
 			</span>
 			{actionable && (
 				<span className={cn(buttonVariants({ variant: "outline" }), "pointer-events-none gap-1.5")}>
-					{actionLabel}
-					{artifact.url && <IconExternal className="size-3.5 text-muted-foreground" aria-hidden />}
+					Open
+					{artifact.url && <IconExternal className="size-3" aria-hidden />}
 				</span>
 			)}
 		</>
 	);
 	let classes = cn(
-		"flex w-full min-w-0 items-center gap-3 px-3 text-left transition-colors duration-150 motion-reduce:transition-none -outline-offset-2",
-		"hover:bg-muted/50",
+		"flex w-full min-w-0 items-center gap-2.5 pl-3.5 pr-2 text-left transition-colors duration-150 motion-reduce:transition-none -outline-offset-2",
+		"hover:bg-muted",
 		separated && "border-t border-border",
 	);
 	let style = { blockSize: height, boxSizing: "border-box" as const };
@@ -254,31 +249,21 @@ function EditedFilesCard({
 		<div className="flex min-w-0 flex-col items-center">
 			<section
 				aria-label="Edited files"
-				className="w-full overflow-hidden rounded-lg border border-border bg-background"
+				className="w-full overflow-hidden rounded-lg border border-edge bg-card"
 			>
 				<div
-					className="flex min-w-0 items-center gap-2.5 pl-3 pr-2.5"
+					className="flex min-w-0 items-center gap-2 pl-3.5 pr-2"
 					style={{
 						blockSize: fileHeaderHeight(),
 						boxSizing: "border-box",
 						paddingBlock: FILE_HEADER_PAD_Y,
 					}}
 				>
-					<span className="flex size-4.5 shrink-0 items-center justify-center text-muted-foreground">
-						<IconFileDiff className="size-4" aria-hidden />
-					</span>
-					<span className="min-w-0 flex-1">
-						<span className="flex min-w-0 items-baseline gap-2">
-							<span className="truncate text-sm font-medium text-foreground">
-								Edited {files.length} {files.length === 1 ? "file" : "files"}
-							</span>
-							{hasStats && (
-								<span className="shrink-0 text-sm tabular-nums">
-									<span className="text-accent">+{adds}</span>{" "}
-									<span className="text-destructive">-{dels}</span>
-								</span>
-							)}
+					<span className="flex min-w-0 flex-1 items-baseline gap-2">
+						<span className="truncate text-ui font-medium">
+							Edited {files.length} {files.length === 1 ? "file" : "files"}
 						</span>
+						{hasStats && <Stats adds={adds} dels={dels} className="font-medium" />}
 					</span>
 					{onReviewChanges && (
 						<Button
@@ -286,16 +271,16 @@ function EditedFilesCard({
 							variant="outline"
 							onClick={onReviewChanges}
 						>
-							Review
+							Open diff
 						</Button>
 					)}
 				</div>
-				<div className="border-t border-border">
+				<div>
 					{visible.map(file => (
 						<FileRow
 							key={file.path}
 							file={file}
-							height={FILE_ROW}
+							height={rowHeight()}
 							onFileOpen={onFileOpen}
 						/>
 					))}
@@ -327,18 +312,13 @@ function FileRow({
 	let label = displayPath(file.path);
 	let content = (
 		<>
-			<span className="min-w-0 flex-1 truncate text-sm text-foreground">{label}</span>
-			{stats && (
-				<span className="shrink-0 text-sm tabular-nums">
-					<span className="text-accent">+{file.adds ?? 0}</span>{" "}
-					<span className="text-destructive">-{file.dels ?? 0}</span>
-				</span>
-			)}
+			<span className="min-w-0 truncate font-mono text-xs/5">{label}</span>
+			{stats && <Stats adds={file.adds ?? 0} dels={file.dels ?? 0} />}
 		</>
 	);
 	let classes = cn(
-		"flex w-full min-w-0 items-center gap-3 px-[14px] text-left transition-colors duration-150 motion-reduce:transition-none -outline-offset-2",
-		"hover:bg-muted/50",
+		"flex w-full min-w-0 items-center gap-2 border-t border-border px-3.5 text-left transition-colors duration-150 motion-reduce:transition-none -outline-offset-2",
+		onFileOpen && "hover:bg-muted",
 	);
 	let style = { blockSize: height, boxSizing: "border-box" as const };
 
@@ -353,6 +333,15 @@ function FileRow({
 		>
 			{content}
 		</button>
+	);
+}
+
+/** The lines added and removed. */
+function Stats({ adds, dels, className }: { adds: number; dels: number; className?: string }) {
+	return (
+		<span className={cn("shrink-0 text-xs/4.5 tabular-nums", className)}>
+			<span className="text-success">+{adds}</span> <span className="text-destructive">−{dels}</span>
+		</span>
 	);
 }
 
@@ -380,8 +369,8 @@ function ShowMore({
 			id={id}
 			type="button"
 			aria-expanded={expanded}
-			className="flex w-full items-center justify-center gap-1.5 border-t border-border text-xs text-muted-foreground transition-colors duration-150 hover:bg-muted/50 hover:text-foreground motion-reduce:transition-none -outline-offset-2"
-			style={{ blockSize: SHOW_MORE_HEIGHT, boxSizing: "border-box" }}
+			className="flex w-full items-center justify-center gap-1.5 border-t border-border text-xs font-medium transition-colors duration-150 hover:bg-muted motion-reduce:transition-none -outline-offset-2"
+			style={{ blockSize: rowHeight(), boxSizing: "border-box" }}
 			onClick={onToggle}
 		>
 			{text}

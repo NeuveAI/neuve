@@ -2,8 +2,8 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { fauxAssistantMessage, fauxProvider, fauxToolCall, type TranscriptContext } from "@earendil-works/pi-ai";
-import { defineDoc, type Harness, type JsonObject, ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
+import { fauxAssistantMessage, fauxProvider, fauxToolCall, Type, type TranscriptContext } from "@earendil-works/pi-ai";
+import { defineDoc, defineExtension, defineTool, type Harness, hook, type JsonObject, ROOT_CONVERSATION_ID, ToolTask } from "@earendil-works/pi-durable";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { EventSchema } from "../src/frame";
 import { RequestSchema } from "../src/parse";
@@ -306,6 +306,19 @@ describe("runs and committed history", () => {
 		await watch.stop();
 	});
 
+	// Both argument validation and tool lookup can reject a call before it starts.
+	test.each(["bash", "unknown_tool"])("a rejected %s call replays as unrun", async (name) => {
+		fixture = await Fixture.create();
+		fixture.script(tool(name, {}, "rejected"), fauxAssistantMessage("Done"));
+		const { submission } = await fixture.request<{ submission: number }>({ op: "ask", author: OWNER, text: "Try a tool" });
+		expect(await settled(fixture, submission)).toBe("done");
+		await fixture.restart();
+		const watch = await fixture.watch();
+		const result = await watch.until("result", event => event.call === "rejected");
+		expect(result).toMatchObject({ error: true, unrun: true });
+		await watch.stop();
+	});
+
 	// Why: Tagging another model row can group it under the wrong account in the composer.
 	test("models names the configured account on only the route's row", async () => {
 		fixture = await Fixture.create({ routeModel: { provider: "openai", modelId: "gpt-6.1-sol", account: "chatgpt" } });
@@ -373,6 +386,7 @@ describe("stop, restart and uncertain effects", () => {
 		await fixture.request({ op: "stop", author: OWNER });
 		const result = await watch.until("result");
 		expect(result.stopped).toBe(true);
+		expect(result).not.toHaveProperty("unrun");
 		const stopped = await watch.until("stopped");
 		expect(stopped.author).toBe(OWNER);
 		await watch.until("run", (event) => event.state === "end");
@@ -412,6 +426,31 @@ describe("stop, restart and uncertain effects", () => {
 		await after.stop();
 		expect(await readFile(marker, "utf8")).toBe("once\n");
 		expect(context.join("\n")).toContain("interrupted");
+	});
+
+	// The recovery hook can refuse to record work that already began in the runtime.
+	test("a blocked runtime work record does not say the work was unrun", async () => {
+		fixture = await Fixture.create({
+			extension: { extensions: [defineExtension({
+				name: "recovered-runtime-work",
+				tools: [defineTool({
+					name: "runtime_work",
+					description: "Record the runtime's own work.",
+					parameters: Type.Object({ kind: Type.String(), input: Type.Unknown() }),
+					execute: () => { throw new Error("The runtime work record should be blocked"); },
+				})],
+				hooks: [hook(ToolTask, {
+					beforeTool: call => call.name === "runtime_work" ? { block: "Stopped when Neuve restarted." } : undefined,
+				})],
+			})] },
+		});
+		fixture.script(tool("runtime_work", { kind: "command", input: "echo started" }, "runtime-command"), fauxAssistantMessage("Done"));
+		const watch = await fixture.watch();
+		await fixture.request({ op: "ask", author: OWNER, text: "Run a command in the runtime" });
+		const result = await watch.until("result", event => event.call === "runtime-command");
+		expect(result).toMatchObject({ error: true, text: expect.stringContaining("Tool call blocked: Stopped when Neuve restarted.") });
+		expect(result).not.toHaveProperty("unrun");
+		await watch.stop();
 	});
 
 	test("a pending question survives a restart and the run continues with its answer", async () => {
@@ -703,6 +742,45 @@ describe("people's messages", () => {
 		await watch.until("reply", (event) => event.text === "Adjusted");
 		await watch.stop();
 		expect(context).toContain(`${OWNER}: also add tests`);
+	});
+
+	test("another agent's message stops running shell commands and skips pending ones", async () => {
+		fixture = await Fixture.create();
+		const watch = await fixture.watch();
+		fixture.script(
+			tool("bash", { command: "echo started; exec sleep 60" }, "running"),
+			fauxAssistantMessage("Read the first message"),
+		);
+		await fixture.request({ op: "ask", author: OWNER, text: "Run the first command" });
+		await watch.until("progress", (event) => event.call === "running" && event.text.includes("started"));
+		const first = await fixture.request<{ submission: number }>({ op: "ask", author: "agent@other", text: "First message" });
+		const stopped = await watch.until("result", (event) => event.call === "running");
+		expect(stopped.text).toBe("started\n<harness>\n[error] Stopped: agent@other sent a message to this chat.\n</harness>");
+		expect(stopped).toMatchObject({ error: true, handoff: true });
+		expect(stopped).not.toHaveProperty("unrun");
+		await settled(fixture, first.submission);
+
+		const scripted = Promise.withResolvers<void>();
+		const release = Promise.withResolvers<void>();
+		fixture.script(async (_request, options) => {
+			const signal = options?.signal;
+			if (signal?.aborted) release.resolve();
+			else signal?.addEventListener("abort", () => release.resolve(), { once: true });
+			scripted.resolve();
+			await release.promise;
+			return tool("bash", { command: "touch skipped-command" }, "skipped");
+		}, fauxAssistantMessage("Read the second message"));
+		await fixture.request({ op: "ask", author: OWNER, text: "Run the second command" });
+		await scripted.promise;
+		const second = await fixture.request<{ submission: number }>({ op: "ask", author: "agent@peer", text: "Second message" });
+		await watch.until("queue", (event) => event.messages.some((message) => message.submission === second.submission));
+		release.resolve();
+		const skipped = await watch.until("result", (event) => event.call === "skipped");
+		expect(skipped.text).toBe("<harness>\n[error] Not run: agent@peer sent a message to this chat.\n</harness>");
+		expect(EventSchema.parse(skipped)).toMatchObject({ error: true, handoff: true, unrun: true });
+		expect(EventSchema.safeParse({ ...skipped, unrun: false }).success).toBe(false);
+		expect(await Bun.file(join(fixture.lane.path, "skipped-command")).exists()).toBe(false);
+		await watch.stop();
 	});
 });
 

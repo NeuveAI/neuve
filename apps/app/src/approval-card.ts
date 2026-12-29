@@ -99,15 +99,15 @@ function closed(state: Extract<ApprovalRequest["state"], { kind: "closed" }>, na
 }
 
 /**
- * What became of a request, or undefined while it is open. The time names its day unless that is
+ * What became of a request, or that it still waits. The time names its day unless that is
  * the day of `shown`. An unreadable request's stored reason is a placeholder, so it gives none.
  */
-export function answerOf(request: ApprovalRequest, name: Name, shown?: number): Pick<Step.Request, "answer" | "why" | "at"> | undefined {
+export function answerOf(request: ApprovalRequest, name: Name, shown?: number): Pick<Step.Request, "answer" | "allowed" | "why" | "at"> {
 	const { state } = request;
-	if (state.kind === "open") return undefined;
+	if (state.kind === "open") return { answer: "Waiting for an answer" };
 	const at = state.at === undefined ? {} : { at: recordTime(state.at, shown) };
 	return state.kind === "answered"
-		? { answer: `${state.decision === "allow" ? "Allowed" : "Denied"} by ${name(state.by, state.label)}`, ...at }
+		? { answer: `${state.decision === "allow" ? "Allowed" : "Denied"} by ${name(state.by, state.label)}`, ...(state.decision === "allow" ? { allowed: true } : {}), ...at }
 		: { answer: "Not answered", ...(request.unreadable ? {} : { why: closed(state, name) }), ...at };
 }
 
@@ -283,36 +283,52 @@ function requestText(request: ApprovalRequest, view: ApprovalCardView, name: Nam
 		...view.changes.map(({ kind, path, to, patch }) => [`${kind}: ${path}`, to && `Moved to: ${to}`, patch]),
 		[view.text],
 		[view.reason && `Reason: ${view.reason}`],
-		[settled && [settled.why ? `${settled.answer}: ${settled.why}` : settled.answer, settled.at].filter(Boolean).join(", ")],
+		[[settled.why ? `${settled.answer}: ${settled.why}` : settled.answer, settled.at].filter(Boolean).join(", ")],
 	].map((lines) => lines.filter(Boolean).join("\n")).filter(Boolean).join("\n\n");
 }
 
 /**
- * The chat's items with each settled request on the step it was about. One about no step becomes a
- * row of its own where it was asked. When `older` turns were left out of `items`, a request asked
+ * Whether `tool` never began: it has no result but an error, every request about it asked before the
+ * work could start, and nobody allowed one. A command stopped at the network was already running.
+ */
+function refused(tool: Tool, about: ApprovalRequest[]): boolean {
+	return !!about.length && (!tool.result || tool.result.error) && about.every(({ asked, state }) =>
+		state.decision !== "allow"
+		&& (asked.kind === "command" ? !asked.network : asked.kind === "file-change" || asked.kind === "unrecognised")
+	);
+}
+
+/**
+ * The chat's items with each request on the step it is about, an open one while that step has no
+ * result. A settled one about no step becomes a row of its own where it was asked. When `older` turns were left out of `items`, a request asked
  * before them belongs to one of those turns and is left out too.
  */
 export function withRequests(items: Item[], requests: ApprovalRequest[], name: Name, older = false): Item[] {
 	const start = older ? items[0]?.at ?? Infinity : 0;
-	const shown = (request: ApprovalRequest, at: number): Step.Request[] => {
-		const answer = answerOf(request, name, at);
-		if (!answer) return [];
+	const shown = (request: ApprovalRequest, at: number): Step.Request => {
 		const view = approvalView(request);
-		return [{ ...answer, text: requestText(request, view, name), details: view.details, partial: view.partial }];
+		return { id: request.requestId, ...answerOf(request, name, at), text: requestText(request, view, name), details: view.details, partial: view.partial };
 	};
-	const alone = new Set(requests.filter((request) => request.state.kind !== "open" && request.openedAt >= start));
+	const alone = new Set(requests.filter(({ openedAt }) => openedAt >= start));
 	const out = items.map((item): Item => {
 		if (item.kind !== "reply") return item;
 		return {
 			...item,
 			tools: item.tools.map((tool) => {
-				const about = [...alone].filter((request) => isRequestFor(request, tool.call));
+				const about = [...alone].filter((request) => isRequestFor(request, tool.call) && !(tool.result && request.state.kind === "open"));
 				for (const request of about) alone.delete(request);
-				return about.length ? { ...tool, requests: about.flatMap((request) => shown(request, item.at)) } : tool;
+				return about.length
+					? {
+						...tool,
+						...(refused(tool, about) && { unrun: true }),
+						requests: about.map((request) => shown(request, item.at)),
+					}
+					: tool;
 			}),
 		};
 	});
 	for (const request of alone) {
+		if (request.state.kind === "open") continue;
 		const { openedAt: at, requestId } = request;
 		const later = out.findIndex((item) => item.at > at);
 		const index = later < 0 ? out.length : later;
@@ -322,8 +338,8 @@ export function withRequests(items: Item[], requests: ApprovalRequest[], name: N
 			name: approvalView(request).title,
 			args: { summary: subject(request) },
 			result: { error: false, text: "" },
-			requests: shown(request, shownAt),
-			requestOnly: true,
+			requests: [shown(request, shownAt)],
+			unrun: true,
 		});
 		if (before?.kind === "reply" && before.tools.length) {
 			// A run's steps share one item, so the row goes before the first that ended after it was asked.

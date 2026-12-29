@@ -390,7 +390,7 @@ test("a command Codex wrapped reads as the command that ran, or as sent when it 
 
 // Why: what a person allowed or denied is read later on the step it was about. A request drawn on
 // no step, twice, out of order or as a failed call would tell them something else happened.
-test("each settled request is drawn once: on its step, or in its own row where it was asked", () => {
+test("each request is drawn once, an open one only on the step it holds: on its step, or in its own row where it was asked", () => {
 	const denied = { kind: "answered", by: "me", at: 6000, decision: "deny" } as const;
 	const asked = (id: string, callId: string, openedAt: number, state: ApprovalRequest["state"] = denied) =>
 		({ ...request(state, id), callId, openedAt }) as ApprovalRequest;
@@ -398,7 +398,7 @@ test("each settled request is drawn once: on its step, or in its own row where i
 	const patch = { ...step("work-b", 9000), args: { kind: "file-change", input: { changes: [{ path: "/repo/src/a.ts", kind: "update" }] } } };
 	const items: Item[] = [
 		{ kind: "message", key: "e1", entry: 1, at: 2000, author: "me", text: "go", invoked: true },
-		{ kind: "reply", key: "t1", turn: 1, at: 3000, model: "m", text: "", tools: [step("work-a", 4000), patch] },
+		{ kind: "reply", key: "t1", turn: 1, at: 3000, model: "m", text: "", tools: [step("work-a", 4000), patch, { ...step("work-d", 9500), result: { at: 9500, error: true, text: "(no output)" } }, { ...step("work-e", 0), result: undefined }, { ...step("work-f", 9700), result: { at: 9700, error: true, text: "no route" } }] },
 		{ kind: "reply", key: "e2", entry: 2, turn: 1, at: 10000, model: "m", text: "I’ll delete it. It is still there.", tools: [] },
 	];
 	const requests = [
@@ -408,17 +408,41 @@ test("each settled request is drawn once: on its step, or in its own row where i
 		asked("prompt", "elicitation-1", 5000),
 		asked("waiting", "b", 8000, { kind: "open" }),
 		asked("refused", "c", 10500),
+		asked("never", "d", 5000),
+		asked("held", "e", 9600, { kind: "open" }),
+		// A command asks for the network while it runs.
+		{ ...asked("network", "f", 9650), asked: { ...command, network: { host: "example.com", protocol: "https" } } } as ApprovalRequest,
 	];
 	const events = toEvents(
-		withRequests(items, requests, name, true), "t", false, { text: "" }, {}, new Map(), {}, {}, {}, () => undefined, {},
+		withRequests(items, requests, name, true), "t", true, { text: "", turn: 1 }, {}, new Map(), {}, {}, {}, () => undefined, {},
 	);
 	const drawn = events.flatMap((event) => event.type === "message" ? event.content.flatMap((part) => part.type === "tool" ? [part] : []) : []);
-	expect(drawn.map(({ id, name, arguments: args, status, requests, requestOnly }) => [id, `${name} ${args.summary}`, status, requests?.map((value) => value.answer), requestOnly])).toEqual([
+	expect(drawn.map(({ id, name, arguments: args, status, requests, unrun }) => [id, `${name} ${args.summary}`, status, requests?.map((value) => value.answer), unrun])).toEqual([
 		["work-a", "bash work-a", "success", ["Denied by me", "Not answered"], undefined],
 		["prompt", "Asked to run a command git push origin lane", "success", ["Denied by me"], true],
 		["work-b", "patch a.ts in /repo/src", "success", undefined, undefined],
+		["work-d", "bash work-d", "error", ["Denied by me"], true],
+		["work-e", "bash work-e", "start", ["Waiting for an answer"], true],
+		["work-f", "bash work-f", "error", ["Denied by me"], undefined],
 		["refused", "Asked to run a command git push origin lane", "success", ["Denied by me"], true],
 	]);
 	// The answer the turn ends on stays its last words, or the turn would never fold.
 	expect(events.at(-1)?.uid).toBe("e2");
+});
+
+// Why: a restart ends a call that was still waiting for an answer the way it ends one that ran, and a call the
+// host blocks after a person allowed it has only that answer. Both would tell the person that work was done.
+test("a step a restart left unanswered says no part of it ran, and one blocked after an answer keeps who allowed it", () => {
+	const settled = (callId: string, state: ApprovalRequest["state"]) => ({ ...request(state, callId), callId, openedAt: 2 }) as ApprovalRequest;
+	const step = (call: string, mark: object) => ({ call, name: "bash", args: { command: call }, result: { at: 5, error: true, text: "why", ...mark } });
+	const items: Item[] = [{ kind: "reply", key: "t1", turn: 1, at: 1, model: "m", text: "", tools: [step("waiting", { interrupted: true }), { ...step("allowed", {}), unrun: true }] }];
+	const [event] = toEvents(
+		withRequests(items, [settled("waiting", { kind: "closed", reason: "restarted", at: 4 }), settled("allowed", { kind: "answered", by: "me", at: 3, decision: "allow" })], name),
+		"t", false, { text: "" }, {}, new Map(), {}, {}, {}, () => undefined, {},
+	);
+	const content = event?.type === "message" ? event.content : [];
+	expect(content.map((part) => part.type === "tool" ? [part.unrun, part.requests?.map(({ answer, allowed }) => [answer, allowed])] : part)).toEqual([
+		[true, [["Not answered", undefined]]],
+		[true, [["Allowed by me", true]]],
+	]);
 });

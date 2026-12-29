@@ -308,8 +308,7 @@
 	animation: nv-drop var(--nv-dur-detail) var(--nv-ease-emphasized-decelerate) both;
 }
 
-/* Ace unmounts these after 180ms, so the exit stays inside that. */
-:root .tool-result-expand-out,
+/* Ace unmounts this after 180ms, so the exit stays inside that. */
 :root .timeline-working-rollup-out {
 	animation: nv-leave var(--nv-dur-card-exit) var(--nv-ease-emphasized-accelerate) both;
 }

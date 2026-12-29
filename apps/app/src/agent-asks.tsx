@@ -2,6 +2,7 @@ import { useMemo, useSyncExternalStore } from "react";
 
 import type { Listing } from "@ace/host/protocol";
 
+import { Announcements } from "./announcements";
 import { Approval } from "./approval";
 import { approvalView } from "./approval-card";
 import { host } from "./host";
@@ -30,8 +31,7 @@ export function AgentAsks({ channel, chat, name, user, mayAnswer }: {
 		channel.moving ? `${placement} → ${channel.moving}` : placement,
 	);
 	const people = useSyncExternalStore(host.subscribe, () => host.people);
-	const reply = transcript.items.findLast((item) => item.kind === "reply");
-	const question = reply?.kind === "reply" && pendingQuestion(reply.tools, transcript.busy);
+	const question = pendingQuestion(transcript);
 	const approvals = useMemo(
 		() =>
 			transcript.approvals.flatMap((request) =>
@@ -42,6 +42,7 @@ export function AgentAsks({ channel, chat, name, user, mayAnswer }: {
 	if (!transcript.live) return null;
 	return (
 		<>
+			<Announcements who={name} question={question} approvals={approvals} />
 			{question && (
 				<Question
 					key={question.call}
