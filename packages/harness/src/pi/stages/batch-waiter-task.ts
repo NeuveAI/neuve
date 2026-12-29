@@ -5,7 +5,6 @@ import {
 } from "../cross-batch-claims.ts";
 import { childId } from "./children.ts";
 import type { Context } from "@earendil-works/chord";
-import { defineDoc } from "@earendil-works/pi-durable";
 import type {
   Task,
   TaskId,
@@ -47,15 +46,13 @@ import type { StageServices } from "./services.ts";
 export const BATCH_WAITER_TASK = "neuve.batch-waiter";
 
 /**
- * Its place and predecessor. The batches and readings are in the review's
+ * Its place. The batches and readings are in the review's
  * `link` checkpoint that created it (`publishingOf`), so the stored inputs grow with the number of
  * batches, not with its square.
  */
 export type BatchWaiterInput = {
   /** This waiter's batch, by its place in the review's batches. */
   readonly index: number;
-  /** Waiter k-1; null for the first batch. */
-  readonly previous: TaskId<BatchWaiterResult> | null;
 };
 /** What a waiter reads from its review (`publishingOf`). */
 type View = NonNullable<ReturnType<typeof publishingOf>>;
@@ -79,38 +76,6 @@ type Runtime = TaskRuntime<
   object
 >;
 type Readings = NonNullable<ReviewStagesPort["readings"]>;
-const BatchTurnDoc = defineDoc<{ passed: boolean }>({
-  kind: "neuve.batch-turn",
-  version: 1,
-  scope: "task",
-  initial: () => ({ passed: false }),
-});
-
-/** A predecessor releases the next waiter by finishing or by waiting on incoming checks. */
-const waitForTurn = async (
-  runtime: Runtime,
-  previous: TaskId<BatchWaiterResult>,
-  context: Context,
-) => {
-  const watch = await runtime.watchDoc(BatchTurnDoc, previous, context);
-  try {
-    if (watch?.value?.passed === true) return;
-    const ended = runtime.waitForTask(previous, context);
-    if (watch === undefined) {
-      await ended;
-      return;
-    }
-    const passed = new Promise<void>((resolve) => {
-      watch.start(async (value) => {
-        if (value?.passed === true) resolve();
-      });
-    });
-    await Promise.race([ended, passed]);
-  } finally {
-    await watch?.stop();
-  }
-};
-
 /** What a waiter calls: the readings' `settle` and the review's `publishSettled`. */
 export type WaiterPort = {
   readonly settle: NonNullable<Readings["settle"]>;
@@ -343,8 +308,6 @@ export const batchWaiterTask = (
           attributes(runtime, "publish"),
         );
         const input = task.input;
-        if (input.previous !== null)
-          await waitForTurn(runtime, input.previous, context);
         const ports = port();
         const { owner, view } = await reviewOf(runtime, context);
         const batch = view?.batches.batches[input.index];
@@ -384,15 +347,15 @@ export const batchWaiterTask = (
           const ownChecks = waiting.get(batch.key);
           if (ownChecks !== undefined)
             return commit(runtime, "publish", "publish", () =>
-              runtime.commit(async (tx) => {
-                (await tx.doc(BatchTurnDoc, runtime.taskId)).passed = true;
-                return {
+              runtime.commit(
+                () => ({
                   status: "waiting",
                   on: ownChecks,
                   policy: "allSettled",
                   checkpoint: { phase: "publish" },
-                };
-              }, context),
+                }),
+                context,
+              ),
             );
           // A later waiter can recover an earlier batch after a transient refusal.
           // An incoming check on an earlier batch must not delay the current one.
@@ -425,6 +388,7 @@ export const batchWaiterTask = (
             keys.has(claim.target.batch),
           );
 
+          let selectedForWrite = false;
           await commit(runtime, "publish", "write", () =>
             runtime.commit(async (tx) => {
               // Select the input in the same native transaction used to register incoming claims.
@@ -433,13 +397,35 @@ export const batchWaiterTask = (
               const peers = Object.values(doc.claims).filter((claim) =>
                 keys.has(claim.target.batch),
               );
-              if (
-                peers.length !== seen.length ||
-                seen.some((claim) => doc.claims[claim.key]?.task !== claim.task)
-              )
-                return { status: "running", checkpoint: { phase: "publish" } };
+              selectedForWrite =
+                peers.length === seen.length &&
+                seen.every(
+                  (claim) => doc.claims[claim.key]?.task === claim.task,
+                );
+              if (!selectedForWrite)
+                return { status: "running", checkpoint: { phase: "wait" } };
+              // Selection and the writer's checkpoint commit together. Even a resumed writer
+              // already in this phase owns a place until its call returns.
+              const writers: TaskId[] = [];
+              for (const { task } of view.waiters) {
+                if (task === runtime.taskId) continue;
+                const checkpoint = (await tx.task(task))?.state.checkpoint;
+                if (
+                  checkpoint &&
+                  typeof checkpoint === "object" &&
+                  "phase" in checkpoint &&
+                  checkpoint.phase === "write"
+                )
+                  writers.push(task);
+              }
               return {
-                status: "running",
+                ...(writers.length === 0
+                  ? { status: "running" as const }
+                  : {
+                      status: "waiting" as const,
+                      on: writers,
+                      policy: "allSettled" as const,
+                    }),
                 checkpoint: {
                   phase: "write",
                   input: {
@@ -459,6 +445,12 @@ export const batchWaiterTask = (
               };
             }, context),
           );
+          if (selectedForWrite)
+            log?.write({
+              type: "publish.eligible",
+              taskId: runtime.taskId,
+              index: input.index,
+            });
         } catch (error) {
           if (runtime.signal.aborted) throw error;
           await finish({ status: "failed" });
@@ -692,11 +684,7 @@ export const settledStages = (
     | "retainUnpublishedClaims"
   > = ready
     ? {
-        batchWaiter: async (tx, input, owner) => {
-          const id = await start(tx, input, owner);
-          await tx.doc(BatchTurnDoc, id);
-          return id;
-        },
+        batchWaiter: start,
         publishSettled: publish,
         followOnLeft,
         followOn,

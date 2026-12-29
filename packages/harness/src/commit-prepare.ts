@@ -472,10 +472,22 @@ export const prepareCommit = (
           : Effect.fail(error),
       ),
     );
+    // A held diff says nothing about who will prepare relations for this commit.
+    const relations =
+      options.storeDirectory === undefined
+        ? Effect.void
+        : commitRelations({
+            repository,
+            storeDirectory: options.storeDirectory,
+            commit: commit.oid,
+            source,
+            started,
+          });
     if (Option.isNone(step1)) {
       yield* Effect.logInfo(
         "commit.prepare: hunks held by another caller; skipped",
       );
+      yield* relations;
       return { hunks: 0 };
     }
     const hunks = step1.value.value.hunks;
@@ -509,16 +521,7 @@ export const prepareCommit = (
         }) +
         `; ${(yield* Clock.currentTimeMillis) - started} ms`,
     );
-    // Step 3, after what the job is for: the relations (`commitRelations`).
-    // Not reached when the hunks are held, on purpose: their holder is a review, with its relations task.
-    if (options.storeDirectory !== undefined)
-      yield* commitRelations({
-        repository,
-        storeDirectory: options.storeDirectory,
-        commit: commit.oid,
-        source,
-        started,
-      });
+    yield* relations;
     return { hunks: hunks.length };
   }).pipe(
     (work) => cpuJob({ class: "preparation", position: "new", stage: 0 }, work),

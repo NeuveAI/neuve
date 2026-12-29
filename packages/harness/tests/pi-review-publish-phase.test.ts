@@ -1,5 +1,5 @@
 // A review publishes each batch as soon as it is settled, through records' `publishSettled`, by one
-// waiter task per batch chained in batch order, and ends with one `ending: true` call after every
+// waiter task per batch chained in readiness order, and ends with one `ending: true` call after every
 // waiter ended; a batch not reached by the cut-off is never published partially, and the run asks
 // once for its follow-on run. These tests drive the real review task, plan task and waiter task on
 // a real pi Harness with scripted readings and checks. Every publication uses the real
@@ -225,6 +225,7 @@ const runReview = async (
     readonly stopAtCall?: number;
     readonly joined?: boolean;
     readonly firstCallAfterPublish?: boolean;
+    readonly resumeWriter?: boolean;
     readonly followOnThrows?: boolean;
     /** The readings' plan cannot be made. */
     readonly planFails?: boolean;
@@ -322,10 +323,10 @@ const runReview = async (
         stopReview();
         await abortOf(signal!);
       }
-      if (options.firstCallAfterPublish && runs === 1) await publishing;
       inFlight += 1;
       maxInFlight = Math.max(maxInFlight, inFlight);
       try {
+        if (options.firstCallAfterPublish && runs === 1) await publishing;
         return await store.run(atTime(T)(effect as never));
       } finally {
         inFlight -= 1;
@@ -478,6 +479,22 @@ const runReview = async (
         };
   const plan = readingsPlanTask(undefined, readings);
   const settled = settledStages(services, readings);
+  if (options.resumeWriter) {
+    // An older review can resume inside write with only the selected input persisted.
+    settled.task.definition.initial = ({ index }) =>
+      index === 0
+        ? {
+            phase: "write",
+            input: {
+              batches: [byName.a],
+              totals: TOTALS,
+              ending: false,
+              gaps: [RUN_GAP],
+              stages: [],
+            },
+          }
+        : { phase: "wait" };
+  }
   let asked = 0;
   const askedAt: Array<{ endingRow: boolean; endedCommit: boolean }> = [];
   const port: ReviewStagesPort = {
@@ -809,7 +826,7 @@ const runReview = async (
       waiters: tasks
         .sort((x, y) => Number(x.id) - Number(y.id))
         .map((t) => ({
-          input: t.input as { index: number; previous: number | null },
+          input: t.input as { index: number },
           outcome: (t.state as { outcome?: TaskOutcome<unknown> }).outcome,
         })),
       calls,
@@ -884,10 +901,10 @@ const gapKinds = async (store: Store, packet: Packet) => {
     : [];
 };
 
-// Readings that end out of order still publish in batch order, one
+// Readings that end out of order publish as they settle, one
 // serial call at a time, each packet superseding the last; the one ending call comes after every
 // waiter and is the only complete packet; the old packet is never published.
-test("three batches settled out of order publish in batch order, one call at a time, ending complete", async () => {
+test("three batches settled out of order publish as they settle, one call at a time, ending complete", async () => {
   const store = scratch({ cycleId: CYCLE });
   const run = done(
     await runReview(store, {
@@ -899,12 +916,11 @@ test("three batches settled out of order publish in batch order, one call at a t
   expect(run.outcome.status).toBe("completed");
   expect(run.calls).not.toContain("publish");
   expect(run.maxInFlight).toBe(1);
-  // The chain: waiter k waits on waiter k-1, and every waiter published.
+  // The plan stays in batch order, even when the last batch is ready first.
   expect(run.waiters.map((w) => w.input.index)).toEqual([0, 1, 2]);
-  expect(run.waiters[0]!.input.previous).toBeNull();
   expect(run.waiters.map((w) => w.outcome)).toEqual(Array(3).fill(published));
   const packets = await packetsOf(store);
-  // Three batch packets in batch order, then the ending packet, which adds no batch.
+  // Three batch packets in readiness order, then the ending packet, which adds no batch.
   expect(packets.map((p) => p.payload.ordinal)).toEqual([1, 2, 3, 4]);
   expect(packets.map((p) => p.payload.added.batches)).toEqual([1, 1, 1, 0]);
   expect(packets.map((p) => p.causation?.supersedes ?? null)).toEqual([
@@ -919,11 +935,11 @@ test("three batches settled out of order publish in batch order, one call at a t
     false,
     true,
   ]);
-  expect(await batchesOf(store, packets[0]!)).toEqual(["Retry policy"]);
+  expect(await batchesOf(store, packets[0]!)).toEqual(["Lookup table"]);
   expect(await batchesOf(store, packets[2]!)).toEqual([
-    "Retry policy",
-    "Guards",
     "Lookup table",
+    "Guards",
+    "Retry policy",
   ]);
   // The ending call is the last call, after every waiter's.
   const rows = run.log.filter(
@@ -946,6 +962,10 @@ test("a batch waits for an incoming check and includes a claim registered during
     await runReview(store, { readings: ALL, joined: true, incomingRace: true }),
   );
   expect(run.firstCheckWaited).toBe(true);
+  // A claim registered during settlement invalidates the first selection.
+  expect(
+    run.log.filter((r) => r.type === "publish.eligible" && r["index"] === 0),
+  ).toHaveLength(1);
   const [first] = await packetsOf(store);
   if (first === undefined) throw new Error("No packet");
   const packet = await store.run(PublishedPackets.readExact(first.id));
@@ -1027,16 +1047,46 @@ test("waiters that wake after the review is at Publish end late; the ending call
   const run = done(
     await runReview(store, { readings: ALL, firstCallAfterPublish: true }),
   );
-  expect(run.waiters.map((w) => w.outcome)).toEqual([published, late, late]);
+  // The second batch finished while the first write was held. Only the last arrived late.
+  expect(run.waiters.map((w) => w.outcome)).toEqual([
+    published,
+    published,
+    late,
+  ]);
   expect(run.maxInFlight).toBe(1);
   const packets = await packetsOf(store);
-  expect(packets.map((p) => p.payload.added.batches)).toEqual([1, 2]);
-  expect(await batchesOf(store, packets[1]!)).toEqual([
+  expect(packets.map((p) => p.payload.added.batches)).toEqual([1, 1, 1]);
+  expect(await batchesOf(store, packets[2]!)).toEqual([
     "Retry policy",
     "Guards",
     "Lookup table",
   ]);
-  expect(packets[1]!.payload.complete).toBe(true);
+  expect(packets[2]!.payload.complete).toBe(true);
+});
+
+// A resumed writer predates the new selection transaction. A second call must still wait.
+test("a ready batch queues behind a pre-existing write checkpoint", async () => {
+  const store = scratch({ cycleId: CYCLE });
+  const run = done(
+    await runReview(store, {
+      readings: ALL,
+      firstCallAfterPublish: true,
+      resumeWriter: true,
+    }),
+  );
+  expect(run.maxInFlight).toBe(1);
+  expect(run.waiters.map((w) => w.outcome)).toEqual([
+    published,
+    published,
+    late,
+  ]);
+  const packets = await packetsOf(store);
+  expect(await batchesOf(store, packets[0]!)).toEqual(["Retry policy"]);
+  expect(await batchesOf(store, packets[1]!)).toEqual([
+    "Retry policy",
+    "Guards",
+  ]);
+  expect(packets.at(-1)!.payload.complete).toBe(true);
 });
 
 // A replay publishes identical packets: the same review run
