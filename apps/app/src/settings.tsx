@@ -5,6 +5,7 @@ import {
 	Dialog,
 	DialogContent,
 	DialogTitle,
+	Segmented,
 	Switch,
 	type Theme,
 	useTheme,
@@ -47,7 +48,6 @@ import {
 	Page,
 	Problem,
 	Row,
-	Segmented,
 	Select,
 	Status,
 	TextRow,
@@ -460,7 +460,7 @@ export function Settings(
 												aria-labelledby="theme-label"
 												value={theme}
 												options={themes}
-												onChange={setTheme}
+												onValueChange={setTheme}
 											/>
 										</Row>
 									</Group>

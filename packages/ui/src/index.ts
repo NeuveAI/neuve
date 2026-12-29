@@ -116,6 +116,7 @@ export {
 } from "./ui/popover";
 export { Progress } from "./ui/progress";
 export { ResizeGrip, type Resizing } from "./ui/resize-grip";
+export { Segmented } from "./ui/segmented";
 export { Spinner } from "./ui/spinner";
 export { Toaster } from "./ui/toast";
 export { Switch } from "./ui/switch";

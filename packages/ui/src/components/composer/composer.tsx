@@ -2,6 +2,7 @@ import { type ComponentPropsWithRef, useEffect, useEffectEvent, useRef } from "r
 import { FileInput, type FileInputController, FileInputDropzone } from "@ui-sdk/react/file-input";
 import { toast } from "@ui-sdk/react/toast";
 import { animate, m as motion, useMotionValue, useReducedMotion, useTransform } from "motion/react";
+import { refuseLink } from "../../lib/refuse-link";
 import { cn } from "../../lib/utils";
 
 import { ComposerActions } from "./composer-actions";
@@ -130,13 +131,6 @@ type BodyProps = Omit<DivProps, "ref"> & {
 
 /** The picked files live in the caller's attachments, so the file input itself holds none. */
 const NO_FILES: File[] = [];
-
-/** Refuses a link dropped on the page, which the browser would otherwise open. */
-function refuseLink(event: DragEvent) {
-	if (event.defaultPrevented || !event.dataTransfer?.types.includes("text/uri-list")) return;
-	event.preventDefault();
-	event.dataTransfer.dropEffect = "none";
-}
 
 /** Bordered wrapper grouping Header, Input, and Footer that takes files. */
 function Body({ className, picker, onFiles, children, ...props }: BodyProps) {
