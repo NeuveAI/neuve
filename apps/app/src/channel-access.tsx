@@ -1,7 +1,7 @@
 import { type ReactNode, useSyncExternalStore } from "react";
 
 import type { ChannelAccess as Access, ChannelPermissions } from "@ace/channel/protocol";
-import type { Listing, People } from "@ace/host/protocol";
+import { channelProject, type Listing, type People } from "@ace/host/protocol";
 import {
 	Button,
 	Dialog,
@@ -10,6 +10,8 @@ import {
 	DialogFooter,
 	DialogHeader,
 	DialogTitle,
+	Presence,
+	type SidebarRow,
 	toast,
 	Tooltip,
 	TooltipContent,
@@ -23,6 +25,7 @@ import { useDetails } from "./details";
 import { host } from "./host";
 import { githubNames, hosted } from "./hosted";
 import { placement } from "./placement";
+import { present } from "./presence";
 import { teamLink } from "./team-link";
 
 /**
@@ -236,6 +239,14 @@ function PermissionsButton({ mode, onClick }: {
 	);
 }
 
+/** Who else is here in `channel` now, for `user`. */
+export function useHere(channel: Listing, user: string): SidebarRow["online"] {
+	const presence = useSyncExternalStore(host.subscribe, () => host.presence);
+	const people = useSyncExternalStore(host.subscribe, () => host.people);
+	return present(presence[channelProject(channel)], people[user], channel.id);
+}
+
+/** What stands at the end of a channel's tab bar: who is here, then its access controls. */
 export function ChannelAccess({ channel, user }: { channel: Listing; user: string }) {
 	const { shared, sharedLive, desktop, desktopLive, permissions, permissionsLive, isolated } = useDetails(
 		channel.id,
@@ -247,6 +258,7 @@ export function ChannelAccess({ channel, user }: { channel: Listing; user: strin
 	/** Counts each opening, so reopening starts the form from the current settings. */
 	const [editing, setEditing] = useLocalAtom(() => 0);
 	const people = useSyncExternalStore(host.subscribe, () => host.people);
+	const here = useHere(channel, user);
 	const owner = channel.owner === user;
 	const connected = useSyncExternalStore(host.subscribe, () => host.status === "open");
 	const copy = reach(channel, owner, people, isolated);
@@ -289,6 +301,7 @@ export function ChannelAccess({ channel, user }: { channel: Listing; user: strin
 			aria-label="Channel access"
 			className="mr-2 flex shrink-0 items-center gap-0.5 electrobun-webkit-app-region-no-drag"
 		>
+			<Presence members={here} className="mr-1.5" />
 			<Machine channel={channel} />
 			{hosted && <CopyLink channel={channel.id} />}
 			<AccessToggle

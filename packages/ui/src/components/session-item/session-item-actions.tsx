@@ -11,12 +11,16 @@ import {
 	ContextMenuSeparator,
 	ContextMenuTrigger,
 } from "../../ui/context-menu";
+import { Button } from "../../ui/button";
+import { DropdownMenuTrigger } from "../../ui/dropdown-menu";
 
+import { cn } from "../../lib/utils";
 import type { MoveTarget, SidebarRow } from "./session-item.types";
 import {
 	IconArchive as ArchiveContent2,
 	IconArchiveRestore as Unarchive,
 	IconCloud as Cloud,
+	IconDots as Dots,
 	IconExit as Leave,
 	IconFork as Fork,
 	IconHash as Hash,
@@ -119,6 +123,10 @@ function MoveSection(
 	);
 }
 
+/**
+ * A channel's menu, opened on its row by a right-click, a long press or the menu key, and by the button a
+ * resting pointer shows at the row's end.
+ */
 export function RowMenu(
 	{
 		data,
@@ -237,11 +245,40 @@ export function RowMenu(
 						data-primary={primary}
 						onPointerDownCapture={event => setPrimary(event.button === 0 && !event.ctrlKey)}
 						onKeyDownCapture={() => setPrimary(true)}
-						className="group/menu"
+						className={cn(
+							"group/menu relative",
+							// The button takes the end of the row's first line. What is going on is as tall as that line beside
+							// the name and 1rem under it, so the clip hides it only beside the name. Clipped at rest too, since
+							// gaining a clip costs a layout.
+							offered && [
+								"**:data-row-line:[clip-path:inset(0)] **:data-row-end:[clip-path:inset(0)]",
+								"notouch:hover:**:data-row-end:[clip-path:inset(calc((100%-1rem)*10)_0_0)] data-menu-open:**:data-row-end:[clip-path:inset(calc((100%-1rem)*10)_0_0)]",
+								"notouch:hover:**:data-row-line:[clip-path:polygon(0_0,calc(100%-1.5rem)_0,calc(100%-1.5rem)_1.25rem,100%_1.25rem,100%_100%,0_100%)] data-menu-open:**:data-row-line:[clip-path:polygon(0_0,calc(100%-1.5rem)_0,calc(100%-1.5rem)_1.25rem,100%_1.25rem,100%_100%,0_100%)]",
+							],
+						)}
 					/>
 				}
 			>
 				{children}
+				{offered && (
+					<DropdownMenuTrigger
+						render={
+							<Button
+								type="button"
+								variant="ghost"
+								size="icon-sm"
+								// The menu key opens the same menu from the row itself.
+								tabIndex={-1}
+								// Focus stays where it was, not on a button that goes with the pointer.
+								onMouseDown={(event) => event.preventDefault()}
+								aria-label={`Options for ${data.name}`}
+								className="absolute top-0.5 right-1 z-2 hidden opacity-0 notouch:inline-flex focus-visible:opacity-100 group-hover/menu:opacity-100 group-data-menu-open/menu:opacity-100"
+							/>
+						}
+					>
+						<Dots className="size-3.5" aria-hidden />
+					</DropdownMenuTrigger>
+				)}
 			</ContextMenuTrigger>
 			<ContextMenuContent>
 				{!lobby && !archived && (

@@ -7,6 +7,7 @@ import { execFileSync } from "node:child_process";
 import { dirname, join } from "node:path";
 
 import { GatewayClient } from "@ace/host/gateway-client";
+import { channelProject, type HostFrame, type Listing } from "@ace/host/protocol";
 
 import type { Found, Page } from "./page";
 import { describeAce } from "./setup";
@@ -27,6 +28,17 @@ const answer = (page: Page, answers: Record<string, unknown>) =>
 			const { id, op: outer, request } = JSON.parse(data), op = request?.op ?? outer;
 			if (!(op in answers)) return send.call(this, data);
 			setTimeout(() => this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ id, ...answers[op] }) })));
+		};
+	})()`);
+
+/** Tells the page these things as its host does, once the page next asks its host for anything. */
+const tell = (page: Page, frames: HostFrame[]) =>
+	page.tab.evaluate(`(() => {
+		const send = WebSocket.prototype.send;
+		WebSocket.prototype.send = function (data) {
+			WebSocket.prototype.send = send;
+			send.call(this, data);
+			for (const frame of ${JSON.stringify(frames)}) this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(frame) }));
 		};
 	})()`);
 
@@ -193,6 +205,185 @@ describeAce("Ace's layers", (use, ace) => {
 			await page.gone("menu");
 			await page.focuses("button", "Channel other");
 		}
+	}));
+
+	// Only a resting pointer shows the button, so the keyboard must not be left on it.
+	test("the button at a row's end opens the row's own menu and leaves the keyboard where it was", use(async (page) => {
+		await page.press("textbox", "Message");
+		await page.hover("button", "Channel other");
+		await page.press("button", "Options for other");
+		await page.find("menuitem", "Rename channel");
+		await page.rest();
+		await page.key("Escape");
+		await page.gone("menu");
+		await page.focuses("textbox", "Message");
+		expect(await page.all("tab", "short")).toHaveLength(1);
+	}));
+
+	test("the project menu asks before it removes the open project, by its item, its row's keys and its row's button", use(async (page) => {
+		const asked = async () => {
+			await page.find("dialog", "project still has channels");
+			await page.key("Escape");
+			await page.gone("dialog");
+		};
+		const open = async () => {
+			await page.press("button", "Select project, currently project");
+			await page.find("menu");
+			await page.rest();
+		};
+		await open();
+		await page.press("menuitem", "Remove project…");
+		await asked();
+		await open();
+		await page.key("End");
+		await page.key("ArrowUp");
+		for (const key of ["Delete", "Backspace"]) {
+			await page.key(key);
+			await asked();
+			await page.focuses("menuitem", "project Remove project");
+		}
+		await page.press("button", "Remove project");
+		await asked();
+	}));
+
+	// Each of these channels has several states at once, of which a row once showed only the first.
+	test("a channel's row shows every state it is in, the same in the list and on the Dashboard", use(async (page) => {
+		// People's pictures would come from GitHub.
+		await page.tab.send("Network.setBlockedURLs", { urls: ["*github.com*"] });
+		const client = await connect(ace().url);
+		const channels = await client.request<Listing[]>({ op: "channels" }).finally(() => client.close());
+		const at = Date.now();
+		const made = (name: string, patch: Partial<Listing>): Listing => ({ ...channels[0]!, id: name, name, state: "running", active: at, created: at, ...patch });
+		const cloud = { hosted: "https://cloud.example.com", compute: true, stopped: true, state: "dormant" } as const;
+		const failed = { chat: 1, at, author: "owner", outcome: "failed" } as const;
+		await tell(page, [
+			{ people: { owner: "owner" } },
+			{ channels: [
+				...channels,
+				made("made-both", { ran: failed, plans: { waiting: true, humanRequired: 3 } }),
+				made("made-while-working", { busy: true, mentions: { owner: 12 }, said: { at, author: "teammate" } }),
+				made("made-offline", { state: "offline", ran: { ...failed, outcome: "question" } }),
+				made("made-stopped-in-the-cloud", { ...cloud, mentions: { owner: 1 }, plans: { ready: true } }),
+			] },
+		]);
+		await page.press("button", "Channel other");
+		const rows = (place: "aside" | "main") => page.tab.evaluate<Record<string, unknown>>(`Object.fromEntries([...document.querySelectorAll("${place} button[aria-label*='hannel made-']")].map((row) => [row.ariaLabel, {
+			lines: [...row.children].slice(1).map(({ textContent }) => textContent),
+			end: [...row.querySelector("[data-row-end]").childNodes].map(({ textContent }) => textContent),
+			says: row.getAttribute("aria-description"),
+		}]).sort())`);
+		await page.find("button", "Channel made-both");
+		const listed = await rows("aside");
+		expect(listed).toEqual({
+			"Channel made-both": {
+				lines: ["Waiting on you", "A run you started failed", "3 units need a person"],
+				end: [],
+				says: "Waiting on you. A run you started failed. 3 units need a person.",
+			},
+			"Channel made-offline": { lines: ["Waiting on you"], end: ["Offline"], says: `Offline: ${channels[0]!.host} is unreachable. Waiting on you.` },
+			// The spinner and the dot of an unread channel have no text.
+			"Channel made-while-working": { lines: [], end: ["", "12", ""], says: "Working. 12 direct mentions. Unread." },
+			"Cloud channel made-stopped-in-the-cloud": {
+				lines: ["Pull request ready to merge"],
+				end: ["Stopped", "1"],
+				says: "Stopped: its cloud workspace isn't running. Pull request ready to merge. 1 direct mention.",
+			},
+		});
+		await page.focus("button", "Channel made-both");
+		await page.key("Tab");
+		await page.key("Tab", SHIFT);
+		await page.wait("the row's card", async () => (await page.tab.evaluate("document.querySelector('[role=tooltip]')?.innerText")) === "made-both\nWaiting on you\nA run you started failed\n3 units need a person");
+		await page.palette();
+		await page.find("option", "project: made-both Waiting on you");
+		await page.key("Escape");
+		await page.press("link", "Dashboard");
+		await page.find("button", "New channel");
+		expect(await rows("main")).toEqual(listed);
+	}));
+
+	// A row that grew and shrank as work starts and ends would move the list under the pointer.
+	test("a channel's row keeps its height as its states change, and its name stays readable when they crowd it", use(async (page) => {
+		const client = await connect(ace().url);
+		const channels = await client.request<Listing[]>({ op: "channels" }).finally(() => client.close());
+		const at = Date.now();
+		// One channel for each thing the same long name can stand beside.
+		const made = (state: string, patch: Partial<Listing>): Listing => ({ ...channels[0]!, id: state, name: `made-with-a-name-too-long-for-the-list-${state}`, state: "running", active: at, created: at, ...patch });
+		const said = { at, author: "teammate" };
+		const cloud = { hosted: "https://cloud.example.com", compute: true, stopped: true, state: "dormant" } as const;
+		await tell(page, [
+			{ people: { owner: "owner" } },
+			{ channels: [
+				...channels,
+				made("idle", {}),
+				made("working", { busy: true }),
+				made("unread", { said }),
+				made("all", { busy: true, said, mentions: { owner: 12 } }),
+				made("crowded", { ...cloud, mentions: { owner: 1 } }),
+			] },
+		]);
+		await page.press("button", "Channel other");
+		const row = (state: string) => page.tab.evaluate<{ height: number; marks: number; name: number; under: boolean; seen: boolean }>(`(() => {
+			const row = document.querySelector("aside button[aria-label$='-${state}']");
+			const [name, end] = [row.querySelector("[data-row-line]").firstElementChild, row.querySelector("[data-row-end]")];
+			const { left, top, height } = end.getBoundingClientRect();
+			// A clipped mark is not met. With two or more, the first is clear of the options button, which is there to press even unseen.
+			const met = document.elementFromPoint(left + 4, top + height / 2);
+			return {
+				height: row.offsetHeight,
+				marks: end.childNodes.length,
+				name: name.clientWidth,
+				under: top >= name.getBoundingClientRect().bottom,
+				seen: !!met?.closest("[data-row-end]"),
+			};
+		})()`);
+		await page.find("button", `Channel ${made("idle", {}).name}`);
+		const { height } = await row("idle");
+		for (const [state, marks] of [["working", 1], ["unread", 1], ["all", 3]] as const) {
+			expect({ state, ...(await row(state)) }).toMatchObject({ state, marks, height, under: false });
+		}
+		const crowded = await row("crowded");
+		expect(crowded).toMatchObject({ marks: 2, under: true, seen: true });
+		expect(crowded.name).toBeGreaterThanOrEqual(80);
+
+		expect((await row("all")).seen).toBe(true);
+		await page.hover("button", `Channel ${made("all", {}).name}`);
+		expect((await row("all")).seen).toBe(false);
+		await page.hover("button", `Cloud channel ${made("crowded", {}).name}`);
+		expect((await row("crowded")).seen).toBe(true);
+	}));
+
+	test("the people in a channel are named in its header and its details", use(async (page) => {
+		await page.tab.send("Network.setBlockedURLs", { urls: ["*github.com*"] });
+		const client = await connect(ace().url);
+		const channel = (await client.request<Listing[]>({ op: "channels" }).finally(() => client.close())).find(({ name }) => name === "other")!;
+		const here = { host: "theirs", channels: [channel.id] };
+		await tell(page, [{ presence: { [channelProject(channel)]: [{ ...here, login: "made-up-ben", away: true }, { ...here, login: "made-up-ana", away: false }] } }]);
+		await page.press("button", "Channel other");
+		const people = "made-up-ana, made-up-ben (away)";
+		// One beside the project, for everyone in it, and one in the channel's own header.
+		await page.wait("both headers", async () => (await page.all("image", `Here: ${people}`)).length === 2);
+		await page.press("button", "Toggle details sidebar");
+		await page.text(people);
+	}));
+
+	test("the navigation and the window's title say which page is open", use(async (page) => {
+		const said = () => page.tab.evaluate<string[]>(`[document.title, ...[...document.querySelectorAll("a[aria-current=page]")].map(({ textContent }) => textContent)]`);
+		expect((await said())[0]).toBe("short · Neuve");
+		await page.press("link", "Dashboard");
+		await page.find("button", "New channel");
+		const [title, ...current] = await said();
+		expect([title, current.length]).toEqual(["Dashboard · Neuve", 1]);
+		// Its shortcut follows its name.
+		expect(current[0]).toStartWith("Dashboard");
+	}));
+
+	test("the window says in words that it is connecting until its host answers", use(async (page) => {
+		// A socket that never opens, as while the host is slow to answer.
+		await page.tab.send("Page.addScriptToEvaluateOnNewDocument", {
+			source: "globalThis.WebSocket = function () { return Object.assign(new EventTarget(), { readyState: 0, send() {}, close() {} }); }",
+		});
+		await page.tab.navigate(ace().url);
+		await page.text("Connecting to your host…");
 	}));
 
 	// Both take focus from the window, and only the press is one outside the menu.

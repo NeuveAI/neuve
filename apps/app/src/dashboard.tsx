@@ -10,7 +10,9 @@ import {
 	ProjectPicker,
 	type SendPayload,
 	serialize,
+	SessionRow,
 	type SessionSidebarRepo,
+	type SidebarRow,
 	Tooltip,
 	TooltipContent,
 	TooltipTrigger,
@@ -22,8 +24,6 @@ import {
 	IconChevronDown,
 	IconCloud,
 	IconExternal,
-	IconGlobe,
-	IconHand,
 	IconHash,
 	IconLaptop,
 	IconPlus,
@@ -37,7 +37,6 @@ import { useLocalAtom } from "@ace/ui/local-atom";
 
 import { useAgentAvatar } from "./agent-avatar";
 import { AGENT_ALIAS } from "./agent-mention";
-import type { Attention } from "./attention";
 import { isPick, LAST_MODEL, modelRef, Notice, TeamNotice } from "./composer";
 import { key, listed } from "./listed-models";
 import { desktop, here } from "./desktop";
@@ -243,7 +242,7 @@ function TeammateRow({ teammate, onChannel }: {
 				avatars={[
 					neuve
 						? { src: mark, alt: login }
-						: { src: githubPicture(login, 40), alt: login, dimmed: !here },
+						: { src: githubPicture(login, 40), alt: login, away: here === "away" },
 				]}
 			/>
 			<span className="flex min-w-0 flex-1 flex-col gap-1">
@@ -278,42 +277,6 @@ function TeammateRow({ teammate, onChannel }: {
 	);
 }
 
-const NEEDS = {
-	failed: "Needs you: a run you started failed",
-	question: "Needs you: the agent is waiting for your answer",
-};
-
-/** The sidebar row's marks: a raised hand for a run that needs you, mentions, then unread. */
-function Marks({ attention }: { attention?: Attention }) {
-	if (!attention) return null;
-	const { mark, mentions } = attention;
-	return (
-		<span className="flex shrink-0 items-center gap-2">
-			{(mark === "failed" || mark === "question") && (
-				<Tooltip>
-					<TooltipTrigger
-						render={<span role="img" aria-label={NEEDS[mark]} className="grid" />}
-					>
-						<IconHand className="size-4 text-muted-foreground" />
-					</TooltipTrigger>
-					<TooltipContent>{NEEDS[mark]}</TooltipContent>
-				</Tooltip>
-			)}
-			{mentions > 0 && (
-				<span
-					aria-label={`${mentions} ${mentions === 1 ? "mention" : "mentions"}`}
-					className="grid h-5 min-w-5 place-items-center rounded-full bg-accent px-1 text-2xs leading-none font-semibold text-accent-foreground"
-				>
-					{mentions}
-				</span>
-			)}
-			{(mark === "done" || mark === "message") && (
-				<span aria-label="Unread" role="img" className="size-2 rounded-full bg-primary" />
-			)}
-		</span>
-	);
-}
-
 export function Dashboard(
 	{
 		project,
@@ -322,7 +285,7 @@ export function Dashboard(
 		user,
 		people,
 		presence,
-		attention,
+		rowOf,
 		local,
 		connected,
 		onSetup,
@@ -343,7 +306,8 @@ export function Dashboard(
 		user: string;
 		people: People;
 		presence: Presence[] | undefined;
-		attention: Map<string, Attention>;
+		/** A channel as the channel list shows it. */
+		rowOf: (channel: Listing) => SidebarRow;
 		local: boolean;
 		connected: boolean;
 		/** Offered for a GitHub project with no checkout on this host. */
@@ -506,7 +470,7 @@ export function Dashboard(
 				<h1 className="text-balance text-xl font-medium tracking-tight">
 					{greeting}
 				</h1>
-				<p className="max-w-[34rem] text-pretty text-sm leading-[1.55] text-foreground/65">
+				<p className="max-w-[34rem] text-pretty text-sm leading-[1.55]">
 					{local
 						? `What would you like to work on in ${project.label}?`
 						: `Catch up on ${project.label}’s channels on ${[...project.hosts].join(", ")}. ${
@@ -673,46 +637,18 @@ export function Dashboard(
 					? (
 						<div className="flex flex-col gap-1">
 							{active.map((channel) => (
-								<button
+								<SessionRow
 									key={channel.id}
+									data={rowOf(channel)}
 									onClick={() => onChannel(channel)}
-									className="flex min-w-0 items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm hover:bg-muted/60"
+									className="gap-1 rounded-lg px-3 py-2.5 text-sm hover:bg-muted/60"
 								>
-									{channel.compute
-										? (
-											<IconCloud
-												className="size-4 shrink-0 text-muted-foreground"
-												aria-label="Cloud channel"
-											/>
-										)
-										: channel.hosted
-										? (
-											<IconGlobe
-												className="size-4 shrink-0 text-muted-foreground"
-												aria-label="Hosted channel"
-											/>
-										)
-										: <IconHash className="size-4 shrink-0 text-muted-foreground" aria-hidden />}
-									<span className="min-w-0 flex-1">
-										<span className="block truncate">{channel.name}</span>
-										{channel.summary && (
-											<span className="mt-1 line-clamp-2 text-xs leading-5 break-words text-muted-foreground">
-												{channel.summary}
-											</span>
-										)}
-									</span>
-									<Marks attention={attention.get(channel.id)} />
-									{channel.state === "offline" && (
-										<Tooltip>
-											<TooltipTrigger
-												render={<span className="text-xs text-muted-foreground" />}
-											>
-												Offline<span className="sr-only">: {channel.host} is unreachable</span>
-											</TooltipTrigger>
-											<TooltipContent>{channel.host} is unreachable</TooltipContent>
-										</Tooltip>
+									{channel.summary && (
+										<span className="line-clamp-2 text-xs leading-5 break-words text-muted-foreground">
+											{channel.summary}
+										</span>
 									)}
-								</button>
+								</SessionRow>
 							))}
 						</div>
 					)

@@ -39,7 +39,7 @@ import type { GitHubExternalRef } from "@ace/host/extension-protocol";
 import { useLocalAtom } from "@ace/ui/local-atom";
 
 import { chosen, deployed, gateway, remember } from "./address";
-import { type Attention, useAttention } from "./attention";
+import { useAttention } from "./attention";
 import { ArchiveChannel } from "./archive-channel";
 import { Channel, ChannelDetails, type ChannelDraft } from "./channel";
 import { lastModel, modelRef, openingModel } from "./composer";
@@ -58,15 +58,15 @@ import { type Invite, parse } from "./invite";
 import { LASTING, refusal } from "./lasting";
 import { Rename } from "./layout/rename";
 import { MoveChannel } from "./move-channel";
-import { Navigation, type Page, type PageNavigationOrigin, WindowControls } from "./navigation";
+import { Navigation, type Page, type PageNavigationOrigin, RAIL, WindowControls } from "./navigation";
 import { EmptyProjects, InitGit } from "./open-project";
 import { Palette } from "./palette";
 import { useTeamModels } from "./model-choice";
-import { placement } from "./placement";
 import { present } from "./presence";
 import { usePulls } from "./pull";
 import { type AppProject, label, projects, title } from "./projects";
 import { RemoveProject } from "./remove-project";
+import { row } from "./row";
 import { unsandboxed } from "./sandbox-settings";
 import { type Section, Settings } from "./settings";
 import { SetupProject } from "./setup-project";
@@ -153,6 +153,14 @@ function useRefused(): Awaited<ReturnType<typeof refused>> {
 	return value;
 }
 
+/** What the window is waiting for until its host first answers. */
+function Connecting() {
+	if (deployed) {
+		return <>Connecting to {chosen}… If your browser asks to reach devices on your local network, allow it.</>;
+	}
+	return <>{`Connecting to ${desktop ? "Neuve Helper" : hosted ? location.host : "your host"}…`}</>;
+}
+
 function Disconnected() {
 	const answers = useAnswers();
 	const refusal = useRefused();
@@ -195,64 +203,6 @@ function Disconnected() {
 const ALL_PROJECTS = "all";
 const RECENT_CHANNELS = 10;
 
-function row(
-	channel: Listing,
-	user: string,
-	host: string,
-	online: SidebarRow["online"],
-	attention?: Attention,
-): SidebarRow {
-	const outcome = attention?.mark;
-	// An agent of a plan waiting on a question or permission request marks the row as a question does.
-	const { plans } = channel;
-	const asked = outcome === "question" || !!plans?.waiting;
-	const place = placement(channel);
-	// A host's channels are all its owner's, so this is also the host's owner-only check.
-	const own = channel.owner === user && channel.host === host;
-	return {
-		uid: channel.id,
-		kind: "session",
-		name: channel.name,
-		summary: channel.summary,
-		createdAt: Math.floor(channel.created / 1000),
-		lifecycle: channel.state === "archived" ? "archived" : "live",
-		private: false,
-		cloud: place.kind === "cloud",
-		hosted: place.kind === "hosted",
-		mine: channel.owner === user,
-		member: true,
-		capabilities: {
-			rename: channel.owner === user && channel.state !== "offline",
-			archive: own,
-			delete: own,
-			// A cloud compute channel's lanes are in its container, out of the host's reach.
-			fork: own && !channel.compute,
-			move: own && channel.state !== "archived" && !channel.compute,
-			// The applicable action follows the transition's end, so none is offered during it.
-			compute: own && !!channel.compute && !channel.computing,
-		},
-		connection: channel.computing
-			? "warming"
-			: channel.state === "running"
-			? "connected"
-			: channel.state === "offline"
-			? "offline"
-			: "idle",
-		host: channel.host,
-		stopped: place.kind === "cloud" && place.stopped,
-		// A run waiting on a question is still busy, but the row should show it waiting on them.
-		agent: channel.state === "running" && channel.busy && !asked ? "thinking" : "idle",
-		...(plans?.ready || plans?.humanRequired
-			? { plans: { ready: !!plans.ready, humanRequired: plans.humanRequired ?? 0 } }
-			: {}),
-		unreadCount: outcome === "done" || outcome === "message" ? 1 : 0,
-		needsAttention: asked ? "question" : outcome === "failed" ? outcome : undefined,
-		mentionCount: attention?.mentions || 0,
-		lastActivityAt: Math.floor((channel.active || channel.created) / 1000),
-		online,
-	};
-}
-
 /** Teammates appear by GitHub login where their host knows it. */
 const person = (people: People, owner: string) => people[owner] || unnamed(owner);
 
@@ -265,16 +215,12 @@ function offline(rows: SidebarRow[]): string | undefined {
 function pinnedGroup(
 	channels: Listing[],
 	pins: string[],
-	hello: Hello,
 	collapsed: Partial<Record<SessionSidebarGroupId, boolean>>,
-	attention: Map<string, Attention>,
-	online: (channel: Listing) => SidebarRow["online"],
+	shown: (channel: Listing) => SidebarRow,
 ): SessionSidebarGroup {
 	const rows = pins.flatMap((id) => {
 		const channel = channels.find((value) => value.id === id && value.state !== "archived");
-		return channel
-			? [row(channel, hello.user, hello.host, online(channel), attention.get(id))]
-			: [];
+		return channel ? [shown(channel)] : [];
 	});
 	return { id: "pinned", label: "Pinned", rows, collapsed: collapsed.pinned };
 }
@@ -296,16 +242,15 @@ function projectGroups(
 	people: People,
 	now: number,
 	collapsed: Partial<Record<SessionSidebarGroupId, boolean>>,
-	attention: Map<string, Attention>,
 	pins: string[],
-	online: (channel: Listing) => SidebarRow["online"],
+	shown: (channel: Listing) => SidebarRow,
 ): SessionSidebarGroup[] {
 	const mine: SidebarRow[] = [];
 	const inactive: SidebarRow[] = [];
 	const archived: SidebarRow[] = [];
 	const team = new Map<string, { name: string; rows: SidebarRow[]; archived: SidebarRow[] }>();
 	for (const channel of channels) {
-		const next = row(channel, hello.user, hello.host, online(channel), attention.get(channel.id));
+		const next = shown(channel);
 		const stored = channel.state === "archived";
 		if (!stored && pins.includes(channel.id)) continue;
 		if (!stored && isInactive(channel, now)) {
@@ -324,7 +269,7 @@ function projectGroups(
 		(stored ? owned.archived : owned.rows).push(next);
 	}
 	return [
-		pinnedGroup(channels, pins, hello, collapsed, attention, online),
+		pinnedGroup(channels, pins, collapsed, shown),
 		{ id: "mine", label: "Channels", rows: mine, collapsed: collapsed.mine },
 		...[...team].sort(([, a], [, b]) => a.name.localeCompare(b.name)).flatMap((
 			[owner, { name, rows, archived }],
@@ -619,6 +564,10 @@ export function App() {
 	const startable = connected && (!hosted || !!teamModels.models?.length);
 	// On a hosted service the address names the open channel, so signing in again returns to it.
 	const shown = page === "channels" ? channel?.id : undefined;
+	const heading = (shown && channel?.name) || (current && RAIL.find(({ to }) => to === page)?.label);
+	useEffect(() => {
+		document.title = heading ? `${heading} · Neuve` : "Neuve";
+	}, [heading]);
 	useEffect(() => {
 		if (!hosted || !loaded || initialSelection.current) return;
 		history.replaceState(null, "", teamLink(location.origin, shown));
@@ -676,9 +625,9 @@ export function App() {
 				: []
 		),
 	);
-	const online = (channel: Listing) =>
-		present(presence[channelProject(channel)], people[hello.user], channel.id);
-	let groups = projectGroups(visible, hello, people, now, collapsed, attention, pins, online);
+	const rowOf = (channel: Listing) =>
+		row(channel, hello.user, hello.host, present(presence[channelProject(channel)], people[hello.user], channel.id), attention.get(channel.id));
+	let groups = projectGroups(visible, hello, people, now, collapsed, pins, rowOf);
 	if (!allProjects && current && removable(current)) {
 		groups = groups.map((group) =>
 			group.id === "mine" ? { ...group, onRemove: () => remove(current) } : group
@@ -705,13 +654,7 @@ export function App() {
 				|| b.created - a.created || b.id.localeCompare(a.id)
 			).slice(0, RECENT_CHANNELS);
 			for (const channel of recent) {
-				const next = row(
-					channel,
-					hello.user,
-					hello.host,
-					online(channel),
-					attention.get(channel.id),
-				);
+				const next = rowOf(channel);
 				if (channel.owner === hello.user) {
 					mine.push(next);
 					continue;
@@ -755,11 +698,11 @@ export function App() {
 					}),
 			];
 		});
-		groups.unshift(pinnedGroup(channels, pins, hello, collapsed, attention, online));
+		groups.unshift(pinnedGroup(channels, pins, collapsed, rowOf));
 		// An archived channel says to unarchive it from the sidebar, so All Projects lists yours too.
 		const archived = channels.filter((value) =>
 			value.state === "archived" && value.owner === hello.user
-		).map((value) => row(value, hello.user, hello.host, online(value), attention.get(value.id)));
+		).map(rowOf);
 		groups.push({
 			id: "archived",
 			label: "Archived",
@@ -1269,15 +1212,9 @@ export function App() {
 						? "overflow-hidden bg-background"
 						: "overflow-y-auto bg-background"}
 				>
-					{deployed && status === "connecting" && !channels.length && (
+					{status !== "open" && (
 						<p role="status" className="border-b px-4 py-2 text-xs text-muted-foreground">
-							Connecting to{" "}
-							{chosen}… If your browser asks to reach devices on your local network, allow it.
-						</p>
-					)}
-					{status === "closed" && (
-						<p role="status" className="border-b px-4 py-2 text-xs text-muted-foreground">
-							<Disconnected />
+							{status === "connecting" ? <Connecting /> : <Disconnected />}
 						</p>
 					)}
 					{!current && (!connected || !loaded)
@@ -1312,7 +1249,7 @@ export function App() {
 								user={hello.user}
 								people={people}
 								presence={presence[current.id]}
-								attention={attention}
+								rowOf={rowOf}
 								local={local}
 								connected={connected}
 								onSetup={!local && current.repo ? () => startSetup(current) : undefined}

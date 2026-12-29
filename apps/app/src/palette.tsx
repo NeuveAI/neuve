@@ -12,6 +12,7 @@ import { useLocalAtom } from "@ace/ui/local-atom";
 import type { Attention } from "./attention";
 import { switcher } from "./layout/layout";
 import { type AppProject, label } from "./projects";
+import { wants } from "./row";
 import { ACTIONS } from "./shortcuts";
 
 const CREATE = "channel-new";
@@ -33,7 +34,8 @@ function channelItems(
 	const names = new Map(projects.map((project) => [project.id, label(project, host)]));
 	return channels.map((channel) => {
 		const project = channelProject(channel);
-		const { mark, mentions } = attention.get(channel.id) || { mentions: 0 };
+		const mine = attention.get(channel.id);
+		const { waiting, failed } = wants(channel, mine);
 		return {
 			kind: "session",
 			id: `channel:${channel.id}`,
@@ -44,13 +46,15 @@ function channelItems(
 			// Other projects' channels wait for a search so the current project's stay in reach.
 			hiddenUntilSearch: project !== current,
 			// A run waiting on a question is still busy, but it waits on them, as in the sidebar.
-			status: mark === "question" || mark === "failed"
-				? "attention"
-				: mentions
+			status: waiting
+				? "waiting"
+				: failed
+				? "failed"
+				: mine?.mentions
 				? "mention"
 				: channel.state === "running" && channel.busy
 				? "busy"
-				: mark
+				: mine?.mark
 				? "unread"
 				: undefined,
 		};

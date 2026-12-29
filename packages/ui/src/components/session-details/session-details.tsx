@@ -538,7 +538,7 @@ export function SessionDetailsView(
 						{facts.map((fact) => (
 							<div key={fact.label} className="contents">
 								<dt className="text-muted-foreground">{fact.label}</dt>
-								<dd className="min-w-0 truncate text-right tabular-nums" title={fact.title}>
+								<dd className="min-w-0 text-right break-words tabular-nums" title={fact.title}>
 									{fact.value}
 								</dd>
 							</div>

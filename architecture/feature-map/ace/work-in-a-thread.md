@@ -35,7 +35,8 @@ A person writes in a thread and an agent works in the chat's work lane, on the m
 - The channel's Diff shows the agent's changes. On a host using worktrees, `git worktree list` shows the lane.
 - A step’s line says what it did only once it did it. A command that a person refused keeps its name and says who denied it, one waiting for a permission request says “Waiting for an answer”, and the line for the whole turn counts only the steps that ran. A step that a person, a restart or another agent’s message cut short says “Stopped”, never “Failed”, and the turn counts it apart. A step that never began says “Not run” and opens to the reason: a command Ace blocks, a call that names a missing tool or has invalid input, or one that a restart or another agent’s message kept from beginning. If a person had allowed it, the step says both. A step still waiting for permission when the channel restarted never began either, and says that the restart left it unanswered. A sub-agent that was cut short or never began says so in the details sidebar too. When Ace has no result for a step, its line says nothing about how it ended.
 - A screen reader hears once that a reply finished, that a question is asked and that a permission is requested. It hears nothing about replies the chat already held. A question or request still waiting is told each time the chat opens.
-- While a chat waits, its channel's row in the sidebar carries a mark labelled "Needs you: the agent is waiting for your answer". It lifts when the person answers.
+- While a chat waits, its channel's row in the sidebar and on the Dashboard says "Waiting on you". It lifts when the person answers.
+- The people in a channel show at the end of its tab bar, and its details name them and say who is away.
 - You can try a value privately before sharing it and press Escape to give it up. A recorded change shows for everyone who has the canvas open. What a person undid stays away when the agent changes the canvas again.
 - After a channel is archived, each lane's branch is still there. Once it is unarchived, running a chat again brings its lane back with its uncommitted work.
 
@@ -50,7 +51,7 @@ A person writes in a thread and an agent works in the chat's work lane, on the m
 - Saved work is never restored onto a branch that has moved on.
 - A lanes folder inside the project is refused.
 - A stopped sandbox keeps its files and counts toward the storage budget. [Manage storage in Settings](manage-sandboxes.md#how-a-person-reaches-it) or [ask the main agent](manage-sandboxes.md#how-an-agent-reaches-it) to free space or raise the budget.
-- The app's words for the waiting mark differ from the vocabulary's "Waiting on you", which is [open for the owner](../../state-flows/ace/ace.md#open-for-the-owner).
+- A step that waits says "Waiting for an answer", which differs from the vocabulary's "Waiting on you" and is [open for the owner](../../state-flows/ace/ace.md#open-for-the-owner).
 
 ## Flows behind it
 

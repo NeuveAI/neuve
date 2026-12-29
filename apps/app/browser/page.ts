@@ -34,6 +34,7 @@ const KEYS: Record<string, { code: string; key: string; windowsVirtualKeyCode: n
 	Enter: { code: "Enter", key: "Enter", windowsVirtualKeyCode: 13 },
 	Escape: { code: "Escape", key: "Escape", windowsVirtualKeyCode: 27 },
 	Backspace: { code: "Backspace", key: "Backspace", windowsVirtualKeyCode: 8 },
+	Delete: { code: "Delete", key: "Delete", windowsVirtualKeyCode: 46 },
 	Home: { code: "Home", key: "Home", windowsVirtualKeyCode: 36 },
 	End: { code: "End", key: "End", windowsVirtualKeyCode: 35 },
 	ArrowLeft: { code: "ArrowLeft", key: "ArrowLeft", windowsVirtualKeyCode: 37 },

@@ -22,7 +22,8 @@ import { share } from "./window-storage";
 export type Page = "dashboard" | "channels" | "issues" | "prs";
 export type PageNavigationOrigin = "startup" | "user";
 
-const RAIL: { to: Page; label: string; icon: ReactNode }[] = [
+/** The pages a person goes between, as the navigation names them. */
+export const RAIL: { to: Page; label: string; icon: ReactNode }[] = [
 	{ to: "dashboard", label: "Dashboard", icon: <IconHome /> },
 	{ to: "channels", label: "Channels", icon: <IconHash /> },
 	{ to: "issues", label: "Issues", icon: <IconIssue className="size-4" /> },
