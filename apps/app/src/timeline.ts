@@ -201,6 +201,11 @@ function shownAs(call: Tool, reviews: ReviewCards): { name: string; summary?: st
 	return reviewTool(call, reviews) ?? planTool(call) ?? panelTool(call) ?? ownWork(call);
 }
 
+/** Where the host at `origin` serves an image of a call's result; `chat` is the one that stored it. */
+export function imageAddress(origin: string, channel: string, chat: number, call: string, index: number): string {
+	return `${origin}/images/${channel}/${chat}/${encodeURIComponent(call)}/${index}`;
+}
+
 function tool(
 	tool: Tool,
 	busy: boolean,
@@ -289,9 +294,7 @@ export function toEvents(
 	// A run answers the newest message that invoked it, as the channel's run end reports.
 	let asker: string | undefined;
 	const name = (author: string) => authorName(author, people, channels, agents);
-	// Where the host serves a tool result's image, by the chat that stored it.
-	const image = (chat: number, call: string, index: number) =>
-		`${origin}/images/${topic}/${chat}/${encodeURIComponent(call)}/${index}`;
+	const image = (chat: number, call: string, index: number) => imageAddress(origin, topic, chat, call, index);
 	// The parts are the only names drawn as mentions: an agent's name only where `listed`, the
 	// agents the message reached, holds it. The parser decides where a mention sits, so any `@name`,
 	// bold included, is offered here.

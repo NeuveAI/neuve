@@ -119,7 +119,7 @@ export const Conversation = memo(function Conversation(
 	const openWork = useDetail(channel.id, "work");
 	const openCanvas = useDetail(channel.id, "canvas");
 	const sought = useDetail(channel.id, "target");
-	const target = sought?.chat === id ? sought : undefined;
+	const target = sought?.chat === id && sought.beside === !!beside ? sought : undefined;
 	const { live, before, more } = transcript;
 	useEffect(() => {
 		if (target && live && before !== undefined && target.entry < before) more();

@@ -21,6 +21,12 @@ const requests = async (page: Page) => {
 	await page.find("radiogroup", "Permission requests");
 };
 
+/** Forgets the tabs that earlier pages left open, so that a new one opens beside the chat. */
+const fresh = async (page: Page) => {
+	await page.tab.evaluate(`[localStorage, sessionStorage].forEach((kept) => Object.keys(kept).filter((key) => key.startsWith("ace:channel-layout")).forEach((key) => kept.removeItem(key)))`);
+	await page.tab.send("Page.reload");
+};
+
 /** Whether the keyboard is within what this selector finds. */
 const on = (page: Page, what: string) => page.tab.evaluate<boolean>(`!!document.activeElement.closest(${JSON.stringify(what)})`);
 
@@ -145,6 +151,91 @@ describeAce("Permission requests", (use, ace) => {
 			outside.close();
 		}
 	}));
+
+	// Both then show the same chat, so both have the step, and only the Chat tab was asked for it.
+	test("Show in chat leaves a Work log open on the same chat where it is", use(async (page) => {
+		await page.size(800, 1280);
+		// Only a chat that planned has its line in the Work log beside its agents', and the scripted model plans nothing.
+		await page.tab.send("Page.addScriptToEvaluateOnNewDocument", { source: `(() => {
+			const dispatch = WebSocket.prototype.dispatchEvent;
+			const agents = [{ chat: 2, role: "implementer", started: 1, state: "done" }];
+			const builds = [{ id: "b", chat: 1, plan: { id: "p", hash: "h", title: "Retry", call: "w" }, approved: { by: "owner", at: 1 }, state: { kind: "started" }, agents }];
+			WebSocket.prototype.dispatchEvent = function (event) {
+				const { id, event: { kind, chat } = {} } = event.type === "message" ? JSON.parse(event.data) : {};
+				if (kind === "live") dispatch.call(this, new MessageEvent("message", { data: JSON.stringify({ id, event: { kind: "builds", chat, builds, messages: [] } }) }));
+				return dispatch.call(this, event);
+			};
+		})()` });
+		await fresh(page);
+		await page.find("tab", "short");
+		await page.rest();
+		ace().play([{ tool: "bash", args: { command: "git push origin twice" }, id: "twice" }, { text: "Done" }]);
+		await page.press("textbox", "Message");
+		await page.type("push");
+		await page.key("Enter");
+		await page.press("button", "Deny");
+		await page.gone("button", "Deny");
+		// Ace opens the Work log behind the chat; one the person opens has a pane of its own.
+		await page.press("button", "Close Work log");
+		await page.press("button", "New tab");
+		await page.press("menuitem", "Work log");
+		await page.tab.evaluate(`document.querySelector("[aria-label=Agents] button").click()`);
+		const log = "[role=tabpanel]:has([aria-label=Agents])";
+		await page.wait("the same chat in the Work log", () => page.tab.evaluate<boolean>(`document.querySelector("${log}").innerText.includes("push")`));
+		await requests(page);
+		await row(page, "git push origin twice");
+		await page.press("button", "Show in chat");
+		await page.wait("the keyboard on the step", () => on(page, "[data-step=twice]"));
+		await page.rest();
+		expect(await on(page, log)).toBe(false);
+		expect(await page.tab.evaluate(`document.querySelectorAll("${log} [data-step=twice]").length`)).toBe(0);
+	}));
+
+	// What opens makes the list taller without a scroll, so the list still counted as at its end.
+	test.each(["row", "Details"] as const)("a request whose %s was opened stays where it is read when another arrives", (what) => use(async (page) => {
+		await page.size(800, 1280);
+		await fresh(page);
+		await page.press("button", "Channel short");
+		await page.find("tab", "short");
+		await page.rest();
+		ace().play([
+			{ tool: "bash", args: { command: `git push origin ${what}` }, id: what }, ...(what === "row" ? [{ text: "Done" }] : []),
+			{ tool: "bash", args: { command: `git push origin after-${what}` }, id: `after-${what}` }, { text: "Done" }, { text: "Done" },
+		]);
+		await page.press("textbox", "Message");
+		await page.type("push");
+		await page.key("Enter");
+		await page.find("button", "Deny");
+		if (what === "row") {
+			await page.press("button", "Deny");
+			await page.gone("button", "Deny");
+		}
+		await requests(page);
+		await page.rest();
+		// So low that what opens reaches past the end.
+		await page.size(420, 1280);
+		await page.rest();
+		const opener = `[...document.querySelectorAll("[role=tabpanel]:has([role=radiogroup]) ul ul > li")].at(-LAST).querySelector(${JSON.stringify(what === "row" ? "button" : "summary")})`;
+		const top = (last: number) => page.tab.evaluate<number>(`Math.round(${opener.replace("LAST", String(last))}.getBoundingClientRect().top)`);
+		await page.tab.evaluate(`${opener.replace("LAST", "1")}.click()`);
+		await page.rest();
+		const before = await top(1);
+		const { outside, ask } = await elsewhere(page, "short");
+		try {
+			await ask("Push after");
+			await page.wait("the next request", () => page.tab.evaluate<boolean>(`document.querySelector("[role=tabpanel]:has([role=radiogroup])").textContent.includes("after-${what}")`));
+			await page.rest();
+			expect(await top(2)).toBe(before);
+			// An open request renames the channel's row, where the next page looks for it.
+			for (let open = what === "row" ? 1 : 2; open > 0; open--) {
+				await page.tab.evaluate(`[...document.querySelectorAll("[role=tabpanel]:has([role=radiogroup]) button")].find((each) => each.textContent === "Deny").click()`);
+				await page.rest();
+			}
+			await page.gone("button", "Deny");
+		} finally {
+			outside.close();
+		}
+	})());
 
 	// The landing waits for a frame, which a busy or hidden tab gives late. Whoever has moved on by then must not be pulled back.
 	// A list still rolling under the button is no such move, and must not cost the landing that was just asked for.

@@ -74,8 +74,8 @@ export type Details = {
 	work?: (chat?: number) => void;
 	/** Shows a step: in the Chat tab, or on the Work log when another chat holds it. */
 	step?: (step: ShownStep) => void;
-	/** The step its chat should bring into view; `null` once the person has moved on. */
-	target?: ShownStep | null;
+	/** The step its chat should bring into view, on the Work log when `beside`; `null` once the person has moved on. */
+	target?: ShownStep & { beside: boolean } | null;
 	/** A file the chat's Diff should show once its changes list it; `null` once shown. */
 	reveal?: { chat: number; file: string; key: number } | null;
 };

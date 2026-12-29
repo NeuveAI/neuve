@@ -62,7 +62,11 @@ export function WorkLog({ channel, channels, user, chat, onChat, onOpen }: Props
 									aria-pressed={on}
 									aria-label={line.name}
 									className="absolute inset-0 rounded-[inherit] -outline-offset-2"
-									onClick={() => onChat(on && working.length ? undefined : line.chat)}
+									onClick={({ currentTarget }) => {
+										// A line shown only while chosen goes now, and the line above it takes the keyboard.
+										if (on && other) currentTarget.closest("li")?.previousElementSibling?.querySelector("button")?.focus();
+										onChat(on && working.length ? undefined : line.chat);
+									}}
 								/>
 								<AgentLine agent={line} />
 							</li>

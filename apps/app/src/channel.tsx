@@ -390,8 +390,9 @@ export function Channel(
 			work: (chat) => opener.current?.({ type: "work", chat }),
 			canvas: (panel) => opener.current?.({ type: "canvas", panel }),
 			step: (target) => {
-				publish(channel.id, { target });
-				opener.current?.(target.chat === chat ? { type: "chat" } : { type: "work", chat: target.chat });
+				const beside = target.chat !== chat;
+				publish(channel.id, { target: { ...target, beside } });
+				opener.current?.(beside ? { type: "work", chat: target.chat } : { type: "chat" });
 			},
 		});
 		return () => forget(channel.id);

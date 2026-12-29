@@ -1,12 +1,13 @@
-import { memo, type ReactNode, type Ref, useCallback, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { Fragment, memo, type ReactNode, type Ref, useCallback, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
 
 import { type ApprovalRequest, type Event, type HistoryPage, isAgent } from "@ace/channel/protocol";
 import type { Listing } from "@ace/host/protocol";
-import { Button, Code, Segmented } from "@ace/ui";
+import { Button, Code, Segmented, stepImage } from "@ace/ui";
 import { IconBolt, IconChevronRightMicro, IconLock, IconPencil, IconTerminal } from "@ace/ui/icons";
 import { useLocalAtom } from "@ace/ui/local-atom";
 import { recordTime } from "@ace/ui/time";
 
+import { origin } from "../address";
 import { AGENT_ALIAS } from "../agent-mention";
 import { Approval, ApprovalBody, CODE } from "../approval";
 import { answerOf, approvalView, type Name, subject, unstarted } from "../approval-card";
@@ -15,7 +16,7 @@ import { away as awayFrom, type RequestGroup, type RequestMessage, type RequestR
 import { type ShownStep, useDetail } from "../details";
 import { host } from "../host";
 import { unnamed } from "../hosted";
-import { authorName, sources, statusOf } from "../timeline";
+import { authorName, imageAddress, sources, statusOf } from "../timeline";
 import { Note } from "./note";
 
 type State = ApprovalRequest["state"];
@@ -57,7 +58,7 @@ function ending(result: Result, refused: boolean): string | undefined {
 }
 
 /**
- * What the step printed, read from the channel when its row opens. Only its result says how it ended. `refused` is
+ * What the step gave, read from the channel when its row opens. Only its result says how it ended. `refused` is
  * whether its request kept it from starting; the error it has then is a note to the agent, so it isn't shown.
  */
 function Output({ channel, chat, step, refused }: { channel: string; chat: number; step: RequestStep; refused: boolean }) {
@@ -77,15 +78,19 @@ function Output({ channel, chat, step, refused }: { channel: string; chat: numbe
 	}, [channel, chat, step.result, step.call]);
 	if (error) return <p role="alert" className="text-xs text-destructive">{error}</p>;
 	const ended = result && ending(result, refused);
-	if (!result || !ended || (ended === "Output" && !result.text)) return null;
+	const kept = refused && result?.error ? undefined : result;
+	if (!ended || (ended === "Output" && !kept?.text && !kept?.images?.length)) return null;
 	return (
 		<section className="flex min-w-0 flex-col gap-1 text-xs">
 			<h3 className={ended === "Failed" ? "font-medium text-destructive" : "font-medium"}>{ended}</h3>
-			{result.text && !(refused && result.error) && (
+			{kept?.text && (
 				<div tabIndex={0} role="region" aria-label="Output" className="max-h-80 overflow-y-auto rounded-md">
-					<Code className={CODE} source={result.text} />
+					<Code className={CODE} source={kept.text} />
 				</div>
 			)}
+			{kept?.images?.map((_, index) => (
+				<Fragment key={index}>{stepImage(imageAddress(origin, channel, kept.chat, kept.call, index), "the step").render(400)}</Fragment>
+			))}
 		</section>
 	);
 }
@@ -261,6 +266,11 @@ export function Requests({ channel, channels, user }: { channel: Listing; channe
 	// The newest request is at the end, as in the chat, so the list opens there and stays there as more arrive.
 	const view = useRef<HTMLDivElement>(null);
 	const atEnd = useRef(true);
+	const measure = () => {
+		if (!view.current) return;
+		const { scrollHeight, scrollTop, clientHeight } = view.current;
+		atEnd.current = scrollHeight - scrollTop - clientHeight < 1;
+	};
 	useLayoutEffect(() => {
 		if (atEnd.current && view.current) view.current.scrollTop = view.current.scrollHeight;
 	}, [groups, filter]);
@@ -323,8 +333,11 @@ export function Requests({ channel, channels, user }: { channel: Listing; channe
 				<div
 					ref={view}
 					className="min-h-0 flex-1 overflow-y-auto"
-					onScroll={({ currentTarget: { scrollHeight, scrollTop, clientHeight } }) => {
-						atEnd.current = scrollHeight - scrollTop - clientHeight < 1;
+					onScroll={measure}
+					// Opening a row or a card's Details makes the list taller without a scroll, and what opens is being read.
+					onClick={({ target }) => {
+						if ((target as Element).closest("[aria-expanded=false], details:not([open]) > summary")) atEnd.current = false;
+						else if ((target as Element).closest("[aria-expanded=true], summary")) requestAnimationFrame(measure);
 					}}
 				>
 					<ul className="flex flex-col gap-5 p-4">

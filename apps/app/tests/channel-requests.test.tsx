@@ -8,6 +8,7 @@ const { window } = new JSDOM("<!doctype html><body></body>", { pretendToBeVisual
 Object.assign(globalThis, {
 	window,
 	document: window.document,
+	location: window.location,
 	navigator: window.navigator,
 	HTMLElement: window.HTMLElement,
 	customElements: window.customElements,
@@ -23,7 +24,7 @@ const revealed: string[] = [];
 Object.assign(window.Element.prototype, { scrollIntoView(this: Element) { revealed.push(this.textContent ?? ""); } });
 
 type Watcher = { event(event: object): void; closed?(reason: string): void };
-type Asked = { op: string; channelApprovals?: boolean; chat?: number; requestId?: string; decision?: string };
+type Asked = { op: string; channelApprovals?: boolean; chat?: number; through?: number; requestId?: string; decision?: string };
 const NEVER = new Promise<never>(() => {});
 /** What the fake host was asked, and how it answers each request; a watch it accepts stays open. */
 let asked: Asked[] = [];
@@ -375,13 +376,17 @@ test("one answer draws one row, however many requests the channel has", async ()
 });
 
 const origins = (origin: ApprovalHistory["origins"][string]): ApprovalHistory => ({ messages: [], origins: { a: origin } }) as unknown as ApprovalHistory;
+/** Opens the only row, whose step gave this result. The host is asked for that result alone, and not before. */
 const opened = async (result: object, state: ApprovalRequest["state"] = allowed) => {
-	answer = ({ op }) => op === "info" ? { chats: [{ id: 1 }] } : op === "history" ? { events: [{ kind: "result", call: "x", text: "out", error: true, ...result }] } : undefined;
+	asked = [];
+	answer = (asked) => asked.op === "history" ? { events: [{ kind: "result", chat: 1, call: "x", text: "out", error: true, ...result }] } : accept(asked);
 	publish("c", { info: { chats: [{ id: 1 }] } as never, step: () => {} });
 	await show();
 	await says(list(1, [request("a", state)], origins({ step: { entry: 4, call: "x", result: 5, ...(state === allowed && { failed: true }) } })));
 	await says(live);
+	expect(sent("history")).toEqual([]);
 	await press("run a");
+	expect(sent("history")).toEqual([expect.objectContaining({ chat: 1, through: 5 })]);
 	return document.body.textContent!;
 };
 
@@ -410,6 +415,16 @@ test.each([
 	await opened(result);
 	expect(document.querySelector("section section h3")!.textContent).toBe(words);
 	expect(document.body.textContent).not.toContain("Failed");
+});
+
+// Why: a screenshot is a result with no words. Its row would open to nothing, though the chat shows the picture.
+test("an allowed step whose result is only an image shows the image", async () => {
+	expect(await opened({ text: "", error: false, chat: 3, images: [{ mimeType: "image/png" }, { mimeType: "image/png" }] })).toContain("Output");
+	expect([...document.querySelectorAll("section img")].map((each) => each.getAttribute("src"))).toEqual(["/images/c/3/x/0", "/images/c/3/x/1"]);
+	await show({ chat: false, tab: false });
+	// What a refused step has is a note to the agent.
+	expect(await opened({ handoff: true, images: [{ mimeType: "image/png" }] }, denied)).toContain("Not run");
+	expect(document.querySelector("section img, [aria-label=Output]")).toBeNull();
 });
 
 // Why: a request can outlive its step. It must still be listed and open, with no way to a step that isn't there.

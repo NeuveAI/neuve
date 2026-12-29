@@ -116,3 +116,21 @@ test("the Work log names a chat only once it knows whose it is", async () => {
 	await act(async () => publish("c2", { builds: { list: [build], messages: [] } }));
 	expect(named()).toEqual(["Neuve", "Implementer"]);
 });
+
+// Why: such a chat has a line only while it is chosen, so choosing it again takes the pressed line away and would leave
+// the keyboard nowhere.
+test("a line that goes when it is chosen again leaves the keyboard on a line", async () => {
+	const shown = { ...listing, id: "c3" } as never;
+	publish("c3", { info: { chats: [{ id: 1 }, { id: 2 }, { id: 3 }] } as never, builds: { list: [build], messages: [] } });
+	root = createRoot(document.body.appendChild(document.createElement("div")));
+	const show = (chat?: number) => root!.render(<WorkLog channel={shown} channels={[]} user="me" chat={chat} onChat={show} onOpen={() => {}} />);
+	await act(async () => show(3));
+	const lines = () => [...document.querySelectorAll<HTMLElement>("[aria-label=Agents] button")];
+	expect(lines()).toHaveLength(3);
+	await act(async () => {
+		lines()[2]!.focus();
+		lines()[2]!.click();
+	});
+	expect(lines()).toHaveLength(2);
+	expect(document.activeElement).toBe(lines()[1]!);
+});
