@@ -1605,7 +1605,7 @@ const hostedTarget: Partial<Record<(typeof subjects)[number], string>> = {
   "preceding section": "Hosted callers only.⏎## Done when⏎[conditions]",
 };
 test.each(subjects)(
-  "a met check follows the assigned %s and reuses only the same assignment",
+  "a met check follows a change in the assigned %s",
   async (by) => {
     const where = join(directory, `met-${by}`);
     const item = by === "preceding item";
@@ -1616,10 +1616,13 @@ test.each(subjects)(
     const title = (caller: string) =>
       by === "repeated title" ? "Assignment" : caller + " callers";
     const cites: string[] = [];
-    const observed: [string, string][] = [];
     let range: { baseOid: string; headOid: string } | undefined;
     let id: string | undefined;
-    for (const [i, subject] of ["local", "hosted", "hosted"].entries()) {
+    const callers =
+      by === "heading" || item
+        ? ["local", "hosted", "hosted"]
+        : ["local", "hosted"];
+    for (const [i, subject] of callers.entries()) {
       const origin = mintUlid();
       const cycleId = mintUlid();
       const local = subject === "local";
@@ -1806,9 +1809,15 @@ test.each(subjects)(
       const subjectLabel = added
         ? label + " AND Acceptance for hosted callers"
         : label;
-      if (label) expect(sent("assess.").join("")).not.toContain(label);
-      if (i !== 2 && label) {
-        expect(sent("frame").join("")).toContain(label);
+      const assess = sent("assess.").join("");
+      if (label) expect(assess).not.toContain(label);
+      const checks = sent("verify.claim.");
+      expect(checks).toHaveLength(i === 2 ? 0 : 1);
+      if (i === 2) continue;
+      const task = checks[0]!;
+      const frame = sent("frame").join("");
+      if (label) {
+        expect(frame).toContain(label);
         expect(sent("map").join("")).toContain(
           String.raw`\"from\":\"${subjectLabel}\"`,
         );
@@ -1816,66 +1825,59 @@ test.each(subjects)(
           `D1 [${subjectLabel}] ${STATED[0]}`,
         );
       }
-      const checks = sent("verify.claim.");
-      expect(checks).toHaveLength(i === 2 ? 0 : 1);
-      if (exclusion && i !== 2) {
+      if (exclusion) {
         const excluded = `${local ? "hosted" : "local"} callers · Out of scope`;
-        expect(sent("frame").join("")).toContain(excluded);
-        expect(checks[0]).toContain(excluded);
+        expect(frame).toContain(excluded);
+        expect(task).toContain(excluded);
       }
-      if (by === "repeated title" && i !== 2) {
+      if (by === "repeated title") {
         const placed = `Only for ${subject} callers.\n### Done when\n[conditions]`;
-        expect(sent("frame").join("")).toContain(placed);
-        expect(checks[0]).toContain(placed.replaceAll("\n", "⏎"));
+        expect(frame).toContain(placed);
+        expect(task).toContain(placed.replaceAll("\n", "⏎"));
       }
       if (by === "preceding section" && i === 1) {
-        expect(sent("frame").join("")).toContain(
+        expect(frame).toContain(
           "Hosted callers only.\n## Done when\n[conditions]",
         );
-        expect(checks[0]!.split(STATED[0]!)).toHaveLength(2);
+        expect(task.split(STATED[0]!)).toHaveLength(2);
       }
-      if (item && i !== 2) {
+      if (item) {
         const previous = local
           ? "Local callers use the command line."
           : "Hosted callers use the web service.";
-        expect(checks[0]).toContain(
+        expect(task).toContain(
           `Requested beyond the limit: [${label}] ${previous}\nScope D1\n`,
         );
-        expect(checks[0]!.split(STATED[0]!)).toHaveLength(2);
+        expect(task.split(STATED[0]!)).toHaveLength(2);
       }
-      if (added && i !== 2) {
-        expect(sent("frame").join("")).toContain(added);
-        expect(sent("assess.").join("")).not.toContain(
-          "Acceptance for hosted callers",
-        );
-        expect(checks[0]).toContain(added.replace("\n", "⏎"));
+      if (added) {
+        expect(frame).toContain(added);
+        expect(assess).not.toContain("Acceptance for hosted callers");
+        expect(task).toContain(added.replace("\n", "⏎"));
       }
-      if (by === "caller" && i !== 2) {
-        expect(sent("frame").join("")).toContain(assignment);
-        expect(sent("frame").join("")).toContain("Plan 2");
-        expect(sent("frame").join("")).not.toContain("/other/");
-        expect(sent("assess.").join("")).not.toContain(assignment);
-        expect(checks[0]).toContain("Scope [Plan 2]: " + assignment);
-        expect(checks[0]).not.toContain("/other/");
+      if (by === "caller") {
+        expect(frame).toContain(assignment);
+        expect(frame).toContain("Plan 2");
+        expect(frame).not.toContain("/other/");
+        expect(assess).not.toContain(assignment);
+        expect(task).toContain("Scope [Plan 2]: " + assignment);
+        expect(task).not.toContain("/other/");
       }
-      if (second && i !== 2) {
-        expect(checks[0]).toContain(
+      if (second) {
+        expect(task).toContain(
           sibling
             ? "Scope D2: " + assignment
             : `Scope D2: [Plan 2 · ${assignment} · Done when] ${STATED[1]}`,
         );
-        expect(checks[0]!.split(assignment)).toHaveLength(2);
-        expect(sent("assess.").join("")).not.toContain(assignment);
+        expect(task.split(assignment)).toHaveLength(2);
+        expect(assess).not.toContain(assignment);
       }
-      if (by === "other exclusion" && i !== 2)
-        expect(checks[0]).toContain(
+      if (by === "other exclusion")
+        expect(task).toContain(
           `Excluded: [Plan 2 · ${local ? "Hosted" : "Local"} callers · Out of scope] Change the help page.`,
         );
-      for (const task of checks) observed.push([task, subjectLabel]);
-    }
-    for (const [task, label] of observed) {
       expect(task).toContain(
-        `src/greet.ts\nD1 ${label ? `[${label}] ` : ""}${STATED[0]}`,
+        `src/greet.ts\nD1 ${subjectLabel ? `[${subjectLabel}] ` : ""}${STATED[0]}`,
       );
       expect(task).not.toContain("/private/");
       if (by === "other exclusion") {

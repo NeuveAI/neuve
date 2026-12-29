@@ -1558,6 +1558,7 @@ describe("neuve CLI boundary", () => {
         path: "decision",
         namedAs: ["decision"],
         blob,
+        sha256: createHash("sha256").update(committed).digest("hex"),
       },
     ]);
     expect(new Date(pin.fetchedAt).toISOString()).toBe(pin.fetchedAt);

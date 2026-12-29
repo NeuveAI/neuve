@@ -279,11 +279,11 @@ export const frontTask = (
       runtime.signal,
     );
     // The cycle's conditions are settled here, before anything reads the Frame's rows.
-    const recorded = await services.run(
+    await services.run(
       settleConditions(ctx, value, view.snapshot),
       runtime.signal,
     );
-    return { setup, recorded, record, key: record.key, value };
+    return { setup, record, key: record.key, value };
   };
   const manifestOf = async (
     input: FrontInput,
