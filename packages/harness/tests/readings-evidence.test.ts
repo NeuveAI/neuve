@@ -89,8 +89,15 @@ import {
   type RelationsSide,
 } from "../src/relations.ts";
 import type { LaneReviewJudgement } from "../src/readings/answers.ts";
-import { VERIFY_INPUT_CHARS } from "../src/verify.ts";
-import { claimKey, claimVerifyStep, metClaim } from "../src/readings/claims.ts";
+import { VERIFY_INPUT_CHARS, type VerifyMetSubmission } from "../src/verify.ts";
+import {
+  claimKey,
+  claimVerifyStep,
+  metClaim,
+  metEvidence,
+  unavailableAttachments,
+} from "../src/readings/claims.ts";
+import { zeroUsage } from "../src/route.ts";
 import { codeGaps } from "../src/readings/decide.ts";
 import {
   EVIDENCE_RECIPE,
@@ -3158,9 +3165,12 @@ test("a met claim shares its check only for the same file, row, reading and cite
   );
 });
 
-// The first large log must leave an excerpt of every other record inside Verify's input.
-test("a met check bounds each artefact and shows where it was cut", () => {
-  const cites = ["log", "test"];
+const metCheck = (
+  cites: string[],
+  excerpts: ReadonlyArray<Effect.Success<ReturnType<typeof metEvidence>>>,
+  condition = "Count all items.",
+  from?: string,
+) => {
   const met = metClaim(
     "count.ts",
     { row: "D1", status: "met", cites },
@@ -3168,24 +3178,528 @@ test("a met check bounds each artefact and shows where it was cut", () => {
       rowProofs: [{ row: "D1", state: "proven", proofIds: cites }],
     },
   );
-  const step = claimVerifyStep({
+  return claimVerifyStep({
     key: met.key,
     section: "count",
     met,
-    condition: "Count all items.",
-    excerpts: met.proofIds.map((id) => ({
-      heading: id + "\n",
-      text: id + " observed " + "x".repeat(VERIFY_INPUT_CHARS),
-    })),
+    condition,
+    ...(from ? { from } : {}),
+    excerpts,
     turnLimit: 1,
   });
+};
+
+const metResult = (
+  step: ReturnType<typeof metCheck>,
+  backstop = false,
+  results: VerifyMetSubmission["results"] = [],
+) =>
+  step.schema.parse(
+    step.compose({
+      agent: step.spec.agent,
+      stage: "verify",
+      status: backstop ? "backstop" : "submitted",
+      output: backstop ? step.spec.backstop() : { results },
+      endedBy: backstop ? "turn-limit" : "submit",
+      turnsUsed: 1,
+      turnLimit: 1,
+      finalGeneration: false,
+      usage: zeroUsage,
+      costUsd: null,
+      resumedTurns: 0,
+      restarted: false,
+      modelCalls: 1,
+    }),
+  );
+
+// A carried request may change only the caller named in the opening or the exclusions.
+// Both checks must see the actual words. Evidence alone cannot restore the missing subject.
+test("Verify keeps the recorded subject separate from the observed result", () => {
+  const condition = "An empty name is rejected.";
+  const from = "plan.md";
+  const sourceRef = { path: from, section: "Done when", sectionId: null };
+  const path = "src/greet.ts";
+  const met = metClaim(
+    path,
+    { row: "D1", status: "met", cites: ["log"] },
+    { rowProofs: [{ row: "D1", state: "thin", proofIds: ["log"] }] },
+  );
+  const check = (
+    kind: "met" | "defect",
+    lead?: string | Map<string, string>,
+    exclusion = "",
+    section = "Out of scope",
+    source: "request-digest" | "checklist" = "request-digest",
+    omitted = { conditions: 0, outOfScope: 0 },
+  ) => {
+    const input = {
+      key: met.key,
+      section: "greet",
+      turnLimit: 1,
+      introductions:
+        lead instanceof Map
+          ? lead
+          : new Map(lead === undefined ? [] : [[from, lead]]),
+      request: {
+        branchCycle: 1,
+        writtenAt: "cycle-open" as const,
+        conditions: [
+          {
+            text: condition,
+            conditionId: "c1",
+            source,
+            sourceRef,
+            applicableKinds: [],
+            carriedFrom: null,
+          },
+        ],
+        outOfScope: exclusion
+          ? [
+              {
+                itemId: "x",
+                text: exclusion,
+                sourceRef: { ...sourceRef, section },
+              },
+            ]
+          : [],
+        omitted,
+      },
+    };
+    return kind === "met"
+      ? claimVerifyStep({
+          ...input,
+          met,
+          condition,
+          excerpts: [
+            {
+              heading: "log\nArtefact:\n",
+              text: "local exit 2\n",
+              inspection: { proofId: "log", status: "inspected" },
+            },
+          ],
+        })
+      : claimVerifyStep({
+          ...input,
+          comment: {
+            path,
+            side: "new",
+            startLine: 2,
+            endLine: 2,
+            text: "Hosted callers cannot sign in.",
+            fails: "No guest greeting.",
+          },
+          reading: { text: "2: if (!name) exit(2)" },
+        });
+  };
+  const local = "Reject empty names for local callers only.";
+  const hosted = "Reject empty names for hosted callers only.";
+  const excluded = "Changes to the hosted caller.";
+  const supplied = (assignment: string) =>
+    new Map([
+      [from, ""],
+      ["assignment.md", assignment],
+    ]);
+  for (const kind of ["met", "defect"] as const) {
+    const assigned = check(kind, supplied(local));
+    expect(assigned.spec.task).toContain("Scope [Plan 2]: " + local);
+    expect(keyOf(assigned)).not.toBe(keyOf(check(kind, supplied(hosted))));
+    const step = check(kind, local);
+    expect(step.spec.task).toContain("Scope: " + local);
+    expect(keyOf(step)).toBe(keyOf(check(kind, local)));
+    expect(keyOf(step)).not.toBe(keyOf(check(kind, hosted)));
+    const limited = check(kind, local, excluded);
+    expect(limited.spec.task).toContain("Excluded: " + excluded);
+    expect(keyOf(limited)).not.toBe(
+      keyOf(check(kind, local, "Changes to the local caller.")),
+    );
+    expect(
+      check(kind, local, excluded, "Mobile · Out of scope").spec.task,
+    ).toContain("Excluded: [Mobile · Out of scope] " + excluded);
+  }
+  expect(check("met", local).spec.task).toContain(
+    path +
+      "\nD1 " +
+      condition +
+      "\nlog\nArtefact:\nlocal exit 2\nScope: " +
+      local,
+  );
+  expect(() => check("met")).toThrow("originating request digest");
+  // A later read can state a checklist without retaining its plan. A held plan
+  // with just a list has no extra words, but the subject is still known.
+  expect(() => check("met", undefined, "", undefined, "checklist")).toThrow(
+    "originating plan",
+  );
+  expect(check("met", "", "", undefined, "checklist").spec.task).toContain(
+    "D1 " + condition,
+  );
+  expect(() =>
+    check("met", hosted, excluded.repeat(VERIFY_INPUT_CHARS / 10)),
+  ).toThrow("full scope did not fit");
+  expect(() => check("met", hosted.repeat(VERIFY_INPUT_CHARS / 10))).toThrow(
+    "full scope did not fit",
+  );
+  expect(() =>
+    check("met", supplied(hosted.repeat(VERIFY_INPUT_CHARS / 10))),
+  ).toThrow("full scope did not fit");
+  // An item left out of the recorded list could limit the subject just as an exclusion can.
+  for (const omitted of [
+    { conditions: 1, outOfScope: 0 },
+    { conditions: 0, outOfScope: 1 },
+  ])
+    expect(() =>
+      check("met", local, "", "Out of scope", "checklist", omitted),
+    ).toThrow(
+      "The recorded request omitted one or more conditions or exclusions.",
+    );
+  const source = check("defect").spec.task;
+  expect(source).toContain("2: if (!name) exit(2)");
+  expect(source).toContain("[Some request clauses omitted.]");
+});
+
+// A claimed result can occur in an assertion, in a different artefact, or past a cut.
+// Only the matching complete body can contribute proof, even when marked as supporting it.
+test("a met check credits exact results in the corresponding inspected artefact only", () => {
+  const ids = ["test", "log"];
+  const results = ["PASS counts all items", "returned 2"];
+  const withCitations = (proofs: string[]) =>
+    metCheck(
+      proofs,
+      proofs.map((proofId, i) => ({
+        heading: "Recorder says returned 3\n",
+        text: `run\n${results[i]}\n`,
+        inspection: { proofId, status: "inspected" as const },
+      })),
+    );
+  const step = withCitations(ids);
+  // Identical displayed bodies with new bindings cannot reuse the former proof IDs.
+  const swapped = withCitations(ids.toReversed());
+  expect(swapped.spec.task).toBe(step.spec.task);
+  expect(keyOf(swapped)).not.toBe(keyOf(step));
+  expect(
+    metResult(
+      swapped,
+      false,
+      results.map((excerpt) => ({ excerpt, outcome: "supports" })),
+    ).observed,
+  ).toEqual(ids.toReversed());
+  const checked = (...excerpts: string[]) =>
+    metResult(
+      step,
+      false,
+      excerpts.map((excerpt) => ({ excerpt, outcome: "supports" })),
+    );
+  expect(checked(...results).decision).toBe("keep");
+  expect(checked(...results).observed).toEqual(ids);
+  expect(checked(...results.toReversed()).observed).toEqual([]);
+  expect(checked(results[0]!).observed).toEqual([]);
+  expect(checked(results[0]!, "returned 3").observed).toEqual(["test"]);
+  expect(checked(" ", "").observed).toEqual([]);
+  expect(checked("", "returned 4").inspections).toEqual(
+    ids.map((proofId) => ({ proofId, status: "inspected" })),
+  );
+  expect(JSON.stringify(checked(...results))).not.toContain(results[0]!);
+  expect(
+    step.spec.submit.schema.safeParse({
+      decision: "keep",
+      reason: "The log passed.",
+    }).success,
+  ).toBe(false);
+  expect(
+    step.spec.submit.schema.safeParse({
+      results: [{ excerpt: "x".repeat(121), outcome: "supports" }],
+    }).success,
+  ).toBe(false);
+});
+
+// A literal quote of setup can still be unobserved. Neither its presence nor a result
+// attributed to the wrong record can turn disagreement into a verifier’s vote.
+test("a met check derives its verdict from the reported outcomes on their own records", () => {
+  const values = [
+    "PASS names the caller",
+    "Printed Hi Bob",
+    "Request: greet(Ada)",
+  ];
+  const ids = ["test", "log", "trace"];
+  const step = metCheck(
+    ids,
+    ids.map((proofId, i) => ({
+      heading: proofId + "\n",
+      text: values[i]! + "\n",
+      inspection: { proofId, status: "inspected" as const },
+    })),
+    "greet(Ada) prints Hi Ada.",
+  );
+  const results: VerifyMetSubmission["results"] = [
+    { excerpt: values[0]!, outcome: "supports" },
+    { excerpt: values[1]!, outcome: "refutes" },
+    { excerpt: values[2]!, outcome: "unobserved" },
+  ];
+  const checked = metResult(step, false, results);
+  expect(checked).toMatchObject({
+    decision: "drop",
+    conflict: true,
+    observed: ["test", "log"],
+    characters: JSON.stringify({ results }).length,
+  });
+  expect(JSON.stringify(checked)).not.toContain(values[2]!);
+  const unsupported = metResult(step, false, [
+    results[0]!,
+    { ...results[1]!, excerpt: values[0]! },
+    results[2]!,
+  ]);
+  expect(unsupported).toMatchObject({ decision: "drop", observed: ["test"] });
+  expect(unsupported.conflict).toBeUndefined();
+  const unknown = metResult(step, false, [
+    results[0]!,
+    { ...results[1]!, outcome: "unobserved" },
+    results[2]!,
+  ]);
+  expect(unknown).toMatchObject({ decision: "drop", observed: ["test"] });
+  expect(unknown.conflict).toBeUndefined();
+  expect(
+    step.spec.submit.schema.safeParse({ results, decision: "keep" }).success,
+  ).toBe(false);
+});
+
+// An optional attachment cannot supply a vote. Two complete results may support
+// the proposal when an attachment is pruned, unsupported or cut to fit the budget.
+test("a missing or unreadable record and setup alone still block a met proposal", () => {
+  const ids = ["test", "log", "third"];
+  const results = ["PASS greet", "Printed Hi Ada", "Run greet with Ada"];
+  for (const [status, decision, attachments] of [
+    ["pruned", "keep", ["third"]],
+    ["unsupported", "keep", ["third"]],
+    ["missing", "drop", []],
+    ["truncated", "keep", ["third"]],
+    ["unreadable", "drop", []],
+    ["inspected", "drop", []],
+  ] as const) {
+    const checked = metResult(
+      metCheck(
+        ids,
+        ids.map((proofId, i) => ({
+          heading: proofId + "\n",
+          text: results[i]! + "\n",
+          inspection: { proofId, status: i === 2 ? status : "inspected" },
+        })),
+      ),
+      false,
+      results.map((excerpt, i) => ({
+        excerpt,
+        outcome: i === 2 ? "unobserved" : "supports",
+      })),
+    );
+    expect(checked.observed).toEqual(["test", "log"]);
+    expect(checked.inspections).toEqual([
+      { proofId: "test", status: "inspected" },
+      { proofId: "log", status: "inspected" },
+      { proofId: "third", status },
+    ]);
+    expect(checked.conflict).toBeUndefined();
+    expect(unavailableAttachments(checked.inspections!)).toEqual([
+      ...attachments,
+    ]);
+    expect(checked.decision).toBe(decision);
+  }
+});
+
+// Equal shares can cut a log even when both records fit, or cut both when one fits.
+test("a met check fits complete records shortest first and keeps the offered order", () => {
+  const ids = ["log", "test"];
+  const results = ["returned 2", "PASS counts all items"] as const;
+  for (const [log, test, cut] of [
+    [22_017, 1_328, false],
+    [26_147, 15_484, true],
+    [19_116, 14_633, true],
+  ] as const) {
+    const texts = [
+      results[0].padEnd(log, "l"),
+      results[1].padEnd(test, "t"),
+    ] as const;
+    const step = metCheck(
+      ids,
+      ids.map((proofId, i) => ({
+        heading: proofId + "\n",
+        text: texts[i]!,
+        inspection: { proofId, status: "inspected" as const },
+      })),
+    );
+    const stored = metResult(
+      step,
+      false,
+      results.map((excerpt) => ({ excerpt, outcome: "supports" })),
+    );
+    expect(stored.inspections).toEqual([
+      { proofId: "log", status: cut ? "truncated" : "inspected" },
+      { proofId: "test", status: "inspected" },
+    ]);
+    expect(stored.observed).toEqual(cut ? ["test"] : ids);
+    const { task } = step.spec;
+    expect(task.length).toBeLessThanOrEqual(VERIFY_INPUT_CHARS);
+    const shown = cut
+      ? texts[0].slice(0, 120) + "\n[context truncated]\n"
+      : texts[0];
+    expect(task).toContain("log\n" + shown + "test\n" + texts[1]);
+  }
+});
+
+// The first large log must leave an excerpt of every other record inside Verify's input.
+test("a met check bounds each artefact and shows where it was cut", () => {
+  const cites = ["log", "test"];
+  const excerpts = cites.map((proofId) => ({
+    heading: proofId + "\n",
+    text: proofId + " observed " + "x".repeat(VERIFY_INPUT_CHARS),
+    inspection: { proofId, status: "inspected" as const },
+  }));
+  const step = metCheck(cites, excerpts);
   const { task } = step.spec;
-  expect(step.opVersion).toBe(2);
+  expect(step.opVersion).toBe(3);
   expect(step.spec.tools).toEqual([]);
   expect(task.length).toBeLessThanOrEqual(VERIFY_INPUT_CHARS);
   expect(task).toContain("log observed");
   expect(task).toContain("test observed");
   expect(task.match(/\[context truncated\]/g)).toHaveLength(2);
+  expect(
+    metResult(
+      step,
+      false,
+      ["log observed", "test observed"].map((excerpt) => ({
+        excerpt,
+        outcome: "supports",
+      })),
+    ).observed,
+  ).toEqual([]);
+  expect(metResult(step).inspections).toEqual(
+    cites.map((proofId) => ({ proofId, status: "truncated" })),
+  );
+  // The condition itself can exhaust the allowance. Even a tiny log cannot prove a cut claim.
+  const oversized = metCheck(
+    cites,
+    excerpts.map((e) => ({ ...e, text: "ok\n" })),
+    "x".repeat(VERIFY_INPUT_CHARS),
+  );
+  expect(oversized.spec.task.length).toBeLessThanOrEqual(VERIFY_INPUT_CHARS);
+  expect(oversized.spec.task).toContain("[evidence truncated]");
+  expect(oversized.spec.task.match(/\[context truncated\]/g)).toHaveLength(2);
+  expect(oversized.spec.task).not.toContain("ok\n");
+  expect(metResult(oversized).inspections).toEqual(metResult(step).inspections);
+  // The subject and the condition share the same limit. Neither can be cut and credited.
+  const cut = metCheck(
+    cites,
+    excerpts.map((e) => ({ ...e, text: "ok\n" })),
+    "Count all items.",
+    "x".repeat(VERIFY_INPUT_CHARS),
+  );
+  expect(cut.spec.task.length).toBeLessThanOrEqual(VERIFY_INPUT_CHARS);
+  expect(cut.spec.task).toContain("[evidence truncated]");
+  expect(cut.spec.task).not.toContain("ok\n");
+  expect(metResult(cut).inspections).toEqual(metResult(step).inspections);
+});
+
+// A model can keep a recorder's claim even when none of the underlying bytes reached it.
+test("Verify sees masked outcomes without the recorder's answer and discloses unavailable artefacts", async () => {
+  const { ctx } = (await reviewWorld()).runOf();
+  const blobs = Context.get(ctx.records, Blobs.BlobStore);
+  const proof = async (
+    id: string,
+    value: string | Uint8Array,
+    kind: "log" | "test-run" | "screenshot" | "video" = "log",
+    mediaType = "text/plain; charset=utf-8",
+  ) => {
+    const bytes =
+      typeof value === "string" ? new TextEncoder().encode(value) : value;
+    const { blob } = await Effect.runPromise(
+      blobs.put({ bytes, mediaType, retention: "raw-capture" }),
+    );
+    return {
+      id,
+      kind,
+      claim: "Count is three.",
+      requirement: { text: "Count all items.", scopeItem: null },
+      artefact: { ...blob, bytes: bytes.length, mediaType },
+    };
+  };
+  const pruned = await proof("pruned", "old output");
+  await Effect.runPromise(
+    blobs.prune({ cutoff: "2999-01-01T00:00:00Z", limit: 1 }),
+  );
+  const screen = await proof(
+    "screen",
+    "private pixels",
+    "screenshot",
+    "image/png",
+  );
+  const records = [
+    {
+      ...(await proof("test", "Counted 3 for example@company.com", "test-run")),
+      requirement: {
+        text: "Count for example@company.com\nnext",
+        scopeItem: null,
+      },
+    },
+    screen,
+    await proof("video", "private pixels", "video", "video/mp4"),
+    pruned,
+    {
+      ...pruned,
+      id: "missing",
+      artefact: { ...pruned.artefact, hash: "0".repeat(64) },
+    },
+    await proof("invalid", new Uint8Array([0x61, 0xff])),
+    await proof("binary", "secret\0bytes"),
+    await proof("blank", "  \n"),
+    await proof("json", '{"secret":', "log", "application/json"),
+    await proof("lines", '{"count":3}\nsecret', "log", "application/x-ndjson"),
+    // Masking shrinks this prefix beneath the prompt limit, but the byte cut still matters.
+    await proof("large", "sk-" + "x".repeat(VERIFY_INPUT_CHARS * 4)),
+  ];
+  const cites = [...records.map((p) => p.id), "unlisted"].sort();
+  const excerpts = await Effect.runPromise(
+    Effect.forEach(cites, (id) =>
+      metEvidence(id, records, "Count all items."),
+    ).pipe(
+      Effect.provideService(Blobs.BlobStore, {
+        ...blobs,
+        get: (hash) => {
+          expect(hash).not.toBe(screen.artefact.hash);
+          return blobs.get(hash);
+        },
+      }),
+    ),
+  );
+  const step = metCheck(cites, excerpts);
+  expect(step.spec.task.length).toBeLessThanOrEqual(VERIFY_INPUT_CHARS);
+  expect(step.spec.task).not.toContain("Count is three.");
+  expect(step.spec.task.split("Count all items.")).toHaveLength(2);
+  expect(step.spec.task).toContain(
+    "test-run\nRequirement: Count for <email>⏎next\nArtefact:\nCounted 3 for <email>",
+  );
+  expect(step.spec.task).toContain("sk-<masked>\n[context truncated]");
+  expect(step.spec.task).not.toContain("example@company.com");
+  expect(step.spec.task).not.toContain("private pixels");
+  expect(step.spec.task).not.toContain("secret");
+  expect(step.spec.task).not.toContain("old output");
+  expect(step.spec.task).not.toContain("\ufffd");
+  const stored = metResult(step);
+  expect(stored.decision).toBe("drop");
+  expect(stored.observed).toEqual([]);
+  expect(stored.inspections).toEqual([
+    { proofId: "binary", status: "unreadable" },
+    { proofId: "blank", status: "unreadable" },
+    { proofId: "invalid", status: "unreadable" },
+    { proofId: "json", status: "unreadable" },
+    { proofId: "large", status: "truncated" },
+    { proofId: "lines", status: "unreadable" },
+    { proofId: "missing", status: "missing" },
+    { proofId: "pruned", status: "pruned" },
+    { proofId: "screen", status: "unsupported" },
+    { proofId: "test", status: "inspected" },
+    { proofId: "unlisted", status: "missing" },
+    { proofId: "video", status: "unsupported" },
+  ]);
+  expect(metResult(step, true).inspections).toBeUndefined();
+  const { inspections, observed, characters, ...historical } = stored;
+  expect(step.schema.parse(historical)).toEqual(historical);
 });
 
 // Reason: stored answers must be shared exactly when the question is the same.
@@ -3290,10 +3804,22 @@ test("equal reading evidence shares step keys across runs, and changed evidence 
   );
   expect(keyOf(mixedAssess)).not.toBe(PARENT.assess);
   expect(keyOf(mixedReview)).not.toBe(PARENT.review);
+  // The empty-list wording is inside a content-addressed block. Restore its tag and text together.
+  const priorTask = mixedReview.spec.task.replace(
+    dataBlock("done-when", {}, "No conditions were selected for this reading."),
+    dataBlock("done-when", {}, "None were given."),
+  );
+  const priorReview = {
+    ...mixedReview,
+    spec: { ...mixedReview.spec, task: priorTask },
+    inputs: { ...mixedReview.inputs, task: sha256Hex(priorTask) },
+  };
+  expect(mixedReview.inputs.task).toBe(sha256Hex(mixedReview.spec.task));
+  expect(keyOf(mixedReview)).not.toBe(keyOf(priorReview));
   // Restoring the parent's prompt, budget and stored inputs recovers the pins.
   for (const [step, parent, back] of [
-    [mixedAssess, PARENT.assess, { opVersion: 6, turnLimit: 2 }],
-    [mixedReview, PARENT.review, { opVersion: 5, turnLimit: 3, answer: 4 }],
+    [mixedAssess, PARENT.assess, { opVersion: 6, turnLimit: 2, answer: 6 }],
+    [priorReview, PARENT.review, { opVersion: 5, turnLimit: 3, answer: 4 }],
   ] as const)
     expect(
       keyOf({
@@ -3304,7 +3830,7 @@ test("equal reading evidence shares step keys across runs, and changed evidence 
           ...withoutOffered(step).inputs,
           recipe: "neuve-reading-v3",
           stored: 2,
-          ...("answer" in back ? { answer: back.answer } : {}),
+          answer: back.answer,
         },
       }),
     ).toBe(parent);

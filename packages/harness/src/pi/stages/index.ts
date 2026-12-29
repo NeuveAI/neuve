@@ -246,7 +246,6 @@ export const reviewStages = (services: StageServices): ReviewStages => {
         services.run,
         input.stages.findLast((s) => s.agent === "frame" && s.key !== undefined)
           ?.key,
-        false,
         signal,
       );
       const { record, summary } = await services.run(
@@ -258,9 +257,11 @@ export const reviewStages = (services: StageServices): ReviewStages => {
           sources: input.sources,
           strongestStratum: input.strongestStratum,
           reason: input.reason,
-          disclosures: proofListingGap
-            ? [...input.disclosures, proofListingGap]
-            : input.disclosures,
+          disclosures:
+            proofListingGap &&
+            !input.disclosures.some((gap) => gap.kind === proofListingGap.kind)
+              ? [...input.disclosures, proofListingGap]
+              : input.disclosures,
         }),
         signal,
       );

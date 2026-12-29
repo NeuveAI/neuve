@@ -1,6 +1,6 @@
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef } from "react";
 
-import { Button, Input } from "@ace/ui";
+import { Button, Input, Segmented } from "@ace/ui";
 import { age } from "@ace/ui/time";
 import type { DiscoveredModel, Endpoint, Rates, RoutingPolicy, RoutingView } from "@ace/host/protocol";
 import { useLocalAtom } from "@ace/ui/local-atom";
@@ -9,7 +9,7 @@ import { destinationRefusal, EndpointName, endpointRef, EndpointUrl, loopback } 
 import { host } from "./host";
 import { routeLabel } from "./route-label";
 import { compact, decimalNumber, exact, wholeNumber } from "./routing-data";
-import { Confirm, Group, Problem, Row, Segmented, Status } from "./settings-layout";
+import { Confirm, Group, Problem, Row, Status } from "./settings-layout";
 
 const NAME_LENGTH = 48;
 const SCHEME = /^[a-z][a-z0-9+.-]*:\/\//i;
@@ -603,7 +603,8 @@ export function ServerForm({ view, initial, from, offline, onDone }: {
 						aria-labelledby={`${id}-where`}
 						value={draft.location}
 						options={local ? LOCATIONS : LOCATIONS.slice(0, 1)}
-						onChange={(value) => !busy && set("location", value)}
+						onKeyDownCapture={holdEnter}
+						onValueChange={(value) => !busy && set("location", value)}
 					/>
 				</div>
 				<div className="flex flex-col gap-1">
@@ -612,7 +613,8 @@ export function ServerForm({ view, initial, from, offline, onDone }: {
 						aria-labelledby={`${id}-auth`}
 						value={draft.auth}
 						options={AUTHS}
-						onChange={(value) => !busy && value !== draft.auth && destination({ auth: value, key: "" })}
+						onKeyDownCapture={holdEnter}
+						onValueChange={(value) => !busy && value !== draft.auth && destination({ auth: value, key: "" })}
 					/>
 				</div>
 			</div>

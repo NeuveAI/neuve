@@ -295,7 +295,6 @@ const world = async (name: string, policy: Policy, wire?: Wire) => {
               testable: true,
               untested: "",
               proof: [],
-              agree: false,
             }))
           : [];
       return reply("submit_assess", {
@@ -515,13 +514,9 @@ const world = async (name: string, policy: Policy, wire?: Wire) => {
                 hunks,
                 structures: range.structures,
                 only,
-                assessed: await assessedOf(
-                  ctx,
-                  run,
-                  plan,
-                  hunks,
-                  p.assess ?? [],
-                ),
+                assessed: (
+                  await assessedOf(ctx, run, plan, hunks, p.assess ?? [])
+                ).assessed,
               }),
               goal: { goal: "Let callers count parsed items.", doneWhen: [] },
               tools: [],
@@ -1284,7 +1279,10 @@ test("a Lane review given its group's Assess task reads after it ends and is sho
 test("a Lane review given the front task waits on it and reads with its keys; with a null key, a failed or stopped front task, or the cut-off first, it ends not reached", async () => {
   // Parked on the front task while it ran, then read with its keys; so does one that finds it ended.
   for (const hold of ["after-wait", undefined] as const) {
-    const at = await world(`front-keys-${hold ?? "ended"}`, {});
+    // A check of the resulting defect must use the same assignment as the read.
+    const at = await world(`front-keys-${hold ?? "ended"}`, {
+      defects: [{ s: 1, t: "KEEP-CLAIM: count misses the last item" }],
+    });
     const ended = await at.readEarly("lane-review", "keys", {
       ...(hold === undefined ? {} : { hold }),
     });
@@ -1297,6 +1295,10 @@ test("a Lane review given the front task waits on it and reads with its keys; wi
         part: "read",
         frame: "front-frame",
         map: "front-map",
+      }),
+      expect.objectContaining({
+        frame: "front-frame",
+        claim: expect.any(String),
       }),
     ]);
     expect(

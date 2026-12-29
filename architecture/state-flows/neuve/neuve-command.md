@@ -13,7 +13,7 @@ flowchart TD
     A["neuve review base..head"] --> B{"Setup ran in this repository?"}
     B -- no --> X["Refused: says to run neuve setup. Exit 1"]
     B -- yes --> D["Records: the review request, joined to the range's job"]
-    D -- "the review cycle, opened or joined" --> C{"Same range and settings already reviewed?"}
+    D -- "the review cycle, opened or joined" --> C{"Same Git range, scope and settings already reviewed?"}
     C -- yes --> Y["Says nothing is recomputed. Exit 0"]
     C -- no --> E{"This shell has the route's sign-in?"}
     E -- yes --> F["Worker woken or started"]
@@ -29,11 +29,23 @@ flowchart TD
 | --- | --- | --- | --- | --- |
 | Read the request | A range written `<base>..<head>`, and optionally a branch, a route, hybrid search, detach | The resolved commits and the frozen settings | The request to Records | Anything but one range is a usage error, exit 2. The harness's own stub settings are refused outside development |
 | Check setup | The repository | Nothing | The repository's store | No setup: refused before anything is written |
-| Record it | The range, the branch's review cycle | The review request, the cycle's binding to the range unless the cycle is already bound to it, and one job | The job to the worker | The request is recorded every time. A range and settings already reviewed recompute nothing. A newer build's job for the same request is left to that build |
+| Record it | The range, the branch's review cycle | The review request, the cycle's binding to the range unless the cycle is already bound to it, and one job | The job to the worker | The request is recorded every time. A completed review of the same Git range, scope and settings is reused. A newer build's job for the same request is left to that build |
 | Wake a worker | The route and this shell's sign-in | A woken worker, a started worker, or neither | The run id to the follower | Without the sign-in the job waits and the command says which sign-in is missing |
 | Follow | The run's log and its job | Run-log lines, then the receipt | The exit code | `--detach` skips this. A worker that lacks the sign-in is reported once while following |
 
 ## The review cycle, as reads see it
+
+Git identifies the base and head commits. Records compares the contents of the named files. Renaming or reordering files keeps the review when the recorded list stays the same. A change to the order of conditions gets a new review because Frame selects by position. A tracked file keeps its Git object ID and the same content digest a working file would get. An older record with only the object ID can need one fresh review when compared with a new read.
+
+If Neuve reads a file but cannot save a copy, Records retains its digest and reports the gap. A change to the text or a successful copy on the next read gets a fresh review.
+
+Proof that names a condition belongs to its recorded ID. Branches with distinct IDs get separate reviews, even when an earlier review inferred the same words on both.
+
+Binding the Git range fixes which earlier conditions the queued review receives. A worker finishing another review later can inform new requests and proof on the branch. It cannot change a queued request. A review’s own answer also leaves its original request unchanged. A later read that carries that answer can still join the same job.
+
+If several branches end at the head and none is checked out, Neuve rejoins a single bound review or asks for `--branch`. When no branch ends at the head, an unnamed request uses the range without a branch’s plan. Name a branch that contains the head to review its scope.
+
+When a branch keeps an earlier checklist and supplies a new assignment, the review depends on both. A later read can add a checklist without saving a new file. In that case the recorded wording, headings, exclusions and omission counts identify the list along with the IDs.
 
 ```mermaid
 stateDiagram-v2
@@ -49,7 +61,7 @@ stateDiagram-v2
 | --- | --- | --- | --- |
 | The first query on a branch opens a cycle and later queries join it, from any worktree and at any revision | Records holds one opened cycle for the branch and every recorded query carries its id. The answer carries `cycle_id` only when it has scope or gaps | [`cli.test.ts`]: "opens and joins a cycle in JSON and NDJSON with telemetry off"; "joins the named branch from a second worktree" | `openOrJoinCycle` in [`cycles.ts`]; `openQueryCycle` in [`query-cycle.ts`] |
 | Two first queries racing on one branch share one cycle | Both answers carry the same `cycle_id` | [`request-read-cycle.test.ts`]: "racing first reads at different revisions share one cycle" | `openOrJoinCycle` in [`cycles.ts`] |
-| A review request binds the cycle it lands in to its range, which closes that cycle to reads, and the next query opens a new one. A request for a range already bound to an earlier cycle joins that cycle and leaves the branch's open cycle open. The exception is an open cycle that holds named local scope which no earlier cycle of the range holds: the request binds that open cycle instead | A new `cycle_id` after the request | [`cli.test.ts`]: "opens the next cycle after a review request" | `branchReadCycle` in [`cycles.ts`]; `selectReviewCycle` in [`request.ts`] |
+| A review binds its cycle to a Git range. The next read opens a new cycle. A request for the same range joins the cycle with matching scope and leaves a new read open. Changed scope gets a separate review | Compare the cycle and job in the two requests | [`request-read-cycle.test.ts`] covers changed lists, later reads, assignments, renames and retries | `branchReadCycle` in [`cycles.ts`] and `selectReviewCycle` in [`request.ts`] |
 | Seven idle days close the cycle to reads. Any event of the cycle restarts the seven days, a recorded query included | A new `cycle_id` after the gap | [`request-read-cycle.test.ts`]: "a recorded query resets the seven-day idle window" | `lastRunActivity` in [`cycles.ts`] |
 | Only the opening query keeps the local scope files it names. A join returns them | The joining query's answer cites the same files | [`cli.test.ts`]: "holds named scope at the opening read and returns it on a join" | `openOrJoinCycle` in [`cycles.ts`] |
 | A query recorded in Records that cannot join a cycle still answers and says why on the error stream. With no store it says nothing | "Query did not join a review cycle" with the reason, once | [`cli.test.ts`]: "warns once for detached HEAD without an explicit branch"; "warns once when Records refuses the cycle opening" | `warnQueryCycle` in [`query-cycle.ts`] |

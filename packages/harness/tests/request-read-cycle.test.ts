@@ -2,14 +2,10 @@ import { afterEach, expect, spyOn, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import * as BunFileSystem from "@effect/platform-bun/BunFileSystem";
-import { Deferred, Duration, Effect, Fiber, Layer, Option } from "effect";
-import type { FileSystem } from "effect/FileSystem";
-import type { SqlClient } from "effect/sql/SqlClient";
+import { Deferred, Duration, Effect, Fiber, Option } from "effect";
 import * as TestClock from "effect/testing/TestClock";
 import {
-  Blobs,
-  Computations,
+  Conditions,
   Cycles,
   HumanCommands,
   Identity,
@@ -18,9 +14,7 @@ import {
   mintUlid,
   PublishedPackets,
   Queries,
-  Store,
   isReviewRun,
-  storeLocationIn,
 } from "@neuve/records-core";
 import { defaultConfig, PIPELINE_VERSION, runKeyFor } from "../src/config.ts";
 import { AccountStore } from "@neuve/runtime";
@@ -51,6 +45,7 @@ import {
   readScopeText,
 } from "../src/scope.ts";
 import { inputOf, threeBatches } from "./publish-sections-fixtures.ts";
+import { reviewCycle } from "./fixtures/review-cycle.ts";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -61,29 +56,8 @@ afterEach(() => {
 const fixture = () => {
   const repository = mkdtempSync(join(tmpdir(), "neuve-request-cycle-"));
   roots.push(repository);
-  const git = (...args: string[]) => {
-    const result = Bun.spawnSync(["git", "-C", repository, ...args], {
-      env: {
-        ...process.env,
-        GIT_CONFIG_GLOBAL: "/dev/null",
-        GIT_CONFIG_NOSYSTEM: "1",
-      },
-    });
-    if (!result.success) throw new Error(result.stderr.toString());
-    return result.stdout.toString().trim();
-  };
-  git("init", "-q", "-b", "feature");
-  git("config", "user.email", "git@example.test");
-  git("config", "user.name", "Git User");
-  const commit = (text: string) => {
-    writeFileSync(join(repository, "file.txt"), text);
-    git("add", "file.txt");
-    git("commit", "-qm", text);
-    return git("rev-parse", "HEAD");
-  };
-  const base = commit("base");
-  const head = commit("review head");
-  const location = storeLocationIn(join(repository, ".git"));
+  const repo = reviewCycle(repository);
+  const { git, base, head, location } = repo;
   const request = (target = head, overrides: Partial<ReviewOptions> = {}) =>
     requestReview({
       repository,
@@ -108,31 +82,11 @@ const fixture = () => {
       Identity.UNRESOLVED_ACTOR,
       selectScope,
     );
-  const run = <A, E>(
-    effect: Effect.Effect<
-      A,
-      E,
-      | SqlClient
-      | FileSystem
-      | Blobs.BlobStore
-      | Computations.ComputationStore
-      | JobQueue.JobQueue
-    >,
-  ) =>
-    Effect.runPromise(
-      Store.prepareForWrite.pipe(
-        Effect.andThen(effect),
-        Effect.provide(
-          Layer.mergeAll(
-            JobQueue.layer,
-            Computations.layer.pipe(Layer.provideMerge(Blobs.layer(location))),
-          ),
-        ),
-        Effect.provide(Store.layer(location, { create: true })),
-        Effect.provide(BunFileSystem.layer),
-      ),
-    );
-  return { repository, location, base, head, commit, git, read, request, run };
+  const readPlan = (text: string) => {
+    writeFileSync(join(repository, "plan.md"), text);
+    return repo.readFiles(["plan.md"]);
+  };
+  return { ...repo, read, readPlan, request };
 };
 
 const scopeJobs = Effect.gen(function* () {
@@ -794,6 +748,252 @@ test.each(["same", "reordered", "different"] as const)(
     }
   },
 );
+
+// The same bytes have a Git blob ID at the base and a working-file digest after a move.
+test("moving a tracked plan without changing the range or the request shares one review", () => {
+  const repo = fixture();
+  writeFileSync(
+    join(repo.repository, "plan.md"),
+    "## Done when\n- Print the name.",
+  );
+  repo.git("add", "plan.md");
+  const base = repo.commit("add plan");
+  const head = repo.commit("greet caller");
+  const review = (file: string) =>
+    repo
+      .readFiles([file], { baseOid: base })
+      .pipe(Effect.andThen(repo.request(head, { range: base + ".." + head })));
+  return repo.run(
+    Effect.gen(function* () {
+      const original = yield* review("plan.md");
+      repo.git("mv", "plan.md", "moved.md");
+      const moved = yield* review("moved.md");
+      expect(moved.dedupeKey).toBe(original.dedupeKey);
+      expect(yield* reviewJobs).toHaveLength(1);
+    }),
+  );
+});
+
+// Proof explicitly naming one branch's condition cannot satisfy another branch's ID.
+test("the same checklist with distinct proof targets keeps each review on its own cycle", () => {
+  const repo = fixture();
+  repo.git("branch", "followup");
+  return repo.run(
+    Effect.gen(function* () {
+      writeFileSync(
+        join(repo.repository, "plan.md"),
+        "## Done when\n- Print the name.",
+      );
+      for (const branch of ["feature", "followup"]) {
+        const read = yield* repo.readFiles(["plan.md"], { branch });
+        const review = yield* repo.request(repo.head, { branch });
+        expect(review.cycleId).toBe(read.cycleId);
+      }
+      // With neither branch checked out, registration order cannot choose whose proof to use.
+      repo.git("switch", "--detach", repo.head);
+      expect(yield* Effect.result(repo.request())).toMatchObject({
+        failure: { message: expect.stringContaining("pass --branch") },
+      });
+      expect(yield* reviewJobs).toHaveLength(2);
+      // Once both tips advance, the same commit no longer identifies either branch.
+      const later = repo.commit("advance both tips");
+      for (const branch of ["feature", "followup"])
+        repo.git("branch", "-f", branch, later);
+      repo.git("switch", "--detach", repo.head);
+      const unnamed = yield* repo.request();
+      expect(unnamed.openedCycle).toBe(true);
+      expect((yield* repo.request()).dedupeKey).toBe(unnamed.dedupeKey);
+      expect(yield* reviewJobs).toHaveLength(3);
+    }),
+  );
+});
+
+// Frame selects by position. Reversing the recorded list changes which proof belongs to position one.
+test("a review follows the recorded order of conditions across files", () => {
+  const repo = fixture();
+  writeFileSync(
+    join(repo.repository, "a.md"),
+    "## Done when\n- Print the name.",
+  );
+  writeFileSync(
+    join(repo.repository, "b.md"),
+    "## Done when\n- Reject blank names.",
+  );
+  return repo.run(
+    Effect.gen(function* () {
+      yield* repo.readFiles(["a.md", "b.md"]);
+      const first = yield* repo.request();
+      const next = yield* repo.readFiles(["b.md", "a.md"]);
+      const review = yield* repo.request();
+      expect(review.cycleId).toBe(next.cycleId);
+      expect(review.dedupeKey).not.toBe(first.dedupeKey);
+      expect((yield* repo.request()).dedupeKey).toBe(review.dedupeKey);
+    }),
+  );
+});
+
+const infer = (cycleId: string, text: string) =>
+  Conditions.recordFirstReview({
+    cycleId,
+    actor: Identity.UNRESOLVED_ACTOR,
+    conditions: [{ text, source: "commit-text", sourceRef: null }],
+  });
+
+// Workers can finish an earlier request after the next one has already joined the queue.
+test("a queued review keeps its original scope when the previous review finishes", () => {
+  const repo = fixture();
+  return repo.run(
+    Effect.gen(function* () {
+      const first = yield* repo.request();
+      const original = yield* infer(first.cycleId, "Print the name.");
+      const earlier = yield* repo.request(repo.commit("change greeting"));
+      const head = repo.commit("add punctuation");
+      const queued = yield* repo.request(head);
+      const changed = yield* infer(earlier.cycleId, "Print the full name.");
+      expect(
+        (yield* Conditions.inForceOnBranch("feature"))?.conditions,
+      ).toEqual(changed.conditions);
+      expect((yield* Conditions.inForce(queued.cycleId)).conditions).toEqual(
+        original.conditions,
+      );
+      yield* infer(queued.cycleId, "End the greeting with a period.");
+      expect((yield* repo.request(head)).dedupeKey).toBe(queued.dedupeKey);
+      expect(yield* reviewJobs).toHaveLength(3);
+    }),
+  );
+});
+
+// Earlier inferences can already have named proof. This review's own answer is an output.
+test("inherited proof targets stay separate when two branches reach the same range", () => {
+  const repo = fixture();
+  return repo.run(
+    Effect.gen(function* () {
+      const prior = repo.commit("initial change");
+      const tip = repo.commit("follow-up");
+      repo.git("branch", "followup");
+      for (const [branch, base] of [
+        ["feature", repo.base],
+        ["followup", repo.head],
+      ] as const) {
+        const request = yield* repo.request(prior, {
+          branch,
+          range: base + ".." + prior,
+        });
+        yield* infer(request.cycleId, "Print the name.");
+      }
+      const first = yield* repo.request(tip, { branch: "feature" });
+      const second = yield* repo.request(tip, { branch: "followup" });
+      expect(second.dedupeKey).not.toBe(first.dedupeKey);
+      yield* infer(first.cycleId, "Print the full name.");
+      yield* repo.read();
+      expect((yield* repo.request(tip, { branch: "feature" })).dedupeKey).toBe(
+        first.dedupeKey,
+      );
+      expect(yield* reviewJobs).toHaveLength(4);
+    }),
+  );
+});
+
+// Records still has the checklist when it cannot keep the full document.
+test("a failed copy never substitutes an earlier checklist at the same path", () => {
+  const repo = fixture();
+  return repo.run(
+    Effect.gen(function* () {
+      const folder = join(repo.location.directory, "scope");
+      writeFileSync(folder, "Blocks the folder");
+      const changed = "## Acceptance for hosted callers\n- Print the name.";
+      yield* repo.readPlan(
+        "## Acceptance for local callers\n- Print the name.",
+      );
+      const first = yield* repo.request();
+      const next = yield* repo.readPlan(changed);
+      const second = yield* repo.request();
+      expect(second.cycleId).toBe(next.cycleId);
+      expect(second.dedupeKey).not.toBe(first.dedupeKey);
+      rmSync(folder);
+      yield* repo.readPlan(changed);
+      expect((yield* repo.request()).dedupeKey).not.toBe(second.dedupeKey);
+    }),
+  );
+});
+
+// The same assignment can qualify two different lists over the same commits.
+test("keeps the assigned list and exclusions when the next read names nothing", () => {
+  const repo = fixture();
+  return repo.run(
+    Effect.gen(function* () {
+      const assigned = "Check the command.\n## Out of scope\n- Web service.";
+      const assign = (item: string) =>
+        Effect.gen(function* () {
+          yield* repo.readPlan("## Done when\n- " + item);
+          yield* repo.request();
+          const read = yield* repo.readPlan(assigned);
+          const review = yield* repo.request();
+          expect(review.cycleId).toBe(read.cycleId);
+          return review;
+        });
+      const first = yield* assign("Print the name.");
+      const second = yield* assign("Reject blank names.");
+      expect(second.dedupeKey).not.toBe(first.dedupeKey);
+      yield* repo.read();
+      const carried = yield* repo.request();
+      expect(carried.cycleId).toBe(second.cycleId);
+      expect(carried.dedupeKey).toBe(second.dedupeKey);
+      expect(yield* Conditions.inForce(carried.cycleId)).toMatchObject({
+        conditions: [{ text: "Reject blank names." }],
+        outOfScope: [{ text: "Web service." }],
+      });
+      expect(yield* reviewJobs).toHaveLength(4);
+      const tip = repo.commit("follow-up");
+      const direct = yield* repo.request(tip);
+      expect(direct.config.localPlan).toBe(second.config.localPlan);
+      expect((yield* repo.request(tip)).dedupeKey).toBe(direct.dedupeKey);
+    }),
+  );
+});
+
+// A later read can state a checklist without adding a file to the opening selection.
+test("a later checklist changes a review even with no new pinned file", () => {
+  const repo = fixture();
+  return repo.run(
+    Effect.gen(function* () {
+      const first = yield* repo.request();
+      yield* infer(first.cycleId, "Print the name.");
+      const next = yield* repo.read();
+      expect((yield* repo.request()).dedupeKey).toBe(first.dedupeKey);
+      const list = "## Done when\n- Print the name.";
+      const late = yield* repo.readPlan(list);
+      expect(late.cycleId).toBe(next.cycleId);
+      const second = yield* repo.request();
+      expect(second.cycleId).toBe(late.cycleId);
+      expect(second.dedupeKey).not.toBe(first.dedupeKey);
+      yield* repo.read();
+      expect((yield* repo.request()).dedupeKey).toBe(second.dedupeKey);
+      yield* repo.readPlan(list + "\n- Reject blank names.");
+      const third = yield* repo.request();
+      expect(third.dedupeKey).not.toBe(second.dedupeKey);
+      expect(yield* reviewJobs).toHaveLength(3);
+    }),
+  );
+});
+
+// A read on another branch without a plan cannot borrow this branch's requirements.
+test("an empty read joins only the review without a stated scope", () => {
+  const repo = fixture();
+  return repo.run(
+    Effect.gen(function* () {
+      yield* repo.readPlan("## Done when\n- Print the name.");
+      const first = yield* repo.request();
+      repo.git("switch", "-c", "followup");
+      const read = yield* repo.read("followup");
+      const second = yield* repo.request();
+      expect(second.cycleId).toBe(read.cycleId);
+      expect(second.dedupeKey).not.toBe(first.dedupeKey);
+      yield* repo.read("followup");
+      expect((yield* repo.request()).dedupeKey).toBe(second.dedupeKey);
+    }),
+  );
+});
 
 test("reuses the key and queued job of a review written before plans joined the key", async () => {
   const repo = fixture();

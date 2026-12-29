@@ -8,6 +8,7 @@ import {
   CODE_DIGEST_LIMITATION,
   DIGEST_GAP_NOTE,
   MODEL_DIGEST_OBLIGATIONS,
+  PARTLY_LISTED_VERIFICATION,
   REVIEW_CONDITIONS,
   WRAPPING_DIGEST_LINKS,
   digestGapOverviewFixture,
@@ -15,12 +16,16 @@ import {
   inferredConditionsOverviewFixture,
   missingProofOverviewFixture,
   modelDigestOverviewFixture,
+  proofPartlyListedOverviewFixture,
+  proofShortfallsOverviewFixture,
+  proofUnlistedOverviewFixture,
   reviewConditionsOverviewFixture,
   wrappingLinksOverviewFixture,
 } from "@workspace/ui/fixtures/redesigned-overview.fixtures"
 import { REDESIGNED_UNITS } from "@workspace/ui/fixtures/redesigned-desk.fixtures"
 import { BatchOverviewScreen } from "@workspace/ui/neuve/batch-overview/batch-overview-screen"
 import { BatchArrivalsStore } from "@workspace/ui/neuve/shared/batch-arrivals"
+import { DESK_VIEWPORTS } from "@workspace/ui/neuve/story-kit/desk"
 import { visible } from "@workspace/ui/neuve/story-kit/play"
 
 /** Each story's own arrivals store, as on the other overview stories. */
@@ -141,7 +146,9 @@ export const ConditionsAcrossReview: Story = {
       ).toHaveLength(1)
     await expect(region).toHaveTextContent("1 batch not included")
     await expect(region).toHaveTextContent("2 more conditions not checked")
-    await expect(region).toHaveTextContent("run one Git probe · Not done")
+    await expect(region).toHaveTextContent(
+      "run one Git probe · Not done · 2 units need your decision"
+    )
     await expect(region).toHaveTextContent("This batch: Not done")
     await expect(region).toHaveTextContent("caller retries · No evidence")
     await expect(region).toHaveTextContent(
@@ -189,6 +196,151 @@ export const ConditionsAcrossReview: Story = {
     await expect(
       within(sheet).queryByText(/Current|Out of date|be checked/)
     ).toBeNull()
+  },
+}
+
+const acrossReview = (canvasElement: HTMLElement) =>
+  within(canvasElement).getByRole("region", {
+    name: "Done when, across this review",
+  })
+
+/**
+ * Proof that falls short says how beside its unit: records that disagree,
+ * no test run, or contents the check wasn't given in full, which is never
+ * said as proof that failed. A met unit leaves the others and the person's
+ * decisions standing. Unfolded, each record says what was given of it, and
+ * a record no condition matched opens nothing.
+ */
+export const ProofInspections: Story = {
+  args: { data: proofShortfallsOverviewFixture },
+  play: async ({ canvasElement }) => {
+    const region = acrossReview(canvasElement)
+    await visible(region)
+    await visible(within(region).getByText("Conflicting"))
+    await expect(region).toHaveTextContent(
+      "(Its records disagree: a test run and logs)"
+    )
+    await visible(within(region).getByText("Thin"))
+    await expect(region).toHaveTextContent(
+      "(No current test run is recorded, and a test can check it)"
+    )
+    await expect(region).toHaveTextContent(
+      "Done on 1 of 2 units · 2 units need your decision"
+    )
+    await expect(region).toHaveTextContent(
+      "No evidence · 1 unit needs your decision"
+    )
+    await expect(region).toHaveTextContent(
+      "(its proof couldn’t be inspected in full)"
+    )
+    await expect(region).not.toHaveTextContent("didn’t show this")
+    await expect(within(region).queryByText("Missing")).toBeNull()
+
+    await userEvent.click(within(region).getByText("Attached proof"))
+    const proof = within(region).getByRole("list", { name: "Proof" })
+    const [log, screenshot] = within(proof).getAllByRole("button")
+    await visible(within(log!).getByText("Contents inspected"))
+    await visible(
+      within(screenshot!).getByText(
+        "Contents not inspected: the check can’t read this kind"
+      )
+    )
+
+    await userEvent.click(
+      within(region).getByText("Unmatched proof", { selector: "summary *" })
+    )
+    const unmatched = within(region).getByRole("list", {
+      name: "Unmatched proof",
+    })
+    await visible(unmatched)
+    await expect(unmatched).toHaveTextContent("names a condition not in force")
+    await expect(unmatched).toHaveTextContent(
+      "its wording matches no condition"
+    )
+    await expect(within(unmatched).queryByRole("link")).toBeNull()
+    await expect(within(unmatched).queryByRole("button")).toBeNull()
+  },
+}
+
+/** The same at phone width: every word stays inside the screen. */
+export const ProofInspectionsPhone: Story = {
+  ...ProofInspections,
+  parameters: { viewport: { options: DESK_VIEWPORTS } },
+  globals: { viewport: { value: "phone", isRotated: false } },
+  play: async (context) => {
+    await ProofInspections.play!(context)
+    const region = acrossReview(context.canvasElement)
+    await expect(region.scrollWidth).toBeLessThanOrEqual(region.clientWidth)
+  },
+}
+
+/**
+ * Proof Records couldn't list: said once for the review, and no unit's
+ * proof reads as Missing for it. The digest keeps its own words, under a
+ * line that says so.
+ */
+export const ProofUnlisted: Story = {
+  args: { data: proofUnlistedOverviewFixture },
+  play: async ({ canvasElement }) => {
+    const region = acrossReview(canvasElement)
+    await visible(within(region).getByText("Recorded proof couldn’t be listed"))
+    await expect(region).toHaveTextContent("probed again · No evidence")
+    await expect(within(region).queryByText("Missing")).toBeNull()
+    await visible(within(canvasElement).getByText("2 not listed"))
+    await expect(within(canvasElement).queryByText(/\d unmet/)).toBeNull()
+    const check = within(canvasElement).getByRole("region", {
+      name: "What to check",
+    })
+    await visible(
+      within(check).getByText(
+        "Recorded proof couldn’t be listed when this was written:"
+      )
+    )
+    await visible(
+      within(check).getByText(
+        "2 checkpoints across this batch's units: 2 without proof."
+      )
+    )
+  },
+}
+
+/**
+ * Proof listed only in part for this batch, and not at all for another: each
+ * is said in its own words, and nothing reads as Missing for either.
+ */
+export const ProofPartlyListed: Story = {
+  args: { data: proofPartlyListedOverviewFixture },
+  play: async ({ canvasElement }) => {
+    const region = acrossReview(canvasElement)
+    await visible(
+      within(region).getByText(
+        "Recorded proof couldn’t be listed for 1 batch · Recorded proof was listed only in part for 1 batch"
+      )
+    )
+    await expect(within(region).queryByText("Missing")).toBeNull()
+    await visible(within(canvasElement).getByText("2 not listed"))
+    const check = within(canvasElement).getByRole("region", {
+      name: "What to check",
+    })
+    await visible(
+      within(check).getByText(
+        "Recorded proof was listed only in part when this was written:"
+      )
+    )
+    await visible(within(check).getByText(PARTLY_LISTED_VERIFICATION))
+    await expect(check).not.toHaveTextContent("couldn’t be listed")
+  },
+}
+
+/** The same at phone width: every word stays inside the screen. */
+export const ProofPartlyListedPhone: Story = {
+  ...ProofPartlyListed,
+  parameters: { viewport: { options: DESK_VIEWPORTS } },
+  globals: { viewport: { value: "phone", isRotated: false } },
+  play: async (context) => {
+    await ProofPartlyListed.play!(context)
+    const region = acrossReview(context.canvasElement)
+    await expect(region.scrollWidth).toBeLessThanOrEqual(region.clientWidth)
   },
 }
 

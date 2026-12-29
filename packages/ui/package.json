@@ -5,11 +5,13 @@
   "license": "MIT",
   "exports": {
     ".": "./src/index.ts",
+    "./canvas-parts": "./src/canvas-parts.ts",
     "./css": "./src/shadcn.css",
     "./neuve.css": "./src/styles/neuve.css",
     "./icons": "./src/icons.tsx",
     "./local-atom": "./src/hooks/use-local-atom.ts",
     "./random-id": "./src/lib/random-id.ts",
+    "./refuse-link": "./src/lib/refuse-link.ts",
     "./review-link": "./src/lib/review-link.ts",
     "./time": "./src/lib/time.ts"
   },

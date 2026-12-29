@@ -1,9 +1,12 @@
 import type { CrossBatchReport } from "../pi/cross-batch-claims.ts";
-import { sha256Hex } from "@neuve/records-core";
+import { Checkpoints, PublishedPackets, sha256Hex } from "@neuve/records-core";
 import {
   AssembledReference,
+  CheckpointState,
   Citation,
   ConditionGap,
+  ManifestBatch,
+  ProofInspection,
   RejectedClaim,
   OwnedRange,
   PHRASE_LINK,
@@ -15,7 +18,17 @@ import { z } from "zod";
 import { overlaps, requirementsProof } from "../disposition.ts";
 import { addedLines, LANE_RULE_VERSION } from "../lane-rule.ts";
 import type { ManifestHunk } from "../manifest.ts";
-import type { NamedProof } from "../proof-state.ts";
+import {
+  coverageOf,
+  PROOF_WEAKEST,
+  requirementsForRow,
+  rowProofState,
+  sufficient,
+  withObservation,
+  type NamedProof,
+  type RowBasis,
+  type RowProof,
+} from "../proof-state.ts";
 import { clipText } from "../publish.ts";
 import { unitKeyOf } from "../publish-sections-input.ts";
 import {
@@ -32,16 +45,19 @@ import {
   claimKey,
   commentKey,
   metClaim,
+  unavailableAttachments,
 } from "./claims.ts";
 import {
   decideSection,
   type UndecidedCause,
   type CarriedFrom,
   type Claim,
+  type DecideInput,
   type DecideOutput,
   type ExcludedReason,
   type ReadingOutcome,
   type SectionEntry,
+  type StoredRequirement,
 } from "./decide.ts";
 import {
   REMOVED_TEXT,
@@ -128,6 +144,7 @@ export type WithheldReason =
   | "id-form";
 
 export interface SettledBatch {
+  readonly checkpointScope?: "batch";
   /** The Map group's label. */
   readonly title: string;
   readonly focus: string;
@@ -240,23 +257,14 @@ export interface SettledGuidedRow {
   readonly scope: "this file";
   readonly required: true;
   readonly status: RowStatus;
-  /**
-   * Code's sentence for the status, saying in words that it was judged for the whole file; on a
-   * no-evidence row with one kind recorded, that one kind is not enough (`DOES.thin`). It never
-   * says that proof is absent: a row no record serves reads as the Lane review found it.
-   */
+  /** The Lane review's finding for the whole file, separate from the record check. */
   readonly does: string;
   /** Hunk IDs a line cite falls in, and proof record IDs as cited; at most 8. */
   readonly evidence: ReadonlyArray<string>;
-  /**
-   * What is recorded as proof for the row, never whether the change meets it. From the records
-   * that serve the row for this file (`rowProofState`), the current ones when any: Thin with one
-   * kind alone, Proven with two or more current kinds, Out of date when every one is stale; the
-   * weakest across the unit's sections.
-   * Absent when no record serves the row: a reader is shown a state only where a record stands
-   * behind it. `missing` is read from a stored decision that holds it and is never written.
-   */
-  readonly proofState?: "missing" | "out-of-date" | "thin" | "proven";
+  /** The weakest checkpoint state on this file, distinct from what Verify inspected and decided. */
+  readonly proofState?: CheckpointState;
+  readonly proofNote?: string;
+  readonly inspections?: ReadonlyArray<ProofInspection>;
   /**
    * The row's condition in the list in force for its cycle, which a proof record names to serve
    * it. Absent where no condition in force has the row's words.
@@ -275,13 +283,14 @@ export interface SettledGuidedRow {
     readonly text: string;
     readonly cites: ReadonlyArray<string>;
   };
-  /** No stored field ties a requirement to a row: they are the unit's `implied`. */
+  /** Requirements are listed once for the unit in `implied`. */
   readonly requirements: ReadonlyArray<never>;
 }
 
 /** A validation requirement of the unit with no row as its basis. */
 export interface SettledRequirement {
   readonly requirement: string;
+  readonly clippedConditionId?: string | null;
   readonly kinds: ReadonlyArray<string>;
   readonly proof: ReadonlyArray<string>;
 }
@@ -428,6 +437,7 @@ const SettledCommentSchema = z.strictObject({
 
 const Requirement = z.strictObject({
   requirement: z.string(),
+  clippedConditionId: z.string().nullable().optional(),
   kinds: z.array(z.string()),
   proof: z.array(z.string()),
 });
@@ -449,7 +459,9 @@ const SettledGuidedRowSchema = z.strictObject({
   does: z.string(),
   evidence: z.array(z.string()).max(8),
   /** Absent on a decision stored before rows had a proof state. */
-  proofState: z.enum(["missing", "out-of-date", "thin", "proven"]).optional(),
+  proofState: CheckpointState.optional(),
+  proofNote: z.string().optional(),
+  inspections: z.array(ProofInspection).optional(),
   /** Absent on a decision stored before rows named their condition, and on a row with none. */
   conditionId: z.string().optional(),
   proofIds: z.array(z.string()).optional(),
@@ -540,6 +552,7 @@ void guidedStored;
 
 /** A `SettledBatch` as the stored decision holds it; the entry is the stored entry, read as stored. */
 export const SettledBatchSchema = z.strictObject({
+  checkpointScope: ManifestBatch.shape.checkpointScope,
   title: z.string(),
   focus: z.string(),
   paths: z.array(z.string()),
@@ -664,10 +677,19 @@ export type PlannedSection = PlanSection & { readonly cause?: UnreadCause };
 
 /** One read section's outcomes from both readings, the Lane review's claims on it, and the steps they came from. */
 export interface CollectedSection {
+  /** Contents the run's listing already knew were no longer available. */
+  readonly pruned?: ReadonlySet<string>;
   readonly assess: ReadingOutcome<AssessJudgement>;
   readonly review: ReadingOutcome<LaneReviewJudgement>;
   /** Met claims settle Guided rows only. Only defects may support a request for changes. */
-  readonly claims: ReadonlyArray<Claim & { readonly met?: true }>;
+  readonly claims: ReadonlyArray<
+    Claim & {
+      readonly met?: true;
+      readonly conflict?: true;
+      readonly observed?: ReadonlyArray<string>;
+      readonly inspections?: ReadonlyArray<ProofInspection>;
+    }
+  >;
   /** The stored step whose judgement it holds, per reading: what a line cite of it names. */
   readonly steps: {
     readonly assess: string | null;
@@ -1128,6 +1150,97 @@ export const sectionAdded = (
   );
 };
 
+const inspected = (result: ProofInspection) => result.status === "inspected";
+
+/** Unavailable contents are local to the section whose claim reached Verify. */
+const unavailableFor = (held: CollectedSection | undefined) => {
+  const unavailable = new Set(held?.pruned);
+  for (const claim of held?.claims ?? [])
+    for (const result of claim.inspections ?? [])
+      if (!inspected(result)) unavailable.add(result.proofId);
+  return unavailable;
+};
+
+/** Match only the final answer on this file. A refusal, an ordinary drop, or a check with
+ * insufficient inspected observations establishes neither agreement nor disagreement. */
+const metChecks = (
+  path: string,
+  judgement: LaneReviewJudgement,
+  claims: CollectedSection["claims"],
+) =>
+  new Map(
+    judgement.rows.flatMap((answer) => {
+      if (answer.status !== "met") return [];
+      const { key, proofIds } = metClaim(path, answer, judgement);
+      const checked = claims.find((claim) => claim.id === key);
+      const credited = (checked?.inspections ?? []).flatMap((result) =>
+        inspected(result) &&
+        proofIds.includes(result.proofId) &&
+        (checked?.observed === undefined ||
+          checked.observed.includes(result.proofId))
+          ? [result.proofId]
+          : [],
+      );
+      const observations = {
+        proofIds,
+        credited,
+        unavailable: unavailableAttachments(checked?.inspections ?? []),
+      };
+      const support = judgement.rowProofs?.find(
+        (check) => check.row === answer.row,
+      )?.support;
+      const agree =
+        checked?.verify === "refuted" &&
+        checked.conflict &&
+        new Set(credited).size >= 2 &&
+        credited.every((id) => support?.records.get(id)?.currency === "current")
+          ? false
+          : checked?.verify === "confirmed" &&
+              support &&
+              sufficient(support, observations)
+            ? true
+            : null;
+      return [
+        [
+          answer.row,
+          {
+            answer,
+            key,
+            checked,
+            ...observations,
+            agree,
+            condition: support?.condition,
+          },
+        ] as const,
+      ];
+    }),
+  );
+
+/** Each reading keeps only its own observations. Placement combines the requirements. */
+const observedAssessment = (path: string, held: CollectedSection) => {
+  if (!held.assess.judged || !held.review.judged) return held.assess;
+  const checks = [
+    ...metChecks(path, held.review.judgement, held.claims).values(),
+  ];
+  const { judgement } = held.assess;
+  const { easeOfValidation } = judgement;
+  const requirements = easeOfValidation.requirements.map((r) => {
+    if (r.agree !== null) return r;
+    const match = checks.find(
+      ({ condition, agree }) =>
+        agree !== null && condition && Checkpoints.namesCondition(r, condition),
+    );
+    return withObservation(r, match);
+  });
+  return {
+    judged: true as const,
+    judgement: {
+      ...judgement,
+      easeOfValidation: { ...easeOfValidation, requirements },
+    },
+  };
+};
+
 /**
  * Every planned section decided by `decideSection`, read or not: a too-large or unreadable section
  * is decided as not judged by that cause; an excluded one (a lockfile or declared-generated file) is
@@ -1138,10 +1251,12 @@ export const sectionAdded = (
 export const decideSections = (input: {
   readonly plan: ReadingPlan;
   readonly hunks: ReadonlyMap<string, ManifestHunk>;
+  readonly conditions?: Checkpoints.PlacedSection["conditions"];
   readonly groups: ReadonlyArray<Pick<MapGroup, "id" | "hunkIds">>;
   readonly incoming?: ReadonlyMap<string, ReadonlyArray<CrossBatchReport>>;
   readonly collected: ReadonlyMap<string, CollectedSection>;
   readonly proofs: ReadonlyMap<string, ReadonlyMap<string, NamedProof>>;
+  readonly listingTruncated?: boolean;
   /** The paths the map excluded, with why (`ReviewMap.excluded`). */
   readonly excluded: ReadonlyArray<{
     readonly path: string;
@@ -1182,6 +1297,7 @@ export const decideSections = (input: {
     outcomes: Pick<CollectedSection, "assess" | "review" | "claims">,
     excluded?: ExcludedReason,
     carried?: CarriedFrom,
+    proof?: Pick<DecideInput["proof"], "applicable" | "unavailable">,
   ): DecideOutput => {
     return decideSection({
       ...(excluded === undefined ? {} : { excluded: { reason: excluded } }),
@@ -1218,6 +1334,8 @@ export const decideSections = (input: {
       ...(carried === undefined ? {} : { carried }),
       proof: {
         records: input.proofs.get(section.path) ?? new Map(),
+        ...proof,
+        listingTruncated: input.listingTruncated === true,
         sources: [],
       },
       options: {
@@ -1241,15 +1359,46 @@ export const decideSections = (input: {
         });
     return [...claims.values()];
   };
-  const sections: Array<DecidedSection> = [];
-  for (const section of plan.sections) {
+  // Place observations before choosing a lane. The checkpoint appears once, but
+  // every section assessed against that requirement needs proof on its file.
+  const assessed = plan.sections.map((section) => {
     const held = input.collected.get(section.key);
-    const claims = claimsOf(section.key);
-    const outcomes = {
-      assess: held?.assess ?? {
-        judged: false as const,
-        cause: "failed" as const,
+    const assess = held && observedAssessment(section.path, held);
+    const unavailable = unavailableFor(held);
+    const requirements = assess?.judged
+      ? assess.judgement.easeOfValidation.requirements.map((r, index) => ({
+          ...r,
+          index,
+          unavailableProof: r.proof.filter((id) => unavailable.has(id)),
+        }))
+      : [];
+    const entry = {
+      key: section.key,
+      assess: { easeOfValidation: { requirements } },
+    };
+    return { section, held, assess, unavailable, entry };
+  });
+  const { local } = Checkpoints.requirementPlacement(
+    assessed.map(({ section, entry }) => [
+      {
+        entry,
+        checkpointBatch: mapGroupOf.get(section.hunkIds[0] ?? ""),
+        conditions: input.conditions,
+        ownedRanges: ownedRangesOf(section, hunks),
       },
+    ]),
+  );
+  const sections: Array<DecidedSection> = [];
+  for (const [
+    i,
+    { section, held, assess, unavailable },
+  ] of assessed.entries()) {
+    const claims = claimsOf(section.key);
+    const applicable = new Map(
+      local(i).map(({ applicable: r }) => [r.index, r]),
+    );
+    const outcomes = {
+      assess: assess ?? { judged: false as const, cause: "failed" as const },
       review: held?.review ?? {
         judged: false as const,
         cause: "failed" as const,
@@ -1266,6 +1415,7 @@ export const decideSections = (input: {
         outcomes,
         undefined,
         input.carried?.get(section.key),
+        { unavailable, applicable },
       ),
       claims,
     });
@@ -1458,6 +1608,10 @@ export interface SettledInput {
   readonly collected: ReadonlyMap<string, CollectedSection>;
   /** The proof record IDs the readings listed. */
   readonly proofs: ReadonlySet<string>;
+  /** Currency by file when Records folds different copies of the same requirement. */
+  readonly proofRecords?: ReadonlyMap<string, ReadonlyMap<string, RowProof>>;
+  /** Why a proposed met claim could not be checked against the full request. */
+  readonly scopeNotes?: ReadonlyMap<string, string> | undefined;
   readonly proofListingGap?: RunGap | undefined;
   /**
    * The readings' plan was dropped, so no reading was made and the run's gap says why
@@ -1475,6 +1629,8 @@ export interface SettledInput {
   readonly base?: string | undefined;
   /** Each reading group's stored relation evidence: its confirmed caller rows link sections. */
   readonly evidence?: ReadonlyArray<GroupEvidence> | undefined;
+  /** The full recorded list for placement, including conditions beyond the Frame. */
+  readonly conditions?: Checkpoints.PlacedSection["conditions"];
   /** Each Frame row's condition id in the cycle's recorded list (`conditionIdsOf`). */
   readonly conditionIds?: ReadonlyMap<string, string> | undefined;
   /**
@@ -1550,6 +1706,9 @@ export const summaryOf = (text: string) => {
 const plural = (count: number, one: string, many = `${one}s`) =>
   `${count} ${count === 1 ? one : many}`;
 
+const requestMessage = (reports: number) =>
+  `This request for changes rests on ${plural(reports, "confirmed defect report")}.`;
+
 const count = (values: ReadonlyArray<string>) => {
   const out: Record<string, number> = {};
   for (const value of values) out[value] = (out[value] ?? 0) + 1;
@@ -1604,9 +1763,6 @@ const LEVELS = ["done-when", "scope", "gathered"] as const;
 /** Worst first: a row is shown as the worst settled status across the unit's sections. */
 const WORST: ReadonlyArray<RowStatus> = ["not-met", "no-evidence", "met"];
 
-/** Weakest first: a row's proof state is the weakest across the unit's sections. */
-const PROOF_WEAKEST = ["out-of-date", "thin", "proven"] as const;
-
 /** At most this many evidence IDs on one row. */
 const ROW_EVIDENCE = 8;
 
@@ -1620,7 +1776,6 @@ const DOES = {
   refused:
     "The Lane review's finding on this condition was not confirmed, judged for the whole file.",
   unanswered: "No reading of this file established this condition's outcome.",
-  thin: "One kind of proof is recorded for this condition; it is shown met only on two or more kinds that agree.",
 } as const;
 
 /**
@@ -1902,8 +2057,8 @@ const CONDITION_GAP = {
     '", so it reads no evidence.',
   ],
   unconfirmed: [
-    'The recorded proof for the condition "',
-    '" was not checked, so it reads no evidence.',
+    'The check could not confirm the condition "',
+    '", so it reads no evidence.',
   ],
 } as const;
 
@@ -1928,6 +2083,11 @@ const rowsWithDefectsOf = (collected: SettledInput["collected"]) => {
   return rows;
 };
 
+type CheckpointRequirement = Pick<
+  StoredRequirement,
+  "requirement" | "clippedConditionId" | "proof" | "kinds" | "proofState"
+>;
+
 /**
  * One unit's Guided stop, by code from what the readings stored. Rows: the Frame's
  * done-when rows the Lane review was given for the unit's file, on the strongest basis present,
@@ -1947,6 +2107,9 @@ const guidedOf = (input: {
   readonly unit: SectionUnit;
   readonly generated: boolean;
   readonly rows: ReadonlyArray<GuidedFrame["doneWhen"][number]>;
+  readonly checkpoints: ReadonlyArray<CheckpointRequirement>;
+  readonly requirements: RowBasis["requirements"];
+  readonly records: ReadonlyMap<string, RowProof> | undefined;
   readonly stratum: string;
   readonly entries: ReadonlyArray<SectionEntry>;
   readonly titles: ReadonlyMap<string, string>;
@@ -1956,7 +2119,7 @@ const guidedOf = (input: {
   readonly proofs: ReadonlySet<string>;
   /** Each hunk's owned rows across the review (`heldRowsOf`): where a line cite narrows to. */
   readonly held?: ReadonlyMap<string, ReadonlyArray<HunkRange>> | undefined;
-  /** The disposition's note for a request for changes: how many confirmed defects it rests on. */
+  /** The disposition note counts the confirmed defect reports supporting the request. */
   readonly restsOn: string;
   /** Whether a comment the unit shows carries evidence. */
   readonly citedComment: boolean;
@@ -1975,28 +2138,90 @@ const guidedOf = (input: {
   readonly unserved: Set<string>;
   /** Why each row needs a note on this unit's briefing. */
   readonly uncovered: Map<string, keyof typeof CONDITION_GAP>;
-  readonly proofListingFailed: boolean;
+  readonly listing: PublishedPackets.ProofListingIssue;
 }): SettledGuided => {
   const { unit } = input;
   const downgradedRows = new Set<string>();
   const rejected = new Map<string, Map<string, RejectedClaim>>();
+  const inspections = new Map<string, Map<string, ProofInspection>>();
   const reviews = unit.sectionKeys.map<LaneReviewJudgement | undefined>(
     (key) => {
       const section = input.collected.get(key);
       if (section?.review.judged !== true) return undefined;
       const { judgement } = section.review;
+      const checks = metChecks(unit.path, judgement, section.claims);
+      const unavailable = unavailableFor(section);
+      // Another reading can change the requirements on this file. Keep the claim key
+      // and the inspected records from Lane review, but check them against the final placement.
+      const rowProofs = judgement.rowProofs?.map((check) => {
+        const row = input.rows.find((row) => row.id === check.row);
+        const records = check.support?.records ?? input.records;
+        if (!row || !records) return check;
+        const basis = {
+          row: row.id,
+          text: row.text,
+          conditionId: input.conditionIds?.get(row.id),
+        };
+        const requirements = requirementsForRow(
+          basis,
+          input.requirements,
+          (id) => records.get(id),
+        );
+        // Moving a requirement cannot clear a file's disagreement or stale proof.
+        const met = checks.get(row.id);
+        if (
+          requirements.length === 0 &&
+          check.state !== "proven" &&
+          met?.agree == null
+        )
+          return check;
+        return rowProofState(
+          { ...basis, requirements },
+          records,
+          met?.answer.cites,
+          input.listing === "truncated",
+          met,
+          unavailable,
+        );
+      });
       return {
         ...judgement,
+        rowProofs,
         rows: judgement.rows.map((answer) => {
           if (answer.status === "met") {
-            const { key, proofIds } = metClaim(unit.path, answer, judgement);
-            const reason =
-              section.claims.find((claim) => claim.id === key)?.verify ??
-              "unconfirmed";
+            const observations = checks.get(answer.row)!;
+            const { key, proofIds, checked, credited, agree } = observations;
+            let reason = checked?.verify ?? "unconfirmed";
+            const proof = rowProofs?.find((proof) => proof.row === answer.row);
+            if (checked?.inspections) {
+              const results =
+                inspections.get(answer.row) ??
+                new Map<string, ProofInspection>();
+              for (const result of checked.inspections)
+                results.set(`${result.proofId}:${result.status}`, result);
+              inspections.set(answer.row, results);
+              const support = proof?.support;
+              if (
+                !support ||
+                (checked.conflict
+                  ? agree !== false || proof?.state !== "conflicting"
+                  : !sufficient(support, observations))
+              )
+                reason = "unconfirmed";
+            }
+            if (reason === "confirmed" && proof && proof.state !== "proven")
+              reason = "unconfirmed";
             if (reason === "confirmed") return answer;
             const claims =
               rejected.get(answer.row) ?? new Map<string, RejectedClaim>();
-            claims.set(`${key}:${reason}`, { claimId: key, reason, proofIds });
+            claims.set(`${key}:${reason}`, {
+              claimId: key,
+              reason,
+              proofIds:
+                reason === "refuted" && checked?.inspections
+                  ? credited
+                  : proofIds,
+            });
             rejected.set(answer.row, claims);
             const verify = reason === "not-reached" ? "unconfirmed" : reason;
             if (verify === "refuted" || !input.uncovered.has(answer.row))
@@ -2046,13 +2271,11 @@ const guidedOf = (input: {
       // Lane review was listed no proof record for, or its recorded condition none of the listed
       // records serves.
       const missing =
-        !input.proofListingFailed &&
+        input.listing === undefined &&
         serving.length === 0 &&
         (reviews.some((review) => review?.fileProofs === 0) ||
           (conditionId !== undefined &&
             reviews.some((review) => review?.rowProofs !== undefined)));
-      // A met row passed the met rule on the records it cites, so it is Proven whatever else
-      // names its condition; otherwise the weakest state among what serves it.
       if (missing) input.unserved.add(row.id);
       const unattached =
         conditionId !== undefined &&
@@ -2061,23 +2284,23 @@ const guidedOf = (input: {
         input.attachedAnywhere?.has(conditionId) === true;
       if (missing && !unattached) input.uncovered.set(row.id, "missing");
       else if (status === "not-met") input.uncovered.delete(row.id);
+      const weakest = PROOF_WEAKEST.find((state) =>
+        serving.some((proof) => proof.state === state),
+      );
+      // An empty requirement can have a listed candidate without a linked observation.
       const proofState =
-        missing || unattached
+        unattached || (input.listing !== undefined && weakest === "missing")
           ? undefined
-          : status === "met" && serving.length > 0
-            ? ("proven" as const)
-            : PROOF_WEAKEST.find((state) =>
-                serving.some((proof) => proof.state === state),
-              );
+          : weakest;
+      const proofNote = serving.find(
+        (proof) => proof.state === proofState,
+      )?.proofNote;
+      const inspected = inspections.get(row.id);
       const proofIds = unattached
         ? []
         : [...new Set(serving.flatMap((proof) => proof.proofIds))].sort();
       const rejections = rejected.get(row.id);
       const unanswered = status === "no-evidence" && given.length === 0;
-      // Answered no-evidence with one kind recorded: the sentence says what is short, not that
-      // nothing was found.
-      const thin =
-        status === "no-evidence" && !downgraded && proofState === "thin";
       const refused =
         status === "no-evidence" &&
         (downgraded ||
@@ -2111,11 +2334,13 @@ const guidedOf = (input: {
         status,
         does: unanswered
           ? DOES.unanswered
-          : thin
-            ? DOES.thin
-            : withoutCodes(DOES[refused ? "refused" : status]),
+          : withoutCodes(DOES[refused ? "refused" : status]),
         evidence,
         ...(proofState === undefined ? {} : { proofState }),
+        ...(proofNote === undefined ? {} : { proofNote }),
+        ...(inspected === undefined
+          ? {}
+          : { inspections: [...inspected.values()] }),
         ...(conditionId === undefined ? {} : { conditionId }),
         ...(proofIds.length === 0 ? {} : { proofIds }),
         ...(rejections === undefined
@@ -2128,15 +2353,17 @@ const guidedOf = (input: {
       };
     });
   const implied = new Map<string, SettledRequirement>();
-  for (const entry of input.entries)
-    for (const r of entry.assess?.easeOfValidation.requirements ?? []) {
-      const requirement = {
-        requirement: r.requirement,
-        kinds: [...r.kinds],
-        proof: [...new Set(r.proof)].sort(),
-      };
-      implied.set(JSON.stringify(requirement), requirement);
-    }
+  for (const r of input.checkpoints) {
+    const requirement = {
+      requirement: r.requirement,
+      ...(r.clippedConditionId === undefined
+        ? {}
+        : { clippedConditionId: r.clippedConditionId }),
+      kinds: [...r.kinds],
+      proof: [...new Set(r.proof)].sort(),
+    };
+    implied.set(JSON.stringify(requirement), requirement);
+  }
   // A section an agent decided: a verdict, and not undecided (an excluded file has neither).
   const decidedAt = input.entries.map(
     (entry) => entry.undecided === undefined && entry.verdict !== null,
@@ -2165,10 +2392,7 @@ const guidedOf = (input: {
     return /^checked\b/i.test(text) ? text : `Checked: ${text}`;
   };
   const restsOnLine = (entries: ReadonlyArray<SectionEntry>) =>
-    `This request for changes rests on ${plural(
-      new Set(entries.flatMap((entry) => entry.restsOn)).size,
-      "confirmed defect",
-    )}.`;
+    requestMessage(new Set(entries.flatMap((entry) => entry.restsOn)).size);
   const proofOf = (entries: ReadonlyArray<SectionEntry>) =>
     requirementsProof(
       unitRequirements(
@@ -2450,6 +2674,9 @@ export const settledBatches = (input: SettledInput): SettledOutput => {
   const formed: Array<FormedBatch> = [];
   const runGaps: Array<RunGap> =
     input.proofListingGap === undefined ? [] : [input.proofListingGap];
+  const listing = PublishedPackets.proofListingIssue(
+    input.proofListingGap?.kind,
+  );
   const testPaths = new Set(
     input.sections
       .filter((s) => s.section.declared === "test")
@@ -2462,6 +2689,60 @@ export const settledBatches = (input: SettledInput): SettledOutput => {
     (s) => s.cause === "excluded" && s.decision === null,
   );
   const placed = input.sections.filter((s) => !unnamed.includes(s));
+  // The checkpoint feeds Guided and the digest once. Each approval and its proof text
+  // keep the assessment for this section, including a requirement shared without a line.
+  const assessed = placed.flatMap(({ section, decision, mapGroup }) =>
+    decision?.settled && decision.entry.assess !== null
+      ? [
+          {
+            entry: decision.entry,
+            checkpointBatch: mapGroup ?? undefined,
+            conditions: input.conditions,
+            ownedRanges: ownedRangesOf(section, hunks),
+            path: section.path,
+          },
+        ]
+      : [],
+  );
+  const {
+    checkpoints,
+    local,
+    guided: guidedRequirements,
+  } = Checkpoints.requirementPlacement(assessed.map((section) => [section]));
+  const fileRequirements = new Map<
+    string,
+    RowBasis["requirements"][number][]
+  >();
+  const sectionRequirements = new Map<string, CheckpointRequirement[]>();
+  const reports = new Map(
+    assessed.map(({ entry, path }, i) => {
+      const assess = entry.assess!;
+      const records = input.proofRecords?.get(path);
+      const requirements = checkpoints[i]!.map(({ requirement: r }) => {
+        if (!records) return r;
+        const { coverage, proofState } = coverageOf(r, records);
+        return { ...r, coverage, proofState };
+      });
+      const onFile = fileRequirements.get(path) ?? [];
+      onFile.push(...guidedRequirements(i));
+      fileRequirements.set(path, onFile);
+      sectionRequirements.set(entry.key, requirements);
+      return [
+        entry.key,
+        {
+          ...entry,
+          assess: {
+            ...assess,
+            easeOfValidation: {
+              ...assess.easeOfValidation,
+              requirements: local(i).map(({ requirement }) => requirement),
+            },
+          },
+        },
+      ] as const;
+    }),
+  );
+  const reporting = (entry: SectionEntry) => reports.get(entry.key) ?? entry;
   const groups = batchGroups(input.groups, input.sections);
   const order = [
     ...groups.map((group) => group.id),
@@ -2654,7 +2935,9 @@ export const settledBatches = (input: SettledInput): SettledOutput => {
       members.map((m) => ({
         path: m.section.path,
         order: m.section.first,
-        decision: m.decision!,
+        decision: m.decision?.settled
+          ? { ...m.decision, entry: reporting(m.decision.entry) }
+          : m.decision!,
       })),
     );
     const byKey = new Map(members.map((m) => [m.section.key, m]));
@@ -2954,7 +3237,7 @@ export const settledBatches = (input: SettledInput): SettledOutput => {
           );
       }
       withheld.push(...held);
-      const restsOnNote = `This request for changes rests on ${plural(rests.length, "confirmed defect")}.`;
+      const restsOnNote = requestMessage(rests.length);
       const unserved = new Set<string>();
       const uncovered = new Map<string, keyof typeof CONDITION_GAP>();
       const attachedAnywhere = new Set(
@@ -2962,6 +3245,11 @@ export const settledBatches = (input: SettledInput): SettledOutput => {
       );
       const guided = guidedOf({
         unit,
+        checkpoints: unit.sectionKeys.flatMap(
+          (key) => sectionRequirements.get(key) ?? [],
+        ),
+        requirements: fileRequirements.get(unit.path) ?? [],
+        records: input.proofRecords?.get(unit.path),
         generated: group.id === GENERATED_GROUP.id,
         rows: groupRows(group, input.frame, {
           conditions: input.attached?.get(unit.path),
@@ -2970,7 +3258,7 @@ export const settledBatches = (input: SettledInput): SettledOutput => {
         stratum: input.frame.stratum,
         entries: unit.sectionKeys.flatMap((key) => {
           const decision = byKey.get(key)?.decision;
-          return decision?.settled === true ? [decision.entry] : [];
+          return decision?.settled === true ? [reporting(decision.entry)] : [];
         }),
         titles: new Map(
           unit.sectionKeys.map((key) => [
@@ -3002,7 +3290,7 @@ export const settledBatches = (input: SettledInput): SettledOutput => {
         attachedAnywhere,
         unserved,
         uncovered,
-        proofListingFailed: input.proofListingGap !== undefined,
+        listing,
       });
       const disclosed = new Set<string>();
       for (const row of guided.rows) {
@@ -3011,7 +3299,20 @@ export const settledBatches = (input: SettledInput): SettledOutput => {
         const id = row.conditionId ?? sha256Hex(row.text).slice(0, 16);
         if (disclosed.has(id)) continue;
         disclosed.add(id);
-        const [prefix, suffix] = CONDITION_GAP[reason];
+        const [prefix, ending] = CONDITION_GAP[reason];
+        const { inspections, proofIds } = row;
+        let suffix: string = ending;
+        if (reason === "unconfirmed") {
+          const note = row.rejections
+            ?.map((r) => input.scopeNotes?.get(r.claimId))
+            .find(Boolean);
+          if (note) suffix += " " + note;
+          if (
+            inspections?.length &&
+            proofIds?.some((id) => !inspections.some((i) => i.proofId === id))
+          )
+            suffix += " Some linked records have no inspection result.";
+        }
         const text = clipText(row.text, 2_000 - prefix.length - suffix.length);
         gaps.push({
           key: `review-gap:${unitTag(unit)}:${id}`,
@@ -3176,15 +3477,13 @@ export const settledBatches = (input: SettledInput): SettledOutput => {
       code: codeDigest,
       verification: verificationOf(
         members.flatMap((m) =>
-          m.decision?.settled === true
-            ? (
-                m.decision.entry.assess?.easeOfValidation.requirements ?? []
-              ).map((r) => ({
-                requirement: r.requirement,
-                state: r.proofState,
-              }))
-            : [],
+          (sectionRequirements.get(m.section.key) ?? []).map((r) => ({
+            requirement: r.requirement,
+            clippedConditionId: r.clippedConditionId,
+            state: r.proofState,
+          })),
         ),
+        listing,
       ),
       obligations: obligationsOf(unitsOut),
       unitOf: (hunk) => unitOfHunk.get(hunk),
@@ -3234,6 +3533,9 @@ export const settledBatches = (input: SettledInput): SettledOutput => {
     });
     if (!ready) continue;
     batches.push({
+      ...(group.id === GENERATED_GROUP.id
+        ? {}
+        : { checkpointScope: "batch" as const }),
       title: group.label,
       focus: group.why,
       paths: group.files.map((file) => file.path),

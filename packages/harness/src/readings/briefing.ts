@@ -78,8 +78,8 @@ export { narrowedCite, type HunkRange };
 /** At most this many sections in one call: a first value, tuned later from the measuring run. */
 export const BRIEFING_PART_BOUND = 8;
 export const BRIEFING_TURNS = 2;
-export const BRIEFING_PROMPT_VERSION = 3;
-export const DIGEST_PROMPT_VERSION = 3;
+export const BRIEFING_PROMPT_VERSION = 6;
+export const DIGEST_PROMPT_VERSION = 6;
 /**
  * The answer form (`BriefingAnswer`): one submit tool for every briefing step, since an agent
  * kind's tool declarations are frozen by its first step.
@@ -781,13 +781,13 @@ export const digestMaterial = (input: {
 // ---------------------------------------------------------------------------------------------
 
 const NEUTRAL =
-  "You describe; you never judge. Do not say whether the change is correct, safe, ready, approved or needs changes, and do not say who should review it or how.";
+  "You describe; you never judge. Do not say whether the change is correct, safe, ready, approved or needs changes, and do not say who should review it or how. Describe what changes and what the listed tests assert. Keep uncertainties about the code. Proof records and run results are outside this reading. Never infer whether checks ran or whether proof is present, missing or sufficient.";
 
 /**
  * The briefing's rubric: every claim linked to the narrowest lines of its hunk (`h…@82-84`), and a
  * behaviour title for every section and every lead.
  */
-export const briefingSystem = `You write the briefing a reviewer reads before the code: what each numbered section changes in how the product or system behaves, and what follows from it. You describe; you never judge. Do not say whether the change is correct, safe, ready, approved or needs changes, and do not say who should review it or how.
+export const briefingSystem = `You write the briefing a reviewer reads before the code: what each numbered section changes in how the product or system behaves, and what follows from it. ${NEUTRAL}
 
 Write about behaviour, never about files. Say what a user, a caller or the system now sees differently: what happens, when, to what, and what else that touches. Name things by what they do in the product, such as "revoking a link", "the review's cut-off" or "a stored briefing", not by their file or symbol. A file or symbol name may appear only inside a linked phrase, and only when no plainer word names it. Never list files, symbols, sections or line counts: the reader already sees them.
 
@@ -795,7 +795,7 @@ Every claim carries its evidence. Link the words that make a claim as [phrase](h
 
 For every numbered section write:
 - title: a short name for what the section does, in behaviour terms, at most 80 characters, such as "Lazy model processes and shared idle accounting"; never a file name, a path, a list of symbols or a line count.
-- briefed: one to three sentences, each with at least one linked phrase. Say what changes and why it matters in this batch. Where the task gives you the material, also say: a tension between this change and the batch's goal or done-when rows (what the row asks against what the code now does); a requirement that must hold, and whether a listed test reaches it (never call it proven, missing or safe: the reviewer's screen shows its state); a change elsewhere in this batch that this one depends on or is reached from, named by what that change does.
+- briefed: one to three sentences, each with at least one linked phrase. Say what changes and why it matters in this batch. Where the task gives you the material, also say: a tension between this change and the batch's goal or done-when rows (what the row asks against what the code now does); a requirement that must hold, and whether a listed test reaches it; a change elsewhere in this batch that this one depends on or is reached from, named by what that change does.
 - explained: before, what the system did before this change; after, what it does now; each in plain sentences about behaviour, with no links and no IDs. A mechanical section (an import, a rename) gets one plain sentence on each side. Up to 3 terms the reader needs, each a word your text uses, with a one-line meaning in product words. Define a term once, in the first section of a file that uses it, and never again in that file. Up to 6 cites: the hunk IDs your before and after rest on.
 
 For each file the task marks as having several sections, write lead: a title, a short name for what the file's changes do together, in the same terms as a section's title; and text, one paragraph of two to four sentences on what the file's changes do together, as behaviour, with its main claims linked as in briefed. It is the first thing the reviewer reads, so lead with the effect, not with a walk through the sections.

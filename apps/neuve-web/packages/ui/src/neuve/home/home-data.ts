@@ -1,4 +1,5 @@
 import type {
+  ProofUnlisted,
   ReviewBatch,
   ReviewConditions,
   ReviewLane,
@@ -25,6 +26,8 @@ export interface HomeBatch extends ReviewBatch {
   digest?: string
   /** The digest's account of what was verified, as plain text. */
   toCheck?: string
+  /** How the batch's proof went unlisted when `toCheck` was written. */
+  toCheckUnlisted?: ProofUnlisted
   /** What the batch removes, disables or narrows, one sentence each. */
   removes?: Array<string>
   /** Human units it asks a person about, decided or not (`needYou` waits). */

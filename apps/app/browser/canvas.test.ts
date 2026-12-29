@@ -3,8 +3,23 @@
 // crash that stays in its tab exist only in a browser.
 import { expect, test } from "bun:test";
 
+import { canvasTool } from "../../../packages/channel/src/panels";
 import { makeCanvas } from "./canvas";
+import type { Page } from "./page";
 import { describeAce } from "./setup";
+
+/** The canvas the agent's own instructions give as their example: one slider, over `{ size }`. */
+const EXAMPLE = /`(export default [^`]+)`/.exec(Reflect.get(canvasTool(() => {}).tools![0]!.parameters.properties.source, "description"))![1]!;
+
+/** Every change to the canvas shown, newest first. */
+const changes = async (page: Page): Promise<string[]> => {
+	await page.press("button", "Changes");
+	await page.find("dialog", "Changes");
+	const lines = await page.tab.evaluate<string[]>(`[...document.querySelectorAll("[role=dialog][aria-label=Changes] > button")].map((line) => line.children[1].textContent)`);
+	await page.press("button", "Changes");
+	await page.gone("dialog", "Changes");
+	return lines;
+};
 
 describeAce("A live canvas", (use, ace) => {
 	test("a title too long for its tab draws no scrollbar, and offers the menu of tabs again after a reload", use(async (page) => {
@@ -16,9 +31,15 @@ describeAce("A live canvas", (use, ace) => {
 		const room = await page.tab.evaluate<number>(`[...document.querySelectorAll("[data-layout-tabs]")].at(-1).clientWidth`);
 		await page.size(800, 1280 - 2 * (room - 130));
 		await page.find("button", "All 1 tabs");
+		await page.tab.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "dark" }] });
 		await page.tab.send("Page.reload");
 		await page.find("tab", title);
 		await page.find("button", "All 1 tabs");
+		// The page behind Ace is lighter in dark, the colour of `--muted`, and would hide every fill of that colour.
+		await page.find("slider", "Kept free");
+		expect(await page.inside<string>(title, "getComputedStyle(document.body.lastElementChild).backgroundColor")).toBe(
+			await page.tab.evaluate<string>(`getComputedStyle(document.querySelector("iframe[title='${title}']").closest("section")).backgroundColor`),
+		);
 		// Read from the style, which says so on a Mac too, where scrollbars may take no room.
 		expect(await page.tab.evaluate<string>(`getComputedStyle(document.querySelector("[data-layout-tabs]")).scrollbarWidth`)).toBe("none");
 	}));
@@ -137,6 +158,394 @@ describeAce("A live canvas", (use, ace) => {
 		})();
 	}));
 
+	// An agent copies this example, and a canvas that fails says so to people only. The slider's keyboard, drag and
+	// place for a pointer are the UI SDK's, so only a real browser shows that a held key is one change.
+	test("the example agents are given works by keyboard, and Escape or a drag back to the start leaves the value to others", use(async (first) => {
+		await first.press("button", "Channel other");
+		await first.rest();
+		await makeCanvas(first, ace(), EXAMPLE, "Store", { size: 16 });
+		await first.press("slider", "Cache size");
+		await first.hold("ArrowRight");
+		await first.text("20 GB");
+		await first.rest();
+		expect(await changes(first)).toEqual(["Set the cache size to 20 GB", "Built it"]);
+		await use(async (second) => {
+			await second.press("button", "Channel other");
+			await second.text("20 GB");
+			let size = 20;
+			// Bringing the second window to the front would end a drag in the first, so its key is sent inside it.
+			const raise = async () => {
+				for (const type of ["keydown", "keyup"])
+					await second.inside("Store", `document.querySelector("input[type=range]").dispatchEvent(new KeyboardEvent("${type}", { key: "ArrowRight", bubbles: true, cancelable: true }))`);
+				await second.text(`${++size} GB`);
+			};
+			for (const giveUp of ["Escape", "back"] as const) {
+				await first.tab.front();
+				const { x, y } = await first.find("slider", "Cache size");
+				const mouse = (type: string, to: number) => first.tab.send("Input.dispatchMouseEvent", { type, x: to, y, button: "left", buttons: 1, clickCount: 1 });
+				await mouse("mousePressed", x);
+				await mouse("mouseMoved", x + 60);
+				await first.wait("a tried value", async () => (await first.count(`${size} GB`)) === 0);
+				await raise();
+				if (giveUp === "Escape") await first.key("Escape");
+				else {
+					// Another key's release is not the drag's end, and a hand comes back in many moves.
+					for (const type of ["rawKeyDown", "keyUp"]) await first.tab.send("Input.dispatchKeyEvent", { type, key: "Shift", code: "ShiftLeft", windowsVirtualKeyCode: 16 });
+					for (const to of [x + 9, x, x + 9, x]) await mouse("mouseMoved", to);
+				}
+				await mouse("mouseReleased", giveUp === "Escape" ? x + 60 : x);
+				await first.text(`${size} GB`);
+				await second.tab.front();
+				await second.press("slider", "Cache size");
+				await second.key("ArrowRight");
+				size++;
+				await second.text(`${size} GB`);
+				await first.text(`${size} GB`);
+			}
+			await first.tab.front();
+			await first.press("slider", "Cache size");
+			await first.key("ArrowLeft");
+			await second.text(`${--size} GB`);
+			// A second finger on the screen leaves the first one's drag as it is.
+			const { x, y } = await first.find("slider", "Cache size");
+			const touch = (type: string, ...to: number[]) => first.tab.send("Input.dispatchTouchEvent", { type, touchPoints: to.map((x, id) => ({ x, y: y + id * 200, id })) });
+			await touch("touchStart", x);
+			for (const by of [20, 40, 60]) await touch("touchMove", x + by);
+			await first.wait("a value tried by touch", async () => (await first.count(`${size} GB`)) === 0);
+			await raise();
+			await touch("touchStart", x + 60, x);
+			await first.tab.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [{ x, y: y + 200, id: 1 }] });
+			await first.rest();
+			expect(await first.count(`${size} GB`)).toBe(0);
+			await touch("touchMove", x);
+			await touch("touchEnd");
+			await first.text(`${size} GB`);
+			await second.tab.front();
+			await second.hover("slider", "Cache size");
+			await first.wait("the other window's pointer", () => first.tab.evaluate<boolean>(
+				`[...document.querySelectorAll("section[aria-label=Store] [aria-hidden] > div")].some((pointer) => !pointer.hidden)`,
+			));
+			await first.tab.front();
+			expect(await changes(first)).toEqual([24, 23, 24, 23, 22, 21, 20].map((to) => `Set the cache size to ${to} GB`).concat("Built it"));
+		})();
+	}));
+
+	// Each control reports in its own way, and one that reported each key would fill everyone's Changes.
+	test("every control an agent is given works by keyboard alone, with one change for each action", use(async (page) => {
+		await page.press("button", "Channel other");
+		await page.rest();
+		await makeCanvas(page, ace(), `export default ({ React, Button, Input, Segmented, Slider, Switch }) => function Queue({ state, change, preview }) {
+			const h = React.createElement;
+			const set = (key, now) => [{ path: [key], now }];
+			const builds = (now) => [{ path: ["lane", "builds"], now }];
+			return h("div", { style: { display: "grid", width: 318 } },
+				state.lane && h(Slider, { label: "Builds", value: state.lane.builds, max: 8, onValueChange: (now) => preview(builds(now)), onValueCommit: (now) => change("Allowed " + now + " builds", builds(now)) }),
+				h(Segmented, { "aria-label": "Order", value: state.order, options: [{ value: "old", label: "Oldest first" }, { value: "new", label: "Newest first" }, { value: "large", label: "Largest first" }, { value: "small", label: "Smallest first" }], onValueChange: (now) => change("Put the " + now + " first", set("order", now)) }),
+				h(Switch, { "aria-label": "Paused", checked: state.paused, onCheckedChange: (now) => change("Set paused to " + now, set("paused", now)) }),
+				h(Input, { "aria-label": "Owner", value: state.owner, onValueChange: (now) => preview(set("owner", now)), onBlur: () => change("Made " + state.owner + " the owner", set("owner", state.owner)) }),
+				h(Button, { variant: "outline", onClick: () => change("Closed the lane", set("lane")) }, "Close"),
+				h("output", null, [state.lane?.builds ?? "closed", state.order, state.paused, state.owner].join(", ")));
+		}`, "Lanes", { lane: { builds: 2 }, order: "old", paused: false, owner: "Ana" });
+		await page.press("slider", "Builds");
+		await page.hold("ArrowRight");
+		await page.text("6, old, false, Ana");
+		await page.key("Tab");
+		await page.focuses("radio", "Oldest first");
+		await page.key("ArrowRight");
+		await page.focuses("radio", "Newest first");
+		await page.key("Tab");
+		await page.focuses("switch", "Paused");
+		await page.key("Space");
+		await page.text("6, new, true, Ana");
+		await page.key("Tab");
+		await page.focuses("textbox", "Owner");
+		// The canvas is as narrow as a phone here, and only a finger needs the larger text.
+		expect(await page.inside("Lanes", `getComputedStyle(document.querySelector("input[aria-label=Owner]")).fontSize`)).toBe("12px");
+		await page.type("Ines");
+		await page.text("6, new, true, Ines");
+		await page.key("Tab");
+		await page.focuses("button", "Close");
+		await page.key("Space");
+		await page.text("closed, new, true, Ines");
+		await page.rest();
+		expect(await changes(page)).toEqual(["Closed the lane", "Made Ines the owner", "Set paused to true", "Put the new first", "Allowed 6 builds", "Built it"]);
+		// Four options need two lines in the width a 350px canvas leaves, and their words stay in the box.
+		expect(await page.inside<number>("Lanes", `(() => {
+			const words = document.createRange();
+			const group = document.querySelector("[role=radiogroup]");
+			words.selectNodeContents(group.querySelector("[role=radio]:nth-last-of-type(1)"));
+			return words.getBoundingClientRect().bottom - group.getBoundingClientRect().bottom;
+		})()`)).toBeLessThan(0);
+		// With room to spare it is as wide as they are, though a grid stretches what is in it.
+		expect(await page.inside<number>("Lanes", `(() => {
+			const group = document.querySelector("[role=radiogroup]");
+			group.parentElement.style.width = "900px";
+			const spare = group.getBoundingClientRect().right - group.querySelector("[role=radio]:nth-last-of-type(1)").getBoundingClientRect().right;
+			group.parentElement.style.width = "318px";
+			return spare;
+		})()`)).toBeLessThan(3);
+
+		// A value removed under a held key comes back as it was, without what was tried on it. A click would let go of the key.
+		const redo = () => page.tab.evaluate(`document.querySelector("section[aria-label=Lanes] button[aria-label=Redo]").click()`);
+		await page.press("button", "Undo");
+		await page.press("slider", "Builds");
+		const right = { key: "ArrowRight", code: "ArrowRight", windowsVirtualKeyCode: 39 };
+		await page.tab.send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...right });
+		await page.text("7, new, true, Ines");
+		await redo();
+		await page.text("closed, new, true, Ines");
+		await page.tab.send("Input.dispatchKeyEvent", { type: "keyUp", ...right });
+		await page.press("button", "Undo");
+		await page.text("6, new, true, Ines");
+
+		// Chrome drags selected words itself after a moment, and cancels the press in place of its release.
+		const owner = await page.find("textbox", "Owner");
+		const word = owner.x - 145;
+		const mouse = (type: string, x: number, clickCount: number) => page.tab.send("Input.dispatchMouseEvent", { type, x, y: owner.y, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount });
+		for (const count of [1, 2]) for (const type of ["mousePressed", "mouseReleased"]) await mouse(type, word, count);
+		await Bun.sleep(500);
+		await mouse("mousePressed", word, 1);
+		await Bun.sleep(300);
+		for (const by of [10, 30, 60]) await mouse("mouseMoved", word + by, 0);
+		await mouse("mouseReleased", word + 60, 1);
+		await page.key("Escape");
+		await page.key("End");
+		await page.type("Z");
+		await page.text("6, new, true, InesZ");
+		// The Escape that cancels an input method's composition leaves the text.
+		await page.tab.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 229 });
+		await page.tab.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+		await page.rest();
+		await page.text("6, new, true, InesZ");
+		// Escape alone gives up the text, and what comes next counts though no key brings it, as from the emoji picker.
+		await page.key("Escape");
+		await page.rest();
+		await page.text("6, new, true, Ines");
+		await page.tab.send("Input.insertText", { text: "Y" });
+		await page.text("6, new, true, InesY");
+		await page.key("Tab");
+		await page.focuses("button", "Close");
+		// With nothing on trial Escape gives up nothing. A screen reader's press brings no key or pointer either.
+		await page.key("Escape");
+		await page.rest();
+		await page.inside("Lanes", `document.querySelector("[role=switch]").click()`);
+		await page.text("6, new, false, InesY");
+		// The canvas hears no release of a key once the keyboard is elsewhere.
+		await page.press("slider", "Builds");
+		await page.tab.send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...right });
+		await page.text("7, new, false, InesY");
+		await page.key("Escape");
+		await page.text("6, new, false, InesY");
+		await page.press("textbox", "Message");
+		await page.tab.send("Input.dispatchKeyEvent", { type: "keyUp", ...right });
+		await page.rest();
+		await page.inside("Lanes", `document.querySelector("[role=switch]").click()`);
+		await page.text("6, new, true, InesY");
+		await page.rest();
+		expect((await changes(page)).slice(0, 3)).toEqual(["Set paused to true", "Set paused to false", "Made InesY the owner"]);
+	}));
+
+	// Agents record every lift of what they draw, and try a second value beside the one a slider sets.
+	test("what a drag tries on a canvas ends with it, given up or not, and a link dropped there is refused, with Ace in front", use(async (page) => {
+		await page.press("button", "Channel other");
+		await page.rest();
+		await makeCanvas(page, ace(), `export default ({ React, Slider }) => function Board({ state, change, preview }) {
+			const h = React.createElement;
+			const dot = (now) => [{ path: ["dots", "a"], now }];
+			const to = (now) => [{ path: ["dots", "a", "x"], now }];
+			const floor = (now) => [{ path: ["floor"], now }, { path: ["wave"], now: 0 }];
+			const wave = (now) => [{ path: ["wave"], now }];
+			const kept = React.useRef();
+			return h("div", null,
+				h("div", {
+					role: "group", "aria-label": "Board", tabIndex: 0, style: { height: 200, touchAction: "none" },
+					onKeyDown: ({ key }) => {
+						const by = { ArrowRight: 1, ArrowLeft: -1 }[key];
+						if (by) preview(to(kept.current = state.dots.a.x + by));
+					},
+					onKeyUp: () => kept.current && change("Stepped the dot to " + kept.current, to(kept.current)),
+					onPointerDown: (event) => {
+						event.preventDefault();
+						if (!state.dots.a) change("Added a dot", dot({ x: 0 }));
+					},
+					onPointerMove: ({ buttons, currentTarget, nativeEvent }) => {
+						const x = Math.round((nativeEvent.offsetX - currentTarget.offsetWidth / 2) / 20);
+						if (buttons) preview(x > 5 ? dot() : to(x));
+					},
+					onPointerUp: () => state.dots.a && change("Moved the dot to " + state.dots.a.x, to(state.dots.a.x)),
+				}, state.dots.a ? "Dot at " + state.dots.a.x : "No dot"),
+				h(Slider, { label: "Floor", value: state.floor, max: 64, onValueChange: (now) => preview(floor(now)), onValueCommit: (now) => change("Set the floor to " + now, floor(now)) }),
+				h("output", {
+					tabIndex: 0,
+					onKeyDown: ({ key }) => key === "ArrowRight" && preview(wave(state.wave + 1)),
+					onKeyUp: ({ key }) => key === "ArrowRight" && change("Raised the wave to " + state.wave, wave(state.wave)),
+				}, "Wave " + state.wave));
+		}`, "Target", { dots: {}, floor: 8, wave: 1 });
+		const { x, y } = await page.find("group", "Board");
+		const mouse = (type: string, to: number, at = y) => page.tab.send("Input.dispatchMouseEvent", { type, x: to, y: at, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1 });
+		await mouse("mousePressed", x);
+		await page.text("Dot at 0");
+		await mouse("mouseMoved", x + 20);
+		await page.text("Dot at 1");
+		// Off the board it is taken away, as it was before the press.
+		await mouse("mouseMoved", x + 200);
+		await page.text("No dot");
+		await mouse("mouseReleased", x + 200);
+		await page.text("Dot at 0");
+		// Escape gives up a drag though the keyboard was in the message box. What the hand does until it lifts is not wanted.
+		await page.press("textbox", "Message");
+		await mouse("mousePressed", x);
+		await mouse("mouseMoved", x + 20);
+		await page.text("Dot at 1");
+		await page.key("Escape");
+		await page.text("Dot at 0");
+		await page.key("Tab");
+		await page.rest();
+		await mouse("mouseMoved", x + 40);
+		await mouse("mouseReleased", x + 40);
+		await mouse("mousePressed", x);
+		await mouse("mouseMoved", x + 20);
+		await mouse("mouseReleased", x + 20);
+		await page.text("Dot at 1");
+		// The frame does not hear a release outside it, and the pointer comes back with no button held.
+		await mouse("mousePressed", x + 20);
+		await mouse("mouseMoved", x + 40);
+		await page.text("Dot at 2");
+		await mouse("mouseReleased", 1, 1);
+		await page.moveTo(x, y);
+		await page.text("Dot at 1");
+		// A second finger does not bring back the drag Escape gave up under the first.
+		const touch = (type: string, ...to: number[]) => page.tab.send("Input.dispatchTouchEvent", { type, touchPoints: to.map((x, id) => ({ x, y: y + id * 60, id })) });
+		await touch("touchStart", x + 20);
+		for (const to of [x + 40, x + 60]) await touch("touchMove", to);
+		await page.text("Dot at 3");
+		await page.key("Escape");
+		await page.text("Dot at 1");
+		await touch("touchStart", x + 60, x);
+		await touch("touchMove", x + 80, x);
+		await page.rest();
+		await touch("touchEnd");
+		await page.rest();
+		await page.text("Dot at 1");
+		expect(await changes(page)).toEqual(["Moved the dot to 1", "Added a dot", "Built it"]);
+		// Brought back to where it began, it leaves what somebody else did meanwhile. Undo and Redo stand for them.
+		const step = (name: string) => page.tab.evaluate(`document.querySelector("section[aria-label=Target] button[aria-label=${name}]").click()`);
+		await mouse("mousePressed", x + 20);
+		await mouse("mouseMoved", x + 40);
+		await page.text("Dot at 2");
+		await step("Undo");
+		await mouse("mouseMoved", x + 20);
+		await page.text("Dot at 1");
+		await mouse("mouseReleased", x + 20);
+		await page.text("Dot at 0");
+		// Nor does a drag on what they remove come back with it.
+		await mouse("mousePressed", x);
+		await mouse("mouseMoved", x + 20);
+		await page.text("Dot at 1");
+		await step("Undo");
+		await page.text("No dot");
+		await mouse("mouseReleased", x + 20);
+		await step("Redo");
+		await page.text("Dot at 0");
+		const slider = await page.find("slider", "Floor");
+		for (const giveUp of ["Escape", "back"] as const) {
+			await mouse("mousePressed", slider.x, slider.y);
+			await mouse("mouseMoved", slider.x + 60, slider.y);
+			await page.text("Wave 0");
+			if (giveUp === "Escape") await page.key("Escape");
+			else await mouse("mouseMoved", slider.x, slider.y);
+			await mouse("mouseReleased", giveUp === "Escape" ? slider.x + 60 : slider.x, slider.y);
+			await page.text("Wave 1");
+		}
+
+		// Escape gives up a held key too, on a drawing that keeps the value itself and records it at any key's release.
+		const right = { key: "ArrowRight", code: "ArrowRight", windowsVirtualKeyCode: 39 };
+		const left = { key: "ArrowLeft", code: "ArrowLeft", windowsVirtualKeyCode: 37 };
+		const escape = { key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 };
+		const send = (type: string, key: object) => page.tab.send("Input.dispatchKeyEvent", { type, ...key });
+		const giveUp = async (from: number) => {
+			await send("rawKeyDown", right);
+			await page.text(`Dot at ${from + 1}`);
+			await send("rawKeyDown", escape);
+			await page.text(`Dot at ${from}`);
+			await send("rawKeyDown", { ...right, autoRepeat: true });
+			await page.rest();
+			await page.text(`Dot at ${from}`);
+		};
+		await page.inside("Target", `document.querySelector("[role=group]").focus()`);
+		for (const [from, lifts] of [[escape, right], [right, escape]].entries()) {
+			await giveUp(from);
+			for (const key of lifts) {
+				await send("keyUp", key);
+				await page.rest();
+				await page.text(`Dot at ${from}`);
+			}
+			await send("rawKeyDown", right);
+			await send("keyUp", right);
+			await page.text(`Dot at ${from + 1}`);
+		}
+		await page.rest();
+		expect((await changes(page)).filter((line) => line.startsWith("Stepped"))).toEqual(["Stepped the dot to 2", "Stepped the dot to 1"]);
+		// Another key or a press is a new edit, though the first key is still held.
+		await page.inside("Target", `document.querySelector("[role=group]").focus()`);
+		await giveUp(2);
+		await send("rawKeyDown", left);
+		await page.text("Dot at 1");
+		await send("keyUp", left);
+		await page.rest();
+		await giveUp(1);
+		await mouse("mousePressed", x);
+		await mouse("mouseMoved", x + 80);
+		await page.text("Dot at 4");
+		await mouse("mouseReleased", x + 80);
+		await page.rest();
+		await page.text("Dot at 4");
+		for (const key of [escape, right]) await send("keyUp", key);
+		await page.rest();
+		await page.text("Dot at 4");
+		// A key let go after the keyboard was elsewhere records nothing.
+		await send("rawKeyDown", right);
+		await page.text("Dot at 5");
+		await page.press("textbox", "Message");
+		await page.text("Dot at 4");
+		for (const type of ["mousePressed", "mouseReleased"]) await mouse(type, x + 80);
+		await page.inside("Target", `document.querySelector("[role=group]").focus()`);
+		await page.rest();
+		await send("keyUp", right);
+		await page.rest();
+		await page.text("Dot at 4");
+
+		// Shift with an arrow is a bigger step, and either may be let go first. A Mac reports no arrow's release while Command is held.
+		const modifiers = Object.entries({ Shift: 16, Alt: 18, Control: 17, Meta: 91 }).map(([key, windowsVirtualKeyCode]) => ({ key, code: `${key}Left`, windowsVirtualKeyCode }));
+		for (const modifier of modifiers) {
+			await send("rawKeyDown", modifier);
+			await giveUp(4);
+			for (const key of [escape, modifier, right]) {
+				await send("keyUp", key);
+				await page.rest();
+				await page.text("Dot at 4");
+			}
+		}
+		await page.inside("Target", `document.querySelector("output[tabindex]").focus()`);
+		for (const [at, modifier] of modifiers.entries()) {
+			await send("rawKeyDown", right);
+			await page.text(`Wave ${at + 2}`);
+			await send("rawKeyDown", modifier);
+			await send("keyUp", modifier);
+			await page.rest();
+			await page.text(`Wave ${modifier.key === "Meta" ? at + 1 : at + 2}`);
+			await send("keyUp", right);
+			await page.rest();
+			await page.text(`Wave ${modifier.key === "Meta" ? at + 1 : at + 2}`);
+		}
+
+		const data = { items: [{ mimeType: "text/uri-list", data: new URL("/elsewhere", ace().url).href }], dragOperationsMask: 1 };
+		for (const type of ["dragEnter", "dragOver", "drop"])
+			await page.tab.send("Input.dispatchDragEvent", { type, x, y, data });
+		await Bun.sleep(1000);
+		expect(await page.tab.evaluate("document.visibilityState")).toBe("visible");
+	}));
+
 	// An agent's code beside the app's own could read the page and act as the person signed in.
 	test("a canvas runs in a frame of its own origin, which neither it nor the app can see across", use(async (page) => {
 		const apart = "about:srcdoc, null, SecurityError";
@@ -196,7 +605,7 @@ describeAce("A live canvas", (use, ace) => {
 		await page.press("button", "Show archived channels");
 		await page.press("button", "Archived channel other");
 		await page.find("tab", "Limit");
-		await page.wait("no Undo", () => page.tab.evaluate<boolean>(`document.querySelector("button[aria-label=Undo]")?.disabled`));
+		await page.wait("no Undo", () => page.tab.evaluate<boolean>(`document.querySelector("section[aria-label=Limit] button[aria-label=Undo]")?.disabled`));
 		await page.find("button", "Raise 55");
 		// Even a brief draw above the limit would replace the marked button.
 		await page.inside("Limit", `document.querySelector("button").dataset.same = "yes"`);

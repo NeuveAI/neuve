@@ -46,8 +46,11 @@ export interface StatedScope {
 /** A short opaque id that fits a proof record's `requirement.scopeItem`. */
 const mintId = () => `c${mintUlid().slice(-12).toLowerCase()}`;
 
+const eventCycle = (sql: SqlClient) =>
+  sql`json_extract(envelope, '$.attribution.cycleId')`;
+
 const branchCycles = (sql: SqlClient, branch: string) =>
-  sql`SELECT json_extract(envelope, '$.attribution.cycleId') AS cycle_id
+  sql`SELECT ${eventCycle(sql)} AS cycle_id
       FROM events WHERE kind = 'cycle.opened@2'
         AND json_extract(envelope, '$.payload.branch') = ${branch}`;
 
@@ -67,7 +70,7 @@ const conditionRows = (
     const sql = yield* SqlClient;
     return yield* sql<{ seq: number; envelope: string }>`
       SELECT seq, envelope FROM events WHERE kind = ${kind}
-        AND json_extract(envelope, '$.attribution.cycleId') IN (${branchCycles(sql, branch)})
+        AND ${eventCycle(sql)} IN (${branchCycles(sql, branch)})
       ORDER BY seq ${kind === "cycle.conditions-recorded@1" ? sql`DESC` : sql`ASC`}`;
   });
 
@@ -90,15 +93,27 @@ const idsOnBranch = (branch: string | undefined) =>
     return held;
   });
 
-/** The cycles of `cycleId`'s branch up to it, newest first: the cycle itself, then each earlier one. */
-const lineOf = (cycleId: string) =>
+/** A named assignment can change while the branch keeps its earlier list of conditions. */
+const earlierScope = (cycleId: string, view: "cycle" | "branch") =>
   Effect.gen(function* () {
     const branch = yield* branchOf(cycleId);
-    const earlier =
-      branch === undefined
-        ? []
-        : (yield* cyclesOf(branch)).filter((id) => id < cycleId);
-    return [cycleId, ...earlier];
+    if (branch === undefined) return;
+    const sql = yield* SqlClient;
+    const cycle = eventCycle(sql);
+    const [scope] = yield* sql<{
+      statedIn: string | null;
+      selectedIn: string | null;
+    }>`SELECT
+      max(${cycle}) FILTER (WHERE kind = 'cycle.conditions-recorded@1'
+        AND ${cycle} < ${cycleId} AND json_array_length(envelope, '$.payload.conditions') > 0) AS statedIn,
+      max(${cycle}) FILTER (WHERE kind = 'cycle.local-scope-selected@1') AS selectedIn
+      FROM events WHERE kind IN ('cycle.conditions-recorded@1', 'cycle.local-scope-selected@1')
+        AND ${cycle} IN (${branchCycles(sql, branch)}) AND ${cycle} <= ${cycleId}
+        AND (${view} = 'branch' OR seq <= coalesce((
+          SELECT binding.seq FROM projection_cycles c JOIN events binding ON binding.id = c.event_id
+          WHERE c.cycle_id = ${cycleId}
+        ), seq))`;
+    return scope;
   });
 
 /** The branch a cycle was opened for, when it names one. */
@@ -484,47 +499,76 @@ export interface InForce extends Recorded {
    * recorded any. Null while no list is in force.
    */
   readonly statedIn: string | null;
+  /** The cycle supplying the assignment and exclusions. Defaults to the list's origin. */
+  readonly assignedIn?: string;
 }
 
 /**
  * The conditions in force for a cycle: its own recorded list when it holds any, otherwise the
- * latest list an earlier cycle of its branch recorded. So a plan's lines stay in force,
+ * latest list an earlier cycle of its branch recorded before this range was bound. The branch
+ * itself stays current for new requests and proof. So a plan's lines stay in force,
  * under their ids, through every later cycle that states nothing (a review request, a read that
  * names no plan), and a later cycle that records a list replaces the whole of it: a line it no
  * longer holds is retired, and a line it holds in the same words keeps its id. A list a review
  * inferred is in force the same way until the next cycle's first review infers again
- * (`isProvisional`, `recordFirstReview`) or a read records a stated one. An opening that holds no
- * line retires nothing, since a read that names no plan and a plan with no line write the same.
+ * (`isProvisional`, `recordFirstReview`) or a read records a stated one. A named assignment without
+ * conditions changes the scope of a stated list while keeping its lines and their ids.
  */
-export const inForce = (
-  cycleId: string,
-  /** Read as if the cycle had recorded nothing itself: what was in force when it opened. */
-  before = false,
-) =>
+export const inForce = (cycleId: string, view: "cycle" | "branch" = "cycle") =>
   Effect.gen(function* () {
-    const line = yield* lineOf(cycleId);
-    const recordedHere = yield* recorded(cycleId);
-    const own = before
-      ? {
-          ...recordedHere,
+    const own = yield* recorded(cycleId);
+    if (own.conditions.length > 0)
+      return {
+        ...own,
+        statedIn: cycleId,
+        assignedIn: cycleId,
+      } satisfies InForce;
+    return yield* inherited(cycleId, own, view);
+  });
+
+const inherited = (cycleId: string, own: Recorded, view: "cycle" | "branch") =>
+  Effect.gen(function* () {
+    const prior = yield* earlierScope(cycleId, view);
+    if (!prior?.statedIn)
+      return { ...own, statedIn: null, assignedIn: cycleId } satisfies InForce;
+    const { statedIn, selectedIn } = prior;
+    const held = yield* recorded(statedIn);
+    // An earlier inference offers only its rows. A stated list keeps its latest named assignment.
+    const assignedIn = isProvisional(held)
+      ? cycleId
+      : selectedIn && selectedIn > statedIn
+        ? selectedIn
+        : statedIn;
+    const request =
+      assignedIn === cycleId
+        ? own
+        : assignedIn === statedIn
+          ? held
+          : yield* recorded(assignedIn);
+    return {
+      ...held,
+      branchCycle: own.branchCycle,
+      statedIn,
+      assignedIn,
+      outOfScope: request.outOfScope,
+      omitted: { ...held.omitted, outOfScope: request.omitted.outOfScope },
+    } satisfies InForce;
+  });
+
+/** Admission and Frame use the same inputs even after the review records its answer. */
+export const atRequest = (cycleId: string, held: InForce) =>
+  held.statedIn === cycleId && isProvisional(held)
+    ? inherited(
+        cycleId,
+        {
+          ...held,
           writtenAt: undefined,
           conditions: [],
-          omitted: { ...recordedHere.omitted, conditions: 0 },
-        }
-      : recordedHere;
-    if (own.conditions.length > 0)
-      return { ...own, statedIn: cycleId } satisfies InForce;
-    for (const id of line.slice(1)) {
-      const held = yield* recorded(id);
-      if (held.conditions.length > 0)
-        return {
-          ...held,
-          branchCycle: own.branchCycle,
-          statedIn: id,
-        } satisfies InForce;
-    }
-    return { ...own, statedIn: null } satisfies InForce;
-  });
+          omitted: { ...held.omitted, conditions: 0 },
+        },
+        "cycle",
+      )
+    : Effect.succeed(held);
 
 /**
  * The conditions in force on a branch now: those in force for its newest cycle. It is what a proof
@@ -533,7 +577,7 @@ export const inForce = (
 export const inForceOnBranch = (branch: string) =>
   Effect.gen(function* () {
     const newest = yield* newestCycleOnBranch(branch);
-    return newest === undefined ? undefined : yield* inForce(newest);
+    return newest === undefined ? undefined : yield* inForce(newest, "branch");
   });
 
 /** The branch's newest cycle, the one its next record belongs to; none when no read opened one. */

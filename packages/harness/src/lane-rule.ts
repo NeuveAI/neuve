@@ -117,6 +117,7 @@ export const laneOf = (assessment: {
       readonly cites: ReadonlyArray<string>;
       readonly coverage: AssembledUnit["assessment"]["validation"]["requirements"][number]["coverage"];
       readonly requirement: string;
+      readonly anchoredElsewhere?: true | undefined;
     }>;
   };
   readonly lean: {
@@ -150,10 +151,12 @@ export const laneOf = (assessment: {
   let note: string;
   const cell = MATRIX[quadrant];
   if (cell === "by-proof") {
-    const open = assessment.validation.requirements.filter(
-      (r) => r.coverage !== "solid",
+    // A class citation can establish difficulty even where its proof applies to another section.
+    const local = assessment.validation.requirements.filter(
+      (r) => !r.anchoredElsewhere,
     );
-    if (assessment.validation.requirements.length > 0 && open.length === 0) {
+    const open = local.filter((r) => r.coverage !== "solid");
+    if (local.length > 0 && open.length === 0) {
       lane = "static-automation";
       note =
         "low and easy, every validation requirement solid (two or more current kinds agree): static automation";

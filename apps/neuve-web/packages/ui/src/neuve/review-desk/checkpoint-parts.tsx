@@ -3,6 +3,7 @@ import { useAtomValue, useSetAtom } from "jotai"
 import { motion, useReducedMotion } from "motion/react"
 import {
   ArrowRightLeftIcon,
+  CircleAlertIcon,
   CircleCheckIcon,
   CircleDashedIcon,
   ClockAlertIcon,
@@ -63,6 +64,7 @@ export const PROOF_LABEL: Record<CheckpointProof, string> = {
   missing: "Missing",
   "out-of-date": "Out of date",
   conflicting: "Conflicting",
+  unlisted: "Not listed",
 }
 
 /** The state's shape, so it never rests on colour alone. */
@@ -72,6 +74,7 @@ const PROOF_ICON: Record<CheckpointProof, LucideIcon> = {
   missing: CircleDashedIcon,
   "out-of-date": ClockAlertIcon,
   conflicting: ArrowRightLeftIcon,
+  unlisted: CircleAlertIcon,
 }
 
 /**
@@ -89,12 +92,13 @@ export function proofFamily(proof: CheckpointProof): MarkerFamily {
 /**
  * A line's pin leads with what needs the reader most: the unmet states in
  * the order Records sets them (missing, out of date, conflicting), then
- * thin, then proven.
+ * what couldn't be listed, thin and proven.
  */
 export const PROOF_ORDER: ReadonlyArray<CheckpointProof> = [
   "missing",
   "out-of-date",
   "conflicting",
+  "unlisted",
   "thin",
   "proven",
 ]

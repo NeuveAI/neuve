@@ -1,7 +1,7 @@
 import { atom, useAtom } from "jotai";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 
-import { Button } from "@ace/ui";
+import { Button, Segmented } from "@ace/ui";
 import type { ModelRef, RoutingUsage, RoutingView } from "@ace/host/protocol";
 import { useLocalAtom } from "@ace/ui/local-atom";
 
@@ -10,7 +10,7 @@ import { Limits } from "./routing-limits";
 import { PolicyEditor } from "./routing-policy";
 import { type ServerEdit, serverEditApplies, Servers } from "./routing-servers";
 import { UsageView } from "./routing-usage";
-import { Page, Problem, Segmented, Status } from "./settings-layout";
+import { Page, Problem, Status } from "./settings-layout";
 
 type View = "usage" | "limits" | "routing" | "servers";
 const VIEWS: { value: View; label: string }[] = [
@@ -123,7 +123,7 @@ export function RoutingSettings({ active, override, servers = 0 }: {
 					</ul>
 				)}
 				<div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-3">
-					<Segmented aria-labelledby="routing-views" value={shown} options={VIEWS} onChange={show} />
+					<Segmented aria-labelledby="routing-views" value={shown} options={VIEWS} onValueChange={show} />
 					<span id="routing-views" hidden>Usage and routing views</span>
 					<div className={shown === "usage" ? "contents" : "hidden"}>
 						<UsageView

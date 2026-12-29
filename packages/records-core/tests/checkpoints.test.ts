@@ -29,6 +29,107 @@ afterAll(() => {
 const current = { status: "current" } as const;
 const rebased = { status: "stale", reason: "not-in-history" } as const;
 
+// A single record cannot disagree with itself. Current kinds alone cannot establish
+// agreement, and an unchecked pair still has to meet every condition separately.
+test("unobserved agreement leaves otherwise complete evidence unverified", () => {
+  const state = (records: Checkpoints.StateInput["records"]) =>
+    Checkpoints.proofState({
+      records,
+      sources: [],
+      applicable: { kinds: [], testable: true, agree: null },
+    });
+  const run = {
+    kind: "test-run",
+    currency: current,
+    conditionId: "a",
+  } as const;
+  const log = { ...run, kind: "log" } as const;
+  expect(state([run, log])).toMatchObject({ state: "thin", why: "unverified" });
+  expect(state([run])).toMatchObject({ state: "thin", why: "one-kind" });
+  expect(state([run, { ...log, conditionId: "b" }])).toMatchObject({
+    state: "thin",
+    conditionId: "a",
+  });
+  expect(state([run, { ...log, currency: rebased }]).state).toBe("out-of-date");
+  expect(state([]).state).toBe("missing");
+});
+
+// Even a record with no observed outcome still matters for currency. Only the records
+// that disagreed belong in the explanation of a conflict.
+test("a disagreement names only the checked outcomes after checking every record’s currency", () => {
+  const state = (records: Checkpoints.StateInput["records"]) =>
+    Checkpoints.proofState({
+      records,
+      sources: [],
+      applicable: {
+        kinds: ["telemetry"],
+        testable: true,
+        agree: false,
+        disagreement: ["run", "log"],
+      },
+    });
+  const pair = [
+    { eventId: "run", kind: "test-run", currency: current },
+    { eventId: "log", kind: "log", currency: current },
+  ] as const;
+  const third = {
+    eventId: "trace",
+    kind: "telemetry",
+    currency: current,
+  } as const;
+  expect(state([...pair, third])).toEqual({
+    state: "conflicting",
+    kinds: ["test-run", "log"],
+  });
+  expect(state([...pair, { ...third, currency: rebased }]).state).toBe(
+    "out-of-date",
+  );
+  expect(state([]).state).toBe("missing");
+});
+
+// A hidden body cannot supply a missing kind. Dropping its whole condition would let
+// an unrelated pair prove a compound requirement, or erase a stale or conflicting record.
+test("unavailable observations keep their condition and currency but give no positive support", () => {
+  const state = (
+    records: Checkpoints.StateInput["records"],
+    agree: boolean | null = true,
+  ) =>
+    Checkpoints.proofState({
+      records,
+      sources: [],
+      applicable: { kinds: [], testable: true, agree },
+    });
+  const run = {
+    kind: "test-run",
+    currency: current,
+    conditionId: "a",
+  } as const;
+  const log = { ...run, kind: "log" } as const;
+  const video = { ...run, kind: "video", unavailable: true } as const;
+  const pair = state([run, video]);
+  expect(pair).toMatchObject({ state: "thin", why: "unverified" });
+  expect(Checkpoints.canVerify(pair)).toBe(true);
+  expect(state([run, log, video])).toEqual(state([run, log]));
+  expect(state([run, log, video], null).state).toBe("thin");
+  expect(state([run, video], false).state).toBe("conflicting");
+  expect(state([run, { ...video, currency: rebased }]).state).toBe(
+    "out-of-date",
+  );
+  expect(
+    state([
+      run,
+      log,
+      { ...video, conditionId: "b" },
+      { ...run, conditionId: "b", unavailable: true },
+    ]).state,
+  ).toBe("thin");
+  expect(
+    Checkpoints.canVerify(state([run, { ...video, conditionId: "b" }])),
+  ).toBe(false);
+  // A historical judgment never recorded which contents Verify could inspect.
+  expect(state([run, { ...run, kind: "video" }]).state).toBe("proven");
+});
+
 test("the proof state follows its order: missing, out of date, conflicting, proven, thin", () => {
   const applicable = {
     kinds: ["test-run", "screenshot"] as Array<
@@ -93,6 +194,16 @@ test("the proof state follows its order: missing, out of date, conflicting, prov
     { kinds: ["screenshot", "log"] },
   );
   expect(untested).toMatchObject({ state: "thin", why: "no-test-run" });
+  // An older test can be outside the listing. Only the returned records speak for this check.
+  expect(Checkpoints.stateNote(untested, true)).toBe(
+    "The listed proof contains no current test run, and a test can check it.",
+  );
+  expect(
+    Checkpoints.stateNote(state({ records: screenshotAndLogs }), true),
+  ).toBe("The listed proof lacks a test run.");
+  expect(Checkpoints.stateNote(state({ named: false }), true)).toBe(
+    "No proof was linked from the truncated listing.",
+  );
   // Where no test can, the agent's reason is carried into the note.
   const reasoned = state(
     { records: screenshotAndLogs },
@@ -116,6 +227,48 @@ test("the proof state follows its order: missing, out of date, conflicting, prov
   expect(
     state({ records: [both[0]!, both[0]!] }, { kinds: ["test-run"] }).state,
   ).toBe("thin");
+});
+
+// A test or a required kind on another condition cannot fill this one's gap. A stale
+// observation or disagreement still applies to the whole checkpoint before sufficiency.
+test("each cited condition needs its own applicable kinds and test", () => {
+  const first = [
+    { kind: "test-run", currency: current, conditionId: "a" },
+    { kind: "log", currency: current, conditionId: "a" },
+  ] as const;
+  const other = [
+    { kind: "log", currency: current, conditionId: "b" },
+    { kind: "telemetry", currency: current, conditionId: "b" },
+  ] as const;
+  const check = (
+    records: Checkpoints.StateInput["records"],
+    options: Partial<Checkpoints.StateInput["applicable"]> = {},
+  ) =>
+    Checkpoints.proofState({
+      records,
+      applicable: { kinds: [], testable: true, agree: true, ...options },
+      sources: [],
+    });
+  const combined = [...first, ...other];
+  expect(check(combined)).toMatchObject({ state: "thin", why: "no-test-run" });
+  expect(
+    check(combined, { testable: false, untested: "Only visible." }).state,
+  ).toBe("proven");
+  expect(check(combined, { kinds: ["telemetry"] })).toMatchObject({
+    state: "thin",
+    absent: ["telemetry"],
+  });
+  expect(check(combined, { agree: false }).state).toBe("conflicting");
+  expect(
+    check([...combined, { ...other[0], currency: rebased }], { agree: false })
+      .state,
+  ).toBe("out-of-date");
+  expect(check([first[0], { kind: "log", currency: current }]).state).toBe(
+    "thin",
+  );
+  expect(
+    check(combined.map(({ kind, currency }) => ({ kind, currency }))).state,
+  ).toBe("proven");
 });
 
 /** A repository: A adds a.ts and b.ts; B changes a.ts; head C changes b.ts; S, off B, left the branch. */

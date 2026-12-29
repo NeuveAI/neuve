@@ -57,7 +57,7 @@ flowchart TD
     style KEY fill:#ffffff,stroke:#c8c8c8
 ```
 
-Precompute reads the committed range, commit subjects and bodies, and scope. Frame states the goal and up to five done-when conditions. Map groups the changed files by intent and checks that each retained file belongs to one group. Lockfiles and generated or vendored files that Map excludes form a code-only batch.
+Precompute reads the committed range, commit subjects and bodies, and scope. Frame states the goal and up to five done-when conditions. With a stated list, the same turn selects positions by the requested outcomes, priorities and exclusions for this part of the plan. Code retains the selected wording and identity in the plan's order. A failed selection leaves a gap. Without a stated list, Frame can infer provisional conditions. Map groups the changed files by intent and checks that each retained file belongs to one group. Lockfiles and generated or vendored files that Map excludes form a code-only batch.
 
 The plan task waits for Frame and Map. If the front task ends without a Map, it gives the run no readings.
 
@@ -66,7 +66,7 @@ The plan task waits for Frame and Map. If the front task ends without a Map, it 
 | Plan | Code packs changed sections into bounded reading groups within each Map batch. Groups run riskiest first. |
 | Assess | Assess records evidence for complexity and ease of validation, the requirements it can identify, and the gaps. It sees neither the goal nor the lane. |
 | Lane review | Lane review checks scope fit, correctness, risky edges and tests for its assigned sections. It may use its first two turns to read surrounding code. It starts once its group's Assess ends and weighs what Assess observed there (the impact entries and the requirements on the section's lines, never a level) beside the caller and test rows and search excerpts. It returns a verdict per section, what it checked and comments on lines those sections own. |
-| Verify | A fresh context checks defect claims and incoming defect, risk and question claims against pinned source and the cited plan requirement. Identical checks share a computation. A reviewer can report a claim on changed lines outside its reading group separately from its own verdicts. |
+| Verify | A fresh context checks each claim against pinned source and any cited condition. For defects, the remaining space carries whole stated conditions and exclusions from the same cycle record. A requested change by itself cannot justify an objection. A reviewer can report a defect, risk or question on another group's lines separately from its own verdicts. Identical checks share a computation. |
 | Decide | Code applies the lane rule and risk floors, forms units from sections of a file that share a lane, and uses the verified claims to decide which comments a request for changes rests on. The [batch and unit record](0007-batches-units-lanes-and-cycles.md) describes ownership and dispositions. |
 | Publish | A batch waits for its readings and the incoming checks registered before the publisher selects its input. A batch with a pending incoming check lets ready batches publish first. One publisher writes cumulative packets. Its publication chain tells the harness which batches are frozen. For any incoming claim left off the desk, the run log records its anchor and points to the answer and any stored check. |
 

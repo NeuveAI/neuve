@@ -13,7 +13,12 @@ import {
   type TaskOutcome,
   type TaskRuntime,
 } from "@earendil-works/pi-durable";
-import { Computations, Proofs } from "@neuve/records-core";
+import {
+  Checkpoints,
+  Computations,
+  type Conditions,
+  Proofs,
+} from "@neuve/records-core";
 import { SharedWork } from "@neuve/records-core/shared-work";
 import { Effect, Option } from "effect";
 import { blobStructures, structureKeyOf } from "../../blob-structure.ts";
@@ -30,6 +35,7 @@ import {
   type CrossBatchReport,
 } from "../cross-batch-claims.ts";
 import { Frame } from "../../frame.ts";
+import { conditionIntroductions } from "../../scope.ts";
 import { lsTree, readBlobs, type TreeEntry } from "../../git-objects.ts";
 import {
   captureOutlineSource,
@@ -61,11 +67,15 @@ import {
 } from "../../pipeline.ts";
 import {
   attachedByPath,
+  attachedPathsByCondition,
   conditionIdsOf,
+  conditionsFixed,
   packetConditions,
   cycleConditions,
+  qualifiedRows,
+  selectedSource,
 } from "../../conditions.ts";
-import type { RowBasis } from "../../proof-state.ts";
+import { requirementsForRow, type RowBasis } from "../../proof-state.ts";
 import {
   isRelationsGap,
   relationCallerPaths,
@@ -87,6 +97,7 @@ import {
   commentKey,
   metEvidence,
   reviewClaims,
+  type scopeGaps,
   type ClaimEvidence,
   type DefectEvidence,
 } from "../../readings/claims.ts";
@@ -273,14 +284,10 @@ export const readingStepInput = (
  */
 export const claimStepInput = (
   input: ReadingTaskInput,
-  claim: {
-    readonly key: string;
-    readonly answer: string;
-    readonly crossBatch?: CrossBatchReport;
-  },
+  claim: Omit<Claimed, "section">,
   evidence?: string,
 ): AgentStepInput => ({
-  kind: "verify-claim",
+  kind: claim.met ? "verify-met" : "verify-claim",
   params: {
     plan: input.planKey,
     group: input.group,
@@ -334,6 +341,7 @@ export type ReadingTaskResult = {
     readonly key: string;
     readonly section: string;
     readonly verifyKey: string | null;
+    readonly scopeGap?: keyof typeof scopeGaps;
     /** False when the cut-off (or the run's stop) kept its check from running: not reached. */
     readonly reached: boolean;
   }>;
@@ -406,6 +414,7 @@ const claimsIn = (stored: LaneReviewStored, plan: ReadingPlan) => {
 type Claimed = {
   readonly key: string;
   readonly section: string;
+  readonly met?: true;
   /** The stored Lane review output the claim was read from. */
   readonly answer: string;
   readonly crossBatch?: CrossBatchReport;
@@ -437,6 +446,7 @@ type ReadingCheckpoint =
       readonly phase: "claims";
       readonly read: number;
       readonly reread: number | null;
+      readonly keys?: Keys;
       readonly evidence?: string;
     }
   | {
@@ -556,6 +566,44 @@ export const remembered = async <V>(
 };
 
 type Run = StageServices["run"];
+
+const readConditions = (
+  ctx: Ctx,
+  run: Run,
+  signal?: AbortSignal,
+  afterFrame = true,
+) =>
+  remembered(
+    ctx,
+    afterFrame ? "conditions" : "conditions-before-frame",
+    (shared) => run(cycleConditions(ctx), shared),
+    signal,
+  );
+
+/** Share the original pinned words and their subjects across the review. */
+export const readConditionContext = (
+  ctx: Ctx,
+  run: Run,
+  signal?: AbortSignal,
+  request?: Conditions.InForce,
+) =>
+  remembered(
+    ctx,
+    "condition-introductions",
+    async (shared) =>
+      run(
+        withRecords(
+          ctx,
+          conditionIntroductions(
+            ctx.repository,
+            ctx.location,
+            request ?? (await readConditions(ctx, run, shared)),
+          ),
+        ),
+        shared,
+      ),
+    signal,
+  );
 
 export const readPlan = (
   ctx: Ctx,
@@ -1234,13 +1282,26 @@ export const listedProofs = (ctx: Ctx, run: Run, signal?: AbortSignal) =>
         withRecords(
           ctx,
           Proofs.list({ repository: ctx.repository, range: ctx.range }).pipe(
-            Effect.map((list) => list.records),
-            Effect.mapError((error) => ({
-              key: "proof-listing-failed",
-              kind: "proof-listing-failed",
-              detail: `Records could not list proof for this range due to "${error.message.replace(/\s+/g, " ").trim()}".`,
-            })),
-            Effect.result,
+            Effect.match({
+              onSuccess: ({ records, truncated }) => ({
+                records,
+                gap: truncated
+                  ? {
+                      key: "proof-listing-truncated",
+                      kind: "proof-listing-truncated",
+                      detail: `Records listed only the newest ${Proofs.LIST_MAX} proof records for this range. Older records were not listed.`,
+                    }
+                  : undefined,
+              }),
+              onFailure: (error) => ({
+                records: [],
+                gap: {
+                  key: "proof-listing-failed",
+                  kind: "proof-listing-failed",
+                  detail: `Records could not list proof for this range due to "${error.message.replace(/\s+/g, " ").trim()}".`,
+                },
+              }),
+            }),
           ),
         ),
         shared,
@@ -1253,29 +1314,25 @@ export const publicationScope = async (
   ctx: Ctx,
   run: Run,
   frameKey: string | undefined,
-  hasReadings: boolean,
   signal?: AbortSignal,
 ) => {
   const recorded = await run(cycleConditions(ctx), signal);
-  const listing =
-    hasReadings || recorded.conditions.length > 0
-      ? await listedProofs(ctx, run, signal)
-      : undefined;
+  const { records, gap } = await listedProofs(ctx, run, signal);
+  const noRows = recorded.conditions.length === 0;
+  // With no conditions every listed record still needs its reason for exclusion.
   const conditions =
-    recorded.conditions.length === 0 && recorded.omitted.conditions === 0
+    noRows && recorded.omitted.conditions === 0 && records.length === 0
       ? undefined
       : packetConditions(
           recorded,
-          frameKey === undefined
+          noRows || frameKey === undefined
             ? { doneWhen: [] }
             : await run(storedOutput(ctx, frameKey, Frame), signal),
-          listing?._tag === "Success" ? listing.success : [],
+          records,
         );
   return {
     ...(conditions === undefined ? {} : { conditions }),
-    ...(listing?._tag === "Failure"
-      ? { proofListingGap: listing.failure }
-      : {}),
+    ...(gap === undefined ? {} : { proofListingGap: gap }),
   };
 };
 
@@ -1290,11 +1347,11 @@ const proofsFor = async (
   ctx: Ctx,
   run: Run,
   paths: ReadonlyArray<string>,
+  afterFrame: boolean,
   signal?: AbortSignal,
 ): Promise<ReadonlyArray<ReadingProof>> => {
-  const listing = await listedProofs(ctx, run, signal);
-  if (listing._tag === "Failure" || listing.success.length === 0) return [];
-  const listed = listing.success;
+  const { records: listed } = await listedProofs(ctx, run, signal);
+  if (listed.length === 0) return [];
   const currency = await remembered(
     ctx,
     "currency",
@@ -1305,27 +1362,15 @@ const proofsFor = async (
       }),
     signal,
   );
-  // A scope item that names no condition in force (one the plan has since reworded, or a free
-  // label) is its recorder's own label: the record then serves by its words, as one that names
-  // nothing does. The run log says which records were read so, once a run.
-  const inForce = await remembered(
-    ctx,
-    "conditions",
-    (shared) => run(cycleConditions(ctx), shared),
-    signal,
-  );
+  // Assess can run before Frame settles inferred conditions. Its snapshot must never supply
+  // the list in force for Lane review or for the publication.
+  const inForce = await readConditions(ctx, run, signal, afterFrame);
   const conditions = new Set(
     inForce.conditions.map((condition) => condition.conditionId),
   );
+  const settled = afterFrame || conditionsFixed(ctx.cycleId, inForce);
   // The files each condition in force is attached to, by an earlier review.
-  const attachedPaths = new Map<string, Set<string>>();
-  for (const attachment of inForce.attached)
-    attachedPaths.set(
-      attachment.conditionId,
-      (attachedPaths.get(attachment.conditionId) ?? new Set()).add(
-        attachment.path,
-      ),
-    );
+  const attachedPaths = attachedPathsByCondition(inForce);
   const setAside = listed
     .filter(
       (proof) =>
@@ -1340,7 +1385,7 @@ const proofsFor = async (
       .filter((row) => row.type === "conditions.set-aside")
       .flatMap((row) => row["proofIds"] as ReadonlyArray<string>),
   );
-  if (setAside.some((id) => !logged.has(id)))
+  if (afterFrame && setAside.some((id) => !logged.has(id)))
     ctx.log.write({
       type: "conditions.set-aside",
       cycleId: ctx.cycleId,
@@ -1351,6 +1396,7 @@ const proofsFor = async (
   for (const proof of listed) {
     const byPath: Record<string, string> = {};
     const scopeItem = proof.requirement.scopeItem;
+    if (settled && scopeItem != null && !conditions.has(scopeItem)) continue;
     const alsoAttached = [
       ...(scopeItem == null ? [] : (attachedPaths.get(scopeItem) ?? [])),
     ];
@@ -1376,11 +1422,7 @@ const proofsFor = async (
       id: proof.id,
       kind: proof.kind,
       requirement: proof.requirement.text,
-      scopeItem:
-        proof.requirement.scopeItem != null &&
-        conditions.has(proof.requirement.scopeItem)
-          ? proof.requirement.scopeItem
-          : null,
+      scopeItem,
       currency: byPath,
     });
   }
@@ -1391,26 +1433,38 @@ const proofsFor = async (
  * The done-when rows each file of the range may be judged on: a Map group's done-when links, then
  * the in-force conditions an earlier review attached on the file (`attached`, by path) that no
  * group of the file links, in the Frame's order, whether or not the file changed since. Each row
- * has its id and text from the Frame. A Lane review judges no requirement: nothing of an Assess
- * answer ever reaches it.
+ * has its id and text from the Frame. The checks kept with a row are for code alone.
  */
 const rowsOf = (
   frame: Frame,
   map: ReviewMap,
   conditionIds: ReadonlyMap<string, string>,
   attached: ReadonlyMap<string, ReadonlySet<string>>,
+  requirements: ReadonlyMap<string, RowBasis["requirements"]>,
+  proofs: ReadonlyArray<ReadingProof>,
 ) => {
   const rows = new Map<string, Array<RowBasis>>();
+  const listed = new Map(proofs.map((p) => [p.id, p]));
   const add = (path: string, row: Frame["doneWhen"][number]) => {
     const held = rows.get(path) ?? [];
     const conditionId = conditionIds.get(row.id);
-    if (!held.some((entry) => entry.row === row.id))
-      held.push({
-        row: row.id,
-        text: row.text,
-        ...(conditionId === undefined ? {} : { conditionId }),
-        requirements: [],
-      });
+    if (held.some((entry) => entry.row === row.id)) return;
+    const basis = {
+      row: row.id,
+      text: row.text,
+      conditionId,
+    };
+    held.push({
+      ...basis,
+      requirements: requirementsForRow(
+        basis,
+        requirements.get(path) ?? [],
+        (id) => {
+          const proof = listed.get(id);
+          return proof?.currency[path] === undefined ? undefined : proof;
+        },
+      ),
+    });
     rows.set(path, held);
   };
   for (const group of map.groups)
@@ -1455,31 +1509,54 @@ export const assessOf = async (
   signal?: AbortSignal,
 ): Promise<Map<string, AssessJudgement | undefined>> => {
   const out = new Map<string, AssessJudgement | undefined>();
+  const inForce = await readConditions(ctx, run, signal);
   for (const key of keys) {
     const stored = await run(storedOutput(ctx, key, AssessStored), signal);
-    for (const { key: section, outcome } of assessOutcomes(stored, plan))
+    for (const { key: section, outcome } of assessOutcomes(
+      stored,
+      plan,
+      inForce.conditions,
+    ))
       if (outcome.judged) out.set(section, outcome.judgement);
   }
   return out;
 };
 
-/** What a Lane review is shown of its group's Assess, per section, from the stored outputs named. */
+/** Keep the requirements for code's file checks separate from the text shown to Lane review. */
 export const assessedOf = async (
   ctx: Ctx,
   run: Run,
   plan: ReadingPlan,
   hunks: ReadonlyMap<string, ManifestHunk>,
   keys: ReadonlyArray<string>,
+  conditions: Checkpoints.PlacedSection["conditions"] = [],
   signal?: AbortSignal,
-): Promise<Map<string, AssessText>> => {
+) => {
   const sections = new Map(plan.sections.map((s) => [s.key, s]));
-  const out = new Map<string, AssessText>();
+  const assessed = new Map<string, AssessText>();
+  const files = new Map<
+    string,
+    Checkpoints.PlacedSection<
+      AssessJudgement["easeOfValidation"]["requirements"][number]
+    >[]
+  >();
   for (const [key, judgement] of await assessOf(ctx, run, plan, keys, signal)) {
     const section = sections.get(key);
-    if (judgement !== undefined && section !== undefined)
-      out.set(key, assessTextOf(judgement, { section, hunks }));
+    if (judgement === undefined || section === undefined) continue;
+    assessed.set(key, assessTextOf(judgement, { section, hunks }));
+    const held = files.get(section.path) ?? [];
+    held.push({
+      entry: { key, assess: judgement },
+      ownedRanges: ownedRangesOf(section, hunks),
+      conditions,
+    });
+    files.set(section.path, held);
   }
-  return out;
+  const { guided } = Checkpoints.requirementPlacement([...files.values()]);
+  const requirements = new Map(
+    [...files.keys()].map((path, i) => [path, guided(i)]),
+  );
+  return { assessed, requirements };
 };
 
 /**
@@ -1498,6 +1575,13 @@ export const readingStep = async (
   const { params } = input;
   const plan = await readPlan(ctx, run, params.plan, signal);
   const manifest = await readManifest(ctx, run, params.manifest, signal);
+  const frameOf = (key: string) =>
+    remembered(
+      ctx,
+      `frame:${key}`,
+      (shared) => run(storedOutput(ctx, key, Frame), shared),
+      signal,
+    );
   // A step of a run with hybrid search keys apart even where it was shown nothing found, so the
   // two kinds of run never reuse each other's answers.
   // Two returns, not one conditional, so the reader registry's audit follows the step's schema.
@@ -1524,6 +1608,13 @@ export const readingStep = async (
       ),
       p.effort,
     );
+  const claimScope = async (p: KindParams<"verify-claim">) => {
+    if (p.crossBatch && p.crossBatch.comment.kind !== "defect") return;
+    return {
+      ...(await readConditionContext(ctx, run, signal)),
+      frame: p.frame === undefined ? undefined : await frameOf(p.frame),
+    };
+  };
   const verifyClaim = async (
     p: KindParams<"verify-claim">,
     section: string,
@@ -1531,7 +1622,7 @@ export const readingStep = async (
     reading: { readonly text: string },
     found?: ReadonlyArray<FoundRow>,
     cited: ReadonlyArray<Anchor> = [],
-    doneWhen?: DefectEvidence["doneWhen"],
+    row?: string | null,
   ) => {
     const anchors = [
       ...new Map(
@@ -1548,7 +1639,15 @@ export const readingStep = async (
             claimEvidence(ctx.repository, anchors, await view()),
             signal,
           );
-    return check(p, section, { comment, reading, evidence, found, doneWhen });
+    const scope = await claimScope(p);
+    return check(p, section, {
+      comment,
+      reading,
+      evidence,
+      found,
+      doneWhen: scope?.frame?.doneWhen.find(({ id }) => id === row),
+      ...scope,
+    });
   };
   if (input.kind === "verify-claim" && input.params.crossBatch !== undefined) {
     const { comment, section } = input.params.crossBatch;
@@ -1603,26 +1702,29 @@ export const readingStep = async (
         .flatMap((file) => file.rows)
         .find((row) => row.row === claim.answer.row);
       if (row === undefined) throw new Error("Missing done-when condition");
-      const listing = await listedProofs(ctx, run, signal);
-      if (listing._tag === "Failure") throw new Error(listing.failure.detail);
+      const { records, gap } = await listedProofs(ctx, run, signal);
+      if (gap?.kind === "proof-listing-failed") throw new Error(gap.detail);
       const excerpts = await run(
         withRecords(
           ctx,
           Effect.forEach(claim.proofIds, (id) =>
-            metEvidence(id, listing.success),
+            metEvidence(id, records, row.text),
           ),
         ),
         signal,
       );
-      return check(p, section, { met: claim, condition: row.text, excerpts });
+      const scope =
+        row.conditionId === undefined && p.frame === undefined
+          ? undefined
+          : await claimScope(p);
+      return check(p, section, {
+        met: claim,
+        condition: row.text,
+        ...scope,
+        ...(scope?.request && selectedSource(scope)(row.text, row.conditionId)),
+        excerpts,
+      });
     }
-    const row = claim.comment.row;
-    const doneWhen =
-      p.frame === undefined || row === null
-        ? undefined
-        : (await run(storedOutput(ctx, p.frame, Frame), signal)).doneWhen.find(
-            ({ id }) => id === row,
-          );
     const keys = new Set(group.keys);
     const sections = plan.sections.filter(({ key }) => keys.has(key));
     const only = new Set([section]);
@@ -1669,10 +1771,16 @@ export const readingStep = async (
       reading,
       sectionEvidence(evidence, section).found,
       cited,
-      doneWhen,
+      claim.comment.row,
     );
   }
-  const proofs = await proofsFor(ctx, run, group.paths, signal);
+  const proofs = await proofsFor(
+    ctx,
+    run,
+    group.paths,
+    input.kind === "lane-review",
+    signal,
+  );
   const only = input.params.part === "reread" ? input.params.only : undefined;
   // Scope and tests, as the run's configuration froze it: the two readings' own steps (a read and
   // its re-read) render and answer with it; a claim check above never does.
@@ -1720,21 +1828,17 @@ export const readingStep = async (
       ),
     );
   const p = input.params;
-  const frame = await run(storedOutput(ctx, p.frame, Frame), signal);
+  const frame = await frameOf(p.frame);
   const map = await run(storedOutput(ctx, p.map, ReviewMap), signal);
-  const inForce = await remembered(
-    ctx,
-    "conditions",
-    (shared) => run(cycleConditions(ctx), shared),
-    signal,
-  );
+  const inForce = await readConditions(ctx, run, signal);
   const lookups = lookupContext(ctx, await view());
-  const assessed = await assessedOf(
+  const { assessed, requirements } = await assessedOf(
     ctx,
     run,
     plan,
     hunks,
     p.assess ?? [],
+    inForce.conditions,
     signal,
   );
   const budget: ReturnType<typeof readingBudget> = readingBudget(
@@ -1764,6 +1868,8 @@ export const readingStep = async (
               map,
               conditionIdsOf(frame, inForce),
               attachedByPath(inForce),
+              requirements,
+              proofs,
             ),
             assessed,
             only,
@@ -1772,7 +1878,10 @@ export const readingStep = async (
           }),
           goal: {
             goal: frame.goal,
-            doneWhen: frame.doneWhen.map(({ id, text }) => ({ id, text })),
+            doneWhen: qualifiedRows(
+              frame,
+              await readConditionContext(ctx, run, signal, inForce),
+            ),
           },
           tools: budget.tools,
           readingChars: LANE_REVIEW_READING_CHARS,
@@ -2227,13 +2336,12 @@ export const readingTask = (
         cause: second.state === "failed" ? "failed" : "not-reached",
       });
     }
-    const claimRecords: Array<StageRecord | undefined> = [];
+    const claimOutcomes: Array<TaskOutcome<StageRecord> | undefined> = [];
     for (const claim of claims)
-      claimRecords.push(
-        claim.task === null
-          ? undefined
-          : settledRecord(await outcomeOf(claim.task)),
+      claimOutcomes.push(
+        claim.task === null ? undefined : await outcomeOf(claim.task),
       );
+    const claimRecords = claimOutcomes.map(settledRecord);
     return {
       kind: input.kind,
       group: input.group,
@@ -2242,7 +2350,14 @@ export const readingTask = (
       ),
       claims: claims.map((claim, at) => {
         const record = claimRecords[at];
+        const gap = failureLabel(claimOutcomes[at]);
         return {
+          ...(gap === "MissingDigest" ||
+          gap === "MissingPlan" ||
+          gap === "IncompleteList" ||
+          gap === "ScopeTooLarge"
+            ? { scopeGap: gap }
+            : {}),
           key: claim.key,
           section: claim.section,
           verifyKey:
@@ -2343,7 +2458,12 @@ export const readingTask = (
           !notJudged.has(section) &&
           !claims.some((held) => held.key === claim.key)
         )
-          claims.push({ key: claim.key, section, answer: key });
+          claims.push({
+            key: claim.key,
+            section,
+            answer: key,
+            ...("answer" in claim ? { met: true } : {}),
+          });
     }
     if (cross.length === 0) return claims;
     // A stored reading task may carry the front task in place of its Map key.
@@ -2758,6 +2878,7 @@ export const readingTask = (
             phase: "claims",
             read: at.read,
             reread: reread ?? null,
+            ...(at.keys === undefined ? {} : { keys: at.keys }),
             ...(at.evidence === undefined ? {} : { evidence: at.evidence }),
           }),
           context,
@@ -2766,7 +2887,11 @@ export const readingTask = (
       claims: async (task, runtime, context) => {
         using _phaseSpan = span(runtime, "claims", task.input.kind);
         const at = task.state.checkpoint;
-        const claims = await claimsOf(task.input, runtime, context);
+        const input =
+          at.keys === undefined
+            ? task.input
+            : { ...task.input, frameKey: at.keys.frame, mapKey: at.keys.map };
+        const claims = await claimsOf(input, runtime, context);
         // Past the cut-off no check is started: those claims are recorded as not reached.
         const late = runtime.now() >= task.input.cutoffAt;
         await start(
@@ -2776,7 +2901,7 @@ export const readingTask = (
             ? []
             : claims.map((claim) => ({
                 name: `claim.${claim.key}`,
-                input: claimInput(task.input, claim, at.evidence),
+                input: claimInput(input, claim, at.evidence),
                 ...(claim.crossBatch === undefined
                   ? {}
                   : { crossBatch: claim.crossBatch }),
