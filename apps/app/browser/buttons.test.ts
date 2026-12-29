@@ -248,7 +248,7 @@ describeAce("Ace's buttons", (use, ace) => {
 		await page.press("button", "Channel long");
 		await page.find("tab", "long");
 		await page.rest();
-		await page.press("generic", "Message");
+		await page.press("textbox", "Message");
 		await page.type("push");
 		ace().play([{ tool: "bash", args: { command: "git push origin main" }, id: "refused" }, { text: "Done" }]);
 		await page.key("Enter");
@@ -365,7 +365,7 @@ describeAce("Ace's buttons", (use, ace) => {
 		await page.find("tab", "long");
 		await page.rest();
 		ace().play([{ text }]);
-		await page.press("generic", "Message");
+		await page.press("textbox", "Message");
 		await page.type("explain");
 		await page.key("Enter");
 		await page.wait("the reply", async () => (await heights()).length === 1);
