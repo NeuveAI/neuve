@@ -3226,7 +3226,7 @@ test("Verify keeps the recorded subject separate from the observed result", () =
   );
   const check = (
     kind: "met" | "defect",
-    lead?: string,
+    lead?: string | Map<string, string>,
     exclusion = "",
     section = "Out of scope",
     source: "request-digest" | "checklist" = "request-digest",
@@ -3235,7 +3235,10 @@ test("Verify keeps the recorded subject separate from the observed result", () =
       key: met.key,
       section: "greet",
       turnLimit: 1,
-      introductions: new Map(lead === undefined ? [] : [[from, lead]]),
+      introductions:
+        lead instanceof Map
+          ? lead
+          : new Map(lead === undefined ? [] : [[from, lead]]),
       request: {
         branchCycle: 1,
         writtenAt: "cycle-open" as const,
@@ -3291,7 +3294,17 @@ test("Verify keeps the recorded subject separate from the observed result", () =
   const local = "Reject empty names for local callers only.";
   const hosted = "Reject empty names for hosted callers only.";
   const excluded = "Changes to the hosted caller.";
+  const supplied = (assignment: string) =>
+    new Map([
+      [from, ""],
+      ["assignment.md", assignment],
+    ]);
   for (const kind of ["met", "defect"] as const) {
+    const assigned = check(kind, supplied(local));
+    expect(assigned.spec.task).toContain(
+      "Scope [File 2 · assignment.md]: " + local,
+    );
+    expect(keyOf(assigned)).not.toBe(keyOf(check(kind, supplied(hosted))));
     const step = check(kind, local);
     expect(step.spec.task).toContain("Scope: " + local);
     expect(keyOf(step)).toBe(keyOf(check(kind, local)));
@@ -3329,6 +3342,9 @@ test("Verify keeps the recorded subject separate from the observed result", () =
   expect(() => check("met", hosted.repeat(VERIFY_INPUT_CHARS / 10))).toThrow(
     "full scope did not fit",
   );
+  expect(() =>
+    check("met", supplied(hosted.repeat(VERIFY_INPUT_CHARS / 10))),
+  ).toThrow("full scope did not fit");
   const source = check("defect").spec.task;
   expect(source).toContain("2: if (!name) exit(2)");
   expect(source).toContain("[Some request clauses omitted.]");

@@ -442,15 +442,12 @@ const requestClauses = (p: ClaimEvidence): RequestClause[] => {
   if (met && !subject) return [];
   const path = subject?.sourceRef?.path;
   const doneWhen = met ? undefined : p.doneWhen;
-  const qualify = sourceQualifier({
-    conditions: stated,
-    outOfScope: request.outOfScope,
-  });
-  const rows = subject ? [subject] : stated;
-  const origins = new Set(
-    rows.flatMap(({ sourceRef }) => (sourceRef ? [sourceRef.path] : [])),
+  const qualify = sourceQualifier(
+    { conditions: stated, outOfScope: request.outOfScope },
+    undefined,
+    p.introductions?.keys(),
   );
-  const missing = rows.find(
+  const missing = stated.find(
     (row) =>
       (row.source === "request-digest" || row.source === "checklist") &&
       (!row.sourceRef || !p.introductions?.has(row.sourceRef.path)),
@@ -459,11 +456,10 @@ const requestClauses = (p: ClaimEvidence): RequestClause[] => {
     throw new IncompleteScope(
       missing.source === "request-digest" ? "MissingDigest" : "MissingPlan",
     );
-  const scope = [...origins].flatMap((file) => {
-    const intro = p.introductions?.get(file);
+  const scope = [...(p.introductions ?? [])].flatMap(([file, intro]) => {
     if (!intro) return [];
     const label =
-      origins.size === 1
+      p.introductions?.size === 1
         ? ""
         : ` [${qualify({ text: intro, sourceRef: { path: file, section: null, sectionId: null } })}]`;
     return [`Scope${label}: ${oneLine(intro)}\n`];
@@ -493,20 +489,18 @@ const requestClauses = (p: ClaimEvidence): RequestClause[] => {
         : labels[unselectedAt(frame, position)];
       return [`${label}: ${line(condition)}`];
     }),
-    ...request.outOfScope
-      .filter((row) => !path || !row.sourceRef || row.sourceRef.path === path)
-      .map((row) => {
-        const heading = subject?.sourceRef?.section;
-        const excluded = row.sourceRef?.section;
-        const same =
-          path &&
-          row.sourceRef?.path === path &&
-          (excluded === "Out of scope" ||
-            (heading?.endsWith(" · Done when") &&
-              excluded ===
-                heading.slice(0, -"Done when".length) + "Out of scope"));
-        return `Excluded: ${same ? oneLine(row.text) + "\n" : line(row)}`;
-      }),
+    ...request.outOfScope.map((row) => {
+      const heading = subject?.sourceRef?.section;
+      const excluded = row.sourceRef?.section;
+      const same =
+        path &&
+        row.sourceRef?.path === path &&
+        (excluded === "Out of scope" ||
+          (heading?.endsWith(" · Done when") &&
+            excluded ===
+              heading.slice(0, -"Done when".length) + "Out of scope"));
+      return `Excluded: ${same ? oneLine(row.text) + "\n" : line(row)}`;
+    }),
     ...scope,
     ...(missing ||
     (!met && request.omitted.conditions) ||

@@ -1099,9 +1099,8 @@ const selectedLocalScope = (cycleId: string) =>
   );
 
 /**
- * The words around a checklist can qualify it without appearing in its headings.
- * Read only the pinned copy from the cycle that stated it. A later read has no such pin.
- * A list with no surrounding prose is distinct from a missing source.
+ * Any file the person supplied can qualify the others. Read the opening selection as one
+ * pinned request. An incomplete selection has no entry, unlike a list with no further prose.
  */
 export const conditionIntroductions = (
   repository: string,
@@ -1113,20 +1112,20 @@ export const conditionIntroductions = (
     const cycleId = held.statedIn;
     if (!cycleId || held.writtenAt !== "cycle-open") return introductions;
     const pins = yield* selectedLocalScope(cycleId);
-    if (!pins) return introductions;
-    const paths = new Set(held.conditions.map((row) => row.sourceRef?.path));
-    const named = pins.sources.filter((s) => paths.has(s.path));
+    if (!pins || pins.omitted) return introductions;
     const blobs = yield* readBlobs(
       repository,
-      named.flatMap((s) => (s.kind === "repository-document" ? [s.blob] : [])),
+      pins.sources.flatMap((s) =>
+        s.kind === "repository-document" ? [s.blob] : [],
+      ),
     ).pipe(Effect.orElseSucceed(() => new Map<string, Uint8Array>()));
-    for (const pin of named) {
-      if (pin.kind === "gap") continue;
+    for (const pin of pins.sources) {
+      if (pin.kind === "gap") return new Map<string, string>();
       const { text } =
         pin.kind === "working-file"
           ? heldLocalText({ location, cycleId }, pin.sourceId, pin.sha256)
           : gitBlobText(pin.blob, blobs.get(pin.blob));
-      if (text === undefined) continue;
+      if (text === undefined) return new Map<string, string>();
       const lists = {
         conditions: held.conditions.filter(
           (row) => row.sourceRef?.path === pin.path,
@@ -1135,6 +1134,7 @@ export const conditionIntroductions = (
           (row) => row.sourceRef?.path === pin.path,
         ),
       };
+      const rows = [...lists.conditions, ...lists.outOfScope];
       const lines = text.split("\n");
       const context = sectionsOf("S1", text).flatMap(
         ({ startLine, endLine, title }, i) => {
@@ -1145,9 +1145,10 @@ export const conditionIntroductions = (
             i === 0 &&
             title &&
             (isRequestDigest(text) ||
-              [...lists.conditions, ...lists.outOfScope].every((row) =>
-                row.sourceRef?.section?.startsWith(title + " · "),
-              ))
+              (rows.length > 0 &&
+                rows.every((row) =>
+                  row.sourceRef?.section?.startsWith(title + " · "),
+                )))
           )
             return part.slice(1);
           return part;

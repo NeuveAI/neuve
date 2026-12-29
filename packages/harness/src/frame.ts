@@ -355,6 +355,7 @@ export const recordedRows = (
 export const sourceQualifier = (
   { conditions, outOfScope }: FrameLists,
   listed?: ScopeSnapshot["sources"],
+  supplied?: Iterable<string>,
 ) => {
   const paths = [
     ...new Set(
@@ -363,6 +364,8 @@ export const sourceQualifier = (
       ),
     ),
   ].sort();
+  // Keep the row labels used by Map and Lane. A file with no rows can still assign the work.
+  const files = [...new Set([...paths, ...(supplied ?? [])])];
   const named =
     paths.length === 1 &&
     listed?.some(
@@ -377,7 +380,7 @@ export const sourceQualifier = (
     const path = sourceRef?.path;
     if (!path || named) return oneLine(heading);
     const file = win32.isAbsolute(path) ? win32.basename(path) : path;
-    if (paths.length === 1) {
+    if (paths.length === 1 && paths[0] === path) {
       return oneLine(
         !heading || heading === "Done when" || heading === "Out of scope"
           ? file
@@ -385,7 +388,7 @@ export const sourceQualifier = (
       );
     }
     return oneLine(
-      `File ${paths.indexOf(path) + 1} · ${file}${heading ? ` · ${heading}` : ""}`,
+      `File ${files.indexOf(path) + 1} · ${file}${heading ? ` · ${heading}` : ""}`,
     );
   };
 };
@@ -426,7 +429,9 @@ export const frameTask = (
     let room = FRAME_SCOPE_TOKENS;
     const carried: string[] = [];
     if (o.carried) {
-      const qualify = sourceQualifier(o);
+      if (!o.carried.size)
+        carried.push("The earlier plan's context is unavailable.");
+      const qualify = sourceQualifier(o, undefined, o.carried.keys());
       for (const [path, text] of o.carried) {
         if (!text) continue;
         const plan = qualify({

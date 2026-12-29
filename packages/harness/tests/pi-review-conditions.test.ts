@@ -1436,7 +1436,7 @@ test("the seventh stated condition carries its own proof to Verify and publicati
 
 // Neither the recorded words nor the proof IDs change when a different subject
 // inherits the line. An observation about the first subject cannot prove the second.
-test.each(["heading", "file", "single plan", "directory"] as const)(
+test.each(["heading", "file", "single plan", "directory", "caller"] as const)(
   "a met check follows the assigned %s and reuses only the same assignment",
   async (by) => {
     const where = join(directory, `met-${by}`);
@@ -1450,6 +1450,7 @@ test.each(["heading", "file", "single plan", "directory"] as const)(
       const local = subject === "local";
       const path = (file: string) =>
         by === "directory" ? `${file}/plan.md` : `/private/${file}.md`;
+      const assignment = `Check only the ${subject} callers.`;
       const heading = `Acceptance for ${subject} callers`;
       const result = await runReview({
         directory: where,
@@ -1461,16 +1462,16 @@ test.each(["heading", "file", "single plan", "directory"] as const)(
         message: "Greet the caller named in the plan's file or heading.",
         configure: async (input) => {
           const records = input.records as unknown as Records;
+          const named = by === "heading" || by === "caller" ? "plan" : subject;
           const plans = {
-            [path(by === "heading" ? "plan" : subject)]:
+            [path(named)]:
               `## ${by === "heading" ? heading : "Done when"}\n- ${STATED[0]}`,
-            ...(by === "file"
-              ? {
-                  [path(local ? "hosted" : "local")]:
-                    "## Out of scope\n- Change the help page.",
-                }
-              : {}),
           };
+          if (by === "file")
+            plans[path(local ? "hosted" : "local")] =
+              "## Out of scope\n- Change the help page.";
+          // A separate assignment can have the same basename as the checklist.
+          if (by === "caller") plans["/other/plan.md"] = assignment;
           const stated = await pinPlans(records, origin, input, plans);
           const [current] = await openOnBranch(records, origin, input, stated);
           await openOnBranch(records, cycleId, input, []);
@@ -1507,7 +1508,9 @@ test.each(["heading", "file", "single plan", "directory"] as const)(
           rows: () => [greetingRow("D1", cites)],
           verify: (messages) => {
             const results = resultsOf(messages);
-            return textOf(messages).includes("hosted")
+            // The other file's exclusion must not change the subject of D1.
+            const target = by === "file" ? "hosted.md · Done when" : "hosted";
+            return textOf(messages).includes(target)
               ? results.map(() => ({ excerpt: "", outcome: "unobserved" }))
               : results;
           },
@@ -1536,21 +1539,38 @@ test.each(["heading", "file", "single plan", "directory"] as const)(
           ? `plan.md · ${heading}`
           : by === "file"
             ? `File ${local ? 2 : 1} · ${subject}.md · Done when`
-            : by === "directory"
-              ? `${subject}/plan.md`
-              : `${subject}.md`;
+            : by === "caller"
+              ? "plan.md"
+              : by === "directory"
+                ? `${subject}/plan.md`
+                : `${subject}.md`;
       expect(sent("assess.").join("")).not.toContain(label);
       if (i !== 2)
         for (const stage of ["frame", "map", "lane-review."])
           expect(sent(stage).join("")).toContain(label);
       const checks = sent("verify.claim.");
       expect(checks).toHaveLength(i === 2 ? 0 : 1);
+      if (by === "caller" && i !== 2) {
+        expect(sent("frame").join("")).toContain(assignment);
+        expect(sent("frame").join("")).toContain("File 2 · plan.md");
+        expect(sent("frame").join("")).not.toContain("/other/");
+        expect(sent("assess.").join("")).not.toContain(assignment);
+        expect(checks[0]).toContain("Scope [File 2 · plan.md]: " + assignment);
+        expect(checks[0]).not.toContain("/other/");
+      }
+      if (by === "file" && i !== 2)
+        expect(checks[0]).toContain(
+          `Excluded: [File ${local ? "1 · hosted" : "2 · local"}.md · Out of scope] Change the help page.`,
+        );
       for (const task of checks) observed.push([task, label]);
     }
     for (const [task, label] of observed) {
       expect(task).toContain("src/greet.ts\nD1 [" + label + "] " + STATED[0]);
       expect(task).not.toContain("/private/");
-      expect(task).not.toContain("Change the help page.");
+      if (by === "file") {
+        expect(task).not.toContain("Excluded: Change the help page.");
+        expect(task.split("Change the help page.")).toHaveLength(2);
+      } else expect(task).not.toContain("Change the help page.");
       expect(task).toContain("PASS local command greets Ada");
       expect(task).toContain("local command printed Hi Ada");
     }
@@ -3017,6 +3037,7 @@ const exactConditions = async (
     checks,
     rows,
     unit,
+    packet,
     gapDetails,
     cited,
     result,
@@ -3279,7 +3300,7 @@ test.each([
 // set, even two good results cannot speak for a third candidate left out of Verify.
 test("a condition with no matching requirement cannot credit an unoffered record", async () => {
   const text = "The greeting names Ada.";
-  const { rows, cited, checks, gapDetails } = await exactConditions(
+  const { rows, cited, checks, gapDetails, packet } = await exactConditions(
     "unoffered-telemetry",
     [text, "A separate condition."],
     {
@@ -3291,9 +3312,18 @@ test("a condition with no matching requirement cannot credit an unoffered record
   );
   expect(checks).toBe(1);
   expect(rows[0]!.gaps).toMatchObject([{ reason: "unconfirmed" }]);
-  expect(gapDetails).toContain(
-    `The check could not confirm the condition "${text}", so it reads no evidence. Some linked records have no inspection result.`,
+  const detail = `The check could not confirm the condition "${text}", so it reads no evidence. Some linked records have no inspection result.`;
+  expect(gapDetails).toContain(detail);
+  // Grouping the events under the condition must keep the actual reason visible once.
+  const lines = describePacket(packet);
+  const at = lines.findIndex((line) =>
+    line.startsWith(
+      "    The claim check did not confirm the claim. Affected units:",
+    ),
   );
+  expect(at).toBeGreaterThan(-1);
+  expect(lines[at + 1]).toBe("          " + detail);
+  expect(lines.join("\n").split(detail)).toHaveLength(2);
   expect(rows[0]!.units[0]).toMatchObject({
     status: "no-evidence",
     proofState: "thin",

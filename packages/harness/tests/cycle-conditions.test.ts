@@ -32,6 +32,7 @@ import {
 import { conditionsJudged, overallFigure } from "../src/conditions.ts";
 import { defaultConfig } from "../src/config.ts";
 import { requestReview } from "../src/request.ts";
+import { keepScopeText } from "../src/scope-storage.ts";
 import {
   conditionIntroductions,
   keepLocalScope,
@@ -1361,14 +1362,21 @@ test("a named file whose first heading is Request digest is recorded as the requ
   const { repository, location, run } = repo;
   writeFileSync(join(repository, "request.md"), digest);
   writeFileSync(join(repository, "plan.md"), plan);
+  const assignment = "# Local callers only";
+  writeFileSync(join(repository, "assignment.md"), assignment);
   repo.git("add", "plan.md");
   const baseOid = repo.commit("commit the plan");
   const read = await run(
-    readLocalScope(repository, baseOid, ["request.md", "plan.md"]),
+    readLocalScope(repository, baseOid, [
+      "request.md",
+      "plan.md",
+      "assignment.md",
+    ]),
   );
   expect(read.sources.map((s) => s.kind)).toEqual([
     "working-file",
     "repository-document",
+    "working-file",
   ]);
   const stated = statedScope(read);
   expect(
@@ -1419,6 +1427,7 @@ test("a named file whose first heading is Request digest is recorded as the requ
           .replace("owner@example.com", "<email>"),
       ],
       ["plan.md", ""],
+      ["assignment.md", assignment],
     ]),
   );
   expect(
@@ -1429,6 +1438,20 @@ test("a named file whose first heading is Request digest is recorded as the requ
       }),
     ),
   ).toEqual(new Map());
+  // A file with no rows can still limit the subject. It cannot silently disappear.
+  const part = read.sources[2];
+  if (part?.kind !== "working-file") throw new Error("Missing assignment");
+  await run(
+    keepScopeText(
+      location,
+      opened.cycleId,
+      part.sourceId,
+      "A different assignment.",
+    ),
+  );
+  expect(await run(conditionIntroductions(repository, location, held))).toEqual(
+    new Map(),
+  );
 });
 
 // The same two sentences can describe opposite callers when just the neighbouring
