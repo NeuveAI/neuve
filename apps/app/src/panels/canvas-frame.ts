@@ -72,17 +72,19 @@ function connect(port: MessagePort) {
 	const tell = (message: FromFrame) => port.postMessage(JSON.stringify(message));
 	const fail = (cause: unknown) => tell({ kind: "error", text: cause instanceof Error ? cause.message : String(cause) });
 	let archived = false;
-	/** What everyone had when the pointer, and when a key, went down, until it is lifted. */
-	const began: { pointer?: Panel["state"]; key?: Panel["state"] } = {};
+	/** What everyone had when the pointer, and when a key, went down, with what was changed here since, until it is lifted. */
+	const began = new Map<"pointer" | "key", Panel["state"]>();
 	// A value put back to where it began, or to what everyone has, is no longer tried, so that others' changes show.
 	const preview = (ops: RequestedOp[]) => {
-		const back = [store.get(held), began.pointer, began.key].some((state) => state && equal(applied(state, ops), state));
+		// A state the ops cannot be made on, as it is from before the value was added, comes back as the same object.
+		const back = [store.get(held), ...began.values()].some((state) => applied(state, ops) !== state && equal(applied(state, ops), state));
 		if (!archived) store.set(tried, back ? [] : ops);
 	};
 	const change = (text: string, ops: RequestedOp[]) => {
 		if (archived) return;
 		tell({ kind: "change", text, ops });
 		store.set(held, (state) => applied(state, ops));
+		for (const [hand, state] of began) began.set(hand, applied(state, ops));
 		store.set(tried, []);
 	};
 
@@ -109,14 +111,10 @@ function connect(port: MessagePort) {
 		}
 	};
 
-	addEventListener("pointerdown", () => {
-		began.pointer = store.get(held);
-	}, true);
-	addEventListener("keydown", () => {
-		began.key ??= store.get(held);
-	}, true);
-	for (const type of ["pointerup", "lostpointercapture"]) addEventListener(type, () => delete began.pointer);
-	for (const type of ["keyup", "blur"]) addEventListener(type, () => delete began.key);
+	addEventListener("pointerdown", ({ isPrimary }) => isPrimary && began.set("pointer", store.get(held)), true);
+	addEventListener("keydown", () => began.has("key") || began.set("key", store.get(held)), true);
+	for (const type of ["pointerup", "lostpointercapture"] as const) addEventListener(type, ({ isPrimary }) => isPrimary && began.delete("pointer"));
+	for (const type of ["keyup", "blur"]) addEventListener(type, () => began.delete("key"));
 	document.addEventListener("dragover", refuseLink);
 	body.addEventListener("pointerover", ({ target }) => {
 		if (target instanceof Element) tell({ kind: "part", part: target.closest<HTMLElement>("[data-part]")?.dataset.part });

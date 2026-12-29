@@ -171,6 +171,12 @@ describeAce("A live canvas", (use, ace) => {
 			await second.press("button", "Channel other");
 			await second.text("20 GB");
 			let size = 20;
+			// Bringing the second window to the front would end a drag in the first, so its key is sent inside it.
+			const raise = async () => {
+				for (const type of ["keydown", "keyup"])
+					await second.inside("Store", `document.querySelector("input[type=range]").dispatchEvent(new KeyboardEvent("${type}", { key: "ArrowRight", bubbles: true, cancelable: true }))`);
+				await second.text(`${++size} GB`);
+			};
 			for (const giveUp of ["Escape", "back"] as const) {
 				await first.tab.front();
 				const { x, y } = await first.find("slider", "Cache size");
@@ -178,11 +184,7 @@ describeAce("A live canvas", (use, ace) => {
 				await mouse("mousePressed", x);
 				await mouse("mouseMoved", x + 60);
 				await first.wait("a tried value", async () => (await first.count(`${size} GB`)) === 0);
-				// The second window changes it meanwhile. Bringing that window to the front would end the drag, so its key is sent inside it.
-				for (const type of ["keydown", "keyup"])
-					await second.inside("Store", `document.querySelector("input[type=range]").dispatchEvent(new KeyboardEvent("${type}", { key: "ArrowRight", bubbles: true, cancelable: true }))`);
-				size++;
-				await second.text(`${size} GB`);
+				await raise();
 				if (giveUp === "Escape") await first.key("Escape");
 				else {
 					// Another key's release is not the drag's end, and a hand comes back in many moves.
@@ -191,6 +193,8 @@ describeAce("A live canvas", (use, ace) => {
 				}
 				await mouse("mouseReleased", giveUp === "Escape" ? x + 60 : x);
 				await first.text(`${size} GB`);
+				// Command, held to go to another app, is let go there. The old value can still be chosen on return.
+				await first.tab.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Meta", code: "MetaLeft", windowsVirtualKeyCode: 91 });
 				await second.tab.front();
 				await second.press("slider", "Cache size");
 				await second.key("ArrowRight");
@@ -198,12 +202,28 @@ describeAce("A live canvas", (use, ace) => {
 				await second.text(`${size} GB`);
 				await first.text(`${size} GB`);
 			}
+			await first.tab.front();
+			await first.press("slider", "Cache size");
+			await first.key("ArrowLeft");
+			await second.text(`${--size} GB`);
+			// A second finger on the screen leaves the first one's drag as it is.
+			const { x, y } = await first.find("slider", "Cache size");
+			const touch = (type: string, ...to: number[]) => first.tab.send("Input.dispatchTouchEvent", { type, touchPoints: to.map((x, id) => ({ x, y: y + id * 200, id })) });
+			await touch("touchStart", x);
+			for (const by of [20, 40, 60]) await touch("touchMove", x + by);
+			await first.wait("a value tried by touch", async () => (await first.count(`${size} GB`)) === 0);
+			await raise();
+			await touch("touchStart", x + 60, x);
+			await touch("touchMove", x, x);
+			await touch("touchEnd");
+			await first.text(`${size} GB`);
+			await second.tab.front();
 			await second.hover("slider", "Cache size");
 			await first.wait("the other window's pointer", () => first.tab.evaluate<boolean>(
 				`[...document.querySelectorAll("section[aria-label=Store] [aria-hidden] > div")].some((pointer) => !pointer.hidden)`,
 			));
 			await first.tab.front();
-			expect(await changes(first)).toEqual([24, 23, 22, 21, 20].map((to) => `Set the cache size to ${to} GB`).concat("Built it"));
+			expect(await changes(first)).toEqual([24, 23, 24, 23, 22, 21, 20].map((to) => `Set the cache size to ${to} GB`).concat("Built it"));
 		})();
 	}));
 
@@ -269,14 +289,44 @@ describeAce("A live canvas", (use, ace) => {
 	}));
 
 	// Ace's own guard can't see into the frame, and Chrome opens the link in a tab over Ace.
-	test("a link dropped on a canvas is refused, and Ace stays in front", use(async (page) => {
+	test("what a press adds to a canvas follows its drag, and a link dropped there is refused, with Ace in front", use(async (page) => {
 		await page.press("button", "Channel other");
 		await page.rest();
-		await makeCanvas(page, ace(), undefined, "Target");
-		const { x, y } = await page.find("slider", "Kept free");
+		await makeCanvas(page, ace(), `export default ({ React }) => function Board({ state, change, preview }) {
+			const dot = (now) => [{ path: ["dots", "a"], now }];
+			return React.createElement("div", {
+				role: "group", "aria-label": "Board", style: { height: 200 },
+				onPointerDown: () => state.dots.a || change("Added a dot", dot({ x: 0 })),
+				onPointerMove: ({ buttons, clientX }) => buttons && preview(clientX > 400 ? dot() : [{ path: ["dots", "a", "x"], now: 1 }]),
+				onPointerUp: () => preview([]),
+			}, state.dots.a ? "Dot at " + state.dots.a.x : "No dot");
+		}`, "Target", { dots: {} });
+		const { x, y } = await page.find("group", "Board");
+		const mouse = (type: string, to: number) => page.tab.send("Input.dispatchMouseEvent", { type, x: to, y, button: "left", buttons: 1, clickCount: 1 });
+		await mouse("mousePressed", x);
+		await page.text("Dot at 0");
+		await mouse("mouseMoved", x + 20);
+		await page.text("Dot at 1");
+		// Off the board it is taken away, as it was before the press.
+		await mouse("mouseMoved", x + 200);
+		await page.text("No dot");
+		await mouse("mouseReleased", x + 200);
+		await page.text("Dot at 0");
+		// So does what somebody else adds while a key is held here. Undo and Redo stand for them.
+		const step = (name: string) => page.tab.evaluate(`document.querySelector("section[aria-label=Target] button[aria-label=${name}]").click()`);
+		await step("Undo");
+		await page.text("No dot");
+		await page.tab.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Shift", code: "ShiftLeft", windowsVirtualKeyCode: 16 });
+		await step("Redo");
+		await page.text("Dot at 0");
+		await mouse("mousePressed", x);
+		await mouse("mouseMoved", x + 20);
+		await page.text("Dot at 1");
+		await mouse("mouseReleased", x + 20);
+
 		const data = { items: [{ mimeType: "text/uri-list", data: new URL("/elsewhere", ace().url).href }], dragOperationsMask: 1 };
 		for (const type of ["dragEnter", "dragOver", "drop"])
-			await page.tab.send("Input.dispatchDragEvent", { type, x, y: y + 100, data });
+			await page.tab.send("Input.dispatchDragEvent", { type, x, y, data });
 		await Bun.sleep(1000);
 		expect(await page.tab.evaluate("document.visibilityState")).toBe("visible");
 	}));
