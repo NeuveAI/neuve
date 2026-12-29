@@ -1178,14 +1178,12 @@ export const conditionIntroductions = (
       const rows = [...lists.conditions, ...lists.outOfScope];
       const lines = text.split("\n");
       const sections = sectionsOf("S1", text);
-      const repeated =
-        new Set(sections.map((s) => s.title)).size < sections.length;
+      let hasContext = false;
       const context = sections.flatMap(({ startLine, endLine, title }, i) => {
         const part = lines.slice(startLine - 1, endLine);
-        // When headings repeat, only a reference in place distinguishes the
-        // section containing the list from an empty section with the same title.
+        // Surrounding prose can assign a list by its position alone.
         const label = suppliedList(part.join("\n"), lists);
-        if (label) return repeated ? [part[0]!, `[${label}]`] : [];
+        if (label) return [part[0]!, `[${label}]`];
         // A mixed section links each qualification to the item it describes.
         if (
           i === 0 &&
@@ -1196,10 +1194,14 @@ export const conditionIntroductions = (
                 row.sourceRef?.section?.startsWith(title + " · "),
               )))
         )
-          return part.slice(1);
+          part.shift();
+        if (part.some((line) => line.trim())) hasContext = true;
         return part;
       });
-      introductions.set(pin.path, maskText(context.join("\n").trim()));
+      introductions.set(
+        pin.path,
+        hasContext ? maskText(context.join("\n").trim()) : "",
+      );
     }
     return {
       introductions,

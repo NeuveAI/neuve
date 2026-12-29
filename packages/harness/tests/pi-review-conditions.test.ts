@@ -1453,18 +1453,23 @@ const subjects = [
   "legacy checklist",
   "legacy exclusion",
   "repeated title",
+  "preceding section",
+  "preceding item",
 ] as const;
 const hostedTarget: Partial<Record<(typeof subjects)[number], string>> = {
+  "preceding item": String.raw`Hosted callers use the web service.\nScope D1\n`,
   file: "hosted.md · Done when",
   "repeated heading": " AND plan.md · Acceptance for hosted callers]",
   "legacy checklist": "hosted callers · Done when",
   "legacy exclusion": "local callers · Out of scope",
   "repeated title": "Only for hosted callers.⏎### Done when⏎[conditions]",
+  "preceding section": "Hosted callers only.⏎## Done when⏎[conditions]",
 };
 test.each(subjects)(
   "a met check follows the assigned %s and reuses only the same assignment",
   async (by) => {
     const where = join(directory, `met-${by}`);
+    const item = by === "preceding item";
     const sibling = by === "sibling condition";
     const second = sibling || by === "other checklist";
     const exclusion = by === "legacy exclusion";
@@ -1482,13 +1487,31 @@ test.each(subjects)(
       const path = (file: string) =>
         by === "directory" ? `${file}/plan.md` : `/private/${file}.md`;
       const assignment = `Check only the ${subject} callers.`;
+      const remaining = item
+        ? [
+            "Reject empty input.",
+            "Keep one line.",
+            "Add no trailing space.",
+            "Exit with code two.",
+          ]
+        : second
+          ? [sibling ? assignment : STATED[1]!]
+          : [];
+      const selected = item
+        ? [local ? 2 : 3, 4, 5, 6, 7]
+        : second
+          ? [1, 2]
+          : [1];
+      const linked = selected.map((_, n) => "D" + (n + 1));
       const heading = nested
         ? `${title(subject)} · Done when`
         : by === "repeated heading"
           ? "Acceptance for local callers"
           : by === "heading"
             ? `Acceptance for ${subject} callers`
-            : undefined;
+            : by === "preceding section" || item
+              ? "Greeting · Done when"
+              : undefined;
       const added =
         by === "repeated heading" && !local
           ? "## Acceptance for hosted callers\n- " + STATED[0]
@@ -1530,6 +1553,29 @@ test.each(subjects)(
               part("hosted"),
             ].join("\n");
           }
+          // A sibling checklist can be assigned by position without any repeated heading.
+          if (by === "preceding section") {
+            const list = "## Done when\n- " + STATED[0];
+            const service = "## Web service\nHosted callers only.";
+            plans[path(named)] = [
+              "# Greeting",
+              "Only the client immediately above the checklist is in this release.",
+              "## Command line\nLocal callers only.",
+              ...(local ? [list, service] : [service, list]),
+            ].join("\n");
+          }
+          // The two callers are beyond the limit. Moving D1 leaves their relative order intact.
+          if (item) {
+            const service = "Hosted callers use the web service.";
+            const lines = [
+              "Local callers use the command line.",
+              ...(local ? [STATED[0]!, service] : [service, STATED[0]!]),
+              ...remaining,
+            ];
+            plans[path(named)] =
+              "# Greeting\nPrint the name only for the caller listed immediately before that condition.\n" +
+              checklist(lines)["plan.md"];
+          }
           if (by === "file")
             plans[path(local ? "hosted" : "local")] =
               "## Out of scope\n- Change the help page.";
@@ -1550,7 +1596,8 @@ test.each(subjects)(
             stated.conditions[0]!.sourceRef!.section = "Done when";
           if (exclusion)
             stated.outOfScope[0]!.sourceRef!.section = "Out of scope";
-          const [current] = await openOnBranch(records, origin, input, stated);
+          const ids = await openOnBranch(records, origin, input, stated);
+          const current = ids[selected[0]! - 1];
           await openOnBranch(records, cycleId, input, []);
           id ??= current;
           expect(current).toBe(id);
@@ -1577,15 +1624,15 @@ test.each(subjects)(
             goal: "Name the caller",
             stratum: "nothing",
             sourceIds: [],
-            selected: second ? [1, 2] : [1],
+            selected,
             outside: [],
           },
-          linked: second ? ["D1", "D2"] : ["D1"],
+          linked,
           assessment: greetingAssessment,
-          rows: () => [
-            greetingRow("D1", cites),
-            ...(second ? [greetingRow("D2")] : []),
-          ],
+          rows: () =>
+            linked.map((row) =>
+              greetingRow(row, row === "D1" ? cites : undefined),
+            ),
           verify: (messages) => {
             const results = resultsOf(messages);
             // The other file's exclusion must not change the subject of D1.
@@ -1609,9 +1656,7 @@ test.each(subjects)(
             .toSorted()
             .map((proofId) => ({ proofId, status: "inspected" })),
         },
-        ...(second
-          ? [{ text: sibling ? assignment : STATED[1], status: "no-evidence" }]
-          : []),
+        ...remaining.map((text) => ({ text, status: "no-evidence" })),
       ]);
       const sent = (name: string) =>
         result.sent
@@ -1653,6 +1698,21 @@ test.each(subjects)(
         const placed = `Only for ${subject} callers.\n### Done when\n[conditions]`;
         expect(sent("frame").join("")).toContain(placed);
         expect(checks[0]).toContain(placed.replaceAll("\n", "⏎"));
+      }
+      if (by === "preceding section" && i === 1) {
+        expect(sent("frame").join("")).toContain(
+          "Hosted callers only.\n## Done when\n[conditions]",
+        );
+        expect(checks[0]!.split(STATED[0]!)).toHaveLength(2);
+      }
+      if (item && i !== 2) {
+        const previous = local
+          ? "Local callers use the command line."
+          : "Hosted callers use the web service.";
+        expect(checks[0]).toContain(
+          `Requested beyond the limit: [${label}] ${previous}\nScope D1\n`,
+        );
+        expect(checks[0]!.split(STATED[0]!)).toHaveLength(2);
       }
       if (added && i !== 2) {
         expect(sent("frame").join("")).toContain(added);

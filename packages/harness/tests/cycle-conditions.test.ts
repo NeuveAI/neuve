@@ -1430,7 +1430,8 @@ test("a named file whose first heading is Request digest is recorded as the requ
         "request.md",
         digest
           .split("\r\n")
-          .slice(1, -2)
+          .slice(1, -1)
+          .concat("[out-of-scope]")
           .join("\r\n")
           .replace("owner@example.com", "<email>"),
       ],

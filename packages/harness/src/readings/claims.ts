@@ -480,7 +480,10 @@ const requestClauses = (p: ClaimEvidence): RequestClause[] => {
     `${from ? `[${from}] ` : ""}${oneLine(text)}\n`;
   return [
     ...stated.flatMap<RequestClause>((condition, position) => {
-      if (condition === subject) return [];
+      if (met && condition === subject)
+        return stated.length > 1
+          ? [`Scope ${oneLine(p.met.answer.row)}\n`]
+          : [];
       const { from } = source(condition.text, condition.conditionId);
       if (condition.text === doneWhen?.text) {
         return from
