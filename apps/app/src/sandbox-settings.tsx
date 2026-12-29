@@ -3,6 +3,7 @@ import { useEffect, useMemo } from "react";
 
 import {
 	Button,
+	Checkbox,
 	ConfirmDialog,
 	Dialog,
 	DialogContent,
@@ -10,6 +11,7 @@ import {
 	DialogFooter,
 	DialogHeader,
 	DialogTitle,
+	OPTION,
 	Switch,
 } from "@ace/ui";
 import type {
@@ -301,7 +303,7 @@ export function StorageSettings({ settings, active, offline }: {
 			action={operator && <Manage stores={stores} state={state} offline={offline} />}
 		>
 			<FolderRow
-				label="Lanes folder"
+				label="Work lanes folder"
 				description="Where new channels keep their worktrees. Existing ones stay where they are."
 				placeholder="Default"
 				saved={settings?.lanesFolder}
@@ -316,6 +318,7 @@ export function StorageSettings({ settings, active, offline }: {
 						id="sandboxes-label"
 						label="Run agents in sandboxes"
 						description={storage && effect(storage)}
+						busy={toggled.at === "saving" && "Saving…"}
 						footer={toggled.at === "refused" && <Problem>{toggled.error}</Problem>}
 					>
 						<Switch
@@ -347,7 +350,7 @@ export function StorageSettings({ settings, active, offline }: {
 						description="Worktrees don't count. Once it is full, no new or stopped sandbox starts. Running ones continue."
 						placeholder="No limit"
 						inputMode="decimal"
-						className="h-7 w-24 text-xs tabular-nums"
+						className="w-24 tabular-nums"
 						saved={storage && (budget === null ? "" : String(Number((budget / GIB).toPrecision(6))))}
 						disabled={offline}
 						onSave={async (value) => configure({ budgetBytes: budgetOf(value) })}
@@ -642,13 +645,10 @@ function Pick({ label, state, about, detail, strong, checked, partly, disabled, 
 }) {
 	return (
 		<label
-			className={`flex items-start gap-2 rounded-md px-2 py-1 text-xs hover:bg-foreground/5 ${
-				strong ? "font-medium" : "pl-6"
-			}`}
+			className={`${OPTION} text-xs ${strong ? "font-medium" : "ml-4"}`}
 		>
-			<input
-				type="checkbox"
-				className="mt-0.5 size-3.5 shrink-0 accent-foreground"
+			<Checkbox
+				className="mt-px"
 				ref={(input) => {
 					if (input) input.indeterminate = !!partly;
 				}}

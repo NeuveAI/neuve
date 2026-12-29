@@ -1,7 +1,7 @@
 import { atom, useAtom } from "jotai";
 import { type ReactNode, useEffect, useId, useMemo, useRef, useSyncExternalStore } from "react";
 
-import { Button, Input, Switch } from "@ace/ui";
+import { Button, Checkbox, Input, OPTION, Select, Switch } from "@ace/ui";
 import { IconArrowUpMicro, IconXMicro } from "@ace/ui/icons";
 import type {
 	Complexity,
@@ -20,7 +20,7 @@ import { useLocalAtom } from "@ace/ui/local-atom";
 import { host } from "./host";
 import { routeLabel } from "./route-label";
 import { decimalNumber, decisionLines, modelName, routeKey, wholeNumber } from "./routing-data";
-import { Group, Problem, Row, Select, Status } from "./settings-layout";
+import { Group, Problem, Row, Status } from "./settings-layout";
 
 type Role = NonNullable<RouteRule["role"]>;
 /** A rule as edited, with the text typed for its numbers kept as typed. A number that does not read is NaN. */
@@ -290,7 +290,6 @@ function RuleCard({ rule, index, count, open, models, policy, disabled, onOpen, 
 						<Labeled id={`${id}-name`} label="Name">
 							<Input
 								id={`${id}-name`}
-								className="h-7 text-xs"
 								maxLength={80}
 								disabled={disabled}
 								value={rule.name}
@@ -340,7 +339,7 @@ function RuleCard({ rule, index, count, open, models, policy, disabled, onOpen, 
 							<Input
 								id={`${id}-size`}
 								inputMode="numeric"
-								className="h-7 text-xs tabular-nums"
+								className="tabular-nums"
 								placeholder="Any size"
 								disabled={disabled}
 								value={String(rule.entered?.size ?? rule.minInputTokens ?? "")}
@@ -377,7 +376,7 @@ function RuleCard({ rule, index, count, open, models, policy, disabled, onOpen, 
 									<Input
 										aria-label="Remaining share"
 										inputMode="decimal"
-										className="h-7 w-14 text-xs tabular-nums"
+										className="w-14 tabular-nums"
 										disabled={disabled}
 										value={String(rule.entered?.share ?? rule.below.remainingPercent)}
 										onChange={(event) => {
@@ -776,7 +775,7 @@ function Preview({ policy, blocked, models, version, live }: {
 							id={`${id}-input`}
 							inputMode="numeric"
 							placeholder="Unknown"
-							className="h-7 text-xs tabular-nums"
+							className="tabular-nums"
 							value={ask.inputTokens}
 							onChange={(event) => set("inputTokens", event.target.value)}
 						/>
@@ -786,7 +785,7 @@ function Preview({ policy, blocked, models, version, live }: {
 							id={`${id}-output`}
 							inputMode="numeric"
 							placeholder="Unknown"
-							className="h-7 text-xs tabular-nums"
+							className="tabular-nums"
 							value={ask.outputTokens}
 							onChange={(event) => set("outputTokens", event.target.value)}
 						/>
@@ -803,10 +802,9 @@ function Preview({ policy, blocked, models, version, live }: {
 						</Select>
 					</Labeled>
 				</div>
-				<label className="flex items-center gap-2 text-xs">
-					<input
-						type="checkbox"
-						className="size-3.5 accent-foreground"
+				<label className={`${OPTION} -mx-2 w-fit text-xs`}>
+					<Checkbox
+						className="mt-px"
 						checked={ask.images}
 						onChange={(event) => set("images", event.target.checked)}
 					/>

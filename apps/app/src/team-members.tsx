@@ -1,7 +1,7 @@
 import { atom, useAtom } from "jotai";
 import { type FormEvent, type ReactNode, type RefObject, useEffect, useId, useMemo, useRef } from "react";
 
-import { Button, Dialog, DialogContent, Field, FieldLabel, Input } from "@ace/ui";
+import { Button, CopyField, Dialog, DialogContent, Field, FieldLabel, Input } from "@ace/ui";
 
 import { account, ours, restart } from "./hosted";
 import { Link, Problem, Status } from "./settings-layout";
@@ -372,29 +372,13 @@ export function InviteTeammate({ channel, opener, onClose }: {
 	);
 }
 
-/** The link stays on screen, and is selected when the browser won't copy it, so the person still can. */
 function CopyTeamLink({ link, button }: { link: string; button: RefObject<HTMLButtonElement | null> }) {
 	const id = useId();
-	const field = useRef<HTMLInputElement>(null);
-	const [note, setNote] = useAtom(useMemo(() => atom<Note | undefined>(undefined), []));
-	async function copy() {
-		try {
-			await navigator.clipboard.writeText(link);
-			setNote({ text: "Copied." });
-		} catch {
-			field.current?.select();
-			setNote({ text: "Your browser didn't allow copying. Copy the selected link yourself.", bad: true });
-		}
-	}
 	return (
-		<Field>
-			<FieldLabel htmlFor={id}>Team link</FieldLabel>
-			<div className="flex gap-2">
-				<Input ref={field} id={id} readOnly aria-describedby={`${id}-note`} value={link} />
-				<Button ref={button} variant="outline" onClick={() => void copy()}>Copy link</Button>
-			</div>
-			<p id={`${id}-note`} className="text-muted-foreground">Neuve doesn't send it. It opens only for people on the team.</p>
-			<Said note={note} />
+		<Field aria-labelledby={id}>
+			<p id={id} className="font-medium">Team link</p>
+			<CopyField ref={button} value={link} name="Copy link" />
+			<p className="text-muted-foreground">Neuve doesn't send it. It opens only for people on the team.</p>
 		</Field>
 	);
 }

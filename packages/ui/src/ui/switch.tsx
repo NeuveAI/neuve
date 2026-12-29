@@ -12,7 +12,7 @@ function Switch({ className, ...props }: ComponentProps<typeof SwitchPrimitive>)
 		<SwitchPrimitive
 			data-slot="switch"
 			className={cn(
-				"inline-flex h-5 w-9 shrink-0 items-center rounded-full border border-input bg-(--nv-raised-2) px-0.5 transition-colors duration-150 data-checked:border-primary data-checked:bg-primary data-disabled:cursor-not-allowed data-disabled:border-border data-disabled:bg-transparent data-readonly:cursor-not-allowed data-readonly:opacity-50 motion-reduce:transition-none",
+				"relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border border-input bg-(--nv-raised-2) px-0.5 transition-colors duration-150 data-checked:border-primary data-checked:bg-primary data-disabled:cursor-not-allowed data-disabled:border-border data-disabled:bg-transparent data-readonly:cursor-not-allowed motion-reduce:transition-none touch:before:absolute touch:before:top-1/2 touch:before:left-1/2 touch:before:size-touch touch:before:-translate-1/2",
 				className,
 			)}
 			{...props}

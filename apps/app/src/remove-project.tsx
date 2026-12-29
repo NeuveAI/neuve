@@ -1,6 +1,4 @@
-import { useId } from "react";
-
-import { ConfirmDialog } from "@ace/ui";
+import { Checkbox, ConfirmDialog, OPTION } from "@ace/ui";
 import { useLocalAtom } from "@ace/ui/local-atom";
 
 /**
@@ -15,7 +13,6 @@ export function RemoveProject({ name, path, channels, onRemove, onCancel }: {
 	onRemove: (ask: boolean) => Promise<void>;
 	onCancel: () => void;
 }) {
-	const id = useId();
 	const [busy, setBusy] = useLocalAtom(() => false);
 	const [skip, setSkip] = useLocalAtom(() => false);
 
@@ -51,10 +48,9 @@ export function RemoveProject({ name, path, channels, onRemove, onCancel }: {
 			onConfirm={confirm}
 			onCancel={onCancel}
 		>
-			<label htmlFor={id} className="flex w-fit items-center gap-2 text-xs touch:min-h-touch">
-				<input
-					id={id}
-					type="checkbox"
+			<label className={`${OPTION} -mx-2 w-fit text-xs`}>
+				<Checkbox
+					className="mt-px"
 					checked={skip}
 					disabled={busy}
 					onChange={(event) => setSkip(event.target.checked)}

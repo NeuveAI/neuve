@@ -6,6 +6,7 @@ import {
 	DialogContent,
 	DialogTitle,
 	Segmented,
+	Select,
 	Switch,
 	type Theme,
 	useTheme,
@@ -48,7 +49,6 @@ import {
 	Page,
 	Problem,
 	Row,
-	Select,
 	Status,
 	TextRow,
 } from "./settings-layout";
@@ -158,6 +158,7 @@ function DefaultModel({ settings, disabled, onRouting }: {
 			id="default-model-label"
 			label="Default model"
 			description={settings?.modelOverride ? "Set by ACE_MODEL" : "For new chats"}
+			busy={action.busy && "Saving…"}
 			footer={
 				<>
 					{settings?.waiting && <Status>{settings.waiting}…</Status>}
@@ -248,6 +249,7 @@ function CloudCompute({ disabled }: { disabled: boolean }) {
 				id="cloud-compute-label"
 				label="Run in cloud"
 				description="Offer cloud containers when starting a channel in a GitHub project"
+				busy={action.busy && "Saving…"}
 				footer={(error || action.error) && <Problem>{error || action.error}</Problem>}
 			>
 				<Switch

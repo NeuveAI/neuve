@@ -8,9 +8,11 @@ import {
 	ConfirmDialog,
 	Dialog,
 	DialogContent,
+	DialogDescription,
 	DialogFooter,
 	DialogHeader,
 	DialogTitle,
+	Textarea,
 	toast,
 } from "@ace/ui";
 import { useLocalAtom } from "@ace/ui/local-atom";
@@ -127,9 +129,10 @@ export function PermissionsDialog({ channel, user, owner, access, people, onClos
 
 	return (
 		<Dialog open onOpenChange={(value) => value || saving || onClose()}>
-			<DialogContent className="gap-3 sm:max-w-md">
+			<DialogContent className="gap-3 sm:max-w-md" initialFocus={owner ? undefined : "content"}>
 				<DialogHeader>
 					<DialogTitle>Permissions</DialogTitle>
+					{!owner && <DialogDescription className="text-foreground">Only the channel owner can change this.</DialogDescription>}
 				</DialogHeader>
 				<form
 					id={id}
@@ -165,9 +168,8 @@ export function PermissionsDialog({ channel, user, owner, access, people, onClos
 								<label htmlFor={`${id}-${key}`} className="text-xs font-medium">
 									{label}
 								</label>
-								<textarea
+								<Textarea
 									id={`${id}-${key}`}
-									rows={2}
 									value={text[key]}
 									readOnly={!owner || saving}
 									spellCheck={false}
@@ -176,7 +178,7 @@ export function PermissionsDialog({ channel, user, owner, access, people, onClos
 									placeholder={owner ? example : "None"}
 									aria-invalid={!!problems[key] || undefined}
 									aria-describedby={problems[key] && `${id}-${key}-problem`}
-									className="min-h-10 touch:min-h-touch w-full resize-y rounded-md border border-input bg-card px-2 py-1 font-mono text-xs/relaxed read-only:bg-transparent aria-invalid:border-destructive aria-invalid:ring-2 aria-invalid:ring-destructive/20"
+									className="min-h-12 font-mono text-xs/relaxed"
 									onChange={(event) => setText({ ...text, [key]: event.target.value })}
 								/>
 								{problems[key] && (

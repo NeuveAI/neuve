@@ -1,6 +1,7 @@
 // Why: a person makes a single choice by one Tab stop and the arrows, and only a browser decides
 // which group an arrow moves in, whether Enter reaches the form around it, and whether the chosen
-// option's mark moves the options beside it. A question asked before an action must not be
+// option's mark moves the options beside it. Only a browser selects text, so what a person may need
+// to take elsewhere is dragged over and copied here, and a secret looked for in the page. A question asked before an action must not be
 // dismissed once that action runs, whatever is pressed.
 import { expect, test } from "bun:test";
 
@@ -60,6 +61,8 @@ describeAce("Ace's choices and questions", (use) => {
 				dark: document.documentElement.classList.contains("dark"),
 			};
 		})()`);
+		/** The options that draw a line inside themselves. */
+		const ringed = () => page.tab.evaluate<string>(`[...document.querySelectorAll('[role=radiogroup][aria-labelledby=theme-label] [role=radio]')].filter((option) => /0px 0px 0px 1px inset/.test(getComputedStyle(option).boxShadow)).map(({ textContent }) => textContent).join()`);
 		/** The options that draw an outline where the system replaces every colour, as with high contrast. */
 		const outlined = () => page.tab.evaluate<string>(`[...document.querySelectorAll('[role=radiogroup][aria-labelledby=theme-label] [role=radio]')].filter((option) => getComputedStyle(option).outlineStyle !== "none").map(({ textContent }) => textContent).join()`);
 		await openSettings(page);
@@ -67,10 +70,12 @@ describeAce("Ace's choices and questions", (use) => {
 		await page.rest();
 		const light = await options();
 		expect(light).toMatchObject({ chosen: "Light", dark: false });
+		expect(await ringed()).toBe("Light");
 		await page.key("ArrowRight");
 		await page.rest();
 		expect(await held(page)).toBe("Theme: Dark");
 		expect(await options()).toEqual({ ...light, chosen: "Dark", dark: true });
+		expect(await ringed()).toBe("Dark");
 		await page.key("Tab");
 		expect(await held(page)).toBeUndefined();
 		await page.tab.send("Emulation.setEmulatedMedia", { features: [{ name: "forced-colors", value: "active" }] });
@@ -102,6 +107,8 @@ describeAce("Ace's choices and questions", (use) => {
 		expect(await asked(page)).toEqual([]);
 		await page.press("button", "Test and save");
 		await page.find("button", "Testing…");
+		// A field that can't be changed keeps its text as easy to read.
+		expect(await page.tab.evaluate<string[]>(`[...document.querySelectorAll("[role=dialog] input[id]:disabled")].filter((field) => field.checkVisibility()).map((field) => getComputedStyle(field).opacity)`)).toEqual(["1", "1", "1", "1", "1"]);
 		await page.press("radio", "This machine");
 		await page.key("ArrowLeft");
 		await page.rest();
@@ -160,6 +167,47 @@ describeAce("Ace's choices and questions", (use) => {
 		expect(await chosen()).toBe("Fly.io");
 		await focusCards();
 		expect(await held(page)).toBe(`${directory}: hosted`);
+	}));
+
+	test("a value is selected by a drag, and left selected where the browser won't copy it", use(async (page) => {
+		const web = "https://studio.example.test/ace";
+		await intercept(page, {
+			diagnostics: { tools: [], web, tailscale: { state: "running", name: "studio" }, directory: { url: "https://directory.example.test", secret: { source: "missing" }, services: {}, serving: false, shares: [] }, shell: { state: "adopted" } },
+		});
+		await openSettings(page, "Host");
+		await page.find("button", "Copy address");
+		await page.rest();
+		const { x, y, right } = await page.tab.evaluate<{ x: number; y: number; right: number }>(`(() => {
+			const text = document.createRange();
+			text.selectNodeContents([...document.querySelectorAll("[data-slot=value]")].find(({ textContent }) => textContent === ${JSON.stringify(web)}));
+			text.startContainer.parentElement.scrollIntoView({ block: "center" });
+			const { x, y, right, height } = text.getBoundingClientRect();
+			return { x, y: y + height / 2, right };
+		})()`);
+		expect(await page.select({ x: x + 1, y }, { x: right - 1, y })).toBe(web);
+		await page.tab.evaluate(`getSelection().empty(), navigator.clipboard.writeText = async (text) => { globalThis.copied = text }`);
+		await page.press("button", "Copy address");
+		await page.wait("the address copied", () => page.tab.evaluate<boolean>(`globalThis.copied === ${JSON.stringify(web)}`));
+		expect(await page.tab.evaluate<string>("String(getSelection())")).toBe("");
+		await page.tab.evaluate(`navigator.clipboard.writeText = () => Promise.reject(new DOMException("", "NotAllowedError"))`);
+		await page.press("button", "Copy address");
+		await page.text("Your browser didn't allow copying. Copy the selected link yourself.");
+		expect(await page.tab.evaluate<string>("String(getSelection())")).toBe(web);
+	}));
+
+	test("a team's secret never reaches the page, and nothing is selected where the browser won't copy it", use(async (page) => {
+		await intercept(page, { "team-invite": { url: "https://directory.example.test", secret: "made-up-secret" } });
+		await page.tab.evaluate(`navigator.clipboard.writeText = (text) => ((globalThis.tried ??= []).push(text), Promise.reject(new DOMException("", "NotAllowedError")))`);
+		await page.tab.evaluate(`dispatchEvent(new Event("ace:team-invite"))`);
+		await page.press("button", "Copy the URL and secret separately");
+		await page.press("button", "Copy invite link");
+		await page.press("button", "Copy team secret");
+		await page.wait("both refusals", async () => (await page.count("Your browser didn't allow copying.")) === 2);
+		expect(await page.tab.evaluate<string>("String(getSelection())")).toBe("");
+		const [link, secret] = await page.tab.evaluate<string[]>("tried");
+		expect(link).toContain("made-up-secret");
+		expect(secret).toBe("made-up-secret");
+		expect(await page.tab.evaluate<boolean>('document.documentElement.outerHTML.includes("made-up-secret")')).toBe(false);
 	}));
 
 	test("a question closes by a press outside, but not while what it asked about runs", use(async (page) => {

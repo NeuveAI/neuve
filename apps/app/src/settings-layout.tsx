@@ -46,10 +46,12 @@ export function Group({ title, action, children }: {
 }
 
 /** Label and at most one line of description on the left, controls on the right. */
-export function Row({ label, description, children, footer, id }: {
+export function Row({ label, description, children, busy, footer, id }: {
 	label: ReactNode;
 	description?: ReactNode;
 	children?: ReactNode;
+	/** What the row does with a change just made, such as "Saving…", beside its controls until that ends. */
+	busy?: string | false;
 	/** Full-width content under the row: inline forms, confirmations, and action results. */
 	footer?: ReactNode;
 	id?: string;
@@ -60,12 +62,18 @@ export function Row({ label, description, children, footer, id }: {
 				<div className="flex min-w-0 flex-col gap-0.5">
 					<div id={id} className="text-sm text-foreground">{label}</div>
 					{description && (
-						<div className="text-xs/relaxed break-words text-pretty text-muted-foreground">
+						<div data-slot="value" className="text-xs/relaxed break-words text-pretty text-muted-foreground">
 							{description}
 						</div>
 					)}
 				</div>
-				{children && <div className="flex shrink-0 flex-wrap items-center gap-2">{children}</div>}
+				{children && (
+					<div className="flex shrink-0 flex-wrap items-center gap-2">
+						{children}
+						{/* Before the controls where they sit at the right end, so that they stay where they were pressed. */}
+						{busy && <div className="@md:order-first"><Status>{busy}</Status></div>}
+					</div>
+				)}
 			</div>
 			{footer}
 		</div>
@@ -74,7 +82,7 @@ export function Row({ label, description, children, footer, id }: {
 
 /** A read-only value in a row's control slot. */
 export function Value({ children }: { children: ReactNode }) {
-	return <span role="status" className="text-xs text-muted-foreground">{children}</span>;
+	return <span role="status" data-slot="value" className="text-xs text-muted-foreground">{children}</span>;
 }
 
 /** A text setting saved explicitly; Save appears once the draft differs from the saved value. */
@@ -119,7 +127,7 @@ export function TextRow({ label, description, saved, onSave, field: Field = Inpu
 			<Field
 				spellCheck={false}
 				aria-label={label}
-				className="h-7 w-64 text-xs"
+				className="w-64"
 				value={value}
 				disabled={locked}
 				onChange={(event) => setDraft(event.target.value)}
@@ -131,7 +139,7 @@ export function TextRow({ label, description, saved, onSave, field: Field = Inpu
 				}}
 				{...props}
 			/>
-			{dirty && <Button type="submit" disabled={locked}>Save</Button>}
+			{dirty && <Button type="submit" disabled={locked}>{action.busy ? "Saving…" : "Save"}</Button>}
 		</form>
 	);
 
@@ -139,6 +147,7 @@ export function TextRow({ label, description, saved, onSave, field: Field = Inpu
 		<Row
 			label={label}
 			description={description}
+			busy={action.busy && !dirty && "Saving…"}
 			footer={(footer || action.error) && (
 				<>
 					{footer}
@@ -181,11 +190,11 @@ export function KeyRow({ id, label, subject, status, disabled, onSave, onRemove,
 	const [value, setValue] = useLocalAtom(() => "");
 	const [editing, setEditing] = useLocalAtom(() => false);
 	const [confirm, setConfirm] = useLocalAtom(() => false);
-	const [action, setAction] = useLocalAtom<{ busy?: boolean; error?: string; message?: string }>(() => ({}));
-	const locked = disabled || action.busy;
+	const [action, setAction] = useLocalAtom<{ busy?: string; error?: string; message?: string }>(() => ({}));
+	const locked = disabled || !!action.busy;
 
 	async function run(op: "save" | "check" | "remove") {
-		setAction({ busy: true });
+		setAction({ busy: op === "remove" ? "Removing…" : onCheck ? "Checking…" : "Saving…" });
 		try {
 			await (op === "save" ? onSave(value) : op === "check" ? onCheck!() : onRemove());
 			if (op === "save") {
@@ -249,7 +258,7 @@ export function KeyRow({ id, label, subject, status, disabled, onSave, onRemove,
 								<Button
 									type="button"
 									variant="ghost"
-									disabled={action.busy}
+									disabled={!!action.busy}
 									onClick={() => {
 										setEditing(false);
 										setValue("");
@@ -272,7 +281,7 @@ export function KeyRow({ id, label, subject, status, disabled, onSave, onRemove,
 					)}
 					{status.waiting && <Status>{status.waiting}…</Status>}
 					{status.error && <Problem>{status.error}</Problem>}
-					{action.busy && onCheck && <Status>Checking…</Status>}
+					{action.busy && <Status>{action.busy}</Status>}
 					{action.error && <Problem>{action.error}</Problem>}
 					{action.message && <Status>{action.message}</Status>}
 				</>
@@ -316,17 +325,6 @@ export function KeyRow({ id, label, subject, status, disabled, onSave, onRemove,
 				</Button>
 			)}
 		</Row>
-	);
-}
-
-export function Select({ className, ...props }: ComponentProps<"select">) {
-	return (
-		<select
-			className={`h-7 touch:h-touch max-w-full min-w-28 rounded-md border border-input bg-background px-2 text-xs text-foreground transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
-				className || ""
-			}`}
-			{...props}
-		/>
 	);
 }
 

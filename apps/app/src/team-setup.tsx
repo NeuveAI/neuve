@@ -5,6 +5,7 @@ import {
 	Button,
 	buttonVariants,
 	ChoiceCards,
+	CopyField,
 	Dialog,
 	DialogContent,
 	DialogDescription,
@@ -16,7 +17,7 @@ import {
 	toast,
 	Spinner,
 } from "@ace/ui";
-import { IconArrowUpRight, IconCheck, IconCopy, IconUsers } from "@ace/ui/icons";
+import { IconArrowUpRight, IconCheck, IconUsers } from "@ace/ui/icons";
 import { recordTime } from "@ace/ui/time";
 import { type Diagnostics, TEAM_ASK_EXPIRES, type TeamPeer } from "@ace/host/protocol";
 import { useLocalAtom } from "@ace/ui/local-atom";
@@ -359,7 +360,7 @@ function Setup({ provider, back, onJoined }: {
 					</>
 				}
 			/>
-			<Copyable value={command} />
+			<CopyField value={command} />
 			<Join deployed onJoined={onJoined} back={back} />
 		</>
 	);
@@ -434,7 +435,7 @@ function Deploy({ command, back, onJoined }: {
 				))}
 			</ol>
 			{error && <p role="alert" className="text-xs text-destructive">{error}</p>}
-			{commands && <Copyable value={command} />}
+			{commands && <CopyField value={command} />}
 			<Footer
 				back={
 					<>
@@ -470,14 +471,15 @@ function Members({ team }: { team: Team }) {
 				<li>
 					Open the invite link, or paste it into Join your team
 					<div className="mt-2 flex flex-col gap-1.5">
-						<Copyable
+						<CopyField
 							value={link(team)}
-							label={`${page.replace("https://", "")} · ${new URL(team.url).host}`}
+							name="Copy invite link"
+							shown={`${page.replace("https://", "")} · ${new URL(team.url).host}`}
 						/>
 						{separate && (
 							<>
-								<Copyable value={team.url} />
-								<Copyable value={team.secret} secret />
+								<CopyField value={team.url} />
+								<CopyField value={team.secret} name="Copy team secret" shown={"•".repeat(12)} />
 							</>
 						)}
 					</div>
@@ -767,30 +769,6 @@ function Invite({ children }: { children: ReactNode }) {
 		<ol className="flex list-decimal flex-col gap-2 pl-5 text-sm marker:text-muted-foreground">
 			{children}
 		</ol>
-	);
-}
-
-/** `label` shows in place of a value that carries a secret. */
-export function Copyable(
-	{ value, secret, label }: { value: string; secret?: boolean; label?: string },
-) {
-	const [copied, setCopied] = useLocalAtom(() => false);
-	return (
-		<div className="flex min-w-0 items-center gap-2 rounded-md border bg-card py-1 pr-1 pl-3 font-mono text-xs">
-			<span className="min-w-0 flex-1 truncate">{secret ? "•".repeat(24) : label || value}</span>
-			<Button
-				size="sm"
-				variant="ghost"
-				aria-label={secret ? "Copy team secret" : label ? "Copy invite link" : "Copy"}
-				onClick={() =>
-					void navigator.clipboard.writeText(value).then(() => {
-						setCopied(true);
-						setTimeout(() => setCopied(false), 1500);
-					})}
-			>
-				{copied ? <IconCheck aria-hidden /> : <IconCopy aria-hidden />}
-			</Button>
-		</div>
 	);
 }
 

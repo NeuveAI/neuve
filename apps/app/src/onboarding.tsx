@@ -1,7 +1,7 @@
 import { atom, useAtom } from "jotai";
 import { useEffect, useId, useMemo, useSyncExternalStore } from "react";
 
-import { Button, ChoiceCards, Dialog, DialogContent, Input, Segmented, Spinner, Tooltip, TooltipContent, TooltipTrigger } from "@ace/ui";
+import { Button, ChoiceCards, CopyField, Dialog, DialogContent, Input, Segmented, Spinner, Tooltip, TooltipContent, TooltipTrigger } from "@ace/ui";
 import { IconCheck, IconDatabase, IconLaptop, IconX } from "@ace/ui/icons";
 import type { Diagnostics, Member, ProviderId, Settings } from "@ace/host/protocol";
 import { useLocalAtom } from "@ace/ui/local-atom";
@@ -11,7 +11,7 @@ import { ChooseFolder } from "./folder-chooser";
 import { host } from "./host";
 import { hosted } from "./hosted";
 import { holdEnter, Link, Row } from "./settings-layout";
-import { Checks, Copyable, Footer, Header, OpenTeamLink, Pill } from "./team-setup";
+import { Checks, Footer, Header, OpenTeamLink, Pill } from "./team-setup";
 
 const DOWNLOAD = "https://ace.githubnext.com";
 const TAILSCALE_USERS = "https://login.tailscale.com/admin/users";
@@ -517,7 +517,7 @@ export function CreateDirectory({ onAdd, onClose }: { onAdd: () => void; onClose
 								<div>
 									Install Ace on that machine and sign it in to your tailnet
 									<div className="mt-2">
-										<Copyable value={DOWNLOAD} />
+										<CopyField value={DOWNLOAD} />
 									</div>
 								</div>
 							</li>
@@ -538,7 +538,7 @@ export function CreateDirectory({ onAdd, onClose }: { onAdd: () => void; onClose
 							title="Your team's directory is running"
 							description="Teammates' Macs find it on the tailnet. There's nothing to send."
 						/>
-						<Copyable value={url} />
+						<CopyField value={url} />
 						<People
 							roster={roster}
 							status={(member) =>
@@ -572,7 +572,7 @@ export function AddTeammate({ onClose }: { onClose: () => void }) {
 						<div>
 							Send them the download
 							<div className="mt-2">
-								<Copyable value={DOWNLOAD} />
+								<CopyField value={DOWNLOAD} />
 							</div>
 						</div>
 					</li>

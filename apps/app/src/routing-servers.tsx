@@ -1,6 +1,6 @@
 import { type ReactNode, useEffect, useId, useRef } from "react";
 
-import { Button, Input, Segmented } from "@ace/ui";
+import { Button, Input, OPTION, Segmented } from "@ace/ui";
 import { age } from "@ace/ui/time";
 import type { DiscoveredModel, Endpoint, Rates, RoutingPolicy, RoutingView } from "@ace/host/protocol";
 import { useLocalAtom } from "@ace/ui/local-atom";
@@ -576,7 +576,6 @@ export function ServerForm({ view, initial, from, offline, onDone }: {
 					autoFocus={!initial}
 					inputMode="url"
 					autoCapitalize="off"
-					className="h-7 text-xs"
 					spellCheck={false}
 					placeholder="http://127.0.0.1:8080/v1"
 					disabled={busy}
@@ -625,7 +624,6 @@ export function ServerForm({ view, initial, from, offline, onDone }: {
 						autoComplete="new-password"
 						spellCheck={false}
 						maxLength={4096}
-						className="h-7 text-xs"
 						placeholder={keeps ? "Saved key kept unless replaced" : "API key"}
 						disabled={busy}
 						value={draft.key}
@@ -643,7 +641,6 @@ export function ServerForm({ view, initial, from, offline, onDone }: {
 				<div className="flex gap-2">
 					<Input
 						id={`${id}-model`}
-						className="h-7 text-xs"
 						spellCheck={false}
 						placeholder="Served model or alias"
 						disabled={busy}
@@ -666,7 +663,6 @@ export function ServerForm({ view, initial, from, offline, onDone }: {
 								type="search"
 								aria-label="Filter models"
 								placeholder="Filter models"
-								className="h-7 text-xs"
 								spellCheck={false}
 								disabled={busy}
 								value={filter}
@@ -692,30 +688,32 @@ export function ServerForm({ view, initial, from, offline, onDone }: {
 								return (
 									<label
 										key={model.id}
-										// The radio sits in the padding, so details that do not fit beside the name wrap under it.
-										className="relative flex flex-wrap items-baseline gap-x-2 py-1 pr-2 pl-7 text-xs hover:bg-foreground/5 has-[:checked]:bg-foreground/[0.07]"
+										className={`${OPTION} rounded-none text-xs has-checked:bg-muted`}
 									>
 										<input
 											type="radio"
 											name={`${id}-models`}
-											className="absolute top-1.5 left-2 accent-foreground"
+											className="mt-px size-3.5 shrink-0 accent-primary"
 											checked={draft.modelId === model.id}
 											// A new server cannot connect a model already connected at this URL.
 											disabled={busy || (!initial && twins.length > 0)}
 											onChange={() => pick(model.id, true)}
 										/>
-										<span className="min-w-0 flex-[1_1_8rem] break-all">{model.id}</span>
-										{!!model.contextWindow && (
-											<span
-												className="whitespace-nowrap tabular-nums text-muted-foreground"
-												title={`${exact.format(model.contextWindow)} tokens`}
-											>
-												{compact.format(model.contextWindow)} context
-											</span>
-										)}
-										{twins.length > 0 && (
-											<span className="min-w-0 break-words text-muted-foreground">Connected as {twins.join(", ")}</span>
-										)}
+										{/* Details that do not fit beside the name wrap under it. */}
+										<span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2">
+											<span className="min-w-0 flex-[1_1_8rem] break-all">{model.id}</span>
+											{!!model.contextWindow && (
+												<span
+													className="whitespace-nowrap tabular-nums text-muted-foreground"
+													title={`${exact.format(model.contextWindow)} tokens`}
+												>
+													{compact.format(model.contextWindow)} context
+												</span>
+											)}
+											{twins.length > 0 && (
+												<span className="min-w-0 break-words text-muted-foreground">Connected as {twins.join(", ")}</span>
+											)}
+										</span>
 									</label>
 								);
 							})}
@@ -730,7 +728,6 @@ export function ServerForm({ view, initial, from, offline, onDone }: {
 					<Field id={`${id}-name`} label="Name">
 						<Input
 							id={`${id}-name`}
-							className="h-7 text-xs"
 							spellCheck={false}
 							placeholder="studio"
 							maxLength={NAME_LENGTH}
@@ -751,7 +748,7 @@ export function ServerForm({ view, initial, from, offline, onDone }: {
 					<Input
 						id={`${id}-window`}
 						inputMode="numeric"
-						className="h-7 text-xs tabular-nums"
+						className="tabular-nums"
 						placeholder="32768"
 						disabled={busy}
 						value={draft.contextWindow}
@@ -762,7 +759,7 @@ export function ServerForm({ view, initial, from, offline, onDone }: {
 					<Input
 						id={`${id}-output`}
 						inputMode="numeric"
-						className="h-7 text-xs tabular-nums"
+						className="tabular-nums"
 						placeholder="4096"
 						disabled={busy}
 						value={draft.maxOutputTokens}
@@ -789,7 +786,7 @@ export function ServerForm({ view, initial, from, offline, onDone }: {
 						>
 							<Input
 								id={`${id}-revision`}
-								className="h-7 text-xs @md:max-w-sm"
+								className="@md:max-w-sm"
 								spellCheck={false}
 								disabled={busy}
 								value={draft.revision}
@@ -804,7 +801,7 @@ export function ServerForm({ view, initial, from, offline, onDone }: {
 										<Input
 											id={`${id}-rate-${field}`}
 											inputMode="decimal"
-											className="h-7 text-xs tabular-nums"
+											className="tabular-nums"
 											disabled={busy}
 											value={draft.rates[field]}
 											onChange={(event) =>

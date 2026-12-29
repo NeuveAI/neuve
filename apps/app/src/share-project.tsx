@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useId } from "react";
 
 import { type Listing, type Person, type ProjectAccess, TEAM } from "@ace/host/protocol";
 import {
@@ -15,6 +15,7 @@ import {
 import { useLocalAtom } from "@ace/ui/local-atom";
 
 import { host } from "./host";
+import { Status } from "./settings-layout";
 
 /** Whether this host's owner can share `project`, which only direct access allows. */
 export function useCanShare(project: string | undefined, connected: boolean): boolean {
@@ -63,6 +64,7 @@ export function ShareProject({ project, name, user, channels, onClose }: Props) 
 	const [access, setAccess] = useLocalAtom<ProjectAccess | undefined>(() => undefined);
 	const [pending, setPending] = useLocalAtom<{ person: string; name: string } | undefined>(() => undefined);
 	const [busy, setBusy] = useLocalAtom(() => false);
+	const everyone = useId();
 
 	async function load() {
 		try {
@@ -150,9 +152,11 @@ export function ShareProject({ project, name, user, channels, onClose }: Props) 
 									Only people who can read it on GitHub, or whose folder it is, can share it.
 								</p>
 							)}
-							<label className="flex items-center justify-between gap-3">
-								<span>Everyone on the team</span>
+							<div className="flex items-center gap-3">
+								<label htmlFor={everyone} className="flex-1">Everyone on the team</label>
+								{busy && <Status>Saving…</Status>}
 								<Switch
+									id={everyone}
 									checked={shared.has(TEAM)}
 									disabled={!access.direct}
 									readOnly={busy}
@@ -161,7 +165,7 @@ export function ShareProject({ project, name, user, channels, onClose }: Props) 
 											? setPending({ person: TEAM, name: "the team" })
 											: void change(TEAM, false)}
 								/>
-							</label>
+							</div>
 							<ul className="flex flex-col gap-2">
 								{others.map((value) => {
 									const login = value.github || value.person;

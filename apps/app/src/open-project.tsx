@@ -1,13 +1,12 @@
 import { useEffect } from "react";
 
-import { Button, formatShortcut } from "@ace/ui";
+import { Button, CopyField, formatShortcut } from "@ace/ui";
 import { IconArrowDownToLine, IconBranch, IconFolderSearch } from "@ace/ui/icons";
 import { useLocalAtom } from "@ace/ui/local-atom";
 
 import { desktop } from "./desktop";
 import { host } from "./host";
 import { actionFor } from "./shortcuts";
-import { Copyable } from "./team-setup";
 
 export function EmptyProjects({ onOpen, onClone, disabled }: {
 	onOpen: () => void;
@@ -101,7 +100,7 @@ export function InitGit({ path, name, empty, ignored, disabled, onInit }: {
 							)} its files yourself, such as in a terminal, then channels can start here.
 						</p>
 						<div className="w-full max-w-[30rem] text-left">
-							<Copyable value={commands} />
+							<CopyField value={commands} />
 						</div>
 					</>
 				)

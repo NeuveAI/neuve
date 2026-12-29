@@ -807,6 +807,7 @@ describeAce("Ace's layers", (use, ace) => {
 			await page.key("Space");
 			await page.rest();
 			expect(await isOn()).toBe(!to);
+			await page.text("Saving…");
 			await page.focuses("switch", "Linear");
 			expect(await page.tab.evaluate<number>("release()")).toBe(1);
 			await page.wait(`the switch ${to ? "on" : "off"}`, async () => (await isOn()) === to);

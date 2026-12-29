@@ -1,6 +1,6 @@
 import { useId, useMemo } from "react";
 
-import { Button, Popover, PopoverContent, PopoverTrigger, Segmented, Spinner } from "@ace/ui";
+import { Button, Popover, PopoverContent, PopoverTrigger, Segmented, Select, Spinner } from "@ace/ui";
 import { IconChevronRight, IconListFilter, IconRotate, IconX } from "@ace/ui/icons";
 import { recordTime } from "@ace/ui/time";
 import type { RouteDecision, RoutingModel, RoutingUsage, RoutingUsageRow } from "@ace/host/protocol";
@@ -34,7 +34,7 @@ import {
 	WORK,
 } from "./routing-data";
 import { Chart, type Series } from "./routing-usage-chart";
-import { Problem, Select, Status } from "./settings-layout";
+import { Problem, Status } from "./settings-layout";
 
 const PERIODS: Period[] = [7, 30, 90];
 const MEASURES: { value: Measure; label: string }[] = [
@@ -152,7 +152,7 @@ export function UsageView({ usage, error, busy, offline, reload, models, onConne
 				<Select
 					aria-label="Period"
 					value={filter.period}
-					className="min-w-0 @max-md:h-8 @max-md:flex-1"
+					className="min-w-0 @max-md:flex-1"
 					onChange={(event) => setFilter({ ...filter, period: Number(event.target.value) as Period })}
 				>
 					{PERIODS.map((period) => <option key={period} value={period}>Last {period} days</option>)}

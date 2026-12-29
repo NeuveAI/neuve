@@ -13,6 +13,7 @@ type Props = {
 	children?: ReactNode;
 	/** The action's own name. Without one there is nothing to confirm, and the dialog only says why. */
 	action?: string;
+	/** `destructive` fills the action in red. */
 	variant?: "default" | "destructive";
 	/** The action can't be taken now; the person can still cancel. */
 	disabled?: boolean;
@@ -38,10 +39,12 @@ function ConfirmDialog({ open = true, title, description, children, action, vari
 					{action && (
 						<Button
 							type="button"
-							variant={variant}
 							disabled={disabled || !!busy}
 							// Long enough to name what it does to how many, so it may need a second line.
-							className="h-auto min-h-7 min-w-0 shrink whitespace-normal"
+							className={cn(
+								"h-auto min-h-7 min-w-0 shrink whitespace-normal",
+								variant === "destructive" && "bg-destructive text-destructive-foreground hover:bg-destructive/90",
+							)}
 							onClick={onConfirm}
 						>
 							{busy || action}

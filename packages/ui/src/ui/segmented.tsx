@@ -11,7 +11,7 @@ function Segmented<T extends string>({ options, onValueChange, className, ...pro
 	return (
 		<SegmentedControl
 			// `relative` holds the hidden radio the SDK sets beside each option.
-			className={cn("relative inline-flex w-fit min-h-7 rounded-md bg-muted p-0.5", className)}
+			className={cn("relative inline-flex w-fit min-h-7 flex-wrap rounded-md bg-muted p-0.5", className)}
 			onValueChange={(value) => value !== null && onValueChange(value)}
 			{...props}
 		>

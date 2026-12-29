@@ -560,7 +560,7 @@ test("on another device both folders can be chosen, and stored work is neither s
 		picked = "/Volumes/Work";
 		await click("Choose projects folder…");
 		expect(of("preferences").at(-1)).toEqual({ folder: "/Volumes/Work" });
-		await click("Choose lanes folder…");
+		await click("Choose work lanes folder…");
 		expect(of("preferences").at(-1)).toEqual({ lanesFolder: "/Volumes/Work" });
 		await act(async () => root?.unmount());
 		document.body.replaceChildren();
