@@ -430,7 +430,7 @@ export interface DefectEvidence extends ClaimScope {
   readonly doneWhen?: DoneWhen | undefined;
 }
 
-/** The plan can narrow the subject. Only objections need the other requested outcomes. */
+/** Another supplied file can assign the subject of this check, even in its own checklist. */
 const requestClauses = (p: ClaimEvidence): RequestClause[] => {
   const { request, frame } = p;
   if (!request) return [];
@@ -474,7 +474,8 @@ const requestClauses = (p: ClaimEvidence): RequestClause[] => {
     return `${from ? `[${from}] ` : ""}${oneLine(row.text)}\n`;
   };
   return [
-    ...(met ? [] : stated).flatMap<RequestClause>((condition, position) => {
+    ...stated.flatMap<RequestClause>((condition, position) => {
+      if (met && condition.sourceRef?.path === path) return [];
       if (condition.text === doneWhen?.text) {
         const from = qualify(condition);
         return from

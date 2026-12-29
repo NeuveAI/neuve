@@ -1436,10 +1436,19 @@ test("the seventh stated condition carries its own proof to Verify and publicati
 
 // Neither the recorded words nor the proof IDs change when a different subject
 // inherits the line. An observation about the first subject cannot prove the second.
-test.each(["heading", "file", "single plan", "directory", "caller"] as const)(
+const subjects = [
+  "heading",
+  "file",
+  "single plan",
+  "directory",
+  "caller",
+  "other checklist",
+] as const;
+test.each(subjects)(
   "a met check follows the assigned %s and reuses only the same assignment",
   async (by) => {
     const where = join(directory, `met-${by}`);
+    const second = by === "other checklist";
     const cites: string[] = [];
     const observed: [string, string][] = [];
     let range: { baseOid: string; headOid: string } | undefined;
@@ -1462,7 +1471,8 @@ test.each(["heading", "file", "single plan", "directory", "caller"] as const)(
         message: "Greet the caller named in the plan's file or heading.",
         configure: async (input) => {
           const records = input.records as unknown as Records;
-          const named = by === "heading" || by === "caller" ? "plan" : subject;
+          const named =
+            by === "heading" || by === "caller" || second ? "plan" : subject;
           const plans = {
             [path(named)]:
               `## ${by === "heading" ? heading : "Done when"}\n- ${STATED[0]}`,
@@ -1472,6 +1482,14 @@ test.each(["heading", "file", "single plan", "directory", "caller"] as const)(
               "## Out of scope\n- Change the help page.";
           // A separate assignment can have the same basename as the checklist.
           if (by === "caller") plans["/other/plan.md"] = assignment;
+          // A plain list can carry the only copy of the assignment in its heading.
+          if (second) {
+            plans[path(named)] =
+              "Use the caller specified by [the assignment](assignment.md).\n" +
+              plans[path(named)];
+            plans[path("assignment")] =
+              `# ${assignment}\n## Done when\n- ${STATED[1]}`;
+          }
           const stated = await pinPlans(records, origin, input, plans);
           const [current] = await openOnBranch(records, origin, input, stated);
           await openOnBranch(records, cycleId, input, []);
@@ -1500,12 +1518,15 @@ test.each(["heading", "file", "single plan", "directory", "caller"] as const)(
             goal: "Name the caller",
             stratum: "nothing",
             sourceIds: [],
-            selected: [1],
+            selected: second ? [1, 2] : [1],
             outside: [],
           },
-          linked: ["D1"],
+          linked: second ? ["D1", "D2"] : ["D1"],
           assessment: greetingAssessment,
-          rows: () => [greetingRow("D1", cites)],
+          rows: () => [
+            greetingRow("D1", cites),
+            ...(second ? [greetingRow("D2")] : []),
+          ],
           verify: (messages) => {
             const results = resultsOf(messages);
             // The other file's exclusion must not change the subject of D1.
@@ -1529,6 +1550,7 @@ test.each(["heading", "file", "single plan", "directory", "caller"] as const)(
             .toSorted()
             .map((proofId) => ({ proofId, status: "inspected" })),
         },
+        ...(second ? [{ text: STATED[1], status: "no-evidence" }] : []),
       ]);
       const sent = (name: string) =>
         result.sent
@@ -1539,11 +1561,13 @@ test.each(["heading", "file", "single plan", "directory", "caller"] as const)(
           ? `plan.md · ${heading}`
           : by === "file"
             ? `File ${local ? 2 : 1} · ${subject}.md · Done when`
-            : by === "caller"
-              ? "plan.md"
-              : by === "directory"
-                ? `${subject}/plan.md`
-                : `${subject}.md`;
+            : second
+              ? "File 2 · plan.md · Done when"
+              : by === "caller"
+                ? "plan.md"
+                : by === "directory"
+                  ? `${subject}/plan.md`
+                  : `${subject}.md`;
       expect(sent("assess.").join("")).not.toContain(label);
       if (i !== 2)
         for (const stage of ["frame", "map", "lane-review."])
@@ -1557,6 +1581,13 @@ test.each(["heading", "file", "single plan", "directory", "caller"] as const)(
         expect(sent("assess.").join("")).not.toContain(assignment);
         expect(checks[0]).toContain("Scope [File 2 · plan.md]: " + assignment);
         expect(checks[0]).not.toContain("/other/");
+      }
+      if (second && i !== 2) {
+        expect(checks[0]).toContain(
+          `Requested D2: [File 1 · assignment.md · ${assignment} · Done when] ${STATED[1]}`,
+        );
+        expect(checks[0]!.split(assignment)).toHaveLength(2);
+        expect(sent("assess.").join("")).not.toContain(assignment);
       }
       if (by === "file" && i !== 2)
         expect(checks[0]).toContain(
