@@ -150,9 +150,19 @@ export async function launchChrome(executable: string): Promise<Browser> {
     {
       resolve: (value: Record<string, unknown>) => void
       reject: (error: Error) => void
+      method: string
       sessionId: string | undefined
     }
   >()
+  /** Fails what was asked of the session that `ended`, or of every session, and is still unanswered. */
+  const lose = (why: string, ended?: unknown) => {
+    for (const [id, entry] of waiting) {
+      if (ended !== undefined && entry.sessionId !== ended) continue
+      waiting.delete(id)
+      entry.reject(new Error(`${entry.method}: ${why}`))
+    }
+  }
+  socket.onclose = () => lose("Chrome went away")
   const listeners = new Map<
     string,
     Array<(params: Record<string, unknown>) => void>
@@ -166,6 +176,8 @@ export async function launchChrome(executable: string): Promise<Browser> {
       else entry?.resolve(message.result ?? {})
       return
     }
+    if (message.method === "Target.detachedFromTarget")
+      lose("The page or frame went away", message.params?.sessionId)
     const key = `${message.sessionId ?? ""}:${message.method}`
     for (const listener of listeners.get(key) ?? [])
       listener(message.params ?? {})
@@ -176,8 +188,10 @@ export async function launchChrome(executable: string): Promise<Browser> {
     sessionId?: string
   ) =>
     new Promise<Record<string, unknown>>((resolve, reject) => {
+      if (socket.readyState !== WebSocket.OPEN)
+        throw new Error(`${method}: Chrome went away`)
       next += 1
-      waiting.set(next, { resolve, reject, sessionId })
+      waiting.set(next, { resolve, reject, method, sessionId })
       socket.send(JSON.stringify({ id: next, method, params, sessionId }))
     })
 
@@ -221,12 +235,6 @@ export async function launchChrome(executable: string): Promise<Browser> {
       })
       on("Target.detachedFromTarget", ({ sessionId: gone }) => {
         for (const [id, frame] of frames) if (frame === gone) frames.delete(id)
-        // Chrome never answers what a frame was asked before it went away.
-        for (const [id, entry] of waiting) {
-          if (entry.sessionId !== gone) continue
-          waiting.delete(id)
-          entry.reject(new Error("The frame went away"))
-        }
       })
       await call("Target.setAutoAttach", {
         autoAttach: true,

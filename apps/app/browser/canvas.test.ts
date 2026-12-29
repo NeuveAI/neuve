@@ -7,7 +7,7 @@ import { makeCanvas } from "./canvas";
 import { describeAce } from "./setup";
 
 describeAce("A live canvas", (use, ace) => {
-	test("a title too long for its tab offers the menu of tabs again after a reload", use(async (page) => {
+	test("a title too long for its tab draws no scrollbar, and offers the menu of tabs again after a reload", use(async (page) => {
 		const title = "Memory floor under a build burst with twelve builds";
 		await page.press("button", "Channel other");
 		await page.rest();
@@ -19,6 +19,8 @@ describeAce("A live canvas", (use, ace) => {
 		await page.tab.send("Page.reload");
 		await page.find("tab", title);
 		await page.find("button", "All 1 tabs");
+		// Read from the style, which says so on a Mac too, where scrollbars may take no room.
+		expect(await page.tab.evaluate<string>(`getComputedStyle(document.querySelector("[data-layout-tabs]")).scrollbarWidth`)).toBe("none");
 	}));
 
 	test("a change and a pointer in one window show in another, and a press that moves nothing is no change", use(async (first) => {
@@ -157,6 +159,22 @@ describeAce("A live canvas", (use, ace) => {
 		expect(await page.inside<number>("Where", "__count.parts")).toBeGreaterThan(0);
 	}));
 
+	// The press takes the canvas's frame away, and Chrome then often leaves the release unanswered.
+	test("a canvas that stops under a held button leaves the pointer working", use(async (page) => {
+		await page.press("button", "Channel other");
+		await page.rest();
+		await makeCanvas(page, ace(), `export default ({ React }) => function Held({ state, change }) {
+			if (state.floor > 50) throw new Error("Too high");
+			return React.createElement("button", { onPointerDown: () => change("Raised the floor", [{ path: ["floor"], now: 55 }]) }, "Raise");
+		}`, "Held");
+		for (let turn = 0; turn < 10; turn++) {
+			await page.press("button", "Raise");
+			await page.text("Too high");
+			await page.press("button", "Undo");
+		}
+		await page.find("button", "Raise");
+	}));
+
 	test("a canvas that stopped on a value draws again once it is undone, and an archived one offers no Undo and takes no change", use(async (page) => {
 		await page.press("button", "Channel other");
 		await page.rest();
@@ -194,7 +212,7 @@ describeAce("A live canvas", (use, ace) => {
 		await makeCanvas(page, ace());
 		await makeCanvas(page, ace(), undefined, "Cache");
 		expect(await shown()).toEqual(["short", "Cache"]);
-		await page.focuses("generic", "Message");
+		await page.focuses("textbox", "Message");
 		await page.press("button", "Open Floor");
 		await page.focuses("tab", "Floor");
 		expect(await shown()).toEqual(["short", "Floor"]);
@@ -209,7 +227,7 @@ describeAce("A live canvas", (use, ace) => {
 		await page.press("button", "Empty cache");
 		await page.text("No cache");
 		ace().play([{ text: "Still here" }]);
-		await page.press("generic", "Message");
+		await page.press("textbox", "Message");
 		await page.type("go");
 		await page.press("button", "Send");
 		await page.text("Still here");

@@ -7,7 +7,6 @@ import type { AgentLineView } from "../../types";
 import { isPlan } from "./references";
 import { schema } from "./schema";
 
-/** Shared state shape for the mention suggestion plugin. */
 type SuggestState = {
 	active: boolean;
 	range: { from: number; to: number } | null;
@@ -23,7 +22,6 @@ const emojiKey = new PluginKey<SuggestState>("emoji-suggest");
 function createSuggestPlugin(
 	key: PluginKey<SuggestState>,
 	find: (state: EditorState) => SuggestState,
-	onUpdate: (state: SuggestState) => void,
 	opts?: {
 		decoration?: string;
 		input?: (
@@ -58,11 +56,6 @@ function createSuggestPlugin(
 				]);
 			},
 		},
-		view: () => ({
-			update(view) {
-				onUpdate(key.getState(view.state) || INACTIVE);
-			},
-		}),
 	});
 }
 
@@ -100,44 +93,6 @@ function findDocument(state: EditorState) {
 	return { active: true, range: { from, to }, query };
 }
 
-/** Inserts a mention node, replacing the active suggestion range. */
-function insertMention(view: EditorView, name: string, id?: string, avatar?: string, label?: string) {
-	let state = suggestKey.getState(view.state);
-	let { tr } = view.state;
-	let node = schema.nodes.mention.create({ name, id: id || null, avatar: avatar || null, label: label || null });
-
-	if (state?.range) {
-		tr = tr.delete(state.range.from, state.range.to).insert(state.range.from, [
-			node,
-			schema.text(" "),
-		]);
-	} else {
-		tr = tr.replaceSelectionWith(node).insertText(" ");
-	}
-
-	view.dispatch(tr);
-	view.focus();
-}
-
-/** Inserts an atomic Plan reference, replacing the active suggestion range. */
-function insertPlan(view: EditorView) {
-	let state = documentKey.getState(view.state);
-	let { tr } = view.state;
-	let node = schema.nodes.plan.create();
-
-	if (state?.range) {
-		tr = tr.delete(state.range.from, state.range.to).insert(state.range.from, [
-			node,
-			schema.text(" "),
-		]);
-	} else {
-		tr = tr.replaceSelectionWith(node).insertText(" ");
-	}
-
-	view.dispatch(tr);
-	view.focus();
-}
-
 /**
  * An `agent` entry's `id` is its chat; it becomes a mention only when picked from the list. `label`
  * is what its chip reads where it differs from the `name` the text carries.
@@ -147,12 +102,8 @@ type Mention = { name: string; label?: string; avatar?: string; id?: string; age
 /**
  * Tracks `@query` text behind the cursor and auto-converts on space.
  */
-function suggestPlugin(
-	onUpdate: (state: SuggestState) => void,
-	source: { current: Mention[] | undefined },
-	onMention?: (name: string) => void,
-) {
-	return createSuggestPlugin(suggestKey, findMention, onUpdate, {
+function suggestPlugin(source: { current: Mention[] | undefined }) {
+	return createSuggestPlugin(suggestKey, findMention, {
 		decoration: "mention-suggest",
 		input: (view, from, _to, text, state) => {
 			if (text !== " ") return false;
@@ -172,18 +123,14 @@ function suggestPlugin(
 				.insert(state.range.from, [node, schema.text(" ")]);
 
 			view.dispatch(tr);
-			onMention?.(state.query);
 			return true;
 		},
 	});
 }
 
 /** Tracks `&query` text behind the cursor and auto-converts the Plan's name on space. */
-function documentPlugin(
-	onUpdate: (state: SuggestState) => void,
-	plan: { current: boolean },
-) {
-	return createSuggestPlugin(documentKey, findDocument, onUpdate, {
+function documentPlugin(plan: { current: boolean }) {
+	return createSuggestPlugin(documentKey, findDocument, {
 		decoration: "document-suggest",
 		input: (view, from, _to, text, state) => {
 			if (text !== " ") return false;
@@ -228,8 +175,8 @@ type EmojiHit = {
  * shortcodes typed without accepting the popup (covers native shortcodes like
  * `:t-rex:` and custom team emojis like `:Ace:`). Lookup is case-insensitive.
  */
-function emojiPlugin(onUpdate: (state: SuggestState) => void) {
-	return createSuggestPlugin(emojiKey, findEmoji, onUpdate, {
+function emojiPlugin() {
+	return createSuggestPlugin(emojiKey, findEmoji, {
 		input: (view, _from, _to, text, state) => {
 			if (text !== ":" || !state.active || !state.range || !state.query) return false;
 
@@ -267,33 +214,14 @@ function emojiPlugin(onUpdate: (state: SuggestState) => void) {
 	});
 }
 
-/** Inserts a native emoji, replacing the active emoji suggestion range. */
-function insertEmoji(view: EditorView, native: string) {
-	let state = emojiKey.getState(view.state);
-	if (!state?.range) return;
-	let { tr } = view.state;
-	tr = tr.replaceWith(state.range.from, state.range.to, schema.text(native));
-	view.dispatch(tr);
-	view.focus();
-}
+const LISTS = [["@", suggestKey], ["&", documentKey], [":", emojiKey]] as const;
 
-/** Inserts a custom emoji image node, replacing the active emoji suggestion range. */
-function insertCustomEmoji(view: EditorView, id: string, name: string, src: string) {
-	let state = emojiKey.getState(view.state);
-	let { tr } = view.state;
-	let node = schema.nodes.emoji.create({ id, name, src });
-
-	if (state?.range) {
-		tr = tr.delete(state.range.from, state.range.to).insert(state.range.from, [
-			node,
-			schema.text(" "),
-		]);
-	} else {
-		tr = tr.replaceSelectionWith(node).insertText(" ");
+/** The text before the caret that may name a mention, the Plan or an emoji, if there is any. */
+function typedAt(state: EditorState) {
+	for (let [char, key] of LISTS) {
+		let { range, query } = key.getState(state) ?? INACTIVE;
+		if (range) return { char, range, query };
 	}
-
-	view.dispatch(tr);
-	view.focus();
 }
 
 /** Shows placeholder text when the editor is empty. */
@@ -320,12 +248,8 @@ function placeholderPlugin(ref: { current: string }) {
 export {
 	documentPlugin,
 	emojiPlugin,
-	insertCustomEmoji,
-	insertEmoji,
-	insertMention,
-	insertPlan,
 	type Mention,
 	placeholderPlugin,
 	suggestPlugin,
-	type SuggestState,
+	typedAt,
 };

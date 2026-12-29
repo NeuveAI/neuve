@@ -79,7 +79,7 @@ describeAce("A terminal's code, loaded with the first terminal tab", (use, ace) 
 		const arrive = await hold(page);
 		await page.press("button", "Split right");
 		await page.press("button", "Terminal");
-		await page.press("generic", "Message");
+		await page.press("textbox", "Message");
 		await page.type("to the ");
 		await arrive();
 		await page.find("textbox", "Terminal input");
@@ -108,7 +108,7 @@ describeAce("A terminal's code, loaded with the first terminal tab", (use, ace) 
 	}));
 
 	test("missing after an update, it costs only the terminal tabs, and Reload brings them and the message back", use(async (page) => {
-		await page.press("generic", "Message");
+		await page.press("textbox", "Message");
 		await page.type("keep this");
 		const restore = await remove(page);
 		await openTerminal(page);
@@ -117,7 +117,7 @@ describeAce("A terminal's code, loaded with the first terminal tab", (use, ace) 
 		await page.find("button", "Reload");
 		expect(await page.tab.evaluate<string>(`document.querySelector("[role=tabpanel]:not([inert])").textContent`)).toBe("Terminal couldn't load. Reload");
 		await page.press("tab", "short");
-		await page.press("generic", "Message");
+		await page.press("textbox", "Message");
 		await page.key("End");
 		await page.type(" too");
 		await restore();

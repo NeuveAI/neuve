@@ -62,7 +62,7 @@ const build: Build = {
 };
 
 let root: ReturnType<typeof createRoot> | undefined;
-async function open() {
+async function open(plan = false) {
 	localStorage.setItem("ace:mode:/channels/c1/1", JSON.stringify("chat"));
 	const element = document.createElement("div");
 	document.body.append(element);
@@ -81,10 +81,13 @@ async function open() {
 				returned={[]}
 				members={[{ name: "vivienne" }, { name: "reviewer" }, { name: "reviewer-bob" }]}
 				builds={[build]}
+				plan={plan}
 			/>,
 		)
 	);
-	return document.querySelector<HTMLElement>("[contenteditable=true]")!;
+	const editor = document.querySelector<HTMLElement>("[contenteditable=true]")!;
+	editor.focus();
+	return editor;
 }
 const key = (editor: HTMLElement, name: string) =>
 	act(async () => {
@@ -100,8 +103,7 @@ const type = (editor: HTMLElement, text: string) =>
 		window.getSelection()!.collapse(node, text.length);
 		await new Promise((resolve) => setTimeout(resolve, 50));
 	});
-const rows = () =>
-	[...document.querySelectorAll("[data-slot=popover-content] button")].map((row) => row.textContent);
+const rows = () => [...document.querySelectorAll("[role=option]")].map((row) => row.textContent);
 
 afterEach(() => {
 	act(() => root?.unmount());
@@ -117,6 +119,16 @@ test("an agent chosen from the mention list goes on the request as its chat", as
 	await key(editor, "Enter");
 	await key(editor, "Enter");
 	expect(sent).toEqual([{ op: "say", chat: 1, author: "me", text: "@reviewer", agents: [3] }]);
+});
+
+// Why: the Plan is picked from its own list into a node of its own, which the message must carry as words.
+test("the Plan chosen from its list goes on the request by name", async () => {
+	const editor = await open(true);
+	await type(editor, "&");
+	expect(rows()).toEqual(["plan.md"]);
+	await key(editor, "Enter");
+	await key(editor, "Enter");
+	expect(sent).toMatchObject([{ op: "say", text: "&plan.md" }]);
 });
 
 test("typed text that names an agent goes as words to no agent", async () => {

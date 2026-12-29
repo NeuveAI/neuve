@@ -23,7 +23,7 @@ export async function makeCanvas(page: Page, ace: Ace, source = FLOOR, title = "
 		{ tool: "live_canvas", args: { title, source, state: { floor: 50 } }, id: `make-${title}` },
 		{ text: `Made ${title}` },
 	]);
-	await page.press("generic", "Message");
+	await page.press("textbox", "Message");
 	await page.type("go");
 	await page.press("button", "Send");
 	await page.text(`Made ${title}`);

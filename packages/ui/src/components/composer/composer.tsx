@@ -267,7 +267,7 @@ function Root({ className, ref, ...props }: DivProps) {
 		<div
 			ref={ref}
 			className={cn(
-				"composer:root grid [grid-template-areas:'composer'] contain-layout contain-style",
+				"composer:root [--button-touch:0px] grid [grid-template-areas:'composer'] contain-layout contain-style",
 				className,
 			)}
 			{...props}

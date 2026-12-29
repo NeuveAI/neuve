@@ -137,10 +137,10 @@ describeAce("What Ace's interactions cost", (use, ace) => {
 			ace().reply(`${text} `);
 			return page.wait(text, () => page.tab.evaluate<boolean>(`document.body.textContent.includes("${text}")`));
 		};
-		await page.press("generic", "Message");
+		await page.press("textbox", "Message");
 		await page.type("go");
 		await page.press("button", "Send");
-		await page.press("generic", "Message");
+		await page.press("textbox", "Message");
 		// Ace shows a reply's text live only from its second commit on.
 		await page.wait("the reply", async () => {
 			ace().reply("start ");

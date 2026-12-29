@@ -1,3 +1,4 @@
+import { controlHeight } from "../../lib/control-height";
 import type { Artifact, EditedFile } from "../../lib/timeline";
 
 const ARTIFACT_PREVIEW = 3;
@@ -6,7 +7,6 @@ const CARD_BORDER = 2;
 const CARD_GAP = 8;
 const ARTIFACT_ROW = 60;
 const FILE_HEADER_PAD_Y = 8;
-const FILE_HEADER = 44;
 const FILE_ROW_SEPARATOR = 1;
 const FILE_ROW = 36;
 const SHOW_MORE_HEIGHT = 34;
@@ -38,8 +38,13 @@ function artifactHeight(count: number, expanded: boolean): number {
 
 function filesHeight(count: number, expanded: boolean): number {
 	let rows = expanded ? count : Math.min(count, FILE_PREVIEW);
-	return CARD_BORDER + FILE_HEADER + FILE_ROW_SEPARATOR + rows * FILE_ROW
+	return CARD_BORDER + fileHeaderHeight() + FILE_ROW_SEPARATOR + rows * FILE_ROW
 		+ showMoreHeight(count, FILE_PREVIEW);
+}
+
+/** The edited files card's first row, which holds Review. */
+function fileHeaderHeight(): number {
+	return FILE_HEADER_PAD_Y * 2 + controlHeight(28);
 }
 
 function showMoreHeight(count: number, preview: number): number {
@@ -55,8 +60,8 @@ export {
 	ARTIFACT_PREVIEW,
 	ARTIFACT_ROW,
 	CARD_GAP,
-	FILE_HEADER,
 	FILE_HEADER_PAD_Y,
+	fileHeaderHeight,
 	FILE_PREVIEW,
 	FILE_ROW,
 	SHOW_MORE_HEIGHT,

@@ -2,8 +2,8 @@ import {
 	ARTIFACT_PREVIEW,
 	ARTIFACT_ROW,
 	CARD_GAP,
-	FILE_HEADER,
 	FILE_HEADER_PAD_Y,
+	fileHeaderHeight,
 	FILE_PREVIEW,
 	FILE_ROW,
 	SHOW_MORE_HEIGHT,
@@ -259,7 +259,7 @@ function EditedFilesCard({
 				<div
 					className="flex min-w-0 items-center gap-2.5 pl-3 pr-2.5"
 					style={{
-						blockSize: FILE_HEADER,
+						blockSize: fileHeaderHeight(),
 						boxSizing: "border-box",
 						paddingBlock: FILE_HEADER_PAD_Y,
 					}}

@@ -630,7 +630,7 @@ function Group({
 								ref={header}
 								data-group-header
 								className={cn(
-									"sticky top-0 z-20 ml-[5px] mr-[3px] flex h-7 w-[calc(100%-8px)] items-center gap-1 rounded-md border border-transparent bg-transparent pr-1 pl-[9px] text-xs font-medium text-muted-foreground shadow-none transition-[background-color,border-color,box-shadow] duration-150 data-[shadow=true]:border-edge data-[shadow=true]:bg-sidebar data-[shadow=true]:shadow-surface",
+									"[--button-touch:0px] sticky top-0 z-20 ml-[5px] mr-[3px] flex h-7 w-[calc(100%-8px)] items-center gap-1 rounded-md border border-transparent bg-transparent pr-1 pl-[9px] text-xs font-medium text-muted-foreground shadow-none transition-[background-color,border-color,box-shadow] duration-150 data-[shadow=true]:border-edge data-[shadow=true]:bg-sidebar data-[shadow=true]:shadow-surface",
 									archived && "text-muted-foreground/70",
 									groupHeaderClassName,
 								)}
@@ -853,7 +853,7 @@ export function ProjectSidebar({
 			)}
 			{...props}
 		>
-			<header className="flex h-10.5 shrink-0 items-center border-b border-border/60 pr-2 pl-3 dark:border-transparent">
+			<header className="[--button-touch:0px] flex h-10.5 shrink-0 items-center border-b border-border/60 pr-2 pl-3 dark:border-transparent">
 				<div className="flex min-w-0 flex-1 translate-y-0.5 items-center">
 					<ProjectPicker
 						projectName={projectName}
