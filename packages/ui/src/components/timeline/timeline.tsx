@@ -1814,7 +1814,7 @@ function Timeline(input: TimelineProps) {
 	let ids = useId();
 	return (
 		<ToolProvider value={{ expandedResults, toggle, toggleResult, target }}>
-			<span {...keys.start} />
+			{input.events.length > 0 && <span {...keys.start} />}
 			<ScrollView
 				ref={setScroll}
 				count={timeline.length}
@@ -1941,7 +1941,7 @@ function Timeline(input: TimelineProps) {
 					);
 				}}
 			</ScrollView>
-			<span {...keys.end} />
+			{input.events.length > 0 && <span {...keys.end} />}
 			{away && <CatchUp missed={away} summary={summary} onShow={show} onDismiss={dismiss} />}
 		</ToolProvider>
 	);

@@ -262,6 +262,31 @@ describeAce("Ace's chat", (use, ace) => {
 		expect(wrong).toEqual([]);
 	}));
 
+	// An empty stop shows no keyboard and says nothing, and a new channel is the first chat a person meets.
+	test("a chat without messages is no Tab stop, and its first message makes it one from both sides", use(async (page) => {
+		await page.press("button", "Channel blank");
+		await page.wait("the chat", () => page.tab.evaluate<boolean>(`!!document.querySelector("${CHAT}")`));
+		await page.press("textbox", "Message");
+		for (let presses = 0; presses < 10 && !(await page.tab.evaluate<boolean>("document.activeElement.matches('[role=tab]')")); presses++) {
+			await page.key("Tab", 8);
+			expect(await page.tab.evaluate<number>("document.activeElement.offsetWidth")).toBeGreaterThan(0);
+		}
+		expect(await at(page)).toBe("blank");
+
+		ace().play([{ text: "First answer" }]);
+		await tabTo(page, BOX);
+		await page.type("Hello");
+		await page.key("Enter");
+		await page.wait("the answer", () => page.tab.evaluate<boolean>(`document.querySelector("${CHAT}").textContent.includes("First answer")`));
+		await page.rest();
+		await tabTo(page, CHAT, true);
+		expect(await at(page)).toStartWith("Neuve, ");
+		await page.press("tab", "blank");
+		await tabTo(page, CHAT);
+		expect(await at(page)).toStartWith("Neuve, ");
+		ace().play([]);
+	}));
+
 	test("the chat is one Tab stop, and arrows reach each message and everything on it", use(async (page) => {
 		await open(page, "wrapped", "quoted");
 		await page.press("textbox", "Message");
@@ -652,4 +677,4 @@ describeAce("Ace's chat", (use, ace) => {
 		}
 		await forget(page);
 	}));
-}, [wrapped, ended, helped]);
+}, [wrapped, ended, helped, { ...wrapped, name: "blank", chats: [{ ...wrapped.chats[0]!, items: [], captions: undefined }] }]);

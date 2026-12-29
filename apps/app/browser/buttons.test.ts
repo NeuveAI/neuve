@@ -123,8 +123,8 @@ const plan = (page: Page) =>
 		};
 	})()`);
 
-/** Shows this person a plan's two agents, one of which wrote `text` to the other: Ace opens the work log behind the chat. */
-const agents = async (page: Page, text: string) => {
+/** Shows this person a plan's agents, an implementer for each of `parts` and a reviewer the first one wrote `text` to: Ace opens the work log behind the chat. */
+const agents = async (page: Page, text: string, parts: (string | undefined)[] = [undefined]) => {
 	const hash = "a".repeat(64), at = Date.now();
 	const agent = { started: at, state: "done", caption: "" };
 	const builds = {
@@ -134,7 +134,7 @@ const agents = async (page: Page, text: string) => {
 			plan: { id: "plan", hash, title: "Stop the retries", call: EDITED[0] },
 			approved: { by: "owner", at },
 			state: { kind: "started" },
-			agents: [{ ...agent, chat: 2, role: "implementer" }, { ...agent, chat: 3, role: "reviewer", by: 2 }],
+			agents: [...parts.map((part, index) => ({ ...agent, chat: index ? index + 3 : 2, role: "implementer", part })), { ...agent, chat: 3, role: "reviewer", by: 2 }],
 		}],
 		messages: [{ build: `1:${hash}`, from: 2, to: 3, at, text }],
 	};
@@ -390,21 +390,27 @@ describeAce("Ace's buttons", (use, ace) => {
 		await forget(page);
 	}));
 
-	// A person who follows an agent must see which one, and the date beside its name is as wide as the name.
+	// A person who follows an agent must see which one: the end of a name tells two implementers apart, and the date beside it is as wide as a short one.
 	test("the work log says an agent's whole name in the narrowest window, also with larger text", use(async (page) => {
-		await agents(page, "Look at the worker");
+		const name = "Implementer · timeline/use-chat-keys.ts";
+		await agents(page, "Look at the worker", ["packages/ui/src/components/timeline/use-chat-keys.ts", "packages/ui/src/components/canvas/use-chat-keys.ts"]);
 		await page.tab.send("Page.reload");
 		await page.press("button", "Channel long");
 		await page.find("tab", "long");
 		await page.rest();
 		await page.press("tab", "Work log New");
-		await page.press("button", "Implementer");
-		await page.find("heading", "Implementer");
+		await page.press("button", name);
+		await page.find("heading", name);
 		for (const text of [16, 20]) {
 			await page.size(800, 320);
 			await page.tab.evaluate(`document.documentElement.style.fontSize = "${text}px"`);
 			await page.rest();
-			expect({ text, cut: await page.tab.evaluate<boolean>("[...document.querySelectorAll('h2')].some((each) => each.textContent === 'Implementer' && each.scrollWidth > each.clientWidth)") }).toEqual({ text, cut: false });
+			// Its words end inside its box, and its box inside the header, above the chat.
+			expect({ text, cut: await page.tab.evaluate<boolean>(`(() => {
+				const heading = [...document.querySelectorAll("h2")].find((each) => each.textContent === "${name}"), header = heading.closest("header").getBoundingClientRect();
+				const words = heading.firstElementChild.getBoundingClientRect(), box = heading.getBoundingClientRect();
+				return words.right > box.right + 1 || words.bottom > header.bottom || box.right > header.right;
+			})()`) }).toEqual({ text, cut: false });
 		}
 		await forget(page);
 	}));
