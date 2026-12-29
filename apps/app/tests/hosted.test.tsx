@@ -70,7 +70,7 @@ Object.assign(globalThis, {
 	},
 });
 Object.assign(window.document, {
-	fonts: { ready: Promise.resolve(), check: () => true, addEventListener() {}, removeEventListener() {} },
+	fonts: Object.assign(new Set(), { ready: Promise.resolve(), addEventListener() {}, removeEventListener() {} }),
 });
 Object.assign(window.Element.prototype, {
 	scrollIntoView() {},

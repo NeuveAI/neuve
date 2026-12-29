@@ -522,6 +522,23 @@ test("while models are listing, the URL, key choice and location cannot change",
 	expect(button("List models").disabled).toBe(false);
 });
 
+test("Enter on where a server runs or on its key choice starts no test, whatever the form holds", async () => {
+	const element = await page();
+	await click("Connect a server");
+	await type(field("Base URL"), "http://127.0.0.1:9000/v1");
+	await type(field("Model"), "llama");
+	await type(field("Context window"), "65536");
+	await type(field("Output cap"), "8192");
+	const options = [...element.querySelectorAll("form [role=radio]")];
+	expect(options).toHaveLength(4);
+	for (const option of options) await press(option, "Enter");
+	await settle();
+	expect(sentOps("routing-endpoint")).toHaveLength(0);
+	await click("Test and save");
+	await settle();
+	expect(sentOps("routing-endpoint")).toHaveLength(1);
+});
+
 test("a long list filters, and Enter or Escape in the filter neither submits nor closes the form", async () => {
 	discovered = Array.from({ length: 12 }, (_, index) => ({ id: `org/model-${index}` }));
 	const element = await page();

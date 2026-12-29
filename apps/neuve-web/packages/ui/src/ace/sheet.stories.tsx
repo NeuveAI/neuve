@@ -346,7 +346,7 @@ export const TouchSuggestions: Story = {
     const box = canvasElement.querySelector<HTMLElement>("[contenteditable]")!
     await directUserEvent.click(box)
     await directUserEvent.type(box, "@")
-    await reaches(() => screen.getAllByRole("button", { name: /port/ }))
+    await reaches(() => screen.getAllByRole("option", { name: /port/ }))
   },
 }
 
@@ -354,7 +354,6 @@ export const TouchSuggestions: Story = {
 export const TouchPalette: Story = {
   render: () => (
     <CommandPalette
-      open
       items={[
         { kind: "command", id: "new", label: "New channel", group: "Go" },
       ]}

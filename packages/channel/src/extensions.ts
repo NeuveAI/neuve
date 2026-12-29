@@ -27,32 +27,36 @@ export type ChannelExtension = {
 	nonTurnModels?(kind: "caption" | "recap", chat: ConversationId): Models;
 };
 
-export function install(
-	registry: Registry,
-	extension: Omit<ChannelExtension, "attach"> | undefined,
+/** Why a chat may not run a tool now: its plan is paused, or Plan mode doesn't allow the tool. */
+export function toolRefusal(
 	planning: IsPlanning,
 	confinedReads: boolean,
 	log: Log,
 	buildPaused: (chat: ConversationId, context: Context) => Promise<string | undefined>,
 ) {
+	return async (name: string, chat: ConversationId, context: Context) => {
+		let block = await buildPaused(chat, context);
+		const allowed = planTools.has(name) && (name !== "read" || confinedReads);
+		if (!block && !allowed && await planning(chat, context)) {
+			block = name === "read"
+				? "Plan mode requires confined file access, which is unavailable here."
+				: `Plan mode is read-only. The ${name} tool is unavailable in plan mode.`;
+		}
+		if (block) log("info", "plan.tool.refused", { chat, tool: name });
+		return block;
+	};
+}
+
+export function install(registry: Registry, extension: Omit<ChannelExtension, "attach"> | undefined, reason: ReturnType<typeof toolRefusal>) {
 	for (const item of extension?.extensions || []) registry.install(item);
 	const guard = (registration: ToolRegistration): ToolRegistration => {
 		const tool = extension?.tool?.(registration) ?? registration;
 		return {
 			...tool,
 			async execute(args, api, context) {
-				const paused = await buildPaused(api.conversationId, context);
-				if (paused) return { content: [{ type: "text", text: paused }], isError: true };
 				// Pi re-enters execute directly when recovering an interrupted replay-safe tool.
-				const allowed = planTools.has(registration.name)
-					&& (registration.name !== "read" || confinedReads);
-				if (!allowed && await planning(api.conversationId, context)) {
-					const reason = registration.name === "read"
-						? "Plan mode requires confined file access, which is unavailable here."
-						: `Plan mode is read-only. The ${registration.name} tool is unavailable in plan mode.`;
-					log("info", "plan.tool.refused", { chat: api.conversationId, tool: registration.name });
-					return { content: [{ type: "text", text: reason }], isError: true };
-				}
+				const text = await reason(tool.name, api.conversationId, context);
+				if (text) return { content: [{ type: "text", text }], isError: true };
 				return tool.execute(args, api, context);
 			},
 		};

@@ -1,4 +1,6 @@
-import { applyOps, type Panel, type RequestedOp, stateOps } from "@ace/channel/panel-change";
+import { applyOps, equal, type Panel, type RequestedOp, stateOps } from "@ace/channel/panel-change";
+import * as controls from "@ace/ui/canvas-parts";
+import { refuseLink } from "@ace/ui/refuse-link";
 import { atom, createStore, useAtom } from "jotai";
 import { useAtomValueRawSync } from "jotai/react";
 import {
@@ -37,11 +39,12 @@ type Drawn = {
 	preview: (ops: RequestedOp[]) => void;
 };
 
-/** What a canvas's module builds with: React without its state hooks, and atoms for what only one person sees. */
+/** What a canvas's module builds with: React without its state hooks, atoms for what only one person sees, and Ace's own controls. */
 const TOOLS = {
 	React: { createElement, Fragment, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef },
 	atom,
 	useAtom,
+	...controls,
 };
 
 /** The state with `ops` made on it; ops that cannot be made show nothing. */
@@ -69,20 +72,49 @@ function connect(port: MessagePort) {
 	const tell = (message: FromFrame) => port.postMessage(JSON.stringify(message));
 	const fail = (cause: unknown) => tell({ kind: "error", text: cause instanceof Error ? cause.message : String(cause) });
 	let archived = false;
+	let pressed = false;
+	/** Escape gave up a press, or what a held key tried. Nothing it asks for is taken until it is lifted or another begins. */
+	let givenUp = false;
+	/** The key last pressed, whose release alone ends what keys try. None once Escape or another window has ended it. */
+	let keyHeld: string | undefined;
+	/** What everyone had when this window began trying. */
+	let began: Panel["state"] | undefined;
+	const show = (ops: RequestedOp[]) => {
+		began = ops.length ? began ?? store.get(held) : undefined;
+		store.set(tried, ops);
+	};
 	const preview = (ops: RequestedOp[]) => {
-		if (!archived) store.set(tried, ops);
+		if (!archived && !givenUp) show(ops);
 	};
 	const change = (text: string, ops: RequestedOp[]) => {
-		if (archived) return;
-		tell({ kind: "change", text, ops });
-		store.set(held, (state) => applied(state, ops));
-		store.set(tried, []);
+		if (archived || givenUp) return;
+		// An edit brought back to where it began is no change, though someone else may have changed the value since.
+		if (!began || ![began, store.get(shown)].every((state) => equal(applied(state, ops), state))) {
+			tell({ kind: "change", text, ops });
+			store.set(held, (state) => applied(state, ops));
+		}
+		show([]);
+	};
+	/** Text is no key's or press's: it stays on trial until its field is left, and can come without either. */
+	const writing = () => document.activeElement?.matches(":read-write");
+	let lifting = false;
+	const lifted = () => {
+		if (!lifting) return;
+		if (givenUp) keyHeld = undefined;
+		lifting = pressed = givenUp = false;
+		if (!writing()) show([]);
+	};
+	/** Ends what is tried with its press or key, once all that hears the release has run and before the next one starts. */
+	const lift = () => {
+		lifting = true;
+		setTimeout(lifted);
 	};
 
 	const body = document.createElement("div");
-	body.className = "fixed inset-0 overflow-auto";
+	body.className = "fixed inset-0 overflow-auto bg-background";
 	const box = document.createElement("div");
-	box.className = "min-h-full p-4";
+	// A canvas is often as narrow as a phone, where a field takes the larger text only a finger needs.
+	box.className = "min-h-full p-4 text-ui tabular-nums not-touch:[&_input]:text-xs/relaxed";
 	body.append(box);
 	document.body.append(body);
 	const root = createRoot(box, { onUncaughtError: fail });
@@ -101,6 +133,39 @@ function connect(port: MessagePort) {
 		}
 	};
 
+	addEventListener("pointerdown", ({ pointerType }) => {
+		lifting ||= givenUp && !pressed;
+		lifted();
+		pressed = true;
+		// A drawing may prevent the focus a press brings, and Escape must reach it. A finger's focus would close the keyboard under it.
+		if (pointerType !== "touch") window.focus();
+	}, true);
+	for (const type of ["pointerup", "pointercancel"] as const) addEventListener(type, ({ isPrimary }) => isPrimary && lift(), true);
+	// A frame can miss a release outside it. The pointer then comes back with no button held.
+	addEventListener("pointermove", ({ buttons }) => pressed && !buttons && lift(), true);
+	// Another window or the menu a press opens can take its release.
+	for (const type of ["blur", "contextmenu"]) addEventListener(type, () => {
+		keyHeld = undefined;
+		lift();
+	});
+	addEventListener("keyup", ({ key, code }) => {
+		// macOS reports no release of a key while Command is held, so Command's own stands for it.
+		if (pressed || keyHeld !== undefined && keyHeld !== code && key !== "Meta") return;
+		givenUp ||= keyHeld === undefined;
+		lift();
+	}, true);
+	addEventListener("keydown", ({ key, code, keyCode, isComposing, repeat }) => {
+		lifted();
+		// WebKit ends a composition before it reports the key that ended it, and only 229 still marks that key.
+		if (key === "Escape" && !isComposing && keyCode !== 229) {
+			givenUp ||= pressed || !!began && !writing();
+			show([]);
+		} else if (!/^(Shift|Alt|Control|Meta)/.test(key)) {
+			keyHeld = code;
+			givenUp &&= pressed || repeat;
+		}
+	}, true);
+	document.addEventListener("dragover", refuseLink);
 	body.addEventListener("pointerover", ({ target }) => {
 		if (target instanceof Element) tell({ kind: "part", part: target.closest<HTMLElement>("[data-part]")?.dataset.part });
 	});
@@ -129,7 +194,7 @@ function connect(port: MessagePort) {
 		}
 		if (data.state) store.set(held, data.state);
 		if (data.archived !== undefined) archived = data.archived;
-		if (archived) store.set(tried, []);
+		if (archived) show([]);
 		if (data.parts) {
 			parts = data.parts;
 			place();

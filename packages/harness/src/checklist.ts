@@ -4,34 +4,28 @@
  * the same lines as candidates.
  */
 
+import { fileLines, plainLines } from "@neuve/review-rules/file-lines-anchor";
+
 const HEADING = /^\s{0,3}(#{1,6})\s+(.+?)\s*#*\s*$/;
 /** The desk's contract names "Done when"; acceptance criteria are its common synonym. */
-const DONE_WHEN = /\bdone when\b|\bacceptance\b|\bdefinition of done\b/i;
+const DONE_WHEN =
+  /\bdone when\b|\bacceptance criteria\b|\bdefinition of done\b|^acceptance\b/i;
 const ITEM = /^\s{0,6}(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?(.+)$/;
 
 /** A request digest's title: the implementer's short written account of what the person asked for. */
 const DIGEST_TITLE = /^request digest$/i;
 
-/**
- * Whether a document is a request digest: its first heading is "Request digest". A digest stands
- * in for a plan where the work has none, and its lines are recorded as the digest's, not a plan's.
- */
-export const isRequestDigest = (text: string) => {
-  for (const line of text.split(/\r?\n/)) {
-    const heading = HEADING.exec(line);
-    if (heading !== null) return DIGEST_TITLE.test(heading[2]!.trim());
-  }
-  return false;
-};
-
 /** What a plan or ticket says is left out. */
-const OUT_OF_SCOPE = /\bout of scope\b|\bnot in scope\b|\bnon-goals?\b/i;
+const OUT_OF_SCOPE = /\b(?:out of scope|not in scope|non-goals?)\b/i;
 
 /** A checklist line as its document wrote it: the text after the list marker, its 1-based line and its heading. */
 export interface ChecklistItem {
   readonly text: string;
   readonly line: number;
+  /** The headings that qualify this line, from the document down to the containing section. */
   readonly heading: string;
+  /** The checklist heading on its own, as earlier scope reads recorded it. */
+  readonly checklist: string;
 }
 
 /** A fenced code block's opening or closing line. */
@@ -42,16 +36,21 @@ const indentOf = (line: string) =>
   (/^[ \t]*/.exec(line)?.[0] ?? "").replace(/\t/g, "    ").length;
 
 /**
- * The list items under the headings `wanted` matches, to the next heading of the same or a higher
- * level. Only the section's outermost items are items: one indented deeper than the section's first
- * item is a detail of the item above it, never one of its own. A deeper heading that `unwanted`
- * matches takes its own section out, so a list of what is left out, written under "Done when", is
- * no part of it. Lines inside a fenced code block are text, never items. Either line ending is read.
+ * A list item belongs to one section. Exclusions apply through all nested sections.
+ * Indented details and fenced examples never become independent checklist items.
  */
-const itemsUnder = (text: string, wanted: RegExp, unwanted?: RegExp) => {
-  const out: Array<ChecklistItem> = [];
-  let open: { level: number; heading: string; indent?: number } | undefined;
-  let excluded: number | undefined;
+export const checklistOf = (text: string) => {
+  const conditions: ChecklistItem[] = [];
+  const outOfScope: ChecklistItem[] = [];
+  const lists: Array<{
+    level: number;
+    heading: string;
+    items: ChecklistItem[];
+    indent?: number;
+  }> = [];
+  const headings: string[] = [];
+  let digest = false;
+  let section = "";
   let fence: string | undefined;
   text.split(/\r?\n/).forEach((line, index) => {
     const mark = FENCE.exec(line)?.[1];
@@ -71,15 +70,31 @@ const itemsUnder = (text: string, wanted: RegExp, unwanted?: RegExp) => {
     const heading = HEADING.exec(line);
     if (heading !== null) {
       const depth = heading[1]!.length;
-      if (excluded !== undefined && depth <= excluded) excluded = undefined;
-      if (open !== undefined && depth <= open.level) open = undefined;
-      if (open !== undefined && unwanted?.test(heading[2]!) === true)
-        excluded = Math.min(excluded ?? depth, depth);
-      else if (excluded === undefined && wanted.test(heading[2]!))
-        open = { level: depth, heading: heading[2]! };
+      const title = heading[2]!;
+      const first = headings.length === 0;
+      if (first) digest = DIGEST_TITLE.test(title.trim());
+      headings.length = depth - 1;
+      headings.push(first && digest ? "" : title);
+      while (lists.length && depth <= lists.at(-1)!.level) lists.pop();
+      // The document title can mention exclusions without excluding the entire plan.
+      const parts = plainLines(fileLines(line)).split(/\p{P}\s+/u);
+      const excluded = parts.some((part) =>
+        first && depth === 1
+          ? part.search(OUT_OF_SCOPE) === 0
+          : OUT_OF_SCOPE.test(part),
+      );
+      if (excluded)
+        lists.push({ level: depth, heading: title, items: outOfScope });
+      else if (
+        lists.at(-1)?.items !== outOfScope &&
+        parts.some((part) => DONE_WHEN.test(part))
+      )
+        lists.push({ level: depth, heading: title, items: conditions });
+      if (lists.length) section = headings.filter(Boolean).join(" · ");
       return;
     }
-    if (open === undefined || excluded !== undefined) return;
+    const open = lists.at(-1);
+    if (open === undefined) return;
     const item = ITEM.exec(line);
     if (item === null) return;
     const indent = indentOf(line);
@@ -87,14 +102,40 @@ const itemsUnder = (text: string, wanted: RegExp, unwanted?: RegExp) => {
     if (indent > open.indent) return;
     const words = item[1]!.trim();
     if (words !== "")
-      out.push({ text: words, line: index + 1, heading: open.heading });
+      open.items.push({
+        text: words,
+        line: index + 1,
+        heading: section,
+        checklist: open.heading,
+      });
   });
-  return out;
+  return { conditions, outOfScope, digest };
 };
 
-/** The checklist items under a document's "Done when" or acceptance headings, word for word. */
-export const doneWhenItems = (text: string) =>
-  itemsUnder(text, DONE_WHEN, OUT_OF_SCOPE);
+type ListedLines = readonly Pick<ChecklistItem, "text">[];
 
-/** The checklist items under a document's out-of-scope headings, word for word. */
-export const outOfScopeItems = (text: string) => itemsUnder(text, OUT_OF_SCOPE);
+/** Only a heading and a complete list already printed in this order can be replaced by a reference. */
+export const suppliedList = (
+  text: string,
+  lists: {
+    conditions?: ListedLines | undefined;
+    outOfScope?: ListedLines | undefined;
+  },
+) => {
+  if (!lists.conditions?.length && !lists.outOfScope?.length) return;
+  const count = text.split("\n").filter((line) => line.trim()).length - 1;
+  if (count !== lists.conditions?.length && count !== lists.outOfScope?.length)
+    return;
+  const parsed = checklistOf(text);
+  for (const [label, rows, items] of [
+    ["conditions", lists.conditions, parsed.conditions],
+    ["out-of-scope", lists.outOfScope, parsed.outOfScope],
+  ] as const) {
+    if (!rows?.length || rows.length !== count) continue;
+    if (
+      items.length === rows.length &&
+      items.every((item, i) => item.text === rows[i]?.text)
+    )
+      return label;
+  }
+};

@@ -158,7 +158,7 @@ function Reactions(
 		<div
 			data-open={more || undefined}
 			className={cn(
-				"group/reactions flex h-5.5 w-fit -translate-y-2 -mb-2 touch:mt-1 touch:mb-0 touch:h-auto touch:w-(--reactions-width) touch:translate-y-0 touch:flex-wrap touch:gap-0.5",
+				"group/reactions flex h-5.5 w-fit -translate-y-2 -mb-2 touch:mt-[4px] touch:mb-0 touch:h-auto touch:w-(--reactions-width) touch:translate-y-0 touch:flex-wrap touch:gap-[2px]",
 				right && "flex-row-reverse",
 				className,
 			)}
@@ -173,7 +173,7 @@ function Reactions(
 								aria-pressed={mine}
 								onClick={() => onReact?.(emoji)}
 								className={cn(
-									"relative h-5.5 shrink-0 touch:m-0! touch:h-touch touch:w-14 rounded-full text-xs leading-none flex items-center justify-center gap-1 transition-[margin-left,margin-right,background-color] duration-200 motion-reduce:transition-colors",
+									"relative h-5.5 shrink-0 touch:m-0! touch:h-[44px] touch:w-[56px] rounded-full text-xs leading-none flex items-center justify-center gap-1 transition-[margin-left,margin-right,background-color] duration-200 motion-reduce:transition-colors",
 									i > 0 && stack(shown[i - 1]!.count, right),
 									size(count),
 									mine
@@ -197,7 +197,7 @@ function Reactions(
 								type="button"
 								aria-label={`${total} more reactions`}
 								className={cn(
-									"relative h-5.5 min-w-5.5 px-1.5 touch:m-0! touch:h-touch touch:w-14 rounded-full bg-muted hover:bg-secondary text-xs font-semibold text-muted-foreground tabular-nums flex items-center justify-center transition-[margin-left,margin-right,background-color] duration-200 motion-reduce:transition-colors",
+									"relative h-5.5 min-w-5.5 px-1.5 touch:m-0! touch:h-[44px] touch:w-[56px] rounded-full bg-muted hover:bg-secondary text-xs font-semibold text-muted-foreground tabular-nums flex items-center justify-center transition-[margin-left,margin-right,background-color] duration-200 motion-reduce:transition-colors",
 									stack(shown.at(-1)?.count || 1, right),
 								)}
 							/>

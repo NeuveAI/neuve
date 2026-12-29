@@ -26,11 +26,11 @@ const range = {
 test.each([
   [
     OPUS_ROUTE,
-    "d9ff25efaa3d8ee17aadff833e6dcf2996118dd1a256320bd259959c4fcb651a",
+    "568dc310389c1dc9deb8038c9b68fe2e315a9509d63f45a81e4ea65ed54526ff",
   ],
   [
     SOL_ROUTE,
-    "1f5ac2f6296d668cafd7f0d5bf4a9e77ae95ede9f32d80d794ef59026536a408",
+    "bd1fcb81570932d324d39afa3c9e47d8c87f9de56302beda0eeb65e6ffa05e5d",
   ],
 ] as const)(
   "the default $provider route keeps its base run key",

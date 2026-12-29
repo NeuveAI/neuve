@@ -1,3 +1,4 @@
+import type { Worker } from "@neuve/records-core";
 import { accountReadRefused, accountStoreRefusalMessage } from "@neuve/runtime";
 import { signedIn, type AuthOptions } from "./openai-auth.ts";
 import { Effect, type Scope } from "effect";
@@ -67,26 +68,35 @@ export const statusNeedsNewerBuild = (status: AccountStatus) =>
 
 const statusReadiness = (status: AccountStatus) => {
   const { signIn, name } = status;
-  const held = (credential: string) => ({ ready: false, credential });
+  const held = (credential: string, reason: Worker.HoldReason) => ({
+    ready: false,
+    credential,
+    reason,
+  });
   const newerBuild = statusNeedsNewerBuild(status);
-  if (newerBuild !== undefined) return held(newerBuild.message);
+  if (newerBuild !== undefined) return held(newerBuild.message, "newer-build");
   switch (signIn.state) {
     case "not-signed-in":
     case "credential-rejected":
       return held(
         `The Claude Code sign-in of account ${name} is ${signIn.state}; run \`neuve auth login ${name}\``,
+        "sign-in",
       );
     case "runtime-unavailable":
-      return held(pendingCheckReason(name));
+      return held(pendingCheckReason(name), "runtime");
     case "unknown":
       return held(
         signIn.reason === "check-failed"
           ? `Account ${name} couldn't be checked; run \`neuve auth status ${name} --check\``
           : pendingCheckReason(name),
+        signIn.reason === "check-failed"
+          ? "account-unreadable"
+          : "account-check",
       );
     case "signed-in":
       return {
         ready: true,
+        reason: undefined,
         credential: `the Claude Code sign-in of account ${name}`,
       };
     default: {
@@ -97,7 +107,7 @@ const statusReadiness = (status: AccountStatus) => {
 };
 
 /** Admission reads snapshots. Only the accounts service can start a shared check. */
-export const routeReadiness = (
+export const routeAdmission = (
   route: AnyRouteConfig,
   runtimes: Pick<RuntimeRegistryShape, "capabilities">,
   statuses: Effect.Effect<ReadinessStatuses, AccountStore.StoreError>,
@@ -109,6 +119,7 @@ export const routeReadiness = (
     } catch (error) {
       return {
         ready: false,
+        reason: "route-policy" as const,
         credential:
           error instanceof Error
             ? error.message
@@ -121,7 +132,7 @@ export const routeReadiness = (
         (yield* Effect.promise(() =>
           resolveEndpointKey(route.endpoint).then(Boolean, () => false),
         ));
-      return { ready, credential };
+      return { ready, credential, reason: "credential" as const };
     }
     const account = routeAccount(route);
     if (account !== undefined) {
@@ -131,11 +142,19 @@ export const routeReadiness = (
       if (capabilities._tag === "Failure") {
         const error = capabilities.failure;
         if (accountReadRefused(error))
-          return { ready: false, credential: error.message };
+          return {
+            ready: false,
+            credential: error.message,
+            reason:
+              error instanceof AccountNeedsNewerBuild
+                ? ("newer-build" as const)
+                : ("account-unreadable" as const),
+          };
         if (route.provider === "claude" && error._tag === "RuntimeUnavailable")
           return {
             ready: false,
             credential: claudeUnavailableReason(account.name, error.reason),
+            reason: "runtime" as const,
           };
         return yield* Effect.fail(error);
       }
@@ -150,6 +169,7 @@ export const routeReadiness = (
         if (read._tag === "Failure")
           return {
             ready: false,
+            reason: "account-unreadable" as const,
             credential:
               read.failure.refusal === undefined
                 ? `Account ${account.name} couldn't be checked; run \`neuve auth status ${account.name} --check\``
@@ -173,10 +193,21 @@ export const routeReadiness = (
           return {
             ready: false,
             credential: pendingCheckReason(account.name),
+            reason: "account-check" as const,
           };
         }
         return statusReadiness(snapshot);
       }
     }
-    return { ready: credentialPresent(route), credential };
+    return {
+      ready: credentialPresent(route),
+      credential,
+      reason: "credential" as const,
+    };
   });
+
+export const routeReadiness = (...args: Parameters<typeof routeAdmission>) =>
+  Effect.map(routeAdmission(...args), ({ ready, credential }) => ({
+    ready,
+    credential,
+  }));

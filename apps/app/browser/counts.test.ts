@@ -95,6 +95,25 @@ describeAce("What Ace's interactions cost", (use, ace) => {
 		hold({ palette: await repeat(page, () => page.palette(), () => page.key("Escape")) });
 	}));
 
+	// Compared with itself, since what grows with the list is small in a list as short as this one.
+	test("an arrow key in the command palette runs as much for a long list as for a short one", use(async (page) => {
+		const arrow = async () => {
+			const { length: items } = await page.all("option");
+			const runs = await repeat(page, () => page.key("ArrowDown"));
+			console.log(`[counts] arrow, ${items} items ${runs.map((run) => JSON.stringify(run)).join(" ")}`);
+			return { items, parts: Math.min(...runs.map(({ parts }) => parts)) };
+		};
+		await page.palette();
+		await page.focuses("combobox", "Command Palette");
+		const long = await arrow();
+		await page.type("settings");
+		await page.rest();
+		const short = await arrow();
+		expect(long.items).toBeGreaterThan(short.items);
+		expect(short.parts).toBeGreaterThan(0);
+		expect(long.parts).toBe(short.parts);
+	}));
+
 	test("dragging a pane's edge", use(async (page) => {
 		await page.press("button", "Split right");
 		await page.find("tab", "Blank");
@@ -118,10 +137,10 @@ describeAce("What Ace's interactions cost", (use, ace) => {
 			ace().reply(`${text} `);
 			return page.wait(text, () => page.tab.evaluate<boolean>(`document.body.textContent.includes("${text}")`));
 		};
-		await page.press("generic", "Message");
+		await page.press("textbox", "Message");
 		await page.type("go");
 		await page.press("button", "Send");
-		await page.press("generic", "Message");
+		await page.press("textbox", "Message");
 		// Ace shows a reply's text live only from its second commit on.
 		await page.wait("the reply", async () => {
 			ace().reply("start ");

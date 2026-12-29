@@ -9,8 +9,10 @@ import {
 	useEffect,
 	useImperativeHandle,
 	useLayoutEffect,
+	useMemo,
 	useRef,
 } from "react";
+import { createFileInputController } from "@ui-sdk/react/file-input";
 import { Toolbar, ToolbarButton, ToolbarGroup } from "@ui-sdk/react/toolbar";
 import type { MarkType, Node as ProseMirrorNode, NodeType } from "prosemirror-model";
 import { TextSelection } from "prosemirror-state";
@@ -674,7 +676,7 @@ function useComposer({
 	});
 
 	let view = useRef<EditorView | null>(null);
-	let file = useRef<HTMLInputElement | null>(null);
+	let picker = useMemo(createFileInputController, []);
 	let selection = useRef<{ from: number; to: number } | null>(null);
 
 	let inputs = {
@@ -987,7 +989,7 @@ function useComposer({
 
 	function action(event: ComposerToolbarEvent) {
 		if (event.action === "attach") {
-			if (attachable) file.current?.click();
+			picker.open();
 			return;
 		}
 		if (event.action === "emoji") return openEmoji(event.trigger);
@@ -1137,7 +1139,7 @@ function useComposer({
 		attachable,
 		edit,
 		active,
-		file,
+		picker,
 		view,
 		draft,
 		change,
@@ -1202,8 +1204,7 @@ function ChatComposer(props: Props) {
 		planning,
 		attachable,
 		addFiles,
-		file,
-		edit,
+		picker,
 		toolbar,
 		active,
 		action,
@@ -1232,23 +1233,9 @@ function ChatComposer(props: Props) {
 					!terminal && recording && "shadow-[0_0_0_1px_rgb(239_68_68)]",
 				)}
 				data-beam={ace ? "ace" : planning ? "plan" : undefined}
+				picker={picker}
 				onFiles={attachable ? addFiles : undefined}
 			>
-				<input
-					ref={file}
-					type="file"
-					multiple
-					className="hidden"
-					onChange={(e) => {
-						if (edit) {
-							e.target.value = "";
-							return;
-						}
-						let files = Array.from(e.target.files || []);
-						if (files.length) addFiles(files);
-						e.target.value = "";
-					}}
-				/>
 				<Composer.Header open={toolbar && !terminal}>
 					<ComposerToolbar disabled={{ attach: !attachable }} value={active} onAction={action} />
 				</Composer.Header>
@@ -1269,7 +1256,6 @@ function ChatComposer(props: Props) {
 						onKeyDown={keydown}
 						onSubmit={send}
 						onUpdate={update}
-						onFiles={attachable ? addFiles : undefined}
 						placeholder={placeholder ?? (terminal && cwd ? cwd : current?.placeholder)}
 						className="text-sm text-foreground"
 					/>

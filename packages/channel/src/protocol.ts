@@ -971,6 +971,11 @@ export type Event =
 		stopped?: boolean;
 		interrupted?: boolean;
 		handoff?: boolean;
+		/** Present only when the channel knows the call never began. Absent when the record cannot tell:
+		 * a stopped call, a command stopped while starting, a runtime's record of its own work, a skipped
+		 * command stored by an older version, or a call allowed while its plan was paused, which never
+		 * starts but is stored like a failure. */
+		unrun?: true;
 	}
 	/**
 	 * A fast model's one-line description of a group of consecutive tool calls, sent on attachment

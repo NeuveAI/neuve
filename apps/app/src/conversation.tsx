@@ -159,8 +159,7 @@ export const Conversation = memo(function Conversation(
 		? "Starting channel"
 		: "Sending";
 	const retrying = retryLine(transcript.turnRetry);
-	const reply = transcript.items.findLast((item) => item.kind === "reply");
-	const question = reply?.kind === "reply" && pendingQuestion(reply.tools, transcript.busy);
+	const question = pendingQuestion(transcript);
 	const last = transcript.items.at(-1);
 	const failure = !transcript.busy && last?.kind === "reply" ? last.error : undefined;
 	const senders = useMemo(() => sources(channels, channel.host), [channels, channel.host]);
@@ -266,6 +265,7 @@ export const Conversation = memo(function Conversation(
 				connected,
 				builds,
 				canvases,
+				transcript.turn,
 			),
 		[
 			drawn,
@@ -483,11 +483,13 @@ export const Conversation = memo(function Conversation(
 	const items = transcript.live ? transcript.items : undefined;
 	useEffect(() => {
 		if (beside) return;
-		const { info, shared, sharedLive, desktop, desktopLive, permissions, permissionsLive, isolated } =
+		const { info, turn, shared, sharedLive, desktop, desktopLive, permissions, permissionsLive, isolated } =
 			transcript;
 		publish(channel.id, {
 			info,
 			items,
+			turn,
+			busy: transcript.live ? transcript.busy : undefined,
 			shared,
 			sharedLive,
 			desktop,
@@ -501,6 +503,9 @@ export const Conversation = memo(function Conversation(
 		channel.id,
 		transcript.info,
 		items,
+		transcript.turn,
+		transcript.live,
+		transcript.busy,
 		transcript.shared,
 		transcript.sharedLive,
 		transcript.desktop,
@@ -660,7 +665,7 @@ export const Conversation = memo(function Conversation(
 						{notice || changing || (transcript.restarting ? "Channel is restarting…" : retrying)}
 					</p>
 				)}
-				{transcript.live && !beside && (
+				{transcript.live && !transcript.left && !beside && (
 					<Announcements
 						who={own ? agentName(own.agent) : AGENT_ALIAS.label}
 						reply={finishedReply(transcript.items, transcript.busy, transcript.turn)}
@@ -766,6 +771,7 @@ export const Conversation = memo(function Conversation(
 							members={members}
 							builds={transcript.builds}
 							plan={planned}
+							canAttach={!edited}
 						/>
 						{hosted && transcript.live && !transcript.items.length && <TeamNotice what="this channel" host={channel.host} />}
 					</div>

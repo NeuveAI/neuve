@@ -48,7 +48,7 @@ function storedAt(data: ToolData): Block | undefined {
 				className="truncate text-muted-foreground"
 				style={{ font: SMALL_FONT, lineHeight: `${SMALL_LINE_HEIGHT}px`, paddingInline: RESULT_PAD_X }}
 			>
-				{mark(data) === "Failed" ? "Failed" : "Finished"}, {data.at}
+				{mark(data) === "Failed" ? "Failed" : data.status === "stopped" ? "Stopped" : "Finished"}, {data.at}
 			</p>
 		),
 	};

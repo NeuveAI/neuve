@@ -22,9 +22,6 @@ import { useLocalAtom } from "../../hooks/use-local-atom";
 import { initEmoji } from "../../lib/emoji";
 import { getHighlighter } from "../../lib/highlighter";
 import { cn, isUrl } from "../../lib/utils";
-import type { AgentLineView } from "../../types";
-import { Popover, PopoverContent } from "../../ui/popover";
-import { AgentLine } from "../agents/agents";
 
 import { readSaved, schema } from "./schema";
 import {
@@ -47,34 +44,48 @@ import {
 import {
 	documentPlugin,
 	emojiPlugin,
-	insertCustomEmoji,
-	insertEmoji,
-	insertMention,
-	insertPlan,
 	type Mention,
 	placeholderPlugin,
 	suggestPlugin,
-	type SuggestState,
+	typedAt,
 } from "./plugins";
 import { isPlan, isPlanBoundary, PLAN_NAME } from "./references";
+import { type Suggestion, SuggestionMenu } from "./suggestion-menu";
+import { createTextEditor, type TextEditor } from "./text-editor";
 import "./rich-text.css";
 
-type PopupItem = {
-	key: string;
-	label: string;
-	agent?: AgentLineView;
-	avatar?: string;
-	action: (view: EditorView) => void;
-};
+function findMentions(mentions: Mention[] | undefined, query: string): Suggestion[] {
+	let found = mentions?.filter(({ name }) => name.toLowerCase().includes(query.toLowerCase())) ?? [];
+	return found.map(({ name, label, avatar, id, agent }) => ({
+		key: id ?? name,
+		label: name,
+		agent,
+		avatar,
+		insert: {
+			type: "mention",
+			value: name,
+			label: name,
+			data: { name, id: id || null, avatar: avatar || null, label: label || null },
+		},
+	}));
+}
 
-type Popup = {
-	/** A closed list keeps what it last showed while its exit plays. */
-	open: boolean;
-	source: "document" | "emoji" | "mention";
-	items: PopupItem[];
-	index: number;
-	anchor: { getBoundingClientRect: () => DOMRect };
-};
+function findPlan(query: string): Suggestion[] {
+	return PLAN_NAME.includes(query.toLowerCase())
+		? [{ key: PLAN_NAME, label: PLAN_NAME, insert: { type: "plan", value: PLAN_NAME, label: PLAN_NAME } }]
+		: [];
+}
+
+async function searchEmoji(query: string): Promise<Suggestion[]> {
+	let found: { id: string; name: string; skins: { native?: string; src?: string }[] }[] | null =
+		await SearchIndex.search(query, { maxResults: 8, caller: null });
+	return (found ?? []).map(({ id, name, skins }) => {
+		let { native, src } = skins[0]!;
+		return native
+			? { key: id, label: `${native} ${name}`, insert: native }
+			: { key: id, label: name, avatar: src, insert: { type: "emoji", value: id, label: name, data: { id, name, src } } };
+	});
+}
 
 /** No mouse or trackpad: a phone, or a tablet without a keyboard case. */
 function touchOnly() {
@@ -101,13 +112,6 @@ function getPaste(e: ClipboardEvent) {
 
 	let text = e.clipboardData?.getData("text/plain")?.trim();
 	return text || "";
-}
-
-function getFiles(e: ClipboardEvent) {
-	let data = e.clipboardData;
-	// Spreadsheet and document copies carry a rendered image beside their text; paste the text.
-	if (!data || data.types.includes("text/plain")) return [];
-	return Array.from(data.files);
 }
 
 function inline(
@@ -239,12 +243,6 @@ type Props =
 		onSubmit?: (view: EditorView) => void;
 		/** Called when the editor wants the parent to edit a link. */
 		onLink?: (anchor: { getBoundingClientRect: () => DOMRect }) => void;
-		/** Called when the mention suggestion state changes. */
-		onSuggest?: (state: SuggestState) => void;
-		/** Called when a mention is inserted (via autocomplete or popup). */
-		onMention?: (name: string) => void;
-		/** Receives pasted files. If omitted, pasted files are ignored. */
-		onFiles?: (files: File[]) => void;
 		/** Users for @mention autocomplete. */
 		mentions?: Mention[];
 		/** Enables the reserved Plan reference in & autocomplete and pasted text. */
@@ -268,9 +266,6 @@ function useEditor(
 		onKeyDown,
 		onSubmit,
 		onLink,
-		onSuggest,
-		onMention,
-		onFiles,
 		mentions,
 		plan = false,
 		placeholder,
@@ -285,124 +280,41 @@ function useEditor(
 	let view = useRef<EditorView | null>(null);
 	let placeholderRef = useRef(placeholder || "");
 	let planRef = useRef(plan);
-	let [popup, setPopup] = useLocalAtom<Popup | null>(() => null);
-	let popupRef = useRef<Popup | null>(null);
+	let [editor, setEditor] = useLocalAtom<TextEditor | undefined>(() => undefined);
+	// Kept once nothing is offered, so a closing list keeps its rows while its exit plays.
+	let [suggestions, setSuggestions] = useLocalAtom<Suggestion[]>(() => []);
+	let offered = useRef(false);
 	useLayoutEffect(() => {
 		mentionsRef.current = mentions;
 		planRef.current = plan;
-		popupRef.current = popup?.open ? popup : null;
-	}, [mentions, plan, popup]);
+	}, [mentions, plan]);
 
-	function show(source: Popup["source"], items: PopupItem[], pos: number) {
-		let v = view.current;
-		if (!v || !items.length) return hide(source);
-		setPopup(prev => ({
-			open: true,
-			source,
-			items,
-			index: Math.min(prev?.open && prev.source === source ? prev.index : 0, items.length - 1),
-			anchor: getAnchor(v, pos),
-		}));
+	function offer(items: Suggestion[]) {
+		offered.current = items.length > 0;
+		if (items.length) setSuggestions(items);
 	}
 
-	/** Closes the list, or only the given source's list. */
-	function hide(source?: Popup["source"]) {
-		setPopup(prev =>
-			prev?.open && (!source || prev.source === source) ? { ...prev, open: false } : prev
-		);
+	/** Settles what to list for the text now before the caret. An emoji search answers later, and keeps the rows of the search before it until then. */
+	function suggest(state: EditorState, before?: EditorState) {
+		let typed = typedAt(state);
+		if (!typed) return offer([]);
+		if (typed.char === "@") return offer(findMentions(mentions, typed.query));
+		if (typed.char === "&") return offer(plan ? findPlan(typed.query) : []);
+		let last = before && typedAt(before);
+		if (last?.range.from !== typed.range.from || last.char !== ":") offer([]);
+		void searchEmoji(typed.query).then((items) => {
+			let now = view.current && typedAt(view.current.state);
+			if (now?.char !== ":" || now.query !== typed.query || now.range.from !== typed.range.from) return;
+			offer(items);
+			if (!items.length) editor?.reread();
+		});
 	}
 
-	function handleMention(state: SuggestState) {
-		onSuggest?.(state);
-		if (!state.active || !state.range || !mentions?.length) return hide("mention");
-		let q = state.query.toLowerCase();
-		let items: PopupItem[] = [];
-		for (let m of mentions) {
-			if (!m.name.toLowerCase().includes(q)) continue;
-			items.push({
-				key: m.id ?? m.name,
-				label: m.name,
-				agent: m.agent,
-				avatar: m.avatar,
-				action: (v) => {
-					insertMention(v, m.name, m.id, m.avatar, m.label);
-					onMention?.(m.name);
-				},
-			});
-		}
-		show("mention", items, state.range.from);
-	}
-
-	function handleDocument(state: SuggestState) {
-		if (!state.active || !state.range || !planRef.current) return hide("document");
-		let items: PopupItem[] = PLAN_NAME.includes(state.query.toLowerCase())
-			? [{ key: PLAN_NAME, label: PLAN_NAME, action: insertPlan }]
-			: [];
-		show("document", items, state.range.from);
-	}
-
-	async function handleEmoji(state: SuggestState) {
-		if (!state.active || !state.range) return hide("emoji");
-		let results = await SearchIndex.search(state.query, { maxResults: 8, caller: null });
-		if (!results?.length) return hide("emoji");
-		let items = results.map(
-			(e: { id: string; name: string; skins: { native?: string; src?: string }[] }) => {
-				let skin = e.skins[0]!;
-				if (skin.native) {
-					return {
-						key: e.id,
-						label: skin.native + " " + e.name,
-						action: (v: EditorView) => insertEmoji(v, skin.native!),
-					};
-				}
-				return {
-					key: e.id,
-					label: e.name,
-					avatar: skin.src,
-					action: (v: EditorView) => insertCustomEmoji(v, e.id, e.name, skin.src!),
-				};
-			},
-		);
-		show("emoji", items, state.range.from);
-	}
-
-	let mention = useEffectEvent(handleMention);
-	let inserted = useEffectEvent((name: string) => onMention?.(name));
+	let suggested = useEffectEvent(suggest);
 	let change = useEffectEvent((view: EditorView) => onChange?.(view));
 	let update = useEffectEvent((view: EditorView) => onUpdate?.(view));
 	let paste = useEffectEvent((slice: Slice) => pasted(slice, mentions, plan));
-	let attach = useEffectEvent((e: ClipboardEvent) => {
-		let files = getFiles(e);
-		if (!files.length) return false;
-		// Unhandled, WebKit inserts a pasted image into the editor DOM outside the schema.
-		e.preventDefault();
-		// Like a drop, every file becomes a chip, so one the channel can't take is visible, not lost.
-		onFiles?.(files);
-		return true;
-	});
 	let keydown = useEffectEvent((v: EditorView, e: KeyboardEvent) => {
-		let p = popupRef.current;
-		if (p && e.key === "ArrowDown") {
-			e.preventDefault();
-			setPopup({ ...p, index: (p.index + 1) % p.items.length });
-			return true;
-		}
-		if (p && e.key === "ArrowUp") {
-			e.preventDefault();
-			setPopup({ ...p, index: (p.index - 1 + p.items.length) % p.items.length });
-			return true;
-		}
-		if (p && e.key === "Escape") {
-			hide();
-			return true;
-		}
-		if (p && (e.key === "Enter" || e.key === "Tab")) {
-			e.preventDefault();
-			hide();
-			p.items[p.index]!.action(v);
-			return true;
-		}
-
 		if (onKeyDown?.(v, e)) return true;
 		let composing = e.isComposing || v.composing;
 
@@ -417,19 +329,16 @@ function useEditor(
 			return true;
 		}
 
-		if (!p) {
-			// A phone's Return key adds a line, as in other mobile chat apps; its Send button sends.
-			if (
-				onSubmit && e.key === "Enter" && !composing && !e.shiftKey && !e.metaKey && !e.ctrlKey
-				&& !touchOnly()
-			) {
-				e.preventDefault();
-				onSubmit(v);
-				return true;
-			}
-			return false;
+		// A phone's Return key adds a line, as in other mobile chat apps; its Send button sends.
+		if (
+			onSubmit && e.key === "Enter" && !composing && !e.shiftKey && !e.metaKey && !e.ctrlKey
+			&& !touchOnly()
+		) {
+			e.preventDefault();
+			// The menu leaves Option+Enter alone, and a list that is open still comes before sending.
+			if (!editor?.pick()) onSubmit(v);
+			return true;
 		}
-
 		return false;
 	});
 
@@ -445,9 +354,9 @@ function useEditor(
 			parser = createParser(h, { theme: "ace" });
 		});
 		let plugins = [
-			emojiPlugin(handleEmoji),
-			suggestPlugin(state => mention(state), mentionsRef, name => inserted(name)),
-			documentPlugin(handleDocument, planRef),
+			emojiPlugin(),
+			suggestPlugin(mentionsRef),
+			documentPlugin(planRef),
 			createHighlightPlugin({
 				parser: (args) => parser ? parser(args) : ready,
 				languageExtractor: (node) => node.attrs.params || undefined,
@@ -486,8 +395,10 @@ function useEditor(
 		let v = new EditorView(el, {
 			state: EditorState.create({ schema, doc, plugins }),
 			dispatchTransaction(tr) {
-				let next = v.state.apply(tr);
-				v.updateState(next);
+				let before = v.state;
+				v.updateState(before.apply(tr));
+				suggested(v.state, before);
+				lists.changed(tr);
 				if (tr.docChanged) change(v);
 				update(v);
 			},
@@ -503,8 +414,16 @@ function useEditor(
 			},
 			handleKeyDown: (view, event) => keydown(view, event),
 			handleDOMEvents: {
+				// The menu forgets the text as the person leaves the message box or the window, so it reads it as they come back.
+				focus: () => lists.reread(),
 				paste(v, e) {
-					if (attach(e)) return true;
+					// Copied text can carry a picture of itself or its file. The text wins, so the message box never sees them.
+					if (e.clipboardData?.types.includes("text/plain")) e.stopPropagation();
+					// WebKit would insert a pasted image outside the schema.
+					else if (e.clipboardData?.files.length) {
+						e.preventDefault();
+						return true;
+					}
 					let text = getPaste(e);
 					if (!text || !isUrl(text)) return false;
 					if (v.state.selection.$from.parent.type === schema.nodes.code_block) return false;
@@ -527,7 +446,9 @@ function useEditor(
 			},
 		});
 
+		let lists = createTextEditor(v, () => offered.current);
 		view.current = v;
+		setEditor(lists);
 		update(v);
 
 		return () => {
@@ -538,7 +459,9 @@ function useEditor(
 
 	useImperativeHandle<EditorView | null, EditorView | null>(ref, () => view.current);
 	useEffect(() => {
-		view.current?.setProps({ attributes: label ? { "aria-label": label } : undefined });
+		view.current?.setProps({
+			attributes: { role: "textbox", "aria-multiline": "true", ...(label ? { "aria-label": label } : {}) },
+		});
 	}, [label]);
 
 	useEffect(() => {
@@ -552,11 +475,11 @@ function useEditor(
 		if (v) v.dispatch(v.state.tr);
 	}, [plan]);
 
-	return { mount, view, popup, hide };
+	return { mount, editor, suggestions };
 }
 
 function RichText({ className, ...props }: Props) {
-	let { mount, view, popup, hide } = useEditor(props);
+	let { mount, editor, suggestions } = useEditor(props);
 	let {
 		ref,
 		onChange,
@@ -564,9 +487,6 @@ function RichText({ className, ...props }: Props) {
 		onKeyDown,
 		onSubmit,
 		onLink,
-		onSuggest,
-		onMention,
-		onFiles,
 		mentions,
 		plan,
 		placeholder,
@@ -580,49 +500,9 @@ function RichText({ className, ...props }: Props) {
 			className={cn("rich-text content", className)}
 			{...attributes}
 		>
-			<Popover open={!!popup?.open}>
-				<PopoverContent
-					anchor={popup?.anchor}
-					side="bottom"
-					align="start"
-					sideOffset={4}
-					className={popup?.items.some(item => item.agent) ? "w-80 max-w-(--available-width)" : undefined}
-					initialFocus="none"
-					finalFocus="none"
-				>
-					{popup?.items.map((item, i) => (
-						<button
-							key={item.key}
-							className={cn(
-								"flex min-h-7 touch:min-h-touch w-full items-center gap-2 rounded-md px-2 py-1 text-left text-xs/relaxed outline-hidden select-none",
-								i === popup.index
-									? "bg-accent text-accent-foreground"
-									: "text-popover-foreground",
-							)}
-							onMouseDown={(e) => {
-								e.preventDefault();
-								hide();
-								view.current && item.action(view.current);
-							}}
-						>
-							{item.agent ? <AgentLine agent={item.agent} plain /> : (
-								<>
-									{item.avatar && (
-										<img
-											className="size-5 shrink-0 rounded-full object-cover"
-											src={item.avatar}
-											alt=""
-										/>
-									)}
-									<span className="min-w-0 flex-1 truncate font-medium">{item.label}</span>
-								</>
-							)}
-						</button>
-					))}
-				</PopoverContent>
-			</Popover>
+			{editor && <SuggestionMenu editor={editor} suggestions={suggestions} />}
 		</div>
 	);
 }
 
-export { type Mention, RichText, type SuggestState };
+export { type Mention, RichText };

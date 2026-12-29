@@ -11,6 +11,7 @@ import {
   lineCiteOf,
 } from "@neuve/records-schema";
 import { publishSettled } from "../src/publish-sections.ts";
+import { recordedLane } from "../src/lane-rule.ts";
 import {
   assessExpand,
   type AssessAnswer,
@@ -37,6 +38,7 @@ import {
   rangeHunksOf,
   rowEvidence,
   SECTION_MESSAGE,
+  sectionAdded,
   sectionMessage,
   withoutCodes,
   readingCitation,
@@ -215,6 +217,10 @@ const build = (options: {
   readonly frame?: GuidedFrame;
   /** The proof record IDs a cite may name; p1 and p2 when absent. */
   readonly proofs?: ReadonlySet<string>;
+  readonly scopeNotes?: ReadonlyMap<string, string> | undefined;
+  readonly proofListingGap?: Parameters<
+    typeof settledBatches
+  >[0]["proofListingGap"];
   readonly conditionIds?: ReadonlyMap<string, string>;
   readonly attached?: ReadonlyMap<string, ReadonlySet<string>>;
 }) => {
@@ -241,6 +247,8 @@ const build = (options: {
       sections: decided.sections,
       collected,
       conditionIds: options.conditionIds,
+      scopeNotes: options.scopeNotes,
+      proofListingGap: options.proofListingGap,
       attached: options.attached,
       proofs: options.proofs ?? new Set(["p1", "p2"]),
     }),
@@ -330,6 +338,82 @@ const expectPublishable = (batch: SettledBatch) => {
   // The digest is code's: counts and facts, no verdict words.
   expect(batch.digest.text).not.toMatch(/approv|request/i);
 };
+
+// A later section of the same file cannot close on proof its first section
+// disputes or could not inspect, even though only one displays the checkpoint.
+test.each([
+  ["conflict", false, "conflicting"],
+  ["unverified", null, "thin"],
+  ["unavailable", true, "thin"],
+  ["agree", true, "proven"],
+  ["exempt", true, "proven"],
+] as const)(
+  "an untied requirement constrains both sections of one file (%s)",
+  (mode, firstAgree, state) => {
+    const collected = collectedFor();
+    const sections = plan.sections
+      .filter((s) => s.path === helper.path)
+      .map((s) => ({ ...s, declared: "test" as const }));
+    for (const section of sections) {
+      const first = section.key === helper.key;
+      const assessment = judgementFor("static-automation");
+      const requirement = assessment.easeOfValidation.requirements[0]!;
+      const agree = first ? firstAgree : true;
+      collected.set(section.key, {
+        assess: assessed({
+          ...assessment,
+          easeOfValidation: {
+            level: "easy",
+            requirements: [
+              {
+                ...requirement,
+                anchors: [],
+                cites: ["p1"],
+                agree,
+                kinds: ["static-analysis"],
+                testable: mode !== "exempt",
+                untested:
+                  mode === "exempt" ? `Inspect ${section.name} directly.` : "",
+              },
+            ],
+          },
+        }),
+        ...(first && mode === "unavailable" ? { pruned: new Set(["p2"]) } : {}),
+        review: reviewed("approve"),
+        claims: [],
+        steps: STEP,
+      });
+    }
+    const decided = decideSections({
+      plan: { ...plan, sections, unread: [] },
+      hunks,
+      groups: [group("m1", [helper.path])],
+      collected,
+      proofs: new Map([[helper.path, RECORDS]]),
+      excluded: [],
+    });
+    expect(decided.sections).toHaveLength(2);
+    for (const { section, decision } of decided.sections) {
+      const entry = decision!.entry!;
+      const r = entry.assess!.easeOfValidation.requirements[0]!;
+      expect(r).toMatchObject({
+        agree: section.key !== helper.key || firstAgree === true,
+        proof: ["p1", "p2"],
+        coverage: state === "proven" ? "solid" : "shallow",
+        proofState: state,
+      });
+      if (mode === "exempt")
+        expect(r.proofNote).toContain(`Inspect ${section.name} directly.`);
+      // The export in the second section independently raises its surfaced lane.
+      expect(entry.lane.judged).toBe(
+        state === "proven" ? "static-automation" : "agentic",
+      );
+      expect(recordedLane(entry, sectionAdded(section, hunks))).toMatchObject(
+        entry.lane,
+      );
+    }
+  },
+);
 
 test("a settled batch of a mixed range passes every check the publisher makes and every field rule of the contract", () => {
   const all = group("m1", [...KEPT]);
@@ -422,7 +506,7 @@ test("a settled batch of a mixed range passes every check the publisher makes an
     sectionKeys: [count.key],
     verdict: "request-changes",
     disposition: "request-changes",
-    message: "This request for changes rests on 1 confirmed defect.",
+    message: "This request for changes rests on 1 confirmed defect report.",
     proof: [],
     comments: [
       {
@@ -485,14 +569,14 @@ test("a settled batch of a mixed range passes every check the publisher makes an
       review: {
         source: "agent",
         verdict: "request-changes",
-        message: "This request for changes rests on 1 confirmed defect.",
+        message: "This request for changes rests on 1 confirmed defect report.",
         uncited: false,
         withheld: false,
         gaps: [],
       },
       suggestion: {
         verdict: "request-changes",
-        message: "This request for changes rests on 1 confirmed defect.",
+        message: "This request for changes rests on 1 confirmed defect report.",
       },
       proof: expect.any(String),
       notes: [],
@@ -1221,6 +1305,11 @@ test("a test file's request for changes on three confirmed Lane review defects i
       "human-required",
       "request-changes",
     ]);
+    // Three reports on the same line can describe one defect.
+    const message =
+      "This request for changes rests on 3 confirmed defect reports.";
+    expect(unit.message).toBe(message);
+    expect(unit.guided.review?.message).toBe(message);
     // The batch's units needing a person include it.
     const batchOf = out.batches.find((b) => b.units.includes(unit))!;
     expect(
@@ -1550,7 +1639,7 @@ test("the review message and the suggestion of a decided human-required unit; re
   const parse = out.batches[0]!.units.find((u) =>
     u.sectionKeys.includes(count.key),
   )!;
-  const message = `Checked: ${CHECKED}. This request for changes rests on 1 confirmed defect.`;
+  const message = `Checked: ${CHECKED}. This request for changes rests on 1 confirmed defect report.`;
   expect(parse.guided.review).toEqual({
     source: "agent",
     verdict: "request-changes",
@@ -1566,7 +1655,7 @@ test("the review message and the suggestion of a decided human-required unit; re
   expect(parse.guided.notes).toEqual([]);
   // The disposition's note is unchanged.
   expect(parse.message).toBe(
-    "This request for changes rests on 1 confirmed defect.",
+    "This request for changes rests on 1 confirmed defect report.",
   );
   // A unit of two decided sections also says each one's own verdict and message, in file order; no
   // section is undecided, so no section note.
@@ -1671,7 +1760,7 @@ test("a file in two Map groups: each unit shows only its own group's done-when r
 
 const UNSURE_REASON =
   "Could not inspect SharedWork.run (2n14-20, f3) at 0o7 or p1 to verify concurrent subscription [s2].";
-const REQUEST_MESSAGE = `Checked: ${CHECKED}. This request for changes rests on 1 confirmed defect.`;
+const REQUEST_MESSAGE = `Checked: ${CHECKED}. This request for changes rests on 1 confirmed defect report.`;
 
 /** helper unsure (undecided) beside count, decided: one human-required unit of src/parse.ts. */
 const mixedCollected = (countApproves: boolean) =>
@@ -2251,8 +2340,10 @@ test.each([
 const conditionGaps = (
   collected: ReadonlyMap<string, CollectedSection>,
   pluralPath = drop.path,
+  scopeNotes?: ReadonlyMap<string, string>,
 ) => {
   const batch = build({
+    scopeNotes,
     groups: [group("m1", [count.path], linked.doneWhen)],
     frame: FRAME,
     collected,
@@ -2306,6 +2397,43 @@ test("an unserved condition gives one stable gap unless attached elsewhere", () 
   expect(conditionGaps(collected).gaps).toEqual([]);
 });
 
+// A candidate can be listed for a row even when no assessment links it to the requirement.
+test("a truncated listing leaves an empty requirement unknown alongside a refusal and a Thin row", () => {
+  const collected = checkedRows("refuted");
+  const entry = collected.get(count.key)!;
+  if (!entry.review.judged) throw new Error("Missing Lane review");
+  const { rows, rowProofs } = entry.review.judgement;
+  collected.set(count.key, {
+    ...entry,
+    review: judgedWith("approve", rows, {
+      fileProofs: 4,
+      rowProofs: [...rowProofs!, { row: "D3", state: "missing", proofIds: [] }],
+    }),
+  });
+  const kind = "proof-listing-truncated";
+  expect(parseRows(collected).rows[2]?.proofState).toBe("missing");
+  const { out } = build({
+    groups: [linked],
+    frame: FRAME,
+    collected,
+    proofListingGap: {
+      kind,
+      key: kind,
+      detail: "Only the newest proof was listed.",
+    },
+  });
+  const guided = out.batches[0]!.units.find((u) => u.path === count.path)!
+    .guided.rows;
+  expect(guided[0]).toMatchObject({
+    status: "no-evidence",
+    proofState: "proven",
+    rejections: [{ reason: "refuted", proofIds: ["p1", "p2"] }],
+  });
+  expect(guided[1]).toMatchObject({ proofState: "thin", proofIds: ["p3"] });
+  expect(guided[2]?.status).toBe("no-evidence");
+  expect(guided[2]?.proofState).toBeUndefined();
+});
+
 test("a refuted met gives one gap saying what the claim check found", () => {
   const { gaps, row } = conditionGaps(checkedRows("refuted"));
   expect(row).toMatchObject({
@@ -2317,7 +2445,7 @@ test("a refuted met gives one gap saying what the claim check found", () => {
 });
 
 test.each(["unconfirmed", "not-reached", "no stored claim"] as const)(
-  "a met claim with outcome %s gives one gap saying the proof was not checked",
+  "a met claim with outcome %s leaves one unconfirmed gap",
   (verify) => {
     const collected = checkedRows(
       verify === "no stored claim" ? undefined : verify,
@@ -2327,15 +2455,41 @@ test.each(["unconfirmed", "not-reached", "no stored claim"] as const)(
       status: "no-evidence",
       proofState: "proven",
       proofIds: ["p1", "p2"],
+      rejections: [
+        {
+          reason: verify === "no stored claim" ? "unconfirmed" : verify,
+          proofIds: ["p1", "p2"],
+        },
+      ],
     });
     expect(gaps).toEqual([
       countGap(
         "unconfirmed",
-        'The recorded proof for the condition "Count returns the number of parsed items." was not checked, so it reads no evidence.',
+        'The check could not confirm the condition "Count returns the number of parsed items.", so it reads no evidence.',
       ),
     ]);
   },
 );
+
+// A missing subject is a limit on this check. It says nothing about the linked observations.
+test("only the unconfirmed claim carries its scope gap", () => {
+  const collected = checkedRows("unconfirmed");
+  const id = collected.get(count.key)!.claims[0]!.id;
+  const note = "The originating request digest was unavailable.";
+  const notes = new Map([[id, note]]);
+  const { gaps, row } = conditionGaps(collected, drop.path, notes);
+  expect(gaps).toEqual([
+    countGap(
+      "unconfirmed",
+      'The check could not confirm the condition "Count returns the number of parsed items.", so it reads no evidence. ' +
+        note,
+    ),
+  ]);
+  expect(row.proofIds).toEqual(["p1", "p2"]);
+  expect(conditionGaps(checkedRows("refuted"), drop.path, notes).gaps).toEqual([
+    refutedGap,
+  ]);
+});
 
 test("an unserved condition takes precedence over an unconfirmed met", () => {
   const collected = checkedRows("unconfirmed", { served: false });

@@ -40,19 +40,23 @@ import { EFFORTS, useModels } from "./model-choice";
 import { usePanelFacts } from "./panel-state";
 import { Canvas } from "./panels/canvas";
 import { Diff, GROUPS } from "./panels/diff";
+import { late } from "./panels/late";
 import { Live } from "./panels/live";
 import { Note } from "./panels/note";
 import { Plan } from "./panels/plan";
 import { Requests } from "./panels/requests";
 import { Review } from "./panels/review";
-import { Terminal } from "./panels/terminal";
 import { WorkLog } from "./panels/work-log";
 import { placement } from "./placement";
 import { readAgain, usePull, usePulls } from "./pull";
 import { decisionSource, routeLabel } from "./route-label";
 import { openReview } from "./review-destination";
 import { channelUsage, chatCost, NO_COUNT } from "./routing-data";
+import { statusOf } from "./timeline";
 import type { Item } from "./transcript";
+import { underWay } from "./under-way";
+
+const Terminal = late("Terminal", () => import("./panels/terminal").then(({ Terminal }) => Terminal));
 
 export type ChannelDraft = { channel: string; text: string };
 
@@ -102,16 +106,21 @@ function links(items: Item[], repo?: string): DetailsLink[] {
 	return [...seen.values()].toReversed();
 }
 
-function subagents(items: Item[], busy: boolean): DetailsSubagent[] {
+const SUBAGENT_STATES = {
+	start: "running",
+	pending: "running",
+	success: "done",
+	error: "failed",
+	stopped: "stopped",
+	unknown: "stopped",
+} satisfies Record<ReturnType<typeof statusOf>, DetailsSubagent["state"]>;
+
+function subagents(items: Item[], busy: boolean, turn: number | undefined): DetailsSubagent[] {
 	return items.flatMap((item) =>
 		item.kind === "reply"
 			? item.tools.filter((tool) => tool.name === "subagent").map((tool) => {
 				const args = tool.args as { task?: string; model?: string };
-				const state: DetailsSubagent["state"] = tool.result
-					? tool.result.error ? "failed" : "done"
-					: busy && !item.stopped
-					? "running"
-					: "stopped";
+				const state = tool.unrun ? "not run" : SUBAGENT_STATES[statusOf(tool, underWay(item, busy, turn) && !item.stopped)];
 				const task = args.task?.trim().split("\n")[0] || "Subagent";
 				const model = args.model?.split("/").at(-1);
 				return { id: tool.call, task, model, state };
@@ -237,7 +246,7 @@ export function ChannelDetails({ channel, user, chat = 1 }: { channel: Listing; 
 	const details = useDetails(channel.id);
 	const channels = useSyncExternalStore(host.subscribe, () => host.channels);
 	const people = useSyncExternalStore(host.subscribe, () => host.people);
-	const { changes, info, items, builds } = details;
+	const { changes, info, items, turn, builds } = details;
 	const busy = !!info?.chats.find((value) => value.id === chat)?.busy;
 	const pull = usePull(channel.repo, changes?.branch);
 	// The host reads again when asked: as the chat's run ends and as its head moves.
@@ -281,7 +290,7 @@ export function ChannelDetails({ channel, user, chat = 1 }: { channel: Listing; 
 		for (const { files } of changes.dirs || []) add(GROUPS.untracked, files);
 		return groups.size ? [...groups.values()] : [{ adds: 0, dels: 0, files: 0, lines: true }];
 	}, [changes]);
-	const agents = useMemo(() => items && subagents(items, busy), [items, busy]);
+	const agents = useMemo(() => items && subagents(items, !!details.busy, turn), [items, details.busy, turn]);
 	const working = useMemo(() => workers(builds?.list ?? [], details.work), [builds, details.work]);
 	const review = useCallback((path: string) => void openReview(channel.id, path), [channel.id]);
 	return (

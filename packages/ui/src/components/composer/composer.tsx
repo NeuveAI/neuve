@@ -1,6 +1,8 @@
-import { type ComponentPropsWithRef, useEffect, useRef } from "react";
+import { type ComponentPropsWithRef, useEffect, useEffectEvent, useRef } from "react";
+import { FileInput, type FileInputController, FileInputDropzone } from "@ui-sdk/react/file-input";
+import { toast } from "@ui-sdk/react/toast";
 import { animate, m as motion, useMotionValue, useReducedMotion, useTransform } from "motion/react";
-import { useLocalAtom } from "../../hooks/use-local-atom";
+import { refuseLink } from "../../lib/refuse-link";
 import { cn } from "../../lib/utils";
 
 import { ComposerActions } from "./composer-actions";
@@ -120,98 +122,78 @@ function Header({ className, ref, open = true, children, ...props }: HeaderProps
 	);
 }
 
-type BodyProps = DivProps & {
-	/** Called when files are dropped onto the composer body. */
+type BodyProps = Omit<DivProps, "ref"> & {
+	/** Opens the system's file picker for `onFiles`. */
+	picker: FileInputController;
+	/** Called with files picked, pasted into the body or dropped on the page. While unset, files are refused. */
 	onFiles?: (files: File[]) => void;
 };
 
-/** Bordered wrapper grouping Header, Input, and Footer with drag-and-drop. */
-function Body({ className, ref, onFiles, children, ...props }: BodyProps) {
-	let [dragging, setDragging] = useLocalAtom(() => false);
-	let [hovering, setHovering] = useLocalAtom(() => false);
-	let global = useRef(0);
-	let local = useRef(0);
+/** The picked files live in the caller's attachments, so the file input itself holds none. */
+const NO_FILES: File[] = [];
+
+/** Bordered wrapper grouping Header, Input, and Footer that takes files. */
+function Body({ className, picker, onFiles, children, ...props }: BodyProps) {
+	let body = useRef<HTMLDivElement>(null);
+
+	/** Refuses dropped folders, which the file input would open and read. Files beside them attach before the drop ends. */
+	let refuseFolders = useEffectEvent((event: DragEvent) => {
+		let items = Array.from(event.dataTransfer?.items ?? []).filter(item => item.kind === "file");
+		let folders = items.flatMap(item => item.webkitGetAsEntry() ?? []).filter(entry => entry.isDirectory);
+		let zone = event.target instanceof Element && event.target.closest("[data-slot=file-input-dropzone]");
+		if (!onFiles || !folders.length || (zone && zone !== body.current)) return;
+		event.preventDefault();
+		event.stopImmediatePropagation();
+		let files = items.flatMap(item => item.webkitGetAsEntry()?.isDirectory ? [] : item.getAsFile() ?? []);
+		toast(folders.length === 1 ? `${folders[0]!.name} wasn't attached` : `${folders.length} folders weren't attached`, {
+			description: "Only images, text files, and PDFs can be attached.",
+		});
+		if (files.length) onFiles(files);
+	});
 
 	useEffect(() => {
-		function enter(e: DragEvent) {
-			e.preventDefault();
-			if (!onFiles) return;
-			if (++global.current === 1) setDragging(true);
-		}
-		function leave(e: DragEvent) {
-			e.preventDefault();
-			if (!onFiles) return;
-			if (--global.current === 0) setDragging(false);
-		}
-		function over(e: DragEvent) {
-			e.preventDefault();
-			if (e.dataTransfer) e.dataTransfer.dropEffect = onFiles ? "copy" : "none";
-		}
-		function drop(e: DragEvent) {
-			e.preventDefault();
-			global.current = 0;
-			local.current = 0;
-			setDragging(false);
-			setHovering(false);
-			if (!onFiles) return;
-			let files = Array.from(e.dataTransfer?.files || []);
-			if (files.length) onFiles(files);
-		}
-
-		document.addEventListener("dragenter", enter);
-		document.addEventListener("dragleave", leave);
-		document.addEventListener("dragover", over);
-		document.addEventListener("drop", drop);
-		return () => {
-			document.removeEventListener("dragenter", enter);
-			document.removeEventListener("dragleave", leave);
-			document.removeEventListener("dragover", over);
-			document.removeEventListener("drop", drop);
-			global.current = 0;
-			local.current = 0;
-			setDragging(false);
-			setHovering(false);
-		};
-	}, [onFiles]);
+		let page = new AbortController();
+		let { signal } = page;
+		document.addEventListener("dragover", refuseLink, { signal });
+		document.addEventListener("drop", event => refuseFolders(event), { capture: true, signal });
+		return () => page.abort();
+	}, []);
 
 	return (
-		<>
-			<div
-				ref={ref}
+		<FileInput
+			className="contents"
+			controller={picker}
+			multiple
+			disabled={!onFiles}
+			value={NO_FILES}
+			onValueChange={(_, { added }) => onFiles?.(added)}
+		>
+			<FileInputDropzone
+				ref={body}
 				className={cn(
-					"composer:body relative z-10 min-w-0 overflow-clip rounded-xl bg-background shadow-composer [grid-area:composer]",
+					"composer:body peer relative z-10 min-w-0 overflow-clip rounded-xl bg-background shadow-composer [grid-area:composer]",
 					className,
 				)}
-				data-dragging={dragging || undefined}
-				onDragEnter={(e) => {
-					e.preventDefault();
-					if (!onFiles) return;
-					if (++local.current === 1) setHovering(true);
-				}}
-				onDragLeave={(e) => {
-					e.preventDefault();
-					if (!onFiles) return;
-					if (--local.current === 0) setHovering(false);
-				}}
 				{...props}
 			>
 				{children}
-				{dragging && (
-					<div className="absolute inset-0 z-50 flex items-center justify-center gap-2 bg-background/80 text-sm text-muted-foreground backdrop-blur-sm">
-						<IconArrowDownToLineMicro className="size-4" />
-						Drop your files here.
-					</div>
+			</FileInputDropzone>
+			{/* Beside the body, as a drop inside nested zones belongs to neither. */}
+			<FileInputDropzone
+				target="document"
+				className="pointer-events-none z-20 hidden [grid-area:composer] *:[grid-area:1/1] data-dragging:grid"
+			>
+				{({ dragging }) => dragging && (
+					<>
+						<div className="flex items-center justify-center gap-2 rounded-xl bg-background/80 text-sm text-muted-foreground backdrop-blur-sm">
+							<IconArrowDownToLineMicro className="size-4" />
+							Drop your files here.
+						</div>
+						<div className="composer:glow-border text-accent opacity-0 transition-opacity duration-300 [.peer[data-dragging]~*>&]:opacity-50" />
+					</>
 				)}
-			</div>
-			{dragging && (
-				<div
-					className={cn(
-						"composer:glow-border z-20 text-accent transition-opacity duration-300 [grid-area:composer]",
-						hovering ? "opacity-50" : "opacity-0",
-					)}
-				/>
-			)}
-		</>
+			</FileInputDropzone>
+		</FileInput>
 	);
 }
 

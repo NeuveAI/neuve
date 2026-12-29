@@ -4,10 +4,7 @@ import type { ScrollViewHandle } from "../scroll-view/scroll-view";
 
 /** What a message or a card in the chat has on it, so the keyboard stops there as one row. */
 const ROW = "[data-row]";
-const CONTROL =
-	"a[href], button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), summary, [data-scroller]";
-/** Controls that use the arrow keys themselves. */
-const OWN_ARROWS = "input, textarea, select, [contenteditable], [role=tab]";
+const CONTROL = "a[href], button:not(:disabled), summary, [data-scroller]";
 
 const seen = (element: HTMLElement) =>
 	element.checkVisibility({ visibilityProperty: true })
@@ -38,14 +35,15 @@ type Options = {
  */
 export function useChatKeys({ view, keep, onMove }: Options) {
 	let place = useRef<HTMLElement | null>(null);
+	// The row `place` is in, for when a control on it goes, as a message's buttons do under a dialog.
+	let home = useRef<HTMLElement | null>(null);
 	let start = useRef<HTMLSpanElement | null>(null);
 	let end = useRef<HTMLSpanElement | null>(null);
-	let leaving = useRef(false);
 	// Set by the keyboard and cleared by the pointer: which of the two the person is using.
 	let active = useRef(false);
 
 	let focus = (element: HTMLElement) => {
-		if (!element.matches(CONTROL)) element.tabIndex = -1;
+		if (element.tabIndex < 0) element.tabIndex = -1;
 		element.focus({ preventScroll: true });
 	};
 	let go = (element: HTMLElement) => {
@@ -56,7 +54,7 @@ export function useChatKeys({ view, keep, onMove }: Options) {
 	let nearest = () => {
 		let root = view();
 		if (!root) return;
-		if (place.current && root.contains(place.current)) return place.current;
+		for (let { current } of [place, home]) if (current && root.contains(current)) return current;
 		let box = root.getBoundingClientRect();
 		let shown = stops(root).filter(element => {
 			let { top, bottom } = element.getBoundingClientRect();
@@ -75,12 +73,10 @@ export function useChatKeys({ view, keep, onMove }: Options) {
 		active.current = true;
 		if (event.altKey || event.ctrlKey || event.metaKey) return;
 		if (event.key === "Tab") {
-			leaving.current = true;
 			(event.shiftKey ? start : end).current?.focus({ preventScroll: true });
-			leaving.current = false;
 			return;
 		}
-		if (event.shiftKey || target.matches(OWN_ARROWS)) return;
+		if (event.shiftKey) return;
 		let row = target.closest<HTMLElement>(ROW);
 		let next: HTMLElement | undefined;
 		if (event.key === "ArrowDown" || event.key === "ArrowUp") {
@@ -112,12 +108,17 @@ export function useChatKeys({ view, keep, onMove }: Options) {
 	let onFocus = (event: FocusEvent<HTMLElement>) => {
 		let target = event.target;
 		if (!(target instanceof HTMLElement) || !view()?.contains(target)) return;
+		// WebKit scrolls for the caret, wherever the keyboard is.
+		let selection = getSelection();
+		let at = selection?.anchorNode;
+		if ((at instanceof Element ? at : at?.parentElement)?.closest("[contenteditable=true]")) selection?.removeAllRanges();
 		place.current = target;
+		home.current = target.closest<HTMLElement>(ROW);
 		if (active.current) onMove(target.closest<HTMLElement>("[data-message-id]")?.dataset.messageId ?? null);
 	};
 
 	let enter = (event: FocusEvent<HTMLElement>) => {
-		if (leaving.current) return;
+		if (view()?.contains(event.relatedTarget)) return;
 		let element = nearest();
 		if (!element) return;
 		// A popup that closes under the pointer leaves the focus here too, and moves nothing.
@@ -129,7 +130,7 @@ export function useChatKeys({ view, keep, onMove }: Options) {
 		/** Whether the person last used the keyboard here, and not the pointer. */
 		active,
 		go,
-		/** Scrolling takes away a message out of view, and the keyboard with it; this puts it back on one in view. */
+		/** Puts the keyboard back on a row in view when what it was on has gone, scrolled away or folded. */
 		recover() {
 			if (!active.current || !place.current || place.current.isConnected) return;
 			if (document.activeElement !== document.body) return;

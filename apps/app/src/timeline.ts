@@ -14,6 +14,7 @@ import { planTool } from "./plan-card";
 import { commentWords, type Said } from "./plan-comments";
 import { type ReviewCards, reviewNotice, reviewTool, wakeNote, wakePhase } from "./review-card";
 import type { Item, Tool } from "./transcript";
+import { underWay } from "./under-way";
 
 /** The sender value of this channel's agent, which also keys its avatar. */
 export const AGENT = "ace:agent";
@@ -185,6 +186,13 @@ function ownWork({ name, args }: Tool): { name: string; summary?: string; paths?
 	}
 }
 
+/** How a call stands. One a person, a restart or a handoff cut short was stopped, unless it was refused first, and one with no result left nothing to tell. */
+export function statusOf({ result, unrun }: Tool, busy: boolean): Event.Message.Content.Tool["status"] {
+	if (!result) return busy ? "start" : "unknown";
+	if (result.handoff || !unrun && (result.stopped || result.interrupted)) return "stopped";
+	return result.error ? "error" : "success";
+}
+
 /** The name, words and result a call's row shows in place of its own. */
 function shownAs(call: Tool, reviews: ReviewCards): { name: string; summary?: string; result?: string; paths?: string[] } | undefined {
 	return reviewTool(call, reviews) ?? planTool(call) ?? panelTool(call) ?? ownWork(call);
@@ -199,7 +207,6 @@ function tool(
 	recap?: string,
 	shownAt?: number,
 ): Event.Message.Content.Tool {
-	const status = tool.result ? (tool.result.error ? "error" : "success") : busy ? "start" : "error";
 	// Neuve's review tools and the tools that write plans and canvases read as one plain line; their state lives in their card.
 	const review = shownAs(tool, reviews);
 	return {
@@ -209,7 +216,7 @@ function tool(
 		arguments: review
 			? { ...(review.summary ? { summary: review.summary } : {}), ...(review.paths ? { paths: review.paths } : {}) }
 			: (tool.args ?? {}) as Record<string, unknown>,
-		status,
+		status: statusOf(tool, busy),
 		...(caption ? { caption } : {}),
 		...(recap ? { recap } : {}),
 		...(tool.requests ? { requests: tool.requests } : {}),
@@ -220,7 +227,8 @@ function tool(
 		...(tool.result
 			? {
 				result: {
-					content: review?.result ?? tool.result.text,
+					// Why a call never began is in the channel's words alone.
+					content: (tool.unrun ? undefined : review?.result) ?? tool.result.text,
 					...(tool.result.at === undefined || tool.unrun ? {} : { at: recordTime(tool.result.at, shownAt) }),
 					...(tool.result.images
 						? {
@@ -387,17 +395,17 @@ export function toEvents(
 		const content: Event.Message.Agent["content"] = item.text ? [text(item.text)] : [];
 		for (const call of item.tools) {
 			const answer = commentAnswer(call);
-			content.push(answer === undefined ? tool(call, busy, reviews, image, captions[call.call], recaps[call.call], item.at) : text(answer));
+			content.push(answer === undefined ? tool(call, underWay(item, busy, draft.turn), reviews, image, captions[call.call], recaps[call.call], item.at) : text(answer));
 		}
 		for (const call of item.tools) {
 			const name = shownAs(call, reviews)?.name ?? call.name;
-			if (call.result?.interrupted) {
+			if (call.result?.interrupted && !call.unrun) {
 				content.push(
 					text(`The channel restarted while ${name} ran, so it may have partially run.`),
 				);
 			}
 			if (call.result?.handoff) {
-				content.push(text(`Stopped ${name} for a message from another channel.`));
+				content.push(text(call.unrun ? `Did not run ${name} because of a message from another channel.` : `Stopped ${name} for a message from another channel.`));
 			}
 		}
 		if (item.error) content.push(text(`Run failed: ${agentError(item.error)}`));

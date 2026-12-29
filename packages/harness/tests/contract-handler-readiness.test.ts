@@ -14,8 +14,14 @@ import { fakeRuntime, route } from "./pi/stages/contract-fixture.ts";
 import { world } from "./pi/stages/fixture.ts";
 import { reviewRepository } from "./fixtures/review-repository.ts";
 
-for (const point of ["capabilities", "continuation"] as const) {
-  test(`Claude runtime lost at ${point} holds at run start`, async () => {
+// Pipeline 13 froze a different Verify tool for met claims. Pipeline 14 still
+// accepts a Frame goal without a selection of stated conditions.
+for (const point of ["capabilities", "continuation", 13, 14] as const) {
+  const older = typeof point === "number";
+  const title = older
+    ? `a pipeline ${point} job stops before runtime setup or task restore`
+    : `Claude runtime lost at ${point} holds at run start`;
+  test(title, async () => {
     const run = await world(`contract-start-${point}`);
     const repository = run.ctx.repository;
     const git = reviewRepository(repository);
@@ -63,7 +69,7 @@ for (const point of ["capabilities", "continuation"] as const) {
               runKey: run.ctx.runKey,
               generation: 0,
               pipeline: {
-                version: PIPELINE_VERSION,
+                version: older ? point : PIPELINE_VERSION,
                 config: defaultConfig(undefined, route),
               },
             },
@@ -84,9 +90,19 @@ for (const point of ["capabilities", "continuation"] as const) {
           Effect.provide(run.ctx.records),
         ),
       );
-      expect(
-        Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined,
-      ).toMatchObject({
+      const error = Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined;
+      if (older) {
+        expect(error).toMatchObject({
+          _tag: "UnsupportedReviewPipeline",
+          retryable: false,
+          message: expect.stringContaining("Request the range again"),
+        });
+        expect(registrySpy).not.toHaveBeenCalled();
+        expect(integrationSpy).not.toHaveBeenCalled();
+        expect(providerSpy).not.toHaveBeenCalled();
+        return;
+      }
+      expect(error).toMatchObject({
         _tag: "JobHeld",
         hold: true,
         message:

@@ -4,7 +4,7 @@ import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import { groupHead, itemHeight, toBlocks } from "../src/components/timeline/layout";
-import { detailsId, titleFor, type ToolData } from "../src/components/blocks/tool-layout";
+import { detailsId, mark, record, titleFor, type ToolData } from "../src/components/blocks/tool-layout";
 import { compile, type TimelineItem } from "../src/lib/timeline";
 import { summarizeTools, toToolNode } from "../src/lib/tool-summary";
 import type { Event, Tool } from "../src/types";
@@ -49,7 +49,27 @@ test("a group's words name only what its steps did", () => {
 	expect(words(step("read", failed))).toBe("1 step failed");
 	expect(words(step("bash"), step("read", running))).toBe("Ran 1 command, Exploring 1 file");
 	const row = (name: string, status: string, unrun = false) => titleFor({ id: "t", name, args: "src/a.ts", status, unrun } as ToolData);
-	expect([row("edit", "start"), row("edit", "success"), row("edit", "error"), row("edit", "error", true)]).toEqual(["Editing src/a.ts", "Edited src/a.ts", "Edit src/a.ts", "Edit src/a.ts"]);
+	expect([row("edit", "start"), row("edit", "success"), row("edit", "error"), row("edit", "error", true), row("edit", "stopped"), row("edit", "unknown")])
+		.toEqual(["Editing src/a.ts", "Edited src/a.ts", ...Array(4).fill("Edit src/a.ts")]);
+	const [stopped, unknown] = [{ status: "stopped" }, { status: "unknown" }];
+	expect(words(step("bash"), step("bash", stopped), step("read", stopped))).toBe("Ran 1 command, 2 steps stopped");
+	expect(words(step("bash"), step("bash", unknown))).toBe("Ran 1 command");
+	expect(words(step("bash", { ...stopped, unrun: true }))).toBe("");
+	const turn = (...more: object[]) => folded(...more.map((each, at) => tool(`c${at}`, each))).turn!.summary;
+	expect(turn({}, stopped)).toBe("Worked for 9 seconds, ran 1 step, 1 step stopped");
+	expect(turn({ ...stopped, requests: [{ answer: "Allowed by you" }] })).toBe("Worked for 9 seconds, 1 step stopped");
+	expect(turn({}, unknown)).toBe("Worked for 9 seconds, ran 1 step");
+	const says = (more: object) => [mark({ id: "t", name: "bash", ...more } as ToolData), record({ id: "t", name: "bash", ...more } as ToolData)];
+	expect(says(failed)).toEqual(["Failed", ""]);
+	expect(says(stopped)).toEqual([undefined, "Stopped"]);
+	expect(says({ ...stopped, requests: [{ answer: "Allowed by you", at: "1:00 PM" }] })).toEqual([undefined, "Allowed by you, 1:00 PM · Stopped"]);
+	expect(says({ ...stopped, unrun: true, requests: [{ answer: "Allowed by you", at: "1:00 PM" }] })).toEqual([undefined, "Allowed by you, 1:00 PM · Not run"]);
+	expect(says(unknown)).toEqual([undefined, ""]);
+	const allowed = [{ answer: "Allowed by you", allowed: true }];
+	expect(says({ ...unrun, requests: allowed })).toEqual([undefined, "Allowed by you · Not run"]);
+	expect(says({ ...unrun, ...denied })).toEqual([undefined, "Denied by you"]);
+	// A row that is only a request had nothing to run.
+	expect(says({ unrun: true, status: "success", requests: allowed })).toEqual([undefined, "Allowed by you"]);
 	const files = folded(tool("w1", { name: "edit", arguments: { path: "a.ts" } }), tool("w2", { name: "edit", status: "error", arguments: { path: "b.ts" } })).turn!.files;
 	expect(files.map(({ path }) => path)).toEqual(["a.ts"]);
 });

@@ -1,3 +1,4 @@
+import { Array as Arr } from "effect";
 import { z } from "zod";
 import { ProofKind } from "@neuve/records-schema";
 import { dataBlock } from "../data-block.ts";
@@ -144,8 +145,13 @@ const RowBasisSchema = z.strictObject({
   requirements: z.array(
     z.strictObject({
       requirement: z.string(),
-      kinds: z.array(z.string()),
+      clippedConditionId: z.string().nullable().optional(),
+      kinds: z.array(ProofKind),
       proof: z.array(z.string()),
+      agree: z.boolean().nullable().optional(),
+      testable: z.boolean().optional(),
+      sharedTestable: z.boolean().optional(),
+      untested: z.string().optional(),
     }),
   ),
 });
@@ -905,7 +911,7 @@ export function renderReading(
       `Other files of this change\n${dataBlock("other-files", {}, lines.join("\n"))}`,
     );
   }
-  if (proofs.length > 0) {
+  if (Arr.isArrayNonEmpty(proofs)) {
     // The rows a record's recorder named it for, by their handles in this reading.
     const named = (proof: ReadingProof) => [
       ...new Set(
@@ -920,15 +926,31 @@ export function renderReading(
         ),
       ),
     ];
-    const lines = proofs.flatMap((proof) => [
-      `${oneLine(proof.id)} ${oneLine(proof.kind)}: ${oneLine(proof.requirement)}${named(proof).length === 0 ? "" : ` (recorded for row ${named(proof).map(oneLine).join(", ")})`}`,
-      ...files.flatMap((file) => {
-        const currency = proof.currency[file.path];
-        return currency === undefined
-          ? []
-          : [`  for file ${file.index}: ${oneLine(currency)}`];
-      }),
-    ]);
+    const header = (proof: ReadingProof) => {
+      const rows = named(proof);
+      return `${oneLine(proof.id)} ${oneLine(proof.kind)}: ${oneLine(proof.requirement)}${rows.length === 0 ? "" : ` (recorded for row ${rows.map(oneLine).join(", ")})`}`;
+    };
+    const lines = Arr.groupWith(proofs, (a, b) =>
+      files.every(({ path }) => a.currency[path] === b.currency[path]),
+    ).flatMap((records) => {
+      const status = files
+        .flatMap((file) => {
+          const currency = records[0].currency[file.path];
+          return currency === undefined
+            ? []
+            : [`  for file ${file.index}: ${oneLine(currency)}`];
+        })
+        .join("\n");
+      const count = records.length;
+      if (sources.for === "lane-review" && !sources.check && count > 1) {
+        const begin = `File status for each of these ${count} records`;
+        const end = `End of ${count} records`;
+        const repeated = (count - 1) * ([...status].length + 1);
+        if (repeated > begin.length + end.length + 2)
+          return [begin, status, ...records.map(header), end];
+      }
+      return records.flatMap((proof) => [header(proof), status]);
+    });
     parts.push(`Proof records\n${dataBlock("proof", {}, lines.join("\n"))}`);
   }
 
@@ -961,8 +983,18 @@ export function renderReading(
                   : { conditionId: row.conditionId }),
                 requirements: row.requirements.map((r) => ({
                   requirement: r.requirement,
+                  ...(r.sharedTestable === undefined ||
+                  r.clippedConditionId === undefined
+                    ? {}
+                    : { clippedConditionId: r.clippedConditionId }),
                   kinds: [...r.kinds],
                   proof: [...r.proof],
+                  ...(r.agree === undefined ? {} : { agree: r.agree }),
+                  ...(r.testable === undefined ? {} : { testable: r.testable }),
+                  ...(r.sharedTestable === undefined
+                    ? {}
+                    : { sharedTestable: r.sharedTestable }),
+                  ...(r.untested === undefined ? {} : { untested: r.untested }),
                 })),
               })),
             },

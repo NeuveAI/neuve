@@ -11,7 +11,6 @@ export { CommandPalette } from "./components/command-palette/command-palette";
 export type {
 	CommandPaletteCommandItem,
 	CommandPaletteItem,
-	CommandPaletteShortcut,
 } from "./components/command-palette/types";
 export type { Attachment } from "./components/composer/attachment-list";
 export {
@@ -79,6 +78,7 @@ export { Timeline } from "./components/timeline/timeline";
 export { UserMenu } from "./components/user-menu/user-menu";
 
 // UI
+export { formatShortcut } from "@ui-sdk/react/shortcuts";
 export { toast } from "@ui-sdk/react/toast";
 export { buttonVariants } from "./lib/button-variants";
 export { Alert, AlertDescription } from "./ui/alert";
@@ -108,11 +108,15 @@ export {
 } from "./ui/dropdown-menu";
 export { Field, FieldGroup, FieldLabel } from "./ui/field";
 export { Input } from "./ui/input";
+export { Meter } from "./ui/meter";
 export {
 	Popover,
 	PopoverContent,
 	PopoverTrigger,
 } from "./ui/popover";
+export { Progress } from "./ui/progress";
+export { ResizeGrip, type Resizing } from "./ui/resize-grip";
+export { Segmented } from "./ui/segmented";
 export { Spinner } from "./ui/spinner";
 export { Toaster } from "./ui/toast";
 export { Switch } from "./ui/switch";

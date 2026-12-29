@@ -73,8 +73,10 @@ export function WorkLog({ channel, channels, user, chat, onChat, onOpen }: Props
 			{agent && chosen && (
 				<header className="flex shrink-0 items-center gap-2 px-6 pb-2">
 					<RoleAvatar role={agent.role} size={28} />
-					<h2 className="min-w-0 flex-1 truncate text-sm/5.5 font-medium"><bdi>{chosen.name}</bdi></h2>
-					<p className="shrink-0 text-xs/4.5 text-muted-foreground">Started {recordTime(agent.started)}</p>
+					<div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2">
+						<h2 className="min-w-0 grow truncate text-sm/5.5 font-medium"><bdi>{chosen.name}</bdi></h2>
+						<p className="text-xs/4.5 text-muted-foreground">Started {recordTime(agent.started)}</p>
+					</div>
 				</header>
 			)}
 			<div className="flex min-h-0 flex-1 flex-col">

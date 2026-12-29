@@ -29,11 +29,11 @@ export const AGENT_KINDS = [
   "scope-change",
   "frame",
   "map",
-  // The section readings, and the check of a Lane review's defect claim: its own kind,
-  // since a kind's tool declarations are frozen by its first step and a claim's check has no tools.
   "assess",
   "lane-review",
+  // The first step freezes a kind's tools. A defect and a met claim submit different answers.
   "verify-claim",
+  "verify-met",
   // The briefing: a part of a reading group's sections, or a batch's digest.
   "brief",
 ] as const;

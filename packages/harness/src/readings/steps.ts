@@ -41,6 +41,7 @@ import {
   type ReadingIndex,
 } from "./answers.ts";
 import type { ReadingOutcome } from "./decide.ts";
+import { servesRow, testableRequirement } from "../proof-state.ts";
 import {
   READING_RECIPE,
   READING_RECIPE_SCOPE_AND_TESTS,
@@ -89,7 +90,7 @@ export const READING_RETRIES = 1;
  * `LaneReviewStored`): one of both steps' key inputs (`stored`), so an output stored under an older
  * meaning is never reused as this one.
  */
-export const READING_STORED_VERSION = 3;
+export const READING_STORED_VERSION = 5;
 
 /**
  * The review that produced a stored reading: its run key (what a packet calls its review), the run,
@@ -360,6 +361,15 @@ export const assessStep = (p: {
   const repair = (raw: unknown, index: ReadingIndex) =>
     assessRepair(raw, index, tested);
   const checks = checksOf(issues, reading.index);
+  const compose = composeWith<AnyAssessAnswer>(
+    "assess",
+    reading,
+    emptyAssess,
+    repair,
+    issues,
+    checks.first,
+    p.by,
+  );
   return withOffered<AnyAssessAnswer, AssessStored>({
     spec: {
       stage: p.stage,
@@ -396,15 +406,17 @@ export const assessStep = (p: {
       proofs: [...reading.proofIds].sort(),
       listed: listedDigest(reading),
     },
-    compose: composeWith<AnyAssessAnswer>(
-      "assess",
-      reading,
-      emptyAssess,
-      repair,
-      issues,
-      checks.first,
-      p.by,
-    ),
+    compose: (result) => {
+      const stored: AssessStored = compose(result);
+      // Assess can precede Frame. Repair keeps requirement positions, even when it clips text.
+      const given = result.repairedFrom ?? result.output;
+      for (const [i, r] of stored.answer.requirements.entries()) {
+        const original = given?.requirements[i];
+        if (!original) continue;
+        if (original.t !== r.t) r.wordingDigest = sha256Hex(original.t);
+      }
+      return stored;
+    },
     schema: AssessStored,
     note: (stored) =>
       `${stored.sections.length - stored.unanswered.length} of ${stored.sections.length} sections answered; source ${stored.source}`,
@@ -568,21 +580,74 @@ const outcomesOf = <J>(
   });
 };
 
-/** Each section's Assess outcome from a stored step output and the plan: an unanswered section is not judged (`failed`). */
+/**
+ * Assess can finish before Frame. Its original answer stays independent. When consuming it
+ * after Frame, only current condition IDs and records serving an explicitly named row are eligible.
+ */
 export const assessOutcomes = (
   stored: AssessStored,
   plan: ReadingPlan,
-): ReadonlyArray<SectionOutcome<AssessJudgement>> =>
-  outcomesOf(stored, assessExpand(stored.answer, storedIndex(stored, plan)));
+  conditions: ReadonlyArray<{
+    readonly conditionId: string;
+    readonly text: string;
+  }> = [],
+): ReadonlyArray<SectionOutcome<AssessJudgement>> => {
+  const ids = new Set(conditions.map((c) => c.conditionId));
+  const proofs = stored.listed.proofs.filter(
+    (proof) => proof.scopeItem == null || ids.has(proof.scopeItem),
+  );
+  const index = storedIndex(
+    { ...stored, listed: { ...stored.listed, proofs } },
+    plan,
+  );
+  const listed = new Map(proofs.map((p) => [p.id, p]));
+  const clipped = new Map<number, string | null>();
+  const answer = {
+    ...stored.answer,
+    requirements: stored.answer.requirements.map((requirement, i) => {
+      // Fold copies only after each one has established any exemption from testing.
+      const applicable = {
+        ...requirement,
+        testable: testableRequirement(requirement),
+      };
+      const { wordingDigest } = requirement;
+      const row = conditions.find((c) =>
+        wordingDigest === undefined
+          ? c.text === requirement.t
+          : sha256Hex(c.text) === wordingDigest,
+      );
+      if (wordingDigest !== undefined) clipped.set(i, row?.conditionId ?? null);
+      if (!row) return applicable;
+      const eligible = (id: string) => {
+        const proof = listed.get(id);
+        return proof === undefined || servesRow(proof, row);
+      };
+      return {
+        ...applicable,
+        proof: requirement.proof.filter(eligible),
+        cites: requirement.cites.filter(eligible),
+      };
+    }),
+  };
+  return outcomesOf(
+    stored,
+    assessExpand(answer, index, clipped, stored.answer.requirements),
+  );
+};
 
 /** Each section's Lane review outcome from a stored step output and the plan: an unanswered section is not judged (`failed`). */
 export const laneReviewOutcomes = (
   stored: LaneReviewStored,
   plan: ReadingPlan,
+  listingTruncated = false,
 ): ReadonlyArray<SectionOutcome<LaneReviewJudgement>> =>
   outcomesOf(
     stored,
-    laneReviewExpand(stored.answer, storedIndex(stored, plan)),
+    laneReviewExpand(
+      stored.answer,
+      storedIndex(stored, plan),
+      listingTruncated,
+    ),
   );
 
 /**

@@ -31,6 +31,7 @@ import {
 	DropdownMenuGroup,
 	DropdownMenuItem,
 	DropdownMenuTrigger,
+	ResizeGrip,
 	ReviewLinkProvider,
 	reviewPath,
 	Tooltip,
@@ -61,7 +62,6 @@ import { host } from "../host";
 import { hosted } from "../hosted";
 import { register } from "../review-destination";
 import { Bar as Header } from "./bar";
-import { Grip } from "./grip";
 import { Rename } from "./rename";
 import {
 	CHAT,
@@ -900,7 +900,7 @@ function useLayout(
 	const state = useSyncExternalStore(api.subscribe, api.get, api.get);
 	const status = useSyncExternalStore(host.subscribe, () => host.status);
 	const focused = useSyncExternalStore(onFocus, isFocused);
-	const { view, css, grips, grid, flat, desktop, box, start: resize, key: nudge } = useResize(
+	const { view, css, grips, grid, flat, desktop, box, measure } = useResize(
 		api,
 		state,
 		minimum,
@@ -1357,8 +1357,7 @@ function useLayout(
 		grid,
 		flat,
 		desktop,
-		resize,
-		nudge,
+		measure,
 		dnd,
 		items,
 		ghost,
@@ -1389,8 +1388,7 @@ export function Layout(props: Props) {
 		grid,
 		flat,
 		desktop,
-		resize,
-		nudge,
+		measure,
 		dnd,
 		items,
 		ghost,
@@ -1473,12 +1471,18 @@ export function Layout(props: Props) {
 					))}
 					{desktop
 						&& grips.map((handle) => (
-							<Grip
+							<ResizeGrip
 								key={handle.uid}
-								handle={handle}
-								frozen={!!ghost}
-								onStart={resize}
-								onKey={nudge}
+								axis={handle.axis}
+								measure={() => measure(handle)}
+								aria-label={handle.axis === "col" ? "Resize columns" : "Resize rows"}
+								aria-valuemin={0}
+								aria-valuemax={100}
+								aria-valuenow={Math.round(handle.ratio * 100)}
+								className={`z-30 contain-strict ${ghost ? "pointer-events-none" : ""} ${
+									handle.axis === "col" ? "-translate-x-1/2" : "-translate-y-1/2"
+								}`}
+								style={{ gridArea: Split.place(handle) }}
 							/>
 						))}
 				</div>

@@ -1,7 +1,9 @@
-import type { ComponentPropsWithRef, ComponentType, ReactNode } from "react";
+import { layout, measureNaturalWidth, prepare, prepareWithSegments } from "@chenglou/pretext";
+import { type ComponentPropsWithRef, type ComponentType, type CSSProperties, Fragment, type ReactNode } from "react";
 
 import { controlHeight } from "../../lib/control-height";
 import { cn } from "../../lib/utils";
+import { SANS } from "../blocks/constants";
 
 /**
  * The shell's measures in px. Cards the timeline places before they mount work out their height
@@ -45,12 +47,53 @@ export function detailsLine() {
 	return controlHeight(CARD.detailsLine);
 }
 
+const font = (size: number, weight = 400) => `${weight} ${size}px ${SANS}`;
+
+/** The width of `text` on one line. */
+export function textWidth(text: string, size: number, weight?: number) {
+	return measureNaturalWidth(prepareWithSegments(text, font(size, weight)));
+}
+
+/** The height `WrappedText` takes in lines of `line` px. */
+export function textHeight(text: string, size: number, line: number, width: number, weight?: number) {
+	// Measured a little narrower than drawn, so a rounding difference leaves space, never overlap.
+	return layout(prepare(text, font(size, weight)), Math.max(1, width - 2), line).height;
+}
+
+/** Words that can wrap wherever `textHeight` counts a break, which is the same at every size. */
+export function WrappedText({ children }: { children: string }) {
+	return (
+		<span className="[overflow-wrap:anywhere]">
+			{prepareWithSegments(children, font(12)).segments.map((part, index) => <Fragment key={index}>{part}<wbr /></Fragment>)}
+		</span>
+	);
+}
+
+/** The theme's sizes in the px a card is counted in, as the timeline's messages have, whatever size the browser's text is. */
+const COUNTED = {
+	"--spacing": "4px",
+	"--spacing-touch": "44px",
+	"--text-xs": "12px",
+	"--text-ui": "13px",
+	"--text-ui--line-height": "20px",
+	"--text-sm": "14px",
+} as CSSProperties;
+
 /**
  * The shell of a card that asks a person for something: a question, a review, a plan to approve.
- * Its head, then body parts and a footer, each divided from the one above.
+ * Its head, then body parts and a footer, each divided from the one above. `counted` is the size a
+ * card in the timeline was given before it is drawn.
  */
-export function RequestCard({ className, ...props }: ComponentPropsWithRef<"section">) {
-	return <section {...props} className={cn("rounded-xl border border-edge bg-card text-ui", className)} />;
+export function RequestCard(
+	{ counted, className, style, ...props }: ComponentPropsWithRef<"section"> & { counted?: { width: number; height: number } },
+) {
+	return (
+		<section
+			{...props}
+			className={cn("rounded-xl border border-edge bg-card text-ui", counted && "overflow-hidden", className)}
+			style={counted ? { ...COUNTED, inlineSize: counted.width, blockSize: counted.height, ...style } : style}
+		/>
+	);
 }
 
 /**
@@ -97,9 +140,9 @@ const PILL = {
 	muted: "bg-muted text-muted-foreground",
 } as const;
 
-/** The state of what a card shows, beside its title. */
+/** The state of what a card shows, beside its title. It stays whole while the title truncates, unless it is wider than the line. */
 export function StatePill({ tone, children }: { tone: keyof typeof PILL; children: ReactNode }) {
-	return <span className={cn("min-w-0 truncate rounded-full px-2 text-xs/5 font-medium", PILL[tone])}>{children}</span>;
+	return <span data-slot="state-pill" className={cn("max-w-full shrink-0 truncate rounded-full px-2 text-xs/5 font-medium", PILL[tone])}>{children}</span>;
 }
 
 /** A part of the card under its head; `bare` leaves out the padding. */

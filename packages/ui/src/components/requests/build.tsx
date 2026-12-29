@@ -1,4 +1,3 @@
-import { layout, prepare } from "@chenglou/pretext";
 import { createContext, type MouseEvent, use } from "react";
 
 import { useLocalAtom } from "../../hooks/use-local-atom";
@@ -9,11 +8,10 @@ import { Spinner } from "../../ui/spinner";
 import { cn } from "../../lib/utils";
 import { Button } from "../../ui/button";
 import { AgentLine } from "../agents/agents";
-import { FONT } from "../blocks/constants";
 import { checkSummary } from "../checks/checks";
 import { needPerson, PULL_ICONS } from "../session-details/session-details";
 
-import { CARD, CARD_HEAD, cardFooterHeight, cardWidth, RequestCard, RequestCardBody, RequestCardFooter, RequestCardHead, StatePill } from "./card";
+import { CARD, CARD_HEAD, cardFooterHeight, cardWidth, RequestCard, RequestCardBody, RequestCardFooter, RequestCardHead, StatePill, textHeight, textWidth, WrappedText } from "./card";
 import { LaneGlyph, REVIEW_LANE_COLORS, useReviewActions } from "./review";
 
 /** What the build card's controls do; the app provides them around the timeline. */
@@ -41,11 +39,31 @@ function rowHeight() {
 	return controlHeight(36);
 }
 
-const META_FONT = `400 12px ${FONT.replace(/^\S+\s+/, "")}`;
+type Review = NonNullable<BuildCardView["review"]>;
+
+const ROW_GAP = 8;
+const NEWER_COMMITS = "Newer commits";
+const OPEN_DESK = "Open review desk";
+
+function reviewWords({ phase, humanRequired = 0 }: Review) {
+	return phase === "finished" ? needPerson(humanRequired) : `Neuve review ${phase}`;
+}
+
+/** How many rows the review takes: what follows its words goes under them where it doesn't fit beside them, each part on its own where they don't fit beside each other. */
+function reviewRows(review: Review, width: number) {
+	const rest = [
+		...(review.stale ? [textWidth(NEWER_COMMITS, 12, 500) + CARD.pillPadX * 2] : []),
+		...(review.phase === "finished" && review.desk ? [textWidth(OPEN_DESK, 13)] : []),
+	];
+	const fits = (...parts: number[]) =>
+		parts.reduce((sum, part) => sum + ROW_GAP + part, CARD.icon) <= cardWidth(width) - CARD.border * 2 - CARD.padX * 2;
+	if (!rest.length || fits(textWidth(reviewWords(review), 13, 500), ...rest)) return 1;
+	return fits(...rest) ? 2 : 1 + rest.length;
+}
 
 /** The plan's rows over its agents: its pull request, then its newest Neuve review. */
-function planRows(view: BuildCardView) {
-	return (view.pull ? 1 : 0) + (view.review ? 1 : 0);
+function planRows({ pull, review }: BuildCardView, width: number) {
+	return (pull ? 1 : 0) + (review ? reviewRows(review, width) : 0);
 }
 
 const wraps = (view: BuildCardView) => view.wrap || view.tone === "error";
@@ -58,16 +76,15 @@ const wraps = (view: BuildCardView) => view.wrap || view.tone === "error";
 export function buildCardHeight(view: BuildCardView, width: number) {
 	let head = 0;
 	if (view.title !== undefined) {
-		// Measured a little narrower than drawn, so a rounding difference leaves space, never overlap.
-		const inner = cardWidth(width) - CARD.border * 2 - CARD.padX * 2 - CARD.icon - CARD.iconGap - 2;
+		const inner = cardWidth(width) - CARD.border * 2 - CARD.padX * 2 - CARD.icon - CARD.iconGap;
 		const meta = view.meta === undefined
 			? 0
 			: wraps(view)
-			? layout(prepare(view.meta, META_FONT), Math.max(1, inner), CARD.metaLine).height
+			? textHeight(view.meta, 12, CARD.metaLine, inner)
 			: CARD.metaLine;
 		head = CARD_HEAD - CARD.border * 2 - CARD.metaLine + meta;
 	}
-	const plan = planRows(view);
+	const plan = planRows(view, width);
 	const rows = (plan ? (head ? CARD.border : 0) + ROWS_PAD_Y * 2 + plan * rowHeight() : 0)
 		+ (view.agents.length
 			? (head || plan ? CARD.border : 0) + ROWS_PAD_Y * 2 + view.agents.length * rowHeight() + cardFooterHeight()
@@ -108,39 +125,48 @@ function PullRow({ pull }: { pull: NonNullable<BuildCardView["pull"]> }) {
 }
 
 /** The plan's newest Neuve review: how many units need a person, and its batch on the desk. */
-function ReviewRow({ review }: { review: NonNullable<BuildCardView["review"]> }) {
+function ReviewRow({ review, width }: { review: Review; width: number }) {
 	const actions = useReviewActions();
-	const count = review.humanRequired ?? 0;
 	const finished = review.phase === "finished";
+	const required = finished && !!review.humanRequired;
 	const desk = review.desk;
+	const rows = reviewRows(review, width);
+	const rest = [
+		review.stale && <StatePill key="newer" tone="muted">{NEWER_COMMITS}</StatePill>,
+		finished && desk && (
+			<a
+				key="desk"
+				href={desk}
+				onClick={(event: MouseEvent) => {
+					// Modified clicks keep the browser's own handling, such as a new window.
+					if (!actions || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+					event.preventDefault();
+					actions.open(desk);
+				}}
+				className="ml-auto flex shrink-0 items-center self-stretch rounded-sm text-muted-foreground underline-offset-2 -outline-offset-2 hover:text-foreground hover:underline"
+			>
+				{OPEN_DESK}
+			</a>
+		),
+	].filter(Boolean);
+	const row = { blockSize: rowHeight(), gap: ROW_GAP };
 	return (
-		<div className="flex min-w-0 items-center gap-2" style={{ blockSize: rowHeight() }}>
-			{finished
-				? (
-					<span className="grid size-4 shrink-0 place-items-center">
-						{count > 0 ? <LaneGlyph shape="required" /> : <LaneGlyph shape="agentic" />}
-					</span>
-				)
-				: <Spinner className="size-4 text-muted-foreground" />}
-			<span className={cn("min-w-0 truncate", finished && count > 0 && "font-medium text-person")}>
-				{finished ? needPerson(count) : `Neuve review ${review.phase === "queued" ? "queued" : "running"}`}
-			</span>
-			{review.stale && <StatePill tone="muted">Newer commits</StatePill>}
-			{finished && desk && (
-				<a
-					href={desk}
-					onClick={(event: MouseEvent) => {
-						// Modified clicks keep the browser's own handling, such as a new window.
-						if (!actions || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-						event.preventDefault();
-						actions.open(desk);
-					}}
-					className="ml-auto flex shrink-0 items-center self-stretch rounded-sm text-muted-foreground underline-offset-2 -outline-offset-2 hover:text-foreground hover:underline"
-				>
-					Open review desk
-				</a>
-			)}
-		</div>
+		<>
+			<div className="flex min-w-0 items-center" style={row}>
+				{finished
+					? (
+						<span className="grid size-4 shrink-0 place-items-center">
+							<LaneGlyph shape={required ? "required" : "agentic"} />
+						</span>
+					)
+					: <Spinner className="size-4 text-muted-foreground" />}
+				<span className={cn("min-w-0 truncate", required && "font-medium text-person")}>{reviewWords(review)}</span>
+				{rows === 1 && rest}
+			</div>
+			{(rows === 1 ? [] : rows === 2 ? [rest] : rest).map((line, index) => (
+				<div key={index} className="flex min-w-0 items-center" style={{ ...row, paddingInlineStart: CARD.icon + ROW_GAP }}>{line}</div>
+			))}
+		</>
 	);
 }
 
@@ -150,20 +176,20 @@ export function BuildCard({ view, width }: { view: BuildCardView; width: number 
 	let [stopping, setStopping] = useLocalAtom(() => false);
 	let [merging, setMerging] = useLocalAtom(() => false);
 	let allowed = !!actions?.mayStop;
-	let plan = planRows(view) > 0;
+	let plan = !!view.pull || !!view.review;
 	return (
 		<RequestCard
 			aria-label="Build"
-			className={cn("overflow-hidden", REVIEW_LANE_COLORS)}
-			style={{ inlineSize: cardWidth(width), blockSize: buildCardHeight(view, width) }}
+			className={REVIEW_LANE_COLORS}
+			counted={{ width: cardWidth(width), height: buildCardHeight(view, width) }}
 		>
 			{view.title !== undefined && (
 				<RequestCardHead
 					icon={IconFork}
 					title={<span className="min-w-0 truncate">{view.title}</span>}
-					meta={view.meta === undefined ? undefined : <bdi>{view.meta}</bdi>}
+					meta={view.meta === undefined ? undefined : <bdi>{wraps(view) ? <WrappedText>{view.meta}</WrappedText> : view.meta}</bdi>}
 					metaProps={{
-						className: cn(wraps(view) ? "[overflow-wrap:anywhere]" : "truncate", view.tone === "error" && "text-destructive"),
+						className: cn(!wraps(view) && "truncate", view.tone === "error" && "text-destructive"),
 						...(wraps(view) ? {} : { title: view.meta }),
 					}}
 				/>
@@ -175,7 +201,7 @@ export function BuildCard({ view, width }: { view: BuildCardView; width: number 
 					style={{ paddingInline: CARD.padX, paddingBlock: ROWS_PAD_Y }}
 				>
 					{view.pull && <PullRow pull={view.pull} />}
-					{view.review && <ReviewRow review={view.review} />}
+					{view.review && <ReviewRow review={view.review} width={width} />}
 				</RequestCardBody>
 			)}
 			{view.agents.length > 0 && (

@@ -12,7 +12,9 @@
 
 Run `neuve review <base>..<head>` from any checkout. To join a branch's open cycle automatically, end the range at its unique local tip. If branches share the tip, use `--branch` to choose the one you mean to review. In a stack, use the branch below as the base and the branch you mean to review as the head.
 
-Use `neuve review <base>..<head> --branch <name>` to choose a local branch that ends at the head, or one that contains it if no local branch ends there. Neuve refuses any other name. If you omit the flag at a shared tip, Neuve reviews the checkout's branch when it ends there and none of the other branches at the tip has an open cycle. Otherwise Neuve asks you to choose.
+Use `neuve review <base>..<head> --branch <name>` to choose a local branch that ends at the head, or one that contains it if no local branch ends there. Neuve refuses any other name.
+
+At a shared tip, the checked-out branch can rejoin its own review or use its open read. Without either, another branch’s open read can require you to choose. If none of the branches at the tip is checked out, Neuve rejoins a single review already bound to the range. With zero or several, choose one with `neuve review <base>..<head> --branch <name>`.
 
 The review opens its own cycle if its branch has no open cycle, or if the head has no local tip and you omit the flag.
 
@@ -20,7 +22,9 @@ Prefer `neuve review <base>..<head> --detach` in an agent session to return when
 
 A second request for the same range, plan, and configuration joins the same cycle and follows the same job. If another branch pins a different plan, the same range gets its own review under that plan. Request again to wait for a review someone else asked for.
 
-Add `--hybrid-search` only when the person asks for it. Assess, Lane review and the claim check are then also shown a few excerpts of related code as it was before the change. The review only reads search results prepared before it: commits prepare them while `search.hybrid.prepare` is on in the person's Neuve settings, and `neuve hybrid prepare --range <base>..<head>` prepares a range. That command runs models on the person's machine for minutes to hours, so ask before you run it. The flag needs `search.hybrid` in those settings; the command is refused when it is missing or nothing is prepared, and says what is missing. When only some hunks are prepared, it says how many have no excerpts.
+Follow the saved `review.hybridSearch` choice (off by default). Override it with `neuve review <base>..<head> --hybrid-search` or `neuve review <base>..<head> --no-hybrid-search` only when the person asks.
+
+With hybrid search on, Assess, Lane review and the claim check are then also shown a few excerpts of related code as it was before the change. The review only reads search results prepared before it: commits prepare them while `search.hybrid.prepare` is on in the person's Neuve settings, and `neuve hybrid prepare --range <base>..<head>` prepares a range. That command runs models on the person's machine for minutes to hours, so ask before you run it. A review with hybrid search needs `search.hybrid` in those settings. The request fails if setup is missing or if the range has searchable hunks and none have prepared results. When only some hunks are prepared, it says how many have no excerpts.
 
 If the worker lacks the route's credential, the job waits and the command says which sign-in or variable is missing. That is not an error: tell the person ([setup.md](setup.md)).
 

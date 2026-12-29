@@ -1,8 +1,8 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-/** The caller's temporary world owns the repository and removes it after the tests. */
-export const reviewRepository = (repository: string) => {
+/** Run Git in a test repository without inheriting the caller's repository, hooks or config. */
+export const repositoryGit = (repository: string) => {
   const env = {
     ...Object.fromEntries(
       Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")),
@@ -10,7 +10,7 @@ export const reviewRepository = (repository: string) => {
     GIT_CONFIG_GLOBAL: "/dev/null",
     GIT_CONFIG_NOSYSTEM: "1",
   };
-  const git = (...args: string[]) => {
+  return (...args: string[]) => {
     const result = Bun.spawnSync(
       ["git", "-c", "core.hooksPath=/dev/null", ...args],
       {
@@ -21,6 +21,11 @@ export const reviewRepository = (repository: string) => {
     if (result.exitCode !== 0) throw new Error(result.stderr.toString());
     return result.stdout.toString().trim();
   };
+};
+
+/** The caller's temporary world owns the repository and removes it after the tests. */
+export const reviewRepository = (repository: string) => {
+  const git = repositoryGit(repository);
   git("init", "-q");
   for (const value of [1, 2]) {
     writeFileSync(join(repository, "a.ts"), `export const value = ${value};\n`);

@@ -54,17 +54,18 @@ type ToolData = {
 /** The id a request's raw input opens and closes by. */
 const detailsId = (tool: string, index: number) => `${tool}:details:${index}`;
 
-/** The row's record: what became of its permission requests, each different answer once, or that it never ran. */
+/** The row's record: what became of its permission requests, each different answer once, and whether it never ran or was stopped. A refusal says by itself that nothing ran. */
 function record(data: ToolData): string {
-	if (!data.requests?.length) return data.unrun ? "Not run" : "";
-	let words = data.requests
+	let words = (data.requests ?? [])
 		.map(({ answer, why, at }) => [why ? `${answer}: ${why}` : answer, at].filter(Boolean).join(", "));
+	if (data.status === "stopped") words.push(data.unrun ? "Not run" : "Stopped");
+	else if (data.unrun && data.status !== "success" && (data.requests ?? []).every(({ allowed }) => allowed)) words.push("Not run");
 	return [...new Set(words)].join(" · ");
 }
 
 /** What the row says of a step under way or failed, beside a mark. Any other step's words say it. */
 function mark(data: ToolData): "Running" | "Failed" | undefined {
-	if (data.unrun) return undefined;
+	if (data.unrun || data.status === "stopped") return undefined;
 	if (data.status === "error" || data.agent?.status === "error") return "Failed";
 	return isLoading(data.status) || data.agent?.status === "pending" || data.agent?.status === "running" ? "Running" : undefined;
 }

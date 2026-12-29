@@ -2,7 +2,7 @@ import { memo, type ReactNode, type Ref, useCallback, useLayoutEffect, useMemo, 
 
 import { type ApprovalRequest, type HistoryPage, isAgent } from "@ace/channel/protocol";
 import type { Listing } from "@ace/host/protocol";
-import { Button, Code } from "@ace/ui";
+import { Button, Code, Segmented } from "@ace/ui";
 import { IconBolt, IconChevronRightMicro, IconLock, IconPencil, IconTerminal } from "@ace/ui/icons";
 import { useLocalAtom } from "@ace/ui/local-atom";
 import { recordTime } from "@ace/ui/time";
@@ -15,7 +15,6 @@ import { type RequestGroup, type RequestMessage, type RequestRow, type RequestSt
 import { type ShownStep, useDetail } from "../details";
 import { host } from "../host";
 import { unnamed } from "../hosted";
-import { Segmented } from "../settings-layout";
 import { authorName, sources } from "../timeline";
 import { Note } from "./note";
 
@@ -249,7 +248,7 @@ export function Requests({ channel, channels, user }: { channel: Listing; channe
 	};
 	const options = useMemo(() => {
 		const states = (groups ?? []).flatMap(({ rows }) => rows.map(({ request }) => request.state));
-		return FILTERS.map(({ value, label, holds }) => ({ value, label, count: states.filter(holds).length }));
+		return FILTERS.map(({ value, label, holds }) => ({ value, label: `${label} ${states.filter(holds).length}` }));
 	}, [groups]);
 	// The newest request is at the end, as in the chat, so the list opens there and stays there as more arrive.
 	const view = useRef<HTMLDivElement>(null);
@@ -265,7 +264,7 @@ export function Requests({ channel, channels, user }: { channel: Listing; channe
 					aria-label="Permission requests"
 					value={filter}
 					options={options}
-					onChange={(value) => {
+					onValueChange={(value) => {
 						atEnd.current = true;
 						setFilter(value);
 					}}

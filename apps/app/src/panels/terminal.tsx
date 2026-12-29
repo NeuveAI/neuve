@@ -24,6 +24,7 @@ import type { TerminalOpened } from "@ace/host/protocol";
 import { useLocalAtom } from "@ace/ui/local-atom";
 
 import { host, onOpen } from "../host";
+import { pressed } from "../shortcuts";
 
 type Props = {
 	channel: string;
@@ -180,7 +181,7 @@ export function Terminal({ channel, chat, active, terminal, onTerminal }: Props)
 
 		// Left to the window, so the command palette opens from a focused terminal too.
 		term.attachCustomKeyEventHandler((event) =>
-			event.key !== "k" || !(MAC ? event.metaKey : event.ctrlKey)
+			pressed(event) !== "palette" || !(MAC ? event.metaKey : event.ctrlKey)
 		);
 		// Without bracketed paste the shell runs each pasted line as it arrives, so several lines ask first.
 		const paste = (event: ClipboardEvent) => {
@@ -292,7 +293,12 @@ export function Terminal({ channel, chat, active, terminal, onTerminal }: Props)
 
 	useEffect(() => {
 		if (!active) return;
-		const frame = requestAnimationFrame(() => shell.current?.focus());
+		const frame = requestAnimationFrame(() => {
+			// This view can load after the person has gone on to write elsewhere, and a shell must not get those words.
+			// The page can't see what has the keyboard inside a frame, such as a canvas, so all of a frame counts.
+			const writing = "input, textarea:not(.xterm-helper-textarea), [contenteditable], iframe";
+			if (!document.activeElement?.matches(writing)) shell.current?.focus();
+		});
 		return () => cancelAnimationFrame(frame);
 	}, [active]);
 

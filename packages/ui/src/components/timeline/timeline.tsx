@@ -798,13 +798,16 @@ function GroupView(props: GroupProps) {
 	let { turn, onRowEnter, onRowLeave, editable, onToolbarAction, onOpenChange } = props;
 	let state = frame(props);
 	let { uid, active, own, mine } = state;
+	// React reports no enter when what lay over a message was removed, so a move onto anything a message holds counts as one.
 	let enter = uid && onRowEnter
 		? ((e: MouseEvent<HTMLElement>) => {
 			let target = e.target;
 			let node = target instanceof Element
 				? target.closest<HTMLElement>("[data-message-id]")
 				: null;
-			onRowEnter(node?.dataset.messageId || uid);
+			// Only an enter falls back to the last message: moves also come from between messages, and React passes on those over a tooltip or popup drawn elsewhere.
+			let id = node?.dataset.messageId || (e.type === "mouseenter" ? uid : undefined);
+			if (id) onRowEnter(id);
 		})
 		: undefined;
 	let toolbar: RowToolbar = (id, fit, tall, sticky) => {
@@ -835,6 +838,7 @@ function GroupView(props: GroupProps) {
 			className={cn("flex h-full", mine && "flex-row-reverse")}
 			style={{ gap: AVATAR_GAP, paddingInline: PAD }}
 			onMouseEnter={enter}
+			onMouseOver={enter}
 			onMouseLeave={onRowLeave}
 		>
 			<GroupAvatar props={props} state={state} />
@@ -988,7 +992,6 @@ function GroupTurn({ props, state, toolbar }: GroupRender & { toolbar: RowToolba
 		openGroups,
 		onToggleWorking,
 		onToggleGroup,
-		onRowEnter,
 		currentUser,
 		onReact,
 		onOpenChange,
@@ -1026,7 +1029,6 @@ function GroupTurn({ props, state, toolbar }: GroupRender & { toolbar: RowToolba
 						aria-label={`${name}, ${recordTime(turn.final.ts * 1000, props.group.ts * 1000)}`}
 						aria-describedby={ids}
 						className="relative rounded-2xl"
-						onMouseEnter={onRowEnter && (() => onRowEnter(turn.final!.uid))}
 					>
 						{toolbar(
 							turn.final.uid,
@@ -1089,7 +1091,6 @@ function GroupRows({ props, state, toolbar }: GroupRender & { toolbar: RowToolba
 		unsent,
 		mentioned,
 		target,
-		onRowEnter,
 		currentUser,
 		onReact,
 		onOpenChange,
@@ -1157,7 +1158,6 @@ function GroupRows({ props, state, toolbar }: GroupRender & { toolbar: RowToolba
 							inlineSize: isBubble ? wide : undefined,
 							maxInlineSize: isBubble ? "100%" : undefined,
 						}}
-						onMouseEnter={onRowEnter && (() => onRowEnter(uid))}
 					>
 						{toolbar(uid, wide, measureRow(b, inner).height + (isBubble ? BUBBLE_PAD_Y * 2 : 0))}
 						<div
@@ -1293,6 +1293,12 @@ type TimelineProps =
 		/** Imperative scroll handle (forwarded from the underlying ScrollView). */
 		ref?: Ref<ScrollViewHandle>;
 	};
+
+/** The message `node` is in, or the last one of the group it is in. */
+function messageAt(node: Element | undefined) {
+	let at = node?.closest<HTMLElement>("[data-message-id], [data-hover-message-id]");
+	return at?.dataset.messageId || at?.dataset.hoverMessageId;
+}
 
 /**
  * Virtualized chat timeline. Takes a stream of events, compiles them into
@@ -1467,11 +1473,16 @@ function useTimeline(
 	let focused = () =>
 		scroll.current?.viewport()?.querySelector(":focus-visible")?.closest<HTMLElement>("[data-message-id]")
 			?.dataset.messageId ?? null;
-	/** Hides the hovered message's toolbar, once its popups are closed. */
+	/** The message the pointer is on, or the last one of the group it is in. */
+	let hovered = () => {
+		let under = scroll.current?.viewport()?.querySelectorAll(":hover") ?? [];
+		return messageAt([...under].at(-1)) ?? null;
+	};
+	/** Hides the toolbar shown, once its popups are closed, unless the keyboard or the pointer is on its message. */
 	let scheduleHide = () => {
 		cancelHide();
 		timer.current = setTimeout(() => {
-			if (!held.current) setHover(focused());
+			if (!held.current) setHover(focused() ?? hovered());
 		}, 150);
 	};
 	let keys = useChatKeys({
@@ -1500,8 +1511,7 @@ function useTimeline(
 		let target = document.elementFromPoint(pos.x, pos.y);
 		if (!(target instanceof Element) || !vp.contains(target)) return;
 
-		let node = target.closest<HTMLElement>("[data-message-id], [data-hover-message-id]");
-		let id = node?.dataset.messageId || node?.dataset.hoverMessageId;
+		let id = messageAt(target);
 		if (id) onRowEnter(id);
 	};
 	let onScrollStart = () => {
@@ -1592,6 +1602,10 @@ function useTimeline(
 		if (pressed.current) scroll.current?.keep(pressed.current);
 		pressed.current = null;
 	}, [expanded, expandedResults]);
+	// A row that folds or goes takes the keyboard on it away. While the chat scrolls, its end puts it back.
+	useLayoutEffect(() => {
+		if (!suppress.current) keys.recover();
+	});
 	let requested = useRef<string | null>(null);
 	let resolved = useRef<string | null>(null);
 
@@ -1630,6 +1644,8 @@ function useTimeline(
 	}, [finalWorkingKey, scheduleWorkingSettle]);
 
 	// Resolve the target against the latest virtual-scroll frame, then center it and give it the keyboard, once.
+	// Until the list reports what it shows it has no width, so it can go nowhere.
+	let drawn = !!range;
 	useEffect(() => {
 		if (requested.current !== target) {
 			requested.current = target || null;
@@ -1639,7 +1655,7 @@ function useTimeline(
 			resolved.current = null;
 			return;
 		}
-		if (resolved.current === target) return;
+		if (!drawn || resolved.current === target) return;
 		let place = find(timeline, target);
 		if (!place) return;
 
@@ -1652,6 +1668,8 @@ function useTimeline(
 			setExpanded(prev => new Set(prev).add(step.id));
 		}
 		requestAnimationFrame(() => {
+			// The person may have moved on before the frame came.
+			if (requested.current !== target) return;
 			scroll.current?.scrollTo(index);
 			let row = scroll.current?.viewport()?.querySelector<HTMLElement>(
 				work ? `[data-step="${CSS.escape(work.step.id)}"] > *` : `[data-message-id="${CSS.escape(target)}"]`,
@@ -1659,7 +1677,7 @@ function useTimeline(
 			row?.scrollIntoView({ block: "center" });
 			if (row) keys.go(row);
 		});
-	}, [target, timeline]);
+	}, [target, timeline, drawn]);
 
 	let notify = useEffectEvent((value: TimelineVisibility) => onVisibilityChange?.(value));
 	useLayoutEffect(() => {
@@ -1812,6 +1830,7 @@ function Timeline(input: TimelineProps) {
 				onClickCapture={onClick}
 				onPointerEnter={onEnter}
 				onPointerMove={onMove}
+				onPointerDown={onMove}
 				{...keys.view}
 				onBlur={onBlur}
 				className={className}

@@ -33,16 +33,18 @@ interface FrameTree {
 const KEYS: Record<string, { code: string; key: string; windowsVirtualKeyCode: number }> = {
 	Enter: { code: "Enter", key: "Enter", windowsVirtualKeyCode: 13 },
 	Escape: { code: "Escape", key: "Escape", windowsVirtualKeyCode: 27 },
+	Backspace: { code: "Backspace", key: "Backspace", windowsVirtualKeyCode: 8 },
 	Home: { code: "Home", key: "Home", windowsVirtualKeyCode: 36 },
 	End: { code: "End", key: "End", windowsVirtualKeyCode: 35 },
-	ArrowUp: { code: "ArrowUp", key: "ArrowUp", windowsVirtualKeyCode: 38 },
 	ArrowLeft: { code: "ArrowLeft", key: "ArrowLeft", windowsVirtualKeyCode: 37 },
 	ArrowRight: { code: "ArrowRight", key: "ArrowRight", windowsVirtualKeyCode: 39 },
 	ArrowDown: { code: "ArrowDown", key: "ArrowDown", windowsVirtualKeyCode: 40 },
+	ArrowUp: { code: "ArrowUp", key: "ArrowUp", windowsVirtualKeyCode: 38 },
 	PageDown: { code: "PageDown", key: "PageDown", windowsVirtualKeyCode: 34 },
 	Tab: { code: "Tab", key: "Tab", windowsVirtualKeyCode: 9 },
 	Space: { code: "Space", key: " ", windowsVirtualKeyCode: 32 },
 	a: { code: "KeyA", key: "a", windowsVirtualKeyCode: 65 },
+	b: { code: "KeyB", key: "b", windowsVirtualKeyCode: 66 },
 	k: { code: "KeyK", key: "k", windowsVirtualKeyCode: 75 },
 };
 const CTRL = 2;
@@ -50,6 +52,8 @@ const CTRL = 2;
 /** How long a page must stay unchanged to count as at rest. */
 const REST_MS = 400;
 const WAIT_MS = 15_000;
+/** How long one look waits for Chrome to answer. */
+const LOOK_MS = 5_000;
 
 /** Ace in one tab, used as a person uses it: found by role and name, driven by real input. */
 export class Page {
@@ -174,9 +178,10 @@ export class Page {
 	async wait<T>(what: string, look: () => Promise<T | undefined | false | void>): Promise<T> {
 		const deadline = Date.now() + WAIT_MS;
 		for (;;) {
-			const seen = await look().catch(() => undefined);
+			// Chrome may leave a look unanswered; that is a look that saw nothing.
+			const seen = await Promise.race([look().catch(() => undefined), Bun.sleep(Math.min(LOOK_MS, deadline - Date.now()))]);
 			if (seen) return seen;
-			if (Date.now() > deadline) throw new Error(`${what}: not within ${WAIT_MS / 1000} s`);
+			if (Date.now() >= deadline) throw new Error(`${what}: not within ${WAIT_MS / 1000} s`);
 			await Bun.sleep(25);
 		}
 	}
@@ -264,15 +269,18 @@ export class Page {
 		await this.tab.send("Input.dispatchMouseEvent", { type, x, y, button, ...(type === "mouseMoved" ? { clickCount: 0 } : { clickCount: 1, force: type === "mousePressed" ? 0.5 : 0 }) });
 	}
 
-	async pressAt(x: number, y: number, button = "left"): Promise<void> {
-		await this.moveTo(x, y);
-		await this.mouse("mousePressed", x, y, button);
-		await this.mouse("mouseReleased", x, y, button);
+	/** Presses a point, in the frame with `session` when one is given. Once the button is down, the press is over when that frame goes away, answered or not. */
+	async pressAt(x: number, y: number, button = "left", session?: string): Promise<void> {
+		const gone = new Promise<void>((done) => {
+			if (session !== undefined) this.tab.on("Target.detachedFromTarget", ({ sessionId }) => sessionId === session && done());
+		});
+		await Promise.race([this.moveTo(x, y), gone.then(() => { throw new Error("The frame went away before the press"); })]);
+		for (const type of ["mousePressed", "mouseReleased"] as const) await Promise.race([this.mouse(type, x, y, button), gone]);
 	}
 
 	async press(role: string, name: string, button = "left"): Promise<void> {
-		const { x, y } = await this.still(role, name);
-		await this.pressAt(x, y, button);
+		const { x, y, session } = await this.still(role, name);
+		await this.pressAt(x, y, button, session);
 	}
 
 	async hover(role: string, name: string): Promise<void> {
@@ -286,8 +294,13 @@ export class Page {
 
 	/** Drags an element sideways, `step` pixels at each of `moves`. */
 	async drag(role: string, name: string, step: number, moves: number): Promise<void> {
-		const { x, y } = await this.find(role, name);
-		await this.moveTo(x, y);
+		const found = await this.find(role, name);
+		const { x, y } = found;
+		// Chrome sends the pointer to the page, not to a frame it has only just shown.
+		await this.wait(`the pointer on ${role} "${name}"`, async () => {
+			await this.moveTo(x, y);
+			return this.on(found, "function () { return this.matches(':hover') }");
+		});
 		await this.mouse("mousePressed", x, y);
 		for (let move = 1; move <= moves; move++) await this.mouse("mouseMoved", x + step * move, y);
 		await this.mouse("mouseReleased", x + step * moves, y);
@@ -353,6 +366,12 @@ export class Page {
 
 	async key(name: keyof typeof KEYS, modifiers = 0): Promise<void> {
 		for (const type of ["rawKeyDown", "keyUp"]) await this.tab.send("Input.dispatchKeyEvent", { type, modifiers, ...KEYS[name] });
+	}
+
+	/** Holds a key until it has repeated three times, then lifts it. */
+	async hold(name: keyof typeof KEYS, modifiers = 0): Promise<void> {
+		for (const autoRepeat of [false, true, true, true]) await this.tab.send("Input.dispatchKeyEvent", { type: "rawKeyDown", modifiers, autoRepeat, ...KEYS[name] });
+		await this.tab.send("Input.dispatchKeyEvent", { type: "keyUp", modifiers, ...KEYS[name] });
 	}
 
 	/** Opens the command palette from the keyboard. */

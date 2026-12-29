@@ -30,7 +30,8 @@ export type Tool = {
 	id: string;
 	name: string;
 	arguments: Record<string, unknown>;
-	status: "plan" | "start" | "pending" | "success" | "error";
+	/** `stopped` when it was cut short before it could finish or fail, or with `unrun` before it began; `unknown` when nothing says how it ended. */
+	status: "start" | "pending" | "success" | "error" | "stopped" | "unknown";
 	agent?: Tool.Agent;
 	/** One line describing the group of consecutive calls this one belongs to. */
 	caption?: string;
@@ -39,7 +40,7 @@ export type Tool = {
 	/** `at` is when it was stored, as text ready to show; absent when no time was. */
 	result?: { content: string; images?: string[]; at?: string };
 	children?: Tool[];
-	/** The settled permission requests about this call, oldest first. */
+	/** The permission requests about this call, oldest first. */
 	requests?: Tool.Request[];
 	/** Nothing ran: it was refused or cut off before it began, or it is only a permission request. */
 	unrun?: true;
@@ -51,6 +52,7 @@ export namespace Tool {
 		id: string;
 		/** Such as `Denied by you`, or `Not answered`. */
 		answer: string;
+		allowed?: boolean;
 		/** What ended a request nobody answered. */
 		why?: string;
 		/** When it was settled; absent when no time was stored. */
