@@ -5,7 +5,7 @@ import type { PlanCardView } from "../../types";
 import { IconTasks } from "../../icons";
 import { Button } from "../../ui/button";
 
-import { CARD, CARD_HEAD, cardFooterHeight, cardWidth, RequestCard, RequestCardFooter, RequestCardHead, StatePill } from "./card";
+import { buttonRows, ButtonRows, CARD, CARD_HEAD, cardFooterHeight, cardInner, cardWidth, RequestCard, RequestCardFooter, RequestCardHead, StatePill } from "./card";
 
 /** What the plan card's controls do; the app provides them around the timeline. */
 type PlanActions = {
@@ -34,9 +34,18 @@ export function PlanBadge({ state }: { state: PlanCardView["state"] }) {
 	return <StatePill tone={state === "approved" ? "success" : "muted"}>{state === "approved" ? "Approved" : "Replaced"}</StatePill>;
 }
 
-/** The card's height: its head, less the line under the title when it has none, and its footer. */
-export function planCardHeight(view: PlanCardView) {
-	return CARD_HEAD - (view.meta === undefined ? CARD.metaLine : 0) + cardFooterHeight();
+/** The card's buttons at a given width, in the words they rest with, which are the longest. */
+function planButtons(view: PlanCardView, width: number) {
+	let action = planAction(view, false);
+	return buttonRows([
+		{ name: "open" as const, label: "Open plan" },
+		...(action ? [{ name: "act" as const, label: action }] : []),
+	], cardInner(width));
+}
+
+/** The card's height at a given width: its head, less the line under the title when it has none, and its footer. */
+export function planCardHeight(view: PlanCardView, width: number) {
+	return CARD_HEAD - (view.meta === undefined ? CARD.metaLine : 0) + cardFooterHeight(planButtons(view, width).height);
 }
 
 /** A plan the chat's agent wrote, opened from its footer, with the person's approval while it is a draft or its start while it is `startable`. */
@@ -44,11 +53,28 @@ export function PlanCard({ view, width }: { view: PlanCardView; width: number })
 	let actions = use(PlanActionsContext);
 	let [approving, setApproving] = useLocalAtom(() => false);
 	let allowed = !!actions?.mayApprove;
-	let action = planAction(view, approving);
+	let controls = {
+		open: <Button key="open" variant="outline" onClick={() => actions?.open(view.plan)}>Open plan</Button>,
+		act: (
+			<Button
+				key="act"
+				unavailable={allowed ? null : NOT_ALLOWED_TO_APPROVE}
+				disabled={approving}
+				focusableWhenDisabled
+				onClick={() => {
+					if (!actions) return;
+					setApproving(true);
+					void actions.approve(view.plan, view.hash).finally(() => setApproving(false));
+				}}
+			>
+				{planAction(view, approving)}
+			</Button>
+		),
+	};
 	return (
 		<RequestCard
 			aria-label="Plan"
-			counted={{ width: cardWidth(width), height: planCardHeight(view) }}
+			counted={{ width: cardWidth(width), height: planCardHeight(view, width) }}
 		>
 			<RequestCardHead
 				icon={IconTasks}
@@ -61,24 +87,10 @@ export function PlanCard({ view, width }: { view: PlanCardView; width: number })
 				meta={view.meta}
 				metaProps={{ className: "truncate" }}
 			/>
-			<RequestCardFooter className="items-center justify-end gap-2">
-				<Button variant="outline" onClick={() => actions?.open(view.plan)}>
-					Open plan
-				</Button>
-				{action && (
-					<Button
-						unavailable={allowed ? null : NOT_ALLOWED_TO_APPROVE}
-						disabled={approving}
-						focusableWhenDisabled
-						onClick={() => {
-							if (!actions) return;
-							setApproving(true);
-							void actions.approve(view.plan, view.hash).finally(() => setApproving(false));
-						}}
-					>
-						{action}
-					</Button>
-				)}
+			<RequestCardFooter>
+				<ButtonRows>
+					{planButtons(view, width).rows.map((row) => row.map(({ name }) => controls[name]))}
+				</ButtonRows>
 			</RequestCardFooter>
 		</RequestCard>
 	);

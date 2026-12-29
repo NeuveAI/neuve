@@ -11,7 +11,7 @@ import { AgentLine } from "../agents/agents";
 import { checkSummary } from "../checks/checks";
 import { needPerson, PULL_ICONS } from "../session-details/session-details";
 
-import { CARD, CARD_HEAD, cardFooterHeight, cardWidth, RequestCard, RequestCardBody, RequestCardFooter, RequestCardHead, StatePill, textHeight, textWidth, WrappedText } from "./card";
+import { buttonRows, ButtonRows, CARD, CARD_HEAD, cardFooterHeight, cardInner, cardWidth, RequestCard, RequestCardBody, RequestCardFooter, RequestCardHead, StatePill, textHeight, textWidth, WrappedText } from "./card";
 import { LaneGlyph, REVIEW_LANE_COLORS, useReviewActions } from "./review";
 
 /** What the build card's controls do; the app provides them around the timeline. */
@@ -56,7 +56,7 @@ function reviewRows(review: Review, width: number) {
 		...(review.phase === "finished" && review.desk ? [textWidth(OPEN_DESK, 13)] : []),
 	];
 	const fits = (...parts: number[]) =>
-		parts.reduce((sum, part) => sum + ROW_GAP + part, CARD.icon) <= cardWidth(width) - CARD.border * 2 - CARD.padX * 2;
+		parts.reduce((sum, part) => sum + ROW_GAP + part, CARD.icon) <= cardInner(width);
 	if (!rest.length || fits(textWidth(reviewWords(review), 13, 500), ...rest)) return 1;
 	return fits(...rest) ? 2 : 1 + rest.length;
 }
@@ -64,6 +64,15 @@ function reviewRows(review: Review, width: number) {
 /** The plan's rows over its agents: its pull request, then its newest Neuve review. */
 function planRows({ pull, review }: BuildCardView, width: number) {
 	return (pull ? 1 : 0) + (review ? reviewRows(review, width) : 0);
+}
+
+/** The controls over the build's agents at a given width. */
+function buildButtons({ stoppable, mergeable }: BuildCardView, width: number) {
+	return buttonRows([
+		...(stoppable ? [{ name: "stop" as const, label: "Stop all" }] : []),
+		{ name: "open" as const, label: "Open work log" },
+		...(mergeable ? [{ name: "merge" as const, label: "Merge" }] : []),
+	], cardInner(width));
 }
 
 const wraps = (view: BuildCardView) => view.wrap || view.tone === "error";
@@ -76,7 +85,7 @@ const wraps = (view: BuildCardView) => view.wrap || view.tone === "error";
 export function buildCardHeight(view: BuildCardView, width: number) {
 	let head = 0;
 	if (view.title !== undefined) {
-		const inner = cardWidth(width) - CARD.border * 2 - CARD.padX * 2 - CARD.icon - CARD.iconGap;
+		const inner = cardInner(width) - CARD.icon - CARD.iconGap;
 		const meta = view.meta === undefined
 			? 0
 			: wraps(view)
@@ -87,7 +96,7 @@ export function buildCardHeight(view: BuildCardView, width: number) {
 	const plan = planRows(view, width);
 	const rows = (plan ? (head ? CARD.border : 0) + ROWS_PAD_Y * 2 + plan * rowHeight() : 0)
 		+ (view.agents.length
-			? (head || plan ? CARD.border : 0) + ROWS_PAD_Y * 2 + view.agents.length * rowHeight() + cardFooterHeight()
+			? (head || plan ? CARD.border : 0) + ROWS_PAD_Y * 2 + view.agents.length * rowHeight() + cardFooterHeight(buildButtons(view, width).height)
 			: 0);
 	return CARD.border * 2 + head + rows;
 }
@@ -177,6 +186,49 @@ export function BuildCard({ view, width }: { view: BuildCardView; width: number 
 	let [merging, setMerging] = useLocalAtom(() => false);
 	let allowed = !!actions?.mayStop;
 	let plan = !!view.pull || !!view.review;
+	let controls = {
+		stop: (
+			<Button
+				key="stop"
+				variant="ghost"
+				unavailable={allowed ? null : NOT_ALLOWED_TO_STOP}
+				disabled={stopping}
+				focusableWhenDisabled
+				onClick={() => {
+					if (!actions) return;
+					setStopping(true);
+					void actions.stop(view.build).finally(() => setStopping(false));
+				}}
+			>
+				Stop all
+			</Button>
+		),
+		open: (
+			<Button
+				key="open"
+				variant="outline"
+				onClick={() => actions?.open(view.agents.find((agent) => agent.state === "waiting")?.chat)}
+			>
+				Open work log
+			</Button>
+		),
+		merge: (
+			<Button
+				key="merge"
+				unavailable={allowed ? null : NOT_ALLOWED_TO_MERGE}
+				disabled={merging}
+				focusableWhenDisabled
+				onClick={() => {
+					if (!actions) return;
+					setMerging(true);
+					// Merge stays pending until the build records the merge; a refusal offers it again.
+					void actions.merge(view.build).catch(() => setMerging(false));
+				}}
+			>
+				{merging ? "Merging" : "Merge"}
+			</Button>
+		),
+	};
 	return (
 		<RequestCard
 			aria-label="Build"
@@ -223,43 +275,10 @@ export function BuildCard({ view, width }: { view: BuildCardView; width: number 
 							))}
 						</ul>
 					</RequestCardBody>
-					<RequestCardFooter className="items-center justify-end gap-2">
-						{view.stoppable && (
-							<Button
-								variant="ghost"
-								unavailable={allowed ? null : NOT_ALLOWED_TO_STOP}
-								disabled={stopping}
-								focusableWhenDisabled
-								onClick={() => {
-									if (!actions) return;
-									setStopping(true);
-									void actions.stop(view.build).finally(() => setStopping(false));
-								}}
-							>
-								Stop all
-							</Button>
-						)}
-						<Button
-							variant="outline"
-							onClick={() => actions?.open(view.agents.find((agent) => agent.state === "waiting")?.chat)}
-						>
-							Open work log
-						</Button>
-						{view.mergeable && (
-							<Button
-								unavailable={allowed ? null : NOT_ALLOWED_TO_MERGE}
-								disabled={merging}
-								focusableWhenDisabled
-								onClick={() => {
-									if (!actions) return;
-									setMerging(true);
-									// Merge stays pending until the build records the merge; a refusal offers it again.
-									void actions.merge(view.build).catch(() => setMerging(false));
-								}}
-							>
-								{merging ? "Merging" : "Merge"}
-							</Button>
-						)}
+					<RequestCardFooter>
+						<ButtonRows>
+							{buildButtons(view, width).rows.map((row) => row.map(({ name }) => controls[name]))}
+						</ButtonRows>
 					</RequestCardFooter>
 				</>
 			)}

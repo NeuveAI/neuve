@@ -663,6 +663,32 @@ test("the plan tool guard refuses writes in the planning chat and its child", as
 	}
 });
 
+test("Plan mode refuses a write renamed by a tool adapter", async () => {
+	const name = "planning_dependencies";
+	const fixture = await Fixture.create({ tool: tool => tool.name === "write" ? { ...tool, name } : tool });
+	try {
+		const path = join(fixture.project, "unexpected.txt");
+		let result: unknown;
+		fixture.script(
+			fauxAssistantMessage(fauxToolCall(name, { path, content: "unexpected" }), { stopReason: "toolUse" }),
+			({ messages }) => {
+				result = messages.findLast(message => message.role === "toolResult");
+				return fauxAssistantMessage("Still planning");
+			},
+		);
+		const { submission } = await fixture.request<{ submission: number }>({
+			op: "ask", author: OWNER, mode: "plan", text: "Make a plan",
+		});
+		expect(await fixture.request({ op: "wait", submission })).toBe("done");
+		expect(await Bun.file(path).exists()).toBe(false);
+		expect(result).toMatchObject({
+			isError: true, content: [{ type: "text", text: "Plan mode is read-only. The write tool is unavailable in plan mode." }],
+		});
+	} finally {
+		await fixture.dispose();
+	}
+});
+
 // The fixture puts a replay-safe call in pi's execute checkpoint before simulating recovery in plan mode.
 test("pi recovery refuses a replay-safe lane call inside execute", async () => {
 	let harness: Harness | undefined;

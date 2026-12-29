@@ -31,7 +31,7 @@ export {
 	useLayoutRight,
 	type LayoutEdge,
 } from "./components/layout/layout";
-export { RequestCard, RequestCardBody, RequestCardFooter, RequestCardHead, RequestDetails } from "./components/requests/card";
+export { RequestAnswerFooter, RequestCard, RequestCardBody, RequestCardFooter, RequestCardHead, RequestDetails } from "./components/requests/card";
 export {
 	type QuestionDraft,
 	type QuestionItem,
