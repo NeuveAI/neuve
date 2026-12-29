@@ -31,7 +31,7 @@ export {
 	useLayoutRight,
 	type LayoutEdge,
 } from "./components/layout/layout";
-export { RequestCard, RequestCardBody, RequestCardFooter, RequestCardHead, RequestDetails } from "./components/requests/card";
+export { RequestAnswerFooter, RequestCard, RequestCardBody, RequestCardFooter, RequestCardHead, RequestDetails } from "./components/requests/card";
 export {
 	type QuestionDraft,
 	type QuestionItem,
@@ -43,7 +43,7 @@ export { NOT_ALLOWED_TO_APPROVE, PlanActionsProvider } from "./components/reques
 export { BuildActionsProvider } from "./components/requests/build";
 export { CanvasAsk, CanvasBar, type CanvasChangeView, CanvasCompare, CanvasPointer, CanvasStrip } from "./components/canvas/canvas";
 export { CanvasOpenProvider } from "./components/requests/canvas";
-export { AgentLine, AgentModelProvider } from "./components/agents/agents";
+export { AgentLine, AgentModelProvider, RoleAvatar } from "./components/agents/agents";
 export { PlanView, type PlanViewProps } from "./components/plan/plan-view";
 export {
 	type PlanCommentActions,

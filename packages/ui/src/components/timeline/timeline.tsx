@@ -1,6 +1,7 @@
 import {
 	type ComponentPropsWithRef,
 	type CSSProperties,
+	type FocusEvent,
 	Fragment,
 	type MouseEvent,
 	type PointerEvent,
@@ -9,6 +10,7 @@ import {
 	useCallback,
 	useEffect,
 	useEffectEvent,
+	useId,
 	useLayoutEffect,
 	useMemo,
 	useRef,
@@ -20,8 +22,7 @@ import { RoleAvatar } from "../agents/agents";
 
 import { AceAvatar } from "../ace-avatar/ace-avatar";
 import { type Mention, ToolProvider } from "../blocks";
-import { SMALL_FONT, SMALL_LINE_HEIGHT } from "../blocks/constants";
-import { fonts as blockFonts } from "../blocks/parse";
+import { ROW_GAP, ROW_PAD_X, rowHeight } from "../blocks/tool-layout";
 import {
 	MessageToolbar,
 	type MessageToolbarAction,
@@ -40,6 +41,7 @@ import { iconFor } from "../../lib/tool-icon";
 import { agentColor, agentLabel } from "../../lib/agent";
 import { reviewPath, useReviewOpen } from "../../lib/review-link";
 import { recordTime } from "../../lib/time";
+import { isStep } from "../../lib/tool-summary";
 import { controlHeight, touchScreen } from "../../lib/control-height";
 import { cn } from "../../lib/utils";
 import {
@@ -49,6 +51,7 @@ import {
 	type Missed,
 	missed,
 	type TimelineItem,
+	type ToolNode,
 	turnKey,
 	type WorkingItem,
 } from "../../lib/timeline";
@@ -57,7 +60,6 @@ import {
 	AVATAR,
 	AVATAR_GAP,
 	AVATAR_NUDGE,
-	BUBBLE_BORDER,
 	BUBBLE_GAP,
 	BUBBLE_PAD_X,
 	BUBBLE_PAD_Y,
@@ -65,43 +67,46 @@ import {
 	CONTENT_GAP,
 	DAY_HEIGHT,
 	GAP,
+	GROUP_INDENT,
+	groupHead,
 	HEADER_GAP,
+	isGroup,
 	itemHeight,
 	LANE,
 	measureRow,
 	PAD,
 	REACTION_GAP,
 	STAMP,
+	STEP_GAP,
 	summaryId,
 	TAIL,
-	TOOL_GROUP_PAD_Y,
-	TOOL_GROUP_ROW_HEIGHT,
-	TOOL_LIST_INDENT,
 	toolGroupKey,
 	toolGroupOpen,
 	TURN_GAP,
 	useBlockMap,
-	turnAnswersHeight,
-	WORKING_SUMMARY_GAP,
-	WORKING_SUMMARY_HEIGHT,
-	WORKING_SUMMARY_PAD_END,
+	WORK_BODY_PAD,
+	WORK_BORDER,
+	WORK_HEAD_GAP,
+	WORK_HEAD_PAD_X,
+	WORK_HEAD_PAD_Y,
+	WORK_RECAP_GAP,
+	workHead,
+	workHeadHeight,
+	workHeadWidth,
+	workWidth,
 } from "./layout";
+import { useChatKeys } from "./use-chat-keys";
 import {
-	IconBot,
-	IconChevronDownMicro,
+	IconChevronRightMicro,
 	IconCommit,
 	IconX,
 } from "../../icons";
 import { Button } from "../../ui/button";
+import { Spinner } from "../../ui/spinner";
 
 import "./timeline.css";
 
 const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
-const workingTextFonts = blockFonts();
-const workingTextFont = {
-	font: workingTextFonts.font,
-	lineHeight: `${workingTextFonts.lineHeight}px`,
-};
 const dateFmt = new Intl.DateTimeFormat(undefined, {
 	weekday: "short",
 	month: "short",
@@ -122,8 +127,8 @@ let ids = new WeakMap<Block, string>();
 let seq = 0;
 /** How far the floating toolbar overlaps the top edge of the message bubble. */
 const OVERLAP = 10;
-/** The space a message's buttons have around them in their bar, with its border. */
-const TOOLBAR_FRAME = 6;
+/** The space a message's buttons have around them in their bar. */
+const TOOLBAR_FRAME = 4;
 /** Sticky top offset for long Ace turns — matches the avatar's `sticky top-3`. */
 const STICKY_TOP = 12;
 const VIEWPORT_PAD = 8;
@@ -306,13 +311,23 @@ function FloatingToolbar(
 	);
 }
 
+function Chevron({ open }: { open: boolean }) {
+	return (
+		<IconChevronRightMicro
+			className={cn(
+				"size-3 shrink-0 transition-[rotate] duration-200 ease-out motion-reduce:transition-none",
+				open && "rotate-90",
+			)}
+		/>
+	);
+}
+
 function AgentWorkingItemView(
 	{
 		item,
 		blocks,
 		width,
 		open,
-		expanded,
 		onToggle,
 		live,
 		index,
@@ -321,21 +336,22 @@ function AgentWorkingItemView(
 		blocks: Map<string, Block[]>;
 		width: number;
 		open: boolean;
-		expanded: boolean;
 		onToggle: (id: string) => void;
 		live: boolean;
 		index: number;
 	},
 ) {
 	let b = blocks.get(item.id) || [];
-	let delay = live ? `${Math.min(index, 4) * 45}ms` : undefined;
-	if (item.type === "text" || !item.summary) {
+	let className = cn("flex min-w-0 flex-col", live && "timeline-stream-in");
+	let animationDelay = live ? `${Math.min(index, 4) * 45}ms` : undefined;
+	if (!isGroup(item)) {
+		let text = item.type === "text";
 		return (
 			<div
-				className={cn("flex flex-col", live && "timeline-stream-in")}
-				style={{ gap: CONTENT_GAP, animationDelay: delay }}
+				className={className}
+				style={{ gap: text ? CONTENT_GAP : STEP_GAP, paddingInline: text ? ROW_PAD_X : 0, animationDelay }}
 			>
-				<BlockList blocks={b} width={width} />
+				<BlockList blocks={b} width={text ? width - ROW_PAD_X * 2 : width} />
 			</div>
 		);
 	}
@@ -346,33 +362,29 @@ function AgentWorkingItemView(
 		: first?.name || "tool";
 	let Icon = iconFor(/^view(file)?$/i.test(icon) ? "read" : icon);
 	let panel = `${item.id}-tools`;
-	let running = item.tools.some(tool => tool.status === "start" || tool.status === "pending");
-	let label = item.caption ? `${item.caption}${running ? "…" : ""}` : item.summary;
+	let { running, below } = groupHead(item, width);
 	return (
-		<div
-			className={cn("flex min-w-0 flex-col", live && "timeline-stream-in")}
-			style={{ gap: CONTENT_GAP, paddingBlock: TOOL_GROUP_PAD_Y, animationDelay: delay }}
-		>
+		<div className={className} style={{ gap: STEP_GAP, animationDelay }}>
 			<button
 				type="button"
 				onClick={() => onToggle(item.id)}
-				data-state={expanded ? "open" : "closed"}
-				aria-expanded={expanded}
+				aria-expanded={open}
 				aria-controls={panel}
-				className="flex min-w-0 items-center gap-1.5 self-start overflow-hidden rounded-md pr-1.5 text-sm text-muted-foreground transition-colors duration-150 hover:text-foreground"
-				style={{ blockSize: TOOL_GROUP_ROW_HEIGHT, maxInlineSize: "100%", ...workingTextFont }}
+				className="flex min-w-0 flex-col rounded-md text-left text-ui text-foreground transition-colors duration-150 hover:bg-muted"
+				style={{ blockSize: rowHeight() + below, paddingInline: ROW_PAD_X }}
 			>
-				<Icon className="size-4 shrink-0" />
-				<span className="min-w-0 truncate">{label}</span>
-				{item.caption && item.summary && (
-					<span className="shrink-0 text-xs text-muted-foreground/70">{item.summary}</span>
+				<span className="flex w-full items-center" style={{ blockSize: rowHeight(), gap: ROW_GAP }}>
+					<Icon className="size-3.5 shrink-0" />
+					<span className="min-w-0 truncate">{item.caption || item.summary}</span>
+					<span className="flex-1 text-xs whitespace-nowrap text-muted-foreground">{!below && item.caption && item.summary}</span>
+					{running && <Spinner />}
+					<Chevron open={open} />
+				</span>
+				{below > 0 && (
+					<span className="text-xs leading-4.5 text-muted-foreground" style={{ marginInlineStart: GROUP_INDENT }}>
+						{item.summary}
+					</span>
 				)}
-				<IconChevronDownMicro
-					className={cn(
-						"size-3 shrink-0 origin-center rotate-0 transition-[rotate] duration-200 ease-out motion-reduce:transition-none",
-						!expanded && "-rotate-90",
-					)}
-				/>
 			</button>
 			{open && (
 				<div
@@ -380,22 +392,12 @@ function AgentWorkingItemView(
 					role="region"
 					aria-label={item.caption || item.summary}
 					className="timeline-tools-expand-in flex min-w-0 flex-col"
-					style={{ gap: CONTENT_GAP, paddingInlineStart: TOOL_LIST_INDENT }}
+					style={{ gap: STEP_GAP, paddingInlineStart: GROUP_INDENT }}
 				>
-					<BlockList blocks={b} width={width - TOOL_LIST_INDENT} />
+					<BlockList blocks={b} width={width - GROUP_INDENT} />
 				</div>
 			)}
 		</div>
-	);
-}
-
-function workingClass(collapsed: boolean, open: boolean, settling: boolean) {
-	return cn(
-		"flex min-w-0 flex-col rounded-2xl border border-border",
-		collapsed && "text-muted-foreground transition-colors duration-150",
-		collapsed && !open && "hover:bg-muted/60 hover:text-foreground",
-		collapsed && open && !settling && "timeline-working-context-open",
-		collapsed && settling && "timeline-working-context-closing",
 	);
 }
 
@@ -403,7 +405,7 @@ function AgentWorkingContextView(
 	{
 		turn,
 		blocks,
-		width,
+		content,
 		open,
 		expanded,
 		settling,
@@ -414,7 +416,7 @@ function AgentWorkingContextView(
 	}: {
 		turn: AgentTurn;
 		blocks: Map<string, Block[]>;
-		width: number;
+		content: number;
 		open: boolean;
 		expanded: boolean;
 		settling: boolean;
@@ -424,91 +426,72 @@ function AgentWorkingContextView(
 		onToggleGroup: (id: string) => void;
 	},
 ) {
-	let collapsed = !!turn.final;
-	let live = !collapsed;
+	let done = !!turn.final;
 	let panel = `${groupId}-working`;
-	let below = turnAnswersHeight(turn, width);
+	let { recap, summary } = workHead(turn);
+	let words = workHeadWidth(content);
 
 	return (
 		<div
-			className={workingClass(collapsed, open, settling)}
-			style={{
-				gap: CONTENT_GAP,
-				paddingBlock: BUBBLE_PAD_Y,
-				paddingInline: BUBBLE_PAD_X - BUBBLE_BORDER,
-			}}
+			className={cn(
+				"flex min-w-0 flex-col rounded-xl border border-edge bg-card text-foreground",
+				done && open && (settling ? "timeline-working-context-closing" : "timeline-working-context-open"),
+			)}
 		>
-			{collapsed && (
+			{done && (
 				<button
 					type="button"
 					onClick={() => onToggle(groupId)}
 					aria-expanded={expanded}
 					aria-controls={panel}
-					className="flex min-w-0 flex-col overflow-hidden rounded-md text-left text-sm"
+					className={cn(
+						"flex min-w-0 items-center justify-between rounded-[inherit] text-left transition-colors duration-150 hover:bg-muted",
+						open && "rounded-b-none",
+					)}
 					style={{
-						maxInlineSize: "100%",
-						paddingInlineEnd: WORKING_SUMMARY_PAD_END,
-						...workingTextFont,
+						blockSize: workHeadHeight(turn, content),
+						gap: WORK_HEAD_GAP,
+						paddingInline: WORK_HEAD_PAD_X,
+						paddingBlock: WORK_HEAD_PAD_Y,
 					}}
 				>
-					{turn.recap && <span className="text-foreground/80">{codeSpans(turn.recap)}</span>}
-					<span
-						className={cn("flex min-w-0 items-center", turn.recap && "text-xs")}
-						style={{ blockSize: WORKING_SUMMARY_HEIGHT, gap: WORKING_SUMMARY_GAP }}
-					>
-						<span className="min-w-0 truncate">{turn.answers && !below ? `${turn.summary},` : turn.summary}</span>
-						{turn.answers && !below && <span className="shrink-0 text-xs text-foreground">{turn.answers}</span>}
-						<IconChevronDownMicro
-							className={cn(
-								"size-3 shrink-0 origin-center rotate-0 transition-[rotate] duration-200 ease-out motion-reduce:transition-none",
-								!expanded && "-rotate-90",
-							)}
-						/>
+					<span className="flex min-w-0 flex-col" style={{ gap: WORK_RECAP_GAP }}>
+						{recap?.render(words)}
+						<span className={cn(recap && "text-muted-foreground")}>{summary.render(words)}</span>
 					</span>
-					{below > 0 && (
-						<span
-							className="text-foreground"
-							style={{ blockSize: below, font: SMALL_FONT, lineHeight: `${SMALL_LINE_HEIGHT}px` }}
-						>
-							{turn.answers}
-						</span>
-					)}
+					<Chevron open={expanded} />
 				</button>
 			)}
 			{open && (
 				<div
 					id={panel}
-					role={collapsed ? "region" : undefined}
-					aria-label={collapsed ? turn.recap || turn.summary : undefined}
+					role={done ? "region" : undefined}
+					aria-label={done ? turn.recap || turn.summary : undefined}
 					className={cn(
 						"flex min-w-0 flex-col",
-						collapsed && (settling ? "timeline-working-rollup-out" : "timeline-working-rollup-in"),
+						done && "border-t border-border",
+						done && (settling ? "timeline-working-rollup-out" : "timeline-working-rollup-in"),
 					)}
-					style={{ gap: CONTENT_GAP }}
+					style={{ gap: CONTENT_GAP, padding: WORK_BODY_PAD, borderBlockStartWidth: done ? WORK_BORDER : 0 }}
 				>
-					{turn.working.map((w, index) => {
-						let open = w.type === "tools" && toolGroupOpen(w.id, openGroups, live);
-						return (
-							<AgentWorkingItemView
-								key={w.id}
-								item={w}
-								blocks={blocks}
-								width={width}
-								open={open}
-								expanded={open}
-								onToggle={id => onToggleGroup(toolGroupKey(id, live))}
-								live={live}
-								index={index}
-							/>
-						);
-					})}
+					{turn.working.map((item, index) => (
+						<AgentWorkingItemView
+							key={item.id}
+							item={item}
+							blocks={blocks}
+							width={workWidth(content)}
+							open={toolGroupOpen(item.id, openGroups, !done)}
+							onToggle={id => onToggleGroup(toolGroupKey(id, !done))}
+							live={!done}
+							index={index}
+						/>
+					))}
 				</div>
 			)}
 		</div>
 	);
 }
 
-/** Recaps are plain text, but models still wrap commands and paths in backticks. */
 const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** Names up to three people, then how many more. */
@@ -538,16 +521,17 @@ function CatchUp({ missed, summary, onShow, onDismiss }: CatchUpProps) {
 		>
 			<section
 				aria-label="While you were away"
-				className="utils:max-width pointer-events-auto flex max-h-[min(24rem,60vh)] flex-col gap-2 rounded-xl border border-border/60 bg-background/95 p-3 text-sm shadow-lg backdrop-blur"
+				className="utils:max-width pointer-events-auto flex max-h-[min(24rem,60vh)] flex-col gap-2 rounded-xl bg-popover p-3 text-ui shadow-popover"
 			>
-				<header className="flex min-w-0 items-start gap-2">
+				<header className="flex min-w-0 items-center gap-2">
 					<div className="min-w-0 flex-1">
-						<h2 className="font-medium">While you were away</h2>
+						<h2 className="text-sm/5.5 font-semibold">While you were away</h2>
 						{parts.length > 0 && (
-							<p className="text-xs text-muted-foreground">{parts.join(" · ")}</p>
+							<p className="text-xs/4.5 text-muted-foreground">{parts.join(", ")}</p>
 						)}
 					</div>
-					<Button variant="ghost" size="icon-sm" aria-label="Dismiss" onClick={onDismiss}>
+					<Button variant="outline" onClick={() => onShow(missed.index)}>Go to first unread</Button>
+					<Button variant="ghost" size="icon" aria-label="Dismiss" onClick={onDismiss}>
 						<IconX />
 					</Button>
 				</header>
@@ -558,14 +542,11 @@ function CatchUp({ missed, summary, onShow, onDismiss }: CatchUpProps) {
 							<button
 								type="button"
 								onClick={() => onShow(mention.index)}
-								className="flex w-full min-w-0 items-baseline gap-2 rounded-md px-1.5 py-1 text-left hover:bg-muted"
+								className="flex min-h-7 w-full min-w-0 items-center gap-2 rounded-md px-1.5 text-left hover:bg-muted touch:min-h-touch"
 							>
-								<span className="shrink-0 rounded-full bg-accent px-1.5 text-2xs font-medium text-accent-foreground">
-									@
-								</span>
 								<span className="min-w-0 truncate">
 									<span className="font-medium">{mention.who}</span> mentioned you
-									{mention.text && <span className="text-muted-foreground">: {mention.text}</span>}
+									{mention.text && `: ${mention.text}`}
 								</span>
 							</button>
 						</li>
@@ -578,9 +559,8 @@ function CatchUp({ missed, summary, onShow, onDismiss }: CatchUpProps) {
 								<button
 									type="button"
 									onClick={() => onShow(run.index)}
-									className="flex w-full min-w-0 items-start gap-2 rounded-md px-1.5 py-1 text-left hover:bg-muted"
+									className="flex min-h-7 w-full min-w-0 items-start gap-2 rounded-md px-1.5 py-1 text-left hover:bg-muted touch:min-h-touch"
 								>
-									<IconBot className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden />
 									<span className="flex min-w-0 flex-col">
 										<span className="line-clamp-2">{codeSpans(run.text)}</span>
 										{(run.files.length > 0 || run.pulls.length > 0) && (
@@ -591,7 +571,7 @@ function CatchUp({ missed, summary, onShow, onDismiss }: CatchUpProps) {
 														adds || dels ? ` +${adds} −${dels}` : ""
 													}`,
 													...run.pulls.map((pull) => `#${pull.number} ${pull.title}`),
-												].filter(Boolean).join(" · ")}
+												].filter(Boolean).join(", ")}
 											</span>
 										)}
 									</span>
@@ -600,29 +580,35 @@ function CatchUp({ missed, summary, onShow, onDismiss }: CatchUpProps) {
 						);
 					})}
 				</ul>
-				<div className="flex">
-					<Button variant="secondary" size="sm" onClick={() => onShow(missed.index)}>
-						Jump to first unread
-					</Button>
-				</div>
 			</section>
 		</div>
 	);
 }
 
+/** Recaps are plain text, but models still wrap commands and paths in backticks. */
 function codeSpans(text: string) {
 	return text.split(/`([^`]+)`/).map((part, i) =>
 		i % 2 ? <code key={i} className="font-mono">{part}</code> : part
 	);
 }
 
-function find(items: TimelineItem[], uid: string) {
-	for (let i = 0; i < items.length; i++) {
-		let item = items[i]!;
-		if (item.kind === "event" && item.row.uid === uid) return i;
-		if (item.kind === "group" && item.group.rows.some(row => row.uid === uid)) return i;
+type Place = { index: number; work?: { turn: string; live: boolean; step: ToolNode; group?: string } };
+
+/** Where a message, card or step is, and for a step what folds it away. */
+function find(items: TimelineItem[], id: string): Place | undefined {
+	for (let index = 0; index < items.length; index++) {
+		let item = items[index]!;
+		if (item.kind === "event" && item.row.uid === id) return { index };
+		if (item.kind !== "group") continue;
+		let { group, turn } = item;
+		for (let part of turn?.working ?? []) {
+			let step = part.type === "tools" ? part.tools.find(tool => isStep(tool, id)) : undefined;
+			if (!step) continue;
+			let work = { turn: turnKey(group, turn), live: !turn!.final, step, group: isGroup(part) ? part.id : undefined };
+			return { index, work };
+		}
+		if (group.rows.some(row => row.uid === id)) return { index };
 	}
-	return -1;
 }
 
 /** A row's identity as older rows arrive above it: a group keeps its newest message when older ones join it. */
@@ -656,10 +642,10 @@ function EventGlyph({ row }: { row: EventRow }) {
 
 	return (
 		<div
-			className="grid shrink-0 place-items-center rounded-full border border-border"
+			className="grid shrink-0 place-items-center rounded-full border border-edge"
 			style={{ inlineSize: AVATAR, blockSize: AVATAR, marginBlockStart: AVATAR_NUDGE }}
 		>
-			<Icon className="size-4 text-muted-foreground" aria-hidden />
+			<Icon className="size-3.5" aria-hidden />
 		</div>
 	);
 }
@@ -730,7 +716,6 @@ function frame(
 	}: GroupProps,
 ) {
 	let content = width - PAD * 2 - AVATAR - AVATAR_GAP;
-	let text = content - BUBBLE_PAD_X * 2;
 	let opened = turnKey(group, turn);
 	let workingExpanded = !!turn && (!turn.final || openWorking.has(opened));
 	let workingOpen = workingExpanded || settlingWorking.has(opened);
@@ -778,7 +763,6 @@ function frame(
 	let tone = agentColor(selection);
 	return {
 		content,
-		text,
 		opened,
 		workingExpanded,
 		workingOpen,
@@ -831,7 +815,7 @@ function GroupView(props: GroupProps) {
 		let actions = typeof props.actions === "function" ? props.actions(id) : props.actions;
 		let canEdit = own && !!editable?.has(id);
 		// A message with nothing left to act on, such as a deleted one, gets no toolbar.
-		let shared = (["react", "copy", "permalink"] as const).every((key) => actions?.[key] === false);
+		let shared = (["react", "copy"] as const).every((key) => actions?.[key] === false);
 		if (shared && !canEdit && !(own && actions?.delete !== false)) return false;
 		return (
 			<FloatingToolbar
@@ -950,7 +934,7 @@ function GroupByline({ state }: { state: GroupState }) {
 			{hasByline && (
 				<div
 					className={cn(
-						"flex min-w-0 items-baseline gap-1.5 overflow-hidden text-xs text-muted-foreground",
+						"flex min-w-0 items-baseline gap-1.5 overflow-hidden text-xs/5 text-muted-foreground",
 						mine && "flex-row-reverse justify-start text-right",
 					)}
 					style={{
@@ -964,7 +948,7 @@ function GroupByline({ state }: { state: GroupState }) {
 						? (
 							<button
 								type="button"
-								className="min-w-0 truncate font-medium text-foreground hover:underline"
+								className="min-w-0 truncate text-ui font-semibold text-foreground hover:underline"
 								title={name}
 								onClick={open}
 							>
@@ -972,28 +956,28 @@ function GroupByline({ state }: { state: GroupState }) {
 							</button>
 						)
 						: (
-							<bdi className="min-w-0 truncate font-medium text-foreground" title={name}>
+							<bdi className="min-w-0 truncate text-ui font-semibold text-foreground" title={name}>
 								{name}
 							</bdi>
 						)}
 					{credit && (
-						<bdi className="min-w-0 truncate text-xs" title={credit}>
+						<bdi className="min-w-0 truncate" title={credit}>
 							{credit}
 						</bdi>
 					)}
 					{agent && (
 						<span
-							className="min-w-0 truncate text-xs font-medium"
+							className="min-w-0 truncate font-medium"
 							style={{ color: tone }}
 							title={agent}
 						>
 							{agent}
 						</span>
 					)}
-					<span className="shrink-0 text-xs" title={title}>
+					<span className="shrink-0" title={title}>
 						{date}
 					</span>
-					{edit && <span className="shrink-0 text-xs" title={editTitle}>{edit}</span>}
+					{edit && <span className="shrink-0" title={editTitle}>{edit}</span>}
 				</div>
 			)}
 		</>
@@ -1004,6 +988,7 @@ function GroupTurn({ props, state, toolbar }: GroupRender & { toolbar: RowToolba
 	let {
 		turn,
 		blocks,
+		target,
 		openGroups,
 		onToggleWorking,
 		onToggleGroup,
@@ -1015,7 +1000,8 @@ function GroupTurn({ props, state, toolbar }: GroupRender & { toolbar: RowToolba
 		onLink,
 		onReviewChanges,
 	} = props;
-	let { text, content, opened, workingOpen, workingExpanded, workingSettling } = state;
+	let { content, name, opened, workingOpen, workingExpanded, workingSettling } = state;
+	let ids = useId();
 	if (!turn) return null;
 	return (
 		<div className="relative">
@@ -1024,7 +1010,7 @@ function GroupTurn({ props, state, toolbar }: GroupRender & { toolbar: RowToolba
 					<AgentWorkingContextView
 						turn={turn}
 						blocks={blocks}
-						width={text}
+						content={content}
 						open={workingOpen}
 						expanded={workingExpanded}
 						settling={workingSettling}
@@ -1038,7 +1024,11 @@ function GroupTurn({ props, state, toolbar }: GroupRender & { toolbar: RowToolba
 				{turn.final && (
 					<div
 						data-message-id={turn.final.uid}
-						className="group/final relative"
+						data-row
+						role="article"
+						aria-label={`${name}, ${recordTime(turn.final.ts * 1000, props.group.ts * 1000)}`}
+						aria-describedby={ids}
+						className="relative rounded-2xl"
 					>
 						{toolbar(
 							turn.final.uid,
@@ -1048,7 +1038,8 @@ function GroupTurn({ props, state, toolbar }: GroupRender & { toolbar: RowToolba
 						)}
 						<div className="flex flex-col" style={{ gap: REACTION_GAP }}>
 							<div
-								className="rounded-2xl bg-muted"
+								id={ids}
+								className={cn("rounded-2xl bg-muted", target === turn.final.uid && "outline-2 outline-ring")}
 								style={{
 									"--code-outset": `${CODE_OUTSET}px`,
 									padding: `${BUBBLE_PAD_Y}px ${BUBBLE_PAD_X}px`,
@@ -1062,6 +1053,7 @@ function GroupTurn({ props, state, toolbar }: GroupRender & { toolbar: RowToolba
 							{turn.final.reactions && turn.final.reactions.length > 0 && (
 								<Reactions
 									reactions={turn.final.reactions}
+									width={content}
 									currentUser={currentUser}
 									onReact={onReact && ((emoji) => onReact(turn.final!.uid, emoji))}
 									onOpenChange={onOpenChange}
@@ -1103,7 +1095,8 @@ function GroupRows({ props, state, toolbar }: GroupRender & { toolbar: RowToolba
 		onReact,
 		onOpenChange,
 	} = props;
-	let { content, mine } = state;
+	let { content, mine, name } = state;
+	let ids = useId();
 
 	let isUser = group.role === "user";
 	let isBubble = isUser || group.role === "assistant";
@@ -1148,13 +1141,18 @@ function GroupRows({ props, state, toolbar }: GroupRender & { toolbar: RowToolba
 				let edit = editing === uid;
 				let state = unsent?.get(uid);
 				let wide = isBubble ? fit + BUBBLE_PAD_X * 2 : fit;
-				let tone = agentColor(agent);
+				// Beside the message, in the space its time would have.
+				let word = edit ? "Editing" : state === "failed" ? "Not sent" : state && "Sending";
 				let label = agentLabel(agent);
 				return (
 					<div
 						key={uid}
 						data-message-id={uid}
-						className={cn("relative flex flex-col", mine && "items-end")}
+						data-row
+						role="article"
+						aria-label={`${name}, ${minutes[i]}`}
+						aria-describedby={`${ids}-${uid}`}
+						className={cn("relative flex flex-col rounded-2xl", mine && "items-end")}
 						style={{
 							gap: REACTION_GAP,
 							inlineSize: isBubble ? wide : undefined,
@@ -1163,8 +1161,12 @@ function GroupRows({ props, state, toolbar }: GroupRender & { toolbar: RowToolba
 					>
 						{toolbar(uid, wide, measureRow(b, inner).height + (isBubble ? BUBBLE_PAD_Y * 2 : 0))}
 						<div
+							id={`${ids}-${uid}`}
 							className={cn(
 								"relative rounded-2xl",
+								edit && "outline-2 outline-foreground",
+								state === "failed" && "outline-1 outline-destructive",
+								target === uid && "outline-2 outline-ring",
 								prev && !prevHasReact && (mine ? "rounded-tr-none" : "rounded-tl-none"),
 								prev && !self && !above && fit <= prev.fit && !prevHasReact
 									&& (mine ? "rounded-tl-none" : "rounded-tr-none"),
@@ -1175,52 +1177,31 @@ function GroupRows({ props, state, toolbar }: GroupRender & { toolbar: RowToolba
 							)}
 							style={{
 								"--code-outset": isBubble ? `${CODE_OUTSET}px` : undefined,
-								background: isBubble
-									? target === uid && isUser
-										? "color-mix(in oklch, var(--accent) 75%, transparent)"
-										: mentioned?.has(uid)
-										? "color-mix(in oklch, var(--accent) 25%, var(--muted))"
-										: "var(--muted)"
-									: "transparent",
-								boxShadow: tone
-									? `inset 3px 0 0 ${tone}`
-									: mentioned?.has(uid)
-									? "inset 3px 0 0 var(--accent)"
-									: undefined,
-								// Outlines never affect measured layout.
-								outline: state === "failed" ? "1px solid var(--destructive)" : undefined,
+								background: isBubble ? mentioned?.has(uid) ? "var(--nv-own)" : "var(--muted)" : "transparent",
 								padding: isBubble ? `${BUBBLE_PAD_Y}px ${BUBBLE_PAD_X}px` : 0,
 								inlineSize: isBubble ? wide : undefined,
 								maxInlineSize: isBubble ? "100%" : undefined,
 							} as Style}
 						>
 							{label && <span className="sr-only">Sent to {label}</span>}
-							{state && (
-								<span className="sr-only">{state === "failed" ? "Not sent" : "Sending"}</span>
-							)}
-							<div
-								className={cn(
-									"transition-opacity duration-150 ease-out motion-reduce:transition-none",
-									edit ? "opacity-20" : state && "opacity-60",
-								)}
-							>
-								<BlockList blocks={b} width={fit} />
-							</div>
-							{stamp && (
+							<BlockList blocks={b} width={fit} />
+							{(word || stamp) && (
 								<span
 									className={cn(
-										"absolute bottom-1 whitespace-nowrap text-xs text-muted-foreground",
+										"absolute bottom-1 whitespace-nowrap text-xs",
 										mine ? "right-full mr-1.5" : "left-full ml-1.5",
+										state === "failed" ? "text-destructive" : "text-muted-foreground",
 									)}
-									title={stamp.title}
+									title={stamp?.title}
 								>
-									{stamp.time}
+									{word || stamp?.time}
 								</span>
 							)}
 						</div>
 						{reactions && reactions.length > 0 && (
 							<Reactions
 								reactions={reactions}
+								width={content}
 								align={mine ? "right" : "left"}
 								currentUser={currentUser}
 								onReact={onReact && ((emoji) => onReact(uid, emoji))}
@@ -1272,7 +1253,11 @@ type TimelineProps =
 		editable?: ReadonlySet<string>;
 		/** Called when the user picks an emoji from the toolbar's emoji picker. */
 		onReact?: (uid: string, emoji: string) => void;
-		/** Message UID to scroll into view. */
+		/**
+		 * What to bring into view, outline and give the keyboard, once: a message's UID, a step's id, or
+		 * the id of a permission request about a step. A step is opened with the work around it. One not
+		 * loaded yet is shown once it is, unless this is cleared first.
+		 */
 		target?: string;
 		/**
 		 * The first message the viewer hasn't seen, which a New divider sits above. A card over the
@@ -1297,8 +1282,6 @@ type TimelineProps =
 		onReviewChanges?: () => void;
 		/** Called when the user clicks the toolbar's copy button. */
 		onCopy?: (uid: string) => void;
-		/** Called when the user clicks the toolbar's permalink button. */
-		onPermalink?: (uid: string) => void;
 		/** Called when the user clicks the toolbar's edit button (only fires for own messages). */
 		onEdit?: (uid: string) => void;
 		/** Called when the user clicks the toolbar's delete button (only fires for own messages). */
@@ -1310,6 +1293,12 @@ type TimelineProps =
 		/** Imperative scroll handle (forwarded from the underlying ScrollView). */
 		ref?: Ref<ScrollViewHandle>;
 	};
+
+/** The message `node` is in, or the last one of the group it is in. */
+function messageAt(node: Element | undefined) {
+	let at = node?.closest<HTMLElement>("[data-message-id], [data-hover-message-id]");
+	return at?.dataset.messageId || at?.dataset.hoverMessageId;
+}
 
 /**
  * Virtualized chat timeline. Takes a stream of events, compiles them into
@@ -1343,7 +1332,6 @@ function useTimeline(
 		onDiffFileOpen,
 		onReviewChanges,
 		onCopy,
-		onPermalink,
 		onEdit,
 		onDelete,
 		onRangeChange,
@@ -1352,6 +1340,7 @@ function useTimeline(
 		onClickCapture,
 		onPointerEnter,
 		onPointerMove,
+		onBlur,
 		className,
 		style,
 		...props
@@ -1480,18 +1469,32 @@ function useTimeline(
 			timer.current = null;
 		}
 	};
-	/** Hides the hovered message's toolbar, once neither its popups nor the keyboard is using it. */
+	/** The message the keyboard is in, whose toolbar stays while the pointer is on no other. */
+	let focused = () =>
+		scroll.current?.viewport()?.querySelector(":focus-visible")?.closest<HTMLElement>("[data-message-id]")
+			?.dataset.messageId ?? null;
+	/** The message the pointer is on, or the last one of the group it is in. */
+	let hovered = () => {
+		let under = scroll.current?.viewport()?.querySelectorAll(":hover") ?? [];
+		return messageAt([...under].at(-1)) ?? null;
+	};
+	/** Hides the toolbar shown, once its popups are closed, unless the keyboard or the pointer is on its message. */
 	let scheduleHide = () => {
 		cancelHide();
 		timer.current = setTimeout(() => {
-			if (held.current) return;
-			let focused = scroll.current?.viewport()?.querySelector("[data-message-toolbar] :focus-visible");
-			if (focused) focused.addEventListener("blur", scheduleHide, { once: true });
-			else setHover(null);
+			if (!held.current) setHover(focused() ?? hovered());
 		}, 150);
 	};
+	let keys = useChatKeys({
+		view: () => scroll.current?.viewport(),
+		keep: element => scroll.current?.keep(element),
+		onMove(uid) {
+			cancelHide();
+			setHover(uid);
+		},
+	});
 	let onRowEnter = (uid: string) => {
-		if (suppress.current || held.current) return;
+		if (suppress.current || held.current || keys.active.current) return;
 		cancelHide();
 		if (hover !== uid) setHover(uid);
 	};
@@ -1508,18 +1511,18 @@ function useTimeline(
 		let target = document.elementFromPoint(pos.x, pos.y);
 		if (!(target instanceof Element) || !vp.contains(target)) return;
 
-		let node = target.closest<HTMLElement>("[data-message-id], [data-hover-message-id]");
-		let id = node?.dataset.messageId || node?.dataset.hoverMessageId;
+		let id = messageAt(target);
 		if (id) onRowEnter(id);
 	};
 	let onScrollStart = () => {
 		if (suppress.current) return;
 		suppress.current = true;
 		cancelHide();
-		setHover(null);
+		setHover(focused());
 	};
 	let onScrollEnd = () => {
 		suppress.current = false;
+		keys.recover();
 		restoreHover();
 	};
 	let onEnter = (e: PointerEvent<HTMLDivElement>) => {
@@ -1528,6 +1531,10 @@ function useTimeline(
 	};
 	let onMove = (e: PointerEvent<HTMLDivElement>) => {
 		point.current = { x: e.clientX, y: e.clientY };
+		if (keys.active.current) {
+			keys.active.current = false;
+			restoreHover();
+		}
 		onPointerMove?.(e);
 	};
 	let onOpenChange = (o: boolean) => {
@@ -1571,9 +1578,6 @@ function useTimeline(
 			case "copy":
 				onCopy?.(uid);
 				break;
-			case "permalink":
-				onPermalink?.(uid);
-				break;
 			case "edit":
 				onEdit?.(uid);
 				break;
@@ -1592,12 +1596,16 @@ function useTimeline(
 	let labels: Mention[] | undefined = mentions ?? (avatars
 		? Object.entries(avatars).map(([name, avatar]) => ({ name, avatar }))
 		: undefined);
-	let blocks = useBlockMap(timeline, labels, expanded, expandedResults, undefined, !!onPlanOpen);
+	let blocks = useBlockMap(timeline, labels, expanded, expandedResults, !!onPlanOpen);
 	// What opens under a pressed row must not carry that row out of view.
 	useLayoutEffect(() => {
 		if (pressed.current) scroll.current?.keep(pressed.current);
 		pressed.current = null;
 	}, [expanded, expandedResults]);
+	// A row that folds or goes takes the keyboard on it away. While the chat scrolls, its end puts it back.
+	useLayoutEffect(() => {
+		if (!suppress.current) keys.recover();
+	});
 	let requested = useRef<string | null>(null);
 	let resolved = useRef<string | null>(null);
 
@@ -1635,7 +1643,9 @@ function useTimeline(
 		scheduleWorkingSettle(fresh);
 	}, [finalWorkingKey, scheduleWorkingSettle]);
 
-	// Resolve permalink targets against the latest virtual-scroll frame, then center the row.
+	// Resolve the target against the latest virtual-scroll frame, then center it and give it the keyboard, once.
+	// Until the list reports what it shows it has no width, so it can go nowhere.
+	let drawn = !!range;
 	useEffect(() => {
 		if (requested.current !== target) {
 			requested.current = target || null;
@@ -1645,20 +1655,29 @@ function useTimeline(
 			resolved.current = null;
 			return;
 		}
-		if (resolved.current === target) return;
-		let index = find(timeline, target);
-		if (index < 0) return;
+		if (!drawn || resolved.current === target) return;
+		let place = find(timeline, target);
+		if (!place) return;
 
 		resolved.current = target;
-		scroll.current?.scrollTo(index);
-		let frame = requestAnimationFrame(() => {
+		let { index, work } = place;
+		if (work) {
+			let { turn, live, step, group } = work;
+			if (!live) setOpenWorking(prev => new Set(prev).add(turn));
+			if (group && !toolGroupOpen(group, openGroups, live)) toggleGroup(toolGroupKey(group, live));
+			setExpanded(prev => new Set(prev).add(step.id));
+		}
+		requestAnimationFrame(() => {
+			// The person may have moved on before the frame came.
+			if (requested.current !== target) return;
+			scroll.current?.scrollTo(index);
 			let row = scroll.current?.viewport()?.querySelector<HTMLElement>(
-				`[data-message-id="${CSS.escape(target)}"]`,
+				work ? `[data-step="${CSS.escape(work.step.id)}"] > *` : `[data-message-id="${CSS.escape(target)}"]`,
 			);
 			row?.scrollIntoView({ block: "center" });
+			if (row) keys.go(row);
 		});
-		return () => cancelAnimationFrame(frame);
-	}, [target, timeline]);
+	}, [target, timeline, drawn]);
 
 	let notify = useEffectEvent((value: TimelineVisibility) => onVisibilityChange?.(value));
 	useLayoutEffect(() => {
@@ -1697,6 +1716,11 @@ function useTimeline(
 		onClick,
 		onEnter,
 		onMove,
+		onBlur: (e: FocusEvent<HTMLDivElement>) => {
+			onBlur?.(e);
+			scheduleHide();
+		},
+		keys,
 		className,
 		style,
 		props,
@@ -1751,6 +1775,8 @@ function Timeline(input: TimelineProps) {
 		onClick,
 		onEnter,
 		onMove,
+		onBlur,
+		keys,
 		className,
 		style,
 		props,
@@ -1785,8 +1811,10 @@ function Timeline(input: TimelineProps) {
 		show,
 		dismiss,
 	} = useTimeline(input);
+	let ids = useId();
 	return (
-		<ToolProvider value={{ expandedResults, toggle, toggleResult }}>
+		<ToolProvider value={{ expandedResults, toggle, toggleResult, target }}>
+			{input.events.length > 0 && <span {...keys.start} />}
 			<ScrollView
 				ref={setScroll}
 				count={timeline.length}
@@ -1802,6 +1830,9 @@ function Timeline(input: TimelineProps) {
 				onClickCapture={onClick}
 				onPointerEnter={onEnter}
 				onPointerMove={onMove}
+				onPointerDown={onMove}
+				{...keys.view}
+				onBlur={onBlur}
 				className={className}
 				style={style}
 				{...props}
@@ -1816,8 +1847,8 @@ function Timeline(input: TimelineProps) {
 						return (
 							<div
 								className={cn(
-									"utils:max-width flex min-w-0 items-center overflow-hidden text-xs text-muted-foreground",
-									first ? "justify-center" : "gap-2",
+									"utils:max-width flex min-w-0 items-center overflow-hidden text-xs font-medium text-muted-foreground",
+									first ? "justify-center" : "gap-3",
 								)}
 								style={{
 									paddingInline: PAD,
@@ -1837,11 +1868,12 @@ function Timeline(input: TimelineProps) {
 							<div
 								role="separator"
 								aria-label="New messages"
-								className="utils:max-width flex items-center gap-2 text-xs font-medium"
+								className="utils:max-width flex items-center gap-3 text-xs font-medium text-person"
 								style={{ paddingInline: PAD, blockSize: DAY_HEIGHT }}
 							>
-								<div className="h-px min-w-2 flex-1 bg-accent" />
-								<span className="rounded-full bg-accent px-1.5 text-accent-foreground">New</span>
+								<div className="h-px min-w-2 flex-1 bg-current" />
+								New messages
+								<div className="h-px min-w-2 flex-1 bg-current" />
 							</div>
 						);
 					}
@@ -1849,7 +1881,10 @@ function Timeline(input: TimelineProps) {
 						let content = lane - PAD * 2 - AVATAR - AVATAR_GAP;
 						return (
 							<div
-								className="utils:max-width flex items-start"
+								data-row
+								role="article"
+								aria-labelledby={`${ids}-${item.row.uid}`}
+								className="utils:max-width flex items-start rounded-lg"
 								style={{
 									paddingInline: PAD,
 									blockSize: "100%",
@@ -1857,7 +1892,7 @@ function Timeline(input: TimelineProps) {
 								}}
 							>
 								<EventGlyph row={item.row} />
-								<div className="min-w-0 flex-1">
+								<div id={`${ids}-${item.row.uid}`} className="min-w-0 flex-1">
 									<EventBlockList
 										blocks={blocks.get(item.row.uid) || []}
 										width={content}
@@ -1906,6 +1941,7 @@ function Timeline(input: TimelineProps) {
 					);
 				}}
 			</ScrollView>
+			{input.events.length > 0 && <span {...keys.end} />}
 			{away && <CatchUp missed={away} summary={summary} onShow={show} onDismiss={dismiss} />}
 		</ToolProvider>
 	);

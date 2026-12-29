@@ -2,6 +2,7 @@ import { type CSSProperties, Fragment, type ReactNode, useEffect, useRef } from 
 import { type LayoutCursor, prepareWithSegments } from "@chenglou/pretext";
 import {
 	measureRichInlineStats,
+	prepareRichInline,
 	type RichInlineItem,
 	walkRichInlineLineRanges,
 } from "@chenglou/pretext/rich-inline";
@@ -832,7 +833,7 @@ function TableView({ rows, fonts }: { rows: TableRow[]; fonts: FontConfig }) {
 	let height = measureTable(rows, fonts.lineHeight).height;
 
 	return (
-		<div className="table-wrap" style={{ blockSize: height, boxSizing: "border-box" }}>
+		<div data-scroller className="table-wrap" style={{ blockSize: height, boxSizing: "border-box" }}>
 			<table>
 				<tbody>
 					{rows.map((row, i) => (
@@ -911,4 +912,31 @@ function text(
 	return block;
 }
 
-export { text, Wrap };
+/**
+ * One line of plain words, wrapped where it was measured to wrap. What stands between backticks is
+ * drawn as code; nothing else in it is markup.
+ */
+function words(raw: string, fonts: FontConfig): Block {
+	let nodes: Line["nodes"] = raw.split(/`([^`]+)`/)
+		.map((text, i) => ({ kind: i % 2 ? "code" as const : "text" as const, text }))
+		.filter(({ text }) => text);
+	let items = nodes.map((node): RichInlineItem =>
+		node.kind === "code"
+			? { text: node.text, font: fonts.codeFont, extraWidth: INLINE_CODE_PADDING * 2 }
+			: { text: (node as { text: string }).text, font: fonts.font }
+	);
+	let line: Line = { items, nodes, prepared: items.length ? prepareRichInline(items) : null };
+	return {
+		measure: width => measureLines([line], width, fonts.lineHeight),
+		render: width => (
+			<span
+				className="block"
+				style={{ font: fonts.font, lineHeight: `${fonts.lineHeight}px`, whiteSpace: "nowrap" }}
+			>
+				<LineView line={line} fonts={fonts} width={width} />
+			</span>
+		),
+	};
+}
+
+export { text, words, Wrap };

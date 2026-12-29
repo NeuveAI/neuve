@@ -1,5 +1,6 @@
 import { useLocalAtom } from "../../hooks/use-local-atom";
 import { pick } from "../../lib/emoji";
+import { Toolbar } from "@ui-sdk/react/toolbar";
 import { type ComponentPropsWithRef, useEffect, useEffectEvent, useRef } from "react";
 
 import { MessageToolbarButton } from "./message-toolbar-button";
@@ -18,7 +19,7 @@ import {
 	PopoverContent,
 	PopoverTrigger,
 } from "../../ui/popover";
-import { IconCopy, IconDots, IconLinkMicro, IconPencil, IconReact, IconTrash } from "../../icons";
+import { IconCopy, IconDots, IconPencil, IconReact, IconTrash } from "../../icons";
 
 type MessageToolbarProps = Omit<ComponentPropsWithRef<"div">, "onSelect"> & {
 	/** Which edge the overflow menu should align to. */
@@ -39,7 +40,6 @@ type MessageToolbarAction =
 	| { type: "copy" }
 	| { type: "delete" }
 	| { type: "edit" }
-	| { type: "permalink" }
 	| { type: "react"; emoji: string };
 
 /**
@@ -81,9 +81,11 @@ function MessageToolbar(
 	}
 
 	return (
-		<div
+		<Toolbar
+			aria-label="Message actions"
+			loop={false}
 			className={cn(
-				"inline-flex shrink-0 items-center gap-0.5 rounded-full border border-border/70 bg-popover/95 p-0.5 text-popover-foreground shadow-[0_1px_2px_rgb(0_0_0/.08),0_4px_10px_-6px_rgb(0_0_0/.28)] backdrop-blur-md pointer-events-auto dark:shadow-[0_1px_2px_rgb(0_0_0/.28),0_6px_14px_-8px_rgb(0_0_0/.65)]",
+				"inline-flex shrink-0 items-center gap-0.5 rounded-md bg-popover p-0.5 text-popover-foreground shadow-popover pointer-events-auto",
 				align === "left" && "flex-row-reverse",
 				className,
 			)}
@@ -100,7 +102,7 @@ function MessageToolbar(
 				<PopoverTrigger
 					render={
 						<MessageToolbarButton
-							aria-label="Add reaction"
+							label="Add reaction"
 							disabled={actions?.react === false}
 							className="hidden notouch:flex"
 							icon={<IconReact className="size-3.5" />}
@@ -128,27 +130,17 @@ function MessageToolbar(
 				onClick={() => {
 					onAction({ type: "copy" });
 				}}
-				aria-label="Copy"
+				label="Copy"
 				disabled={actions?.copy === false}
 				className="hidden notouch:flex"
 				icon={<IconCopy className="size-3.5" />}
-			/>
-			<MessageToolbarButton
-				onClick={() => {
-					onAction({ type: "permalink" });
-				}}
-				aria-label="Copy message link"
-				disabled={actions?.permalink === false}
-				className="hidden notouch:flex"
-				icon={<IconLinkMicro className="size-3.5" />}
 			/>
 			<DropdownMenu open={menu} onOpenChange={(next) => setMenu(next)}>
 				<DropdownMenuTrigger
 					render={
 						<MessageToolbarButton
 							ref={button}
-							active={menu}
-							aria-label="More"
+							label="More"
 							className={!edit && !remove ? "notouch:hidden" : undefined}
 							icon={<IconDots className="size-3.5" />}
 						/>
@@ -179,16 +171,6 @@ function MessageToolbar(
 							<IconCopy className="size-3.5" />
 							Copy
 						</DropdownMenuItem>
-						<DropdownMenuItem
-							className="notouch:hidden"
-							onClick={() => {
-								onAction({ type: "permalink" });
-							}}
-							disabled={actions?.permalink === false}
-						>
-							<IconLinkMicro className="size-3.5" />
-							Copy link
-						</DropdownMenuItem>
 						{(edit || remove) && <DropdownMenuSeparator className="notouch:hidden" />}
 						{edit && (
 							<DropdownMenuItem
@@ -216,7 +198,7 @@ function MessageToolbar(
 					</DropdownMenuGroup>
 				</DropdownMenuContent>
 			</DropdownMenu>
-		</div>
+		</Toolbar>
 	);
 }
 

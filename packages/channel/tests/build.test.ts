@@ -2916,7 +2916,7 @@ test("agent start refuses invalid arguments, duplicate roles, and callers outsid
 	await refuse(await fixture.watch({ op: "watch", chat: other.chat }), other.chat, "not-agent", { role: "reviewer" },
 		"Only the chat that drafted a plan, or one of its agents, can ask the host to start another agent.");
 	await run.harness.commit(tx => setChatMode(tx, ROOT_CONVERSATION_ID, "plan"), context);
-	await refuse(run.watch, 1, "planning-start", { role: "reviewer" }, "Plan mode is read-only. The agent_start tool is unavailable in plan mode.");
+	await refuse(run.watch, 1, "planning-start", { role: "reviewer" }, "Tool call blocked: Plan mode is read-only. The agent_start tool is unavailable in plan mode.");
 	// The ordinary writing chat also gets placement, without becoming a plan agent.
 	expect(run.worktrees).toHaveLength(3);
 	expect(run.worktrees[2]?.branch).toBe(`one/chat-${other.chat}`);
@@ -3275,7 +3275,10 @@ test("stop-all ends the build and its child work, and a later approval starts a 
 
 // Sharing can interrupt the current tool, and unsharing can start a new run when no input is pending.
 test("sharing pauses new tools and unsharing without pending input does not wake the build", async () => {
-	const run = await setup();
+	const refusals: unknown[] = [];
+	const run = await setup({ onStep: (event, fields) => {
+		if (event === "plan.tool.refused") refusals.push(fields?.tool);
+	} });
 	const { fixture, watch } = run;
 	const { chat, agent } = await startBuild(run);
 	const path = run.worktrees[0]!.path;
@@ -3285,11 +3288,19 @@ test("sharing pauses new tools and unsharing without pending input does not wake
 	await fixture.request({ op: "share", author: OWNER, shared: true });
 	expect((await buildAt(watch, 0, "paused")).state).toEqual({ kind: "paused", reason: "shared" });
 	expect(agent.of("result").some(event => event.call === "live-shell")).toBe(false);
-	fixture.script(tool("write", { path: "after.txt", content: "Next step." }, "paused-write"), fauxAssistantMessage("Paused."));
+	const blocked = "<harness>\n[error] Tool call blocked: The plan's agents are paused while other people may ask them.\n</harness>";
+	fixture.script(tool("write", { path: "after.txt", content: "Next step." }, "paused-write"), ({ messages }) => {
+		const result = messages.find(message => message.role === "toolResult" && message.toolCallId === "paused-write");
+		expect(result).toMatchObject({ isError: true, content: [{ type: "text", text: blocked }] });
+		return fauxAssistantMessage("Paused.");
+	});
 	await writeFile(join(path, "release"), "");
 	expect(await agent.until("result", event => event.call === "live-shell")).toMatchObject({ error: false });
-	expect(await agent.until("result", event => event.call === "paused-write")).toMatchObject({ error: true, text: "The plan's agents are paused while other people may ask them." });
+	expect(await agent.until("result", event => event.call === "paused-write")).toMatchObject({
+		error: true, unrun: true, text: blocked,
+	});
 	expect(await fixture.request({ op: "wait", submission: work })).toBe("done");
+	expect(refusals).toEqual(["write"]);
 	const count = fixture.faux.state.callCount;
 	const cursor = watch.events.length;
 	await fixture.request({ op: "share", author: OWNER, shared: false });

@@ -5,6 +5,8 @@ type ToolContextValue = {
 	expandedResults?: ReadonlySet<string>;
 	toggle: ToolToggle;
 	toggleResult?: ToolToggle;
+	/** The step someone was brought to, by its own id or that of a request about it. */
+	target?: string;
 };
 
 const ToolContext = createContext<ToolContextValue | ToolToggle | null>(null);

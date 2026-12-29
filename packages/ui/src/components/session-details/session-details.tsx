@@ -44,7 +44,7 @@ export type DetailsSubagent = {
 	id: string;
 	task: string;
 	model?: string;
-	state: "queued" | "running" | "waiting" | "done" | "failed" | "stopped";
+	state: "queued" | "running" | "waiting" | "done" | "failed" | "stopped" | "not run";
 	/** Opens where the agent's work is read, such as a build's agent on the work log. */
 	open?: () => void;
 };
@@ -413,7 +413,7 @@ function PlanReview({ review }: { review: NonNullable<DetailsPlan["review"]> }) 
 			<span className="grid size-4 shrink-0 place-items-center">
 				<LaneGlyph shape={count > 0 ? "required" : "agentic"} />
 			</span>
-			<span className={cn("min-w-0 truncate", count > 0 && "font-medium text-(--review-req-ink)")}>
+			<span className={cn("min-w-0 truncate", count > 0 && "font-medium text-person")}>
 				{needPerson(count)}
 			</span>
 		</>

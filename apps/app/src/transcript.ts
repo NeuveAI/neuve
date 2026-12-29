@@ -42,17 +42,17 @@ export type Tool = {
 		text: string;
 		/** Each image's bytes stay on the host, read from its route by the chat that stored them. */
 		images?: (Pick<Image, "mimeType"> & { chat: ChatId })[];
+		/** Someone stopped the run while the call ran or before it began. */
+		stopped?: boolean;
 		interrupted?: boolean;
 		handoff?: boolean;
 	};
 	/** The running call's live output tail, until its result replaces it. */
 	progress?: { text: string; truncated?: boolean };
-	/** The reply ended while the agent was still writing this call, so it never ran. */
+	/** Nothing ran: the reply ended first, the call was refused or skipped, or the row is only a permission request. */
 	unrun?: boolean;
-	/** The settled permission requests about this call, oldest first. */
+	/** The permission requests about this call, oldest first. */
 	requests?: Step.Request[];
-	/** The row is a permission request about no call, so nothing ran. */
-	requestOnly?: true;
 };
 
 export type Item =
@@ -155,6 +155,8 @@ export type Transcript = {
 	turnRetry?: TurnRetry;
 	/** The entry of the input that started the newest turn, which the draft belongs to. */
 	turn?: number;
+	/** Drawn as it was when the chat was left, until the watch has replayed what the chat holds now. */
+	left?: true;
 	/** Text streamed for the reply being generated. */
 	draft: string;
 	busy: boolean;
@@ -352,6 +354,7 @@ export function apply(state: Transcript, event: Event): Transcript {
 										call: tool.call,
 										name: tool.name,
 										args: tool.args,
+										...(event.unrun ? { unrun: true } : {}),
 										result: {
 											...(event.at === undefined ? {} : { at: event.at }),
 											error: event.error,
@@ -359,6 +362,7 @@ export function apply(state: Transcript, event: Event): Transcript {
 											...(event.images
 												? { images: event.images.map((image) => ({ ...image, chat: event.chat })) }
 												: {}),
+											...(event.stopped ? { stopped: true } : {}),
 											...(event.interrupted ? { interrupted: true } : {}),
 											...(event.handoff ? { handoff: true } : {}),
 										},
@@ -514,7 +518,7 @@ const kept = new Map<string, Kept & { at: number }>();
 export function keep(key: string, value: Kept, now = Date.now()) {
 	for (const [other, { at }] of kept) if (now - at > KEPT) kept.delete(other);
 	if (!value.transcript.live) return void kept.delete(key);
-	const transcript = { ...value.transcript, draft: "", typing: {}, returned: [] };
+	const transcript = { ...value.transcript, draft: "", typing: {}, returned: [], left: true as const };
 	kept.set(key, { ...value, transcript, at: now });
 }
 

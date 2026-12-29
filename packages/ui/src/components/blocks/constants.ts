@@ -3,6 +3,9 @@ export const SANS = "'Geist Variable', sans-serif";
 export const MONO = "'Geist Mono Variable', ui-monospace, monospace";
 export const FONT = `14px ${SANS}`;
 export const SMALL_FONT = `12px ${SANS}`;
+/** The words on a line of work, and on a control. */
+export const UI_FONT = `13px ${SANS}`;
+export const UI_LINE_HEIGHT = 20;
 export const CODE_FONT = `13px ${MONO}`;
 export const SMALL_CODE_FONT = `12px ${MONO}`;
 export const LINE_HEIGHT = 22;

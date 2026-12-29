@@ -2,6 +2,10 @@ import type { ComponentPropsWithRef } from "react";
 
 import { cn } from "../../lib/utils";
 
+/** One answer to choose; the whole row is its target. */
+export const OPTION =
+	"flex cursor-pointer items-start gap-2 rounded-md px-2 py-1 hover:bg-muted has-disabled:cursor-not-allowed touch:min-h-touch touch:py-3";
+
 type Props = Omit<ComponentPropsWithRef<"textarea">, "onChange" | "value" | "name"> & {
 	label: string;
 	name: string;
@@ -24,10 +28,10 @@ export function QuestionInput({
 	...props
 }: Props) {
 	return (
-		<div className="relative mt-1.5">
+		<div className="mt-0.5">
 			<label
 				onPointerDown={event => event.currentTarget.querySelector("input")?.focus()}
-				className="flex cursor-pointer items-start gap-2 rounded-md px-1.5 py-1 text-sm hover:bg-muted/60 has-disabled:cursor-not-allowed"
+				className={OPTION}
 			>
 				<input
 					type="radio"
@@ -35,11 +39,11 @@ export function QuestionInput({
 					checked={active}
 					disabled={disabled}
 					onChange={onActive}
-					className="mt-1 size-3.5 shrink-0 accent-primary"
+					className="mt-0.75 size-3.5 shrink-0 accent-primary"
 				/>
-				<span className="font-medium">Write a custom answer</span>
+				<span>Write a custom answer</span>
 			</label>
-			<div className="relative mt-1.5">
+			<div className="mt-1">
 				<textarea
 					rows={2}
 					maxLength={4000}
@@ -51,7 +55,7 @@ export function QuestionInput({
 					onFocus={onActive}
 					onChange={event => onChange(event.currentTarget.value)}
 					className={cn(
-						"min-h-16 w-full resize-y rounded-md border border-input bg-card px-2.5 py-2 text-sm text-foreground transition-colors placeholder:text-muted-foreground/60 disabled:cursor-not-allowed disabled:opacity-60",
+						"min-h-16 w-full resize-y rounded-md border border-input bg-card px-2.5 py-2 text-ui transition-colors placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:bg-transparent disabled:text-muted-foreground",
 						className,
 					)}
 				/>
