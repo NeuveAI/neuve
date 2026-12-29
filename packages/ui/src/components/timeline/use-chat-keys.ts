@@ -108,6 +108,10 @@ export function useChatKeys({ view, keep, onMove }: Options) {
 	let onFocus = (event: FocusEvent<HTMLElement>) => {
 		let target = event.target;
 		if (!(target instanceof HTMLElement) || !view()?.contains(target)) return;
+		// WebKit scrolls for the caret, wherever the keyboard is.
+		let selection = getSelection();
+		let at = selection?.anchorNode;
+		if ((at instanceof Element ? at : at?.parentElement)?.closest("[contenteditable=true]")) selection?.removeAllRanges();
 		place.current = target;
 		home.current = target.closest<HTMLElement>(ROW);
 		if (active.current) onMove(target.closest<HTMLElement>("[data-message-id]")?.dataset.messageId ?? null);

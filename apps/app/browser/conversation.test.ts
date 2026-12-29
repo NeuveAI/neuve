@@ -177,6 +177,15 @@ const at = (page: Page) => page.tab.evaluate<string>(`document.activeElement.ari
 /** Whether the keyboard is on a message, a card or something on one. */
 const inRow = (page: Page) => page.tab.evaluate<boolean>("!!document.activeElement.closest('[data-row]')");
 
+/** Presses Tab, back with `shift`, until the keyboard is in what `where` matches, or 40 times. */
+const tabTo = async (page: Page, where: string, shift = false) => {
+	for (let presses = 0; presses < 40 && !(await page.tab.evaluate<boolean>(`!!document.activeElement.closest(${JSON.stringify(where)})`)); presses++) await page.key("Tab", shift ? 8 : 0);
+};
+const CHAT = "[data-slot=scroll-view]", BOX = "[aria-label=Message]";
+
+/** Whether the caret is in the message box, where WebKit gives it the keys that scroll. */
+const caretInBox = (page: Page) => page.tab.evaluate<boolean>(`document.querySelector("${BOX}").contains(getSelection().anchorNode)`);
+
 /** Collects each line the page tells a screen reader from here on, and each it already holds when it is drawn. */
 const listen = (page: Page) =>
 	page.tab.evaluate(`(() => {
@@ -302,8 +311,48 @@ describeAce("Ace's chat", (use, ace) => {
 			expect(await at(page)).toStartWith(name);
 		}
 		expect(await page.tab.evaluate<string | null>("document.activeElement.getAttribute('tabindex')")).toBe("-1");
+		expect(await caretInBox(page)).toBe(false);
+		// The chat is entered where the keyboard last was, a control as well as a message.
+		await page.press("textbox", "Message");
+		await tabTo(page, CHAT, true);
+		expect([await at(page), await caretInBox(page)]).toEqual([expect.stringMatching(/^wide wide/), false]);
 		await page.key("ArrowDown");
 		expect(await at(page)).toStartWith("Neuve, ");
+	}));
+
+	test("the chat takes the caret from the message box, and the draft keeps its place and the words selected in it", use(async (page) => {
+		await open(page, "wrapped", "quoted");
+		let draft = "one two three four five";
+		const select = (start: number, end: number) => page.tab.evaluate(`(() => {
+			const texts = document.createTreeWalker(document.querySelector("${BOX}"), NodeFilter.SHOW_TEXT);
+			while (!texts.nextNode().data.includes("${draft}"));
+			const first = texts.currentNode.data.indexOf("${draft}");
+			getSelection().setBaseAndExtent(texts.currentNode, first + ${start}, texts.currentNode, first + ${end});
+		})()`);
+		await page.press("textbox", "Message");
+		await page.type(draft);
+		await page.rest();
+		// The caret after the first word, then a word selected, from each side.
+		for (const [from, start, end] of [["below", 3, 3], ["below", 5, 8], ["above", 3, 3], ["above", 5, 6]] as const) {
+			await page.press("textbox", "Message");
+			await select(start, end);
+			// Within 300 ms of a press on it, the message box takes a caret at its start for the person's own.
+			await page.rest();
+			if (from === "above") await page.press("tab", "wrapped");
+			expect([from, await caretInBox(page)]).toEqual([from, true]);
+			await tabTo(page, CHAT, from === "below");
+			expect([from, await caretInBox(page)]).toEqual([from, false]);
+			for (const key of ["ArrowUp", "ArrowUp", "ArrowDown"] as const) await page.key(key);
+			await tabTo(page, BOX);
+			await page.rest();
+			await page.type("X");
+			draft = `${draft.slice(0, start)}X${draft.slice(end)}`;
+			expect([from, await page.tab.evaluate<string>(`document.querySelector("${BOX}").textContent`)]).toEqual([from, expect.stringMatching(new RegExp(`\\b${draft}$`))]);
+		}
+		await select(0, draft.length);
+		await page.rest();
+		await page.key("Backspace");
+		await page.wait("the draft gone", () => page.tab.evaluate<boolean>(`!document.querySelector("${BOX}").textContent.includes("X")`));
 	}));
 
 	test.each(["mouse", "finger"])("a message pressed after a row that folds, or after an arrow key, shows its buttons and keeps them, by %s", (pointer) => use(async (page) => {
