@@ -2,7 +2,11 @@ import { Blobs, Conditions, sha256Hex, type Proofs } from "@neuve/records-core";
 import { mediaTypeFits, ProofInspection } from "@neuve/records-schema";
 import { Effect } from "effect";
 import { z } from "zod";
-import { unselectedAt } from "../conditions.ts";
+import {
+  type ConditionContext,
+  selectedSource,
+  unselectedAt,
+} from "../conditions.ts";
 import { dataBlock } from "../data-block.ts";
 import { type Frame, sourceQualifier } from "../frame.ts";
 import { blobTextOf } from "../lookups.ts";
@@ -391,10 +395,9 @@ export const unavailableAttachments = (
       : [],
   );
 
-interface ClaimScope {
+interface ClaimScope extends ConditionContext {
   readonly request?: Conditions.Recorded | undefined;
   readonly frame?: Pick<Frame, "doneWhen" | "outside"> | undefined;
-  readonly introductions?: ReadonlyMap<string, string> | undefined;
 }
 
 interface MetEvidence extends ClaimScope {
@@ -446,6 +449,7 @@ const requestClauses = (p: ClaimEvidence): RequestClause[] => {
   if (met && !subject) return [];
   const path = subject?.sourceRef?.path;
   const doneWhen = met ? undefined : p.doneWhen;
+  const source = selectedSource(request, p);
   const qualify = sourceQualifier(
     { conditions: stated, outOfScope: request.outOfScope },
     undefined,
@@ -473,15 +477,13 @@ const requestClauses = (p: ClaimEvidence): RequestClause[] => {
     "past-the-limit": "Requested beyond the limit",
     unresolved: "Assignment unresolved",
   };
-  const line = (row: Pick<Conditions.ConditionDraft, "text" | "sourceRef">) => {
-    const from = qualify(row);
-    return `${from ? `[${from}] ` : ""}${oneLine(row.text)}\n`;
-  };
+  const line = (text: string, from: string | undefined) =>
+    `${from ? `[${from}] ` : ""}${oneLine(text)}\n`;
   return [
     ...stated.flatMap<RequestClause>((condition, position) => {
       if (condition === subject) return [];
+      const { from } = source(condition.text, condition.conditionId);
       if (condition.text === doneWhen?.text) {
-        const from = qualify(condition);
         return from
           ? [{ cited: `${oneLine(doneWhen.id)} from [${from}]\n` }]
           : [];
@@ -492,7 +494,7 @@ const requestClauses = (p: ClaimEvidence): RequestClause[] => {
       const label = selected
         ? `${met ? "Scope" : "Requested"} ${oneLine(selected.id)}`
         : labels[unselectedAt(frame, position)];
-      return [`${label}: ${line(condition)}`];
+      return [`${label}: ${line(condition.text, from)}`];
     }),
     ...request.outOfScope.map((row) => {
       const heading = subject?.sourceRef?.section;
@@ -504,7 +506,7 @@ const requestClauses = (p: ClaimEvidence): RequestClause[] => {
           (heading?.endsWith(" · Done when") &&
             excluded ===
               heading.slice(0, -"Done when".length) + "Out of scope"));
-      return `Excluded: ${same ? oneLine(row.text) + "\n" : line(row)}`;
+      return `Excluded: ${same ? oneLine(row.text) + "\n" : line(row.text, qualify(row))}`;
     }),
     ...scope,
     ...(missing || request.omitted.conditions || request.omitted.outOfScope

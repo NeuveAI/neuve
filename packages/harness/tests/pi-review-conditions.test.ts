@@ -1592,14 +1592,26 @@ test.each(subjects)(
                 : by === "directory"
                   ? `${subject}/plan.md`
                   : `${subject}.md`;
+      const subjectLabel = added
+        ? label + " AND plan.md · Acceptance for hosted callers"
+        : label;
       expect(sent("assess.").join("")).not.toContain(label);
-      if (i !== 2)
-        for (const stage of ["frame", "map", "lane-review."])
-          expect(sent(stage).join("")).toContain(label);
+      if (i !== 2) {
+        expect(sent("frame").join("")).toContain(label);
+        expect(sent("map").join("")).toContain(
+          String.raw`\"from\":\"${subjectLabel}\"`,
+        );
+        expect(sent("lane-review.").join("")).toContain(
+          `D1 [${subjectLabel}] ${STATED[0]}`,
+        );
+      }
       const checks = sent("verify.claim.");
       expect(checks).toHaveLength(i === 2 ? 0 : 1);
       if (added && i !== 2) {
         expect(sent("frame").join("")).toContain(added);
+        expect(sent("assess.").join("")).not.toContain(
+          "Acceptance for hosted callers",
+        );
         expect(checks[0]).toContain(added.replace("\n", "⏎"));
       }
       if (by === "caller" && i !== 2) {
@@ -1623,9 +1635,6 @@ test.each(subjects)(
         expect(checks[0]).toContain(
           `Excluded: [File ${local ? "1 · hosted" : "2 · local"}.md · Out of scope] Change the help page.`,
         );
-      const subjectLabel = added
-        ? label + " AND plan.md · Acceptance for hosted callers"
-        : label;
       for (const task of checks) observed.push([task, subjectLabel]);
     }
     for (const [task, label] of observed) {

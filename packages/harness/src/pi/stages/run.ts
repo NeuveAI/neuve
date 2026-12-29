@@ -402,6 +402,9 @@ export const stageRun = (
           selected && manifest.entries.length > 1 && !manifest.rolledUp.length
             ? (await view()).hunks
             : undefined,
+          selected
+            ? await readConditionContext(ctx, run, recorded, signal)
+            : undefined,
         );
         return {
           step: erased({

@@ -178,13 +178,17 @@ export const settleConditions = (
     ),
   );
 
+export interface ConditionContext {
+  readonly introductions?: ReadonlyMap<string, string> | undefined;
+  readonly origins?: readonly FrameLine[] | undefined;
+}
+
 /** Keep a selected line's source separate from its wording. A listed row also has its recorded ID. */
 export const selectedSource = (
   recorded: Conditions.Recorded,
-  origins: readonly FrameLine[] = [],
-  files?: Iterable<string>,
+  { origins = [], introductions }: ConditionContext = {},
 ) => {
-  const qualify = sourceQualifier(recorded, undefined, files);
+  const qualify = sourceQualifier(recorded, undefined, introductions?.keys());
   const stated = Conditions.isProvisional(recorded) ? [] : recorded.conditions;
   return (text: string, id?: string) => {
     const condition = stated.find(
@@ -201,8 +205,12 @@ export const selectedSource = (
   };
 };
 
-export const qualifiedRows = (frame: Frame, recorded: Conditions.Recorded) => {
-  const source = selectedSource(recorded);
+export const qualifiedRows = (
+  frame: Frame,
+  recorded: Conditions.Recorded,
+  context?: ConditionContext,
+) => {
+  const source = selectedSource(recorded, context);
   return frame.doneWhen.map((row) => ({ ...row, ...source(row.text) }));
 };
 

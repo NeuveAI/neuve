@@ -48,6 +48,7 @@ import {
   inferredEarlier,
   inferredHere,
   qualifiedRows,
+  type ConditionContext,
   type ReviewConditions,
 } from "../../conditions.ts";
 
@@ -316,10 +317,11 @@ export const mapStep = (
   frame: { key: string; value: Frame },
   manifest: { key: string; value: MapManifest },
   hunks?: RangeView["hunks"],
+  context?: ConditionContext,
 ): AgentStep<MapSubmission, ReviewMap> => {
   const rendered = renderMapManifest(manifest.value, hunks);
   const { outside: _outside, ...selected } = frame.value;
-  const doneWhen = qualifiedRows(frame.value, recorded);
+  const doneWhen = qualifiedRows(frame.value, recorded, context);
   const task = `Frame:\n${JSON.stringify({ ...selected, doneWhen })}\n\nManifest:\n${rendered}`;
   const fallback = () => fallbackMap(frame.value, manifest.value, frame.key);
   return {

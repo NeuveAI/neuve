@@ -13,7 +13,12 @@ import {
   type TaskOutcome,
   type TaskRuntime,
 } from "@earendil-works/pi-durable";
-import { Checkpoints, Computations, Proofs } from "@neuve/records-core";
+import {
+  Checkpoints,
+  Computations,
+  type Conditions,
+  Proofs,
+} from "@neuve/records-core";
 import { SharedWork } from "@neuve/records-core/shared-work";
 import { Effect, Option } from "effect";
 import { blobStructures, structureKeyOf } from "../../blob-structure.ts";
@@ -69,7 +74,6 @@ import {
   cycleConditions,
   qualifiedRows,
   selectedSource,
-  type ReviewConditions,
 } from "../../conditions.ts";
 import { requirementsForRow, type RowBasis } from "../../proof-state.ts";
 import {
@@ -563,11 +567,11 @@ export const remembered = async <V>(
 
 type Run = StageServices["run"];
 
-/** Frame and Verify share the original pinned words of a carried plan. */
+/** Share the original pinned words and their subjects across the review. */
 export const readConditionContext = (
   ctx: Ctx,
   run: Run,
-  request: ReviewConditions,
+  request: Conditions.InForce,
   signal?: AbortSignal,
 ) =>
   remembered(
@@ -1720,11 +1724,7 @@ export const readingStep = async (
         condition: row.text,
         ...scope,
         ...(scope?.request &&
-          selectedSource(
-            scope.request,
-            scope.origins,
-            scope.introductions?.keys(),
-          )(row.text, row.conditionId)),
+          selectedSource(scope.request, scope)(row.text, row.conditionId)),
         excerpts,
       });
     }
@@ -1881,7 +1881,11 @@ export const readingStep = async (
           }),
           goal: {
             goal: frame.goal,
-            doneWhen: qualifiedRows(frame, inForce),
+            doneWhen: qualifiedRows(
+              frame,
+              inForce,
+              await readConditionContext(ctx, run, inForce, signal),
+            ),
           },
           tools: budget.tools,
           readingChars: LANE_REVIEW_READING_CHARS,

@@ -35,7 +35,9 @@ import {
   selectedSource,
 } from "../src/conditions.ts";
 import { defaultConfig } from "../src/config.ts";
+import { claimVerifyStep } from "../src/readings/claims.ts";
 import { requestReview } from "../src/request.ts";
+import { VERIFY_INPUT_CHARS } from "../src/verify.ts";
 import { keepScopeText } from "../src/scope-storage.ts";
 import {
   conditionIntroductions,
@@ -1509,7 +1511,12 @@ test("a pinned list keeps all headings for repeated conditions and exclusions", 
       .map((caller) => `## ${caller} callers\n### ${heading}\n- ${text}`)
       .join("\n");
   const files = new Map([
-    ["plan.md", repeated("Done when", "Reject empty names.")],
+    [
+      "plan.md",
+      repeated("Done when", "Reject empty names.") +
+        "\n## Background\n" +
+        "x".repeat(VERIFY_INPUT_CHARS),
+    ],
     ["except.md", repeated("Out of scope", "Guest greetings.")],
     [
       "same.md",
@@ -1533,10 +1540,32 @@ test("a pinned list keeps all headings for repeated conditions and exclusions", 
     conditionIntroductions(repository, location, held),
   );
   expect(introductions).toEqual(files);
-  const source = selectedSource(held, origins, introductions.keys());
-  expect(source("Reject empty names.")).toEqual({
-    from: "File 2 · plan.md · Local callers · Done when AND File 2 · plan.md · Hosted callers · Done when",
+  const both =
+    "File 2 · plan.md · Local callers · Done when AND File 2 · plan.md · Hosted callers · Done when";
+  // A linked objection still needs both subjects when the full plan cannot fit.
+  const objection = claimVerifyStep({
+    key: "claim",
+    section: "greet",
+    turnLimit: 1,
+    comment: {
+      path: "src/greet.ts",
+      side: "new",
+      startLine: 2,
+      endLine: 2,
+      text: "An empty name is rejected.",
+      fails: "No guest greeting.",
+    },
+    reading: { text: "2: if (!name) exit(2)" },
+    request: held,
+    doneWhen: { id: "D1", text: "Reject empty names." },
+    origins,
+    introductions,
   });
+  expect(objection.spec.task).toContain(`D1 from [${both}]`);
+  expect(objection.spec.task).toContain("[Some request clauses omitted.]");
+  expect(objection.spec.task).toContain("2: if (!name) exit(2)");
+  const source = selectedSource(held, { origins, introductions });
+  expect(source("Reject empty names.")).toEqual({ from: both });
   expect(source("Keep the order.")).toEqual({
     from: "File 3 · same.md · Acceptance",
   });
