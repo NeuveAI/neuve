@@ -3,8 +3,23 @@
 // crash that stays in its tab exist only in a browser.
 import { expect, test } from "bun:test";
 
+import { canvasTool } from "../../../packages/channel/src/panels";
 import { makeCanvas } from "./canvas";
+import type { Page } from "./page";
 import { describeAce } from "./setup";
+
+/** The canvas the agent's own instructions give as their example: one slider, over `{ size }`. */
+const EXAMPLE = /`(export default [^`]+)`/.exec(Reflect.get(canvasTool(() => {}).tools![0]!.parameters.properties.source, "description"))![1]!;
+
+/** Every change to the canvas shown, newest first. */
+const changes = async (page: Page): Promise<string[]> => {
+	await page.press("button", "Changes");
+	await page.find("dialog", "Changes");
+	const lines = await page.tab.evaluate<string[]>(`[...document.querySelectorAll("[role=dialog][aria-label=Changes] > button")].map((line) => line.children[1].textContent)`);
+	await page.press("button", "Changes");
+	await page.gone("dialog", "Changes");
+	return lines;
+};
 
 describeAce("A live canvas", (use, ace) => {
 	test("a title too long for its tab offers the menu of tabs again after a reload", use(async (page) => {
@@ -135,6 +150,101 @@ describeAce("A live canvas", (use, ace) => {
 		})();
 	}));
 
+	// An agent copies this example, and a canvas that fails says so to people only. The slider's keyboard, drag and
+	// place for a pointer are the UI SDK's, so only a real browser shows that a held key is one change.
+	test("the example agents are given works by keyboard, and Escape or a drag back to the start leaves the value to others", use(async (first) => {
+		await first.press("button", "Channel other");
+		await first.rest();
+		await makeCanvas(first, ace(), EXAMPLE, "Store", { size: 16 });
+		await first.press("slider", "Cache size");
+		await first.hold("ArrowRight");
+		await first.text("20 GB");
+		await first.rest();
+		expect(await changes(first)).toEqual(["Set the cache size to 20 GB", "Built it"]);
+		await use(async (second) => {
+			await second.press("button", "Channel other");
+			await second.text("20 GB");
+			let size = 20;
+			for (const giveUp of ["Escape", "back"] as const) {
+				await first.tab.front();
+				const { x, y } = await first.find("slider", "Cache size");
+				const mouse = (type: string, to: number) => first.tab.send("Input.dispatchMouseEvent", { type, x: to, y, button: "left", buttons: 1, clickCount: 1 });
+				await mouse("mousePressed", x);
+				await mouse("mouseMoved", x + 60);
+				await first.wait("a tried value", async () => (await first.count(`${size} GB`)) === 0);
+				if (giveUp === "Escape") await first.key("Escape");
+				else await mouse("mouseMoved", x);
+				await first.text(`${size} GB`);
+				await mouse("mouseReleased", giveUp === "Escape" ? x + 60 : x);
+				await second.tab.front();
+				await second.press("slider", "Cache size");
+				await second.key("ArrowRight");
+				size++;
+				await second.text(`${size} GB`);
+				await first.text(`${size} GB`);
+			}
+			await second.hover("slider", "Cache size");
+			await first.wait("the other window's pointer", () => first.tab.evaluate<boolean>(
+				`[...document.querySelectorAll("section[aria-label=Store] [aria-hidden] > div")].some((pointer) => !pointer.hidden)`,
+			));
+			await first.tab.front();
+			expect(await changes(first)).toEqual(["Set the cache size to 22 GB", "Set the cache size to 21 GB", "Set the cache size to 20 GB", "Built it"]);
+		})();
+	}));
+
+	// Each control reports in its own way, and one that reported each key would fill everyone's Changes.
+	test("every control an agent is given works by keyboard alone, with one change for each action", use(async (page) => {
+		await page.press("button", "Channel other");
+		await page.rest();
+		await makeCanvas(page, ace(), `export default ({ React, Button, Input, Segmented, Slider, Switch }) => function Queue({ state, change, preview }) {
+			const h = React.createElement;
+			const set = (key, now) => [{ path: [key], now }];
+			return h("div", null,
+				h(Slider, { label: "Builds", value: state.builds, max: 8, onValueChange: (now) => preview(set("builds", now)), onValueCommit: (now) => change("Allowed " + now + " builds", set("builds", now)) }),
+				h(Segmented, { "aria-label": "Order", value: state.order, options: [{ value: "old", label: "Oldest" }, { value: "new", label: "Newest" }], onValueChange: (now) => change("Put the " + now + " first", set("order", now)) }),
+				h(Switch, { "aria-label": "Paused", checked: state.paused, onCheckedChange: (now) => change("Set paused to " + now, set("paused", now)) }),
+				h(Input, { "aria-label": "Owner", value: state.owner, onValueChange: (now) => preview(set("owner", now)), onBlur: () => change("Made " + state.owner + " the owner", set("owner", state.owner)) }),
+				h(Button, { variant: "outline", onClick: () => change("Emptied the queue", set("left", 0)) }, "Empty"),
+				h("output", null, [state.builds, state.order, state.paused, state.owner, state.left].join(", ")));
+		}`, "Lanes", { builds: 2, order: "old", paused: false, owner: "Ana", left: 5 });
+		await page.press("slider", "Builds");
+		await page.hold("ArrowRight");
+		await page.text("6, old, false, Ana, 5");
+		await page.key("Tab");
+		await page.focuses("radio", "Oldest");
+		await page.key("ArrowRight");
+		await page.focuses("radio", "Newest");
+		await page.key("Tab");
+		await page.focuses("switch", "Paused");
+		await page.key("Space");
+		await page.text("6, new, true, Ana, 5");
+		await page.key("Tab");
+		await page.focuses("textbox", "Owner");
+		// The canvas is as narrow as a phone here, and only a finger needs the larger text.
+		expect(await page.inside("Lanes", `getComputedStyle(document.querySelector("input[aria-label=Owner]")).fontSize`)).toBe("12px");
+		await page.type("Ines");
+		await page.text("6, new, true, Ines, 5");
+		await page.key("Tab");
+		await page.focuses("button", "Empty");
+		await page.key("Space");
+		await page.text("6, new, true, Ines, 0");
+		await page.rest();
+		expect(await changes(page)).toEqual(["Emptied the queue", "Made Ines the owner", "Set paused to true", "Put the new first", "Allowed 6 builds", "Built it"]);
+	}));
+
+	// Ace's own guard can't see into the frame, and Chrome opens the link in a tab over Ace.
+	test("a link dropped on a canvas is refused, and Ace stays in front", use(async (page) => {
+		await page.press("button", "Channel other");
+		await page.rest();
+		await makeCanvas(page, ace(), undefined, "Target");
+		const { x, y } = await page.find("slider", "Kept free");
+		const data = { items: [{ mimeType: "text/uri-list", data: new URL("/elsewhere", ace().url).href }], dragOperationsMask: 1 };
+		for (const type of ["dragEnter", "dragOver", "drop"])
+			await page.tab.send("Input.dispatchDragEvent", { type, x, y: y + 100, data });
+		await Bun.sleep(1000);
+		expect(await page.tab.evaluate("document.visibilityState")).toBe("visible");
+	}));
+
 	// An agent's code beside the app's own could read the page and act as the person signed in.
 	test("a canvas runs in a frame of its own origin, which neither it nor the app can see across", use(async (page) => {
 		const apart = "about:srcdoc, null, SecurityError";
@@ -194,7 +304,7 @@ describeAce("A live canvas", (use, ace) => {
 		await page.press("button", "Show archived channels");
 		await page.press("button", "Archived channel other");
 		await page.find("tab", "Limit");
-		await page.wait("no Undo", () => page.tab.evaluate<boolean>(`document.querySelector("button[aria-label=Undo]")?.disabled`));
+		await page.wait("no Undo", () => page.tab.evaluate<boolean>(`document.querySelector("section[aria-label=Limit] button[aria-label=Undo]")?.disabled`));
 		await page.find("button", "Raise 55");
 		// Even a brief draw above the limit would replace the marked button.
 		await page.inside("Limit", `document.querySelector("button").dataset.same = "yes"`);

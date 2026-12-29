@@ -18,9 +18,9 @@ const SUMMARY = "Completed the scripted work.";
  * Has the agent make a canvas in the channel shown, and waits until its card has stopped moving: the
  * turn's summary shows, and its steps have folded away. Each canvas in a channel needs a title of its own.
  */
-export async function makeCanvas(page: Page, ace: Ace, source = FLOOR, title = "Floor"): Promise<void> {
+export async function makeCanvas(page: Page, ace: Ace, source = FLOOR, title = "Floor", state: object = { floor: 50 }): Promise<void> {
 	ace.play([
-		{ tool: "live_canvas", args: { title, source, state: { floor: 50 } }, id: `make-${title}` },
+		{ tool: "live_canvas", args: { title, source, state }, id: `make-${title}` },
 		{ text: `Made ${title}` },
 	]);
 	await page.press("textbox", "Message");

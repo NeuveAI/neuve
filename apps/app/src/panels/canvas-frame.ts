@@ -1,4 +1,6 @@
-import { applyOps, type Panel, type RequestedOp, stateOps } from "@ace/channel/panel-change";
+import { applyOps, equal, type Panel, type RequestedOp, stateOps } from "@ace/channel/panel-change";
+import * as controls from "@ace/ui/canvas-parts";
+import { refuseLink } from "@ace/ui/refuse-link";
 import { atom, createStore, useAtom } from "jotai";
 import { useAtomValueRawSync } from "jotai/react";
 import {
@@ -37,11 +39,12 @@ type Drawn = {
 	preview: (ops: RequestedOp[]) => void;
 };
 
-/** What a canvas's module builds with: React without its state hooks, and atoms for what only one person sees. */
+/** What a canvas's module builds with: React without its state hooks, atoms for what only one person sees, and Ace's own controls. */
 const TOOLS = {
 	React: { createElement, Fragment, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef },
 	atom,
 	useAtom,
+	...controls,
 };
 
 /** The state with `ops` made on it; ops that cannot be made show nothing. */
@@ -69,8 +72,10 @@ function connect(port: MessagePort) {
 	const tell = (message: FromFrame) => port.postMessage(JSON.stringify(message));
 	const fail = (cause: unknown) => tell({ kind: "error", text: cause instanceof Error ? cause.message : String(cause) });
 	let archived = false;
+	// A value put back to what everyone has is no longer tried, so that others' later changes show.
 	const preview = (ops: RequestedOp[]) => {
-		if (!archived) store.set(tried, ops);
+		const state = store.get(held);
+		if (!archived) store.set(tried, equal(applied(state, ops), state) ? [] : ops);
 	};
 	const change = (text: string, ops: RequestedOp[]) => {
 		if (archived) return;
@@ -82,7 +87,8 @@ function connect(port: MessagePort) {
 	const body = document.createElement("div");
 	body.className = "fixed inset-0 overflow-auto";
 	const box = document.createElement("div");
-	box.className = "min-h-full p-4";
+	// A canvas is often as narrow as a phone, where a field takes the larger text only a finger needs.
+	box.className = "min-h-full p-4 text-ui tabular-nums not-touch:[&_input]:text-xs/relaxed";
 	body.append(box);
 	document.body.append(body);
 	const root = createRoot(box, { onUncaughtError: fail });
@@ -101,6 +107,7 @@ function connect(port: MessagePort) {
 		}
 	};
 
+	document.addEventListener("dragover", refuseLink);
 	body.addEventListener("pointerover", ({ target }) => {
 		if (target instanceof Element) tell({ kind: "part", part: target.closest<HTMLElement>("[data-part]")?.dataset.part });
 	});
