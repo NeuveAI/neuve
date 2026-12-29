@@ -4,6 +4,8 @@
  * the same lines as candidates.
  */
 
+import { fileLines, plainLines } from "@neuve/review-rules/file-lines-anchor";
+
 const HEADING = /^\s{0,3}(#{1,6})\s+(.+?)\s*#*\s*$/;
 /** The desk's contract names "Done when"; acceptance criteria are its common synonym. */
 const DONE_WHEN =
@@ -26,7 +28,7 @@ export const isRequestDigest = (text: string) => {
 };
 
 /** What a plan or ticket says is left out. */
-const OUT_OF_SCOPE = /^(?:out of scope|not in scope|non-goals?)\b/i;
+const OUT_OF_SCOPE = /\b(?:out of scope|not in scope|non-goals?)\b/i;
 
 /** A checklist line as its document wrote it: the text after the list marker, its 1-based line and its heading. */
 export interface ChecklistItem {
@@ -46,18 +48,20 @@ const indentOf = (line: string) =>
   (/^[ \t]*/.exec(line)?.[0] ?? "").replace(/\t/g, "    ").length;
 
 /**
- * The list items under the headings `wanted` matches, to the next heading of the same or a higher
- * level. Only the section's outermost items are items: one indented deeper than the section's first
- * item is a detail of the item above it, never one of its own. A heading that `unwanted` matches
- * excludes its whole section, including any nested checklist, even before the first wanted heading.
- * Lines inside a fenced code block are text, never items. Either line ending is read.
+ * A list item belongs to one section. Exclusions apply through all nested sections.
+ * Indented details and fenced examples never become independent checklist items.
  */
-const itemsUnder = (text: string, wanted: RegExp, unwanted?: RegExp) => {
-  const out: Array<ChecklistItem> = [];
-  const lists: Array<{ level: number; heading: string; indent?: number }> = [];
+export const checklistOf = (text: string) => {
+  const conditions: ChecklistItem[] = [];
+  const outOfScope: ChecklistItem[] = [];
+  const lists: Array<{
+    level: number;
+    heading: string;
+    items: ChecklistItem[];
+    indent?: number;
+  }> = [];
   const headings: string[] = [];
   let section = "";
-  let excluded: number | undefined;
   let fence: string | undefined;
   text.split(/\r?\n/).forEach((line, index) => {
     const mark = FENCE.exec(line)?.[1];
@@ -78,24 +82,30 @@ const itemsUnder = (text: string, wanted: RegExp, unwanted?: RegExp) => {
     if (heading !== null) {
       const depth = heading[1]!.length;
       const title = heading[2]!;
-      const digest = headings.length === 0 && DIGEST_TITLE.test(title);
+      const first = headings.length === 0;
+      const digest = first && DIGEST_TITLE.test(title);
       headings.length = depth - 1;
       headings.push(digest ? "" : title);
-      if (excluded !== undefined && depth <= excluded) excluded = undefined;
       while (lists.length && depth <= lists.at(-1)!.level) lists.pop();
-      const parts = title.split(/\p{P}\s+/u);
-      if (unwanted && parts.some((part) => unwanted.test(part)))
-        excluded = Math.min(excluded ?? depth, depth);
+      // The document title can mention exclusions without excluding the entire plan.
+      const parts = plainLines(fileLines(line)).split(/\p{P}\s+/u);
+      const excluded = parts.some((part) =>
+        first && depth === 1
+          ? part.search(OUT_OF_SCOPE) === 0
+          : OUT_OF_SCOPE.test(part),
+      );
+      if (excluded)
+        lists.push({ level: depth, heading: title, items: outOfScope });
       else if (
-        excluded === undefined &&
-        parts.some((part) => wanted.test(part))
+        lists.at(-1)?.items !== outOfScope &&
+        parts.some((part) => DONE_WHEN.test(part))
       )
-        lists.push({ level: depth, heading: title });
+        lists.push({ level: depth, heading: title, items: conditions });
       if (lists.length) section = headings.filter(Boolean).join(" · ");
       return;
     }
     const open = lists.at(-1);
-    if (open === undefined || excluded !== undefined) return;
+    if (open === undefined) return;
     const item = ITEM.exec(line);
     if (item === null) return;
     const indent = indentOf(line);
@@ -103,22 +113,21 @@ const itemsUnder = (text: string, wanted: RegExp, unwanted?: RegExp) => {
     if (indent > open.indent) return;
     const words = item[1]!.trim();
     if (words !== "")
-      out.push({
+      open.items.push({
         text: words,
         line: index + 1,
         heading: section,
         checklist: open.heading,
       });
   });
-  return out;
+  return { conditions, outOfScope };
 };
 
 /** The checklist items under a document's "Done when" or acceptance headings, word for word. */
-export const doneWhenItems = (text: string) =>
-  itemsUnder(text, DONE_WHEN, OUT_OF_SCOPE);
+export const doneWhenItems = (text: string) => checklistOf(text).conditions;
 
 /** The checklist items under a document's out-of-scope headings, word for word. */
-export const outOfScopeItems = (text: string) => itemsUnder(text, OUT_OF_SCOPE);
+export const outOfScopeItems = (text: string) => checklistOf(text).outOfScope;
 
 type ListedLines = readonly Pick<ChecklistItem, "text">[];
 

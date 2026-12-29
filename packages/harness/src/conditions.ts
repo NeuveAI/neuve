@@ -198,11 +198,7 @@ export const selectedSource = (
         entry.text === text && (id === undefined || entry.conditionId === id),
     );
     if (!condition) return {};
-    const subjects = new Set(
-      origins.filter((row) => row.text === text).map(qualify),
-    );
-    const from =
-      subjects.size > 1 ? [...subjects].join(" AND ") : qualify(condition);
+    const from = qualify(condition, origins);
     return from ? { from } : {};
   };
 };

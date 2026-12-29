@@ -375,9 +375,8 @@ export const stageRun = (
             view,
             await candidatesOf(view, signal),
             { ...recorded, ...pinned?.request },
-            recorded.assignedIn !== ctx.cycleId
-              ? pinned?.introductions
-              : undefined,
+            pinned?.introductions,
+            pinned?.origins,
           ),
           signal,
         );

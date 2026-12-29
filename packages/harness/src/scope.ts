@@ -36,9 +36,8 @@ import {
 } from "@neuve/records-schema";
 import {
   type ChecklistItem,
-  doneWhenItems,
+  checklistOf,
   isRequestDigest,
-  outOfScopeItems,
   suppliedList,
 } from "./checklist.ts";
 import { git, resolveCommit } from "./git.ts";
@@ -810,13 +809,14 @@ export const statedScope = (read: LocalScopeRead): Conditions.StatedScope => {
       sectionId: null,
     });
     const kind = isRequestDigest(text) ? "request-digest" : "checklist";
-    for (const item of doneWhenItems(text))
+    const list = checklistOf(text);
+    for (const item of list.conditions)
       conditions.push({
         text: item.text,
         source: kind,
         sourceRef: ref(item.heading),
       });
-    for (const item of outOfScopeItems(text))
+    for (const item of list.outOfScope)
       outOfScope.push({ text: item.text, sourceRef: ref(item.heading) });
   }
   return { conditions, outOfScope };
@@ -1168,7 +1168,7 @@ export const conditionIntroductions = (
         }
         return rows.filter((row) => row.sourceRef?.path === pin.path);
       };
-      const items = doneWhenItems(text);
+      const { conditions: items, outOfScope: exclusions } = checklistOf(text);
       const stated = cycleId === statedIn ? pinned(conditions, items) : [];
       // Records keeps repeated wording once. Each occurrence may name a different subject.
       if (cycleId === statedIn)
@@ -1186,7 +1186,6 @@ export const conditionIntroductions = (
         if (stated.length || items.length) introductions.set(pin.path, "");
         continue;
       }
-      const exclusions = outOfScopeItems(text);
       const lists = {
         conditions: stated,
         outOfScope: pinned(outOfScope, exclusions),

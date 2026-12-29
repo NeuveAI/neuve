@@ -1443,15 +1443,29 @@ test("the seventh stated condition carries its own proof to Verify and publicati
 test.each([
   ["inferred", "exclusion"],
   ["inferred", "assignment"],
+  ["inferred", "assignment by file name"],
   ["stated", "exclusion"],
   ["stated", "assignment"],
+  ["stated", "assignment across headings"],
 ] as const)(
   "the %s condition follows the latest written %s",
   async (basis, change) => {
     const stated = basis === "stated";
     const exclusion = change === "exclusion";
-    const first = exclusion ? "Hosted callers." : "Local callers only.";
-    const next = exclusion ? "Local callers." : "Hosted callers only.";
+    const byName = change === "assignment by file name";
+    const instruction = "Use the caller type named by this file.";
+    const repeated = change === "assignment across headings";
+    const headings = repeated
+      ? ["Acceptance for local callers", "Acceptance for hosted callers"]
+      : ["Done when"];
+    const list = headings
+      .map((heading) => "\n## " + heading + "\n- " + STATED[0])
+      .join("");
+    const [first, next] = byName
+      ? ["local.md", "hosted.md"]
+      : exclusion
+        ? ["Hosted callers.", "Local callers."]
+        : ["Local callers only.", "Hosted callers only."];
     const cycles = [first, next, next, ...(stated ? [undefined] : [])];
     const cites: string[] = [];
     const checks: string[][] = [];
@@ -1459,6 +1473,8 @@ test.each([
     let range: { baseOid: string; headOid: string } | undefined;
     for (const [i, subject] of cycles.entries()) {
       const cycleId = mintUlid();
+      const file = byName ? subject : "plan.md";
+      const folder = repeated && i ? "/other/" : "/private/";
       const result = await runReview({
         directory: join(directory, basis + "-" + change),
         session: cycleId + ".sqlite",
@@ -1473,11 +1489,11 @@ test.each([
             subject === undefined
               ? []
               : await pinPlans(records, cycleId, input, {
-                  "/private/plan.md":
+                  [folder + file]:
                     "# Request digest\n" +
                     (exclusion ? "## Out of scope\n- " : "") +
-                    subject +
-                    (stated && !i ? "\n## Done when\n- " + STATED[0] : ""),
+                    (byName ? instruction : subject) +
+                    (stated && !i ? list : ""),
                 });
           await openOnBranch(records, cycleId, input, plan);
           if (!cites.length)
@@ -1528,6 +1544,7 @@ test.each([
       range = result.manifest.range;
       const frame = result.sent.find(({ agent }) => agent === "frame")!;
       expect(textOf(frame.messages)).toContain(subject ?? next);
+      expect(textOf(frame.messages)).not.toContain("/private/");
       if (i) expect(textOf(frame.messages)).not.toContain(first);
       const rows = await publishedRows(result);
       id ??= rows[0]?.["conditionId"];
@@ -1543,9 +1560,30 @@ test.each([
         },
       ]);
       expect(checks).toHaveLength(i === 0 ? 1 : 2);
+      if (repeated) {
+        const both = headings
+          .map((heading) => "plan.md · " + heading)
+          .join(" AND ");
+        expect(textOf(frame.messages)).toContain(both);
+        expect(checks.at(-1)).toContain(`D1 [${both}] ` + STATED[0]);
+        expect(checks.at(-1)?.join("")).not.toContain("/private/");
+        if (i) {
+          expect(textOf(frame.messages)).not.toContain("/other/");
+          expect(textOf(frame.messages)).toContain("File 2 · plan.md");
+          expect(checks.at(-1)).toContain("Scope [File 2 · plan.md]: " + next);
+        }
+        continue;
+      }
       expect(checks.at(-1)).toContain(
         (stated ? "D1 [plan.md] " : "D1 ") + STATED[0],
       );
+      if (!stated && !exclusion) {
+        expect(checks.at(-1)?.join("")).not.toContain("/private/");
+        expect(checks.at(-1)).toContain(
+          `Scope [${file}]: ` + (byName ? instruction : subject),
+        );
+        continue;
+      }
       expect(checks.at(-1)).toContain(
         (exclusion
           ? stated

@@ -239,6 +239,28 @@ test.each([
   },
 );
 
+// The heading is matched as the reader sees it. The source reference keeps the original title.
+test.each(["Explicitly out of scope", "**Out of scope**"])(
+  "a nested exclusion under %s cannot become required work",
+  (heading) => {
+    const text = [
+      "## Done when",
+      "- Show the caller's name.",
+      "### " + heading,
+      "- Replace the customer database.",
+    ].join("\n");
+    expect(doneWhenItems(text).map((item) => item.text)).toEqual([
+      "Show the caller's name.",
+    ]);
+    expect(outOfScopeItems(text)).toMatchObject([
+      {
+        text: "Replace the customer database.",
+        heading: "Done when · " + heading,
+      },
+    ]);
+  },
+);
+
 // A nested checklist owns its indentation and label only until its next sibling.
 test("a sibling resumes the outer checklist for conditions and exclusions", () => {
   const plan = [

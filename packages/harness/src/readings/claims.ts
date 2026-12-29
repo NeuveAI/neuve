@@ -466,7 +466,10 @@ const requestClauses = (p: ClaimEvidence): RequestClause[] => {
   const scope = [...(p.introductions ?? [])].flatMap(([file, intro]) => {
     if (!intro) return [];
     const label =
-      p.introductions?.size === 1
+      p.introductions?.size === 1 &&
+      [...stated, ...request.outOfScope].some(
+        (row) => row.sourceRef?.path === file,
+      )
         ? ""
         : ` [${qualify({ text: intro, sourceRef: { path: file, section: null, sectionId: null } })}]`;
     return [`Scope${label}: ${oneLine(intro)}\n`];

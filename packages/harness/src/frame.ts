@@ -1,4 +1,3 @@
-import { win32 } from "node:path";
 import { Effect } from "effect";
 import { z } from "zod";
 import {
@@ -12,6 +11,7 @@ import {
   type CandidateObligation,
   type FrameLine,
   type FrameLists,
+  planName,
   scopeBlock,
 } from "./scope-text.ts";
 import { oneLine } from "./readings/reading.ts";
@@ -375,12 +375,21 @@ export const sourceQualifier = (
         s.ref.path === paths[0] &&
         s.title === s.ref.path,
     );
-  return ({ sourceRef }: FrameLine) => {
-    const heading = sourceRef?.section ?? "";
-    const path = sourceRef?.path;
-    if (!path || named) return oneLine(heading);
-    const file = win32.isAbsolute(path) ? win32.basename(path) : path;
-    if (paths.length === 1 && paths[0] === path) {
+  const label = (row: FrameLine | string) => {
+    const ref =
+      typeof row === "string" ? { path: row, section: null } : row.sourceRef;
+    const heading = ref?.section ?? "";
+    const path = ref?.path;
+    if (!path) return oneLine(heading);
+    const file = planName(path);
+    const index = files.indexOf(path);
+    if (
+      typeof row === "string" &&
+      (index < 0 ||
+        !files.some((other) => other !== path && planName(other) === file))
+    )
+      return file;
+    if (files.length === 1 || (paths.length === 1 && paths[0] === path)) {
       return oneLine(
         !heading || heading === "Done when" || heading === "Out of scope"
           ? file
@@ -388,8 +397,18 @@ export const sourceQualifier = (
       );
     }
     return oneLine(
-      `File ${files.indexOf(path) + 1} · ${file}${heading ? ` · ${heading}` : ""}`,
+      `File ${index + 1} · ${file}${heading ? ` · ${heading}` : ""}`,
     );
+  };
+  return (row: FrameLine | string, origins?: readonly FrameLine[]) => {
+    if (typeof row === "string") return label(row);
+    if (origins && origins.length > 1) {
+      const subjects = new Set(
+        origins.filter((item) => item.text === row.text).map(label),
+      );
+      if (subjects.size > 1) return [...subjects].join(" AND ");
+    }
+    return named ? oneLine(row.sourceRef?.section ?? "") : label(row);
   };
 };
 
@@ -417,6 +436,8 @@ export const frameTask = (
     ctx: LookupContext;
     candidates: CandidateObligation[];
     carried?: ReadonlyMap<string, string> | undefined;
+    origins?: readonly FrameLine[] | undefined;
+    supplied?: Iterable<string> | undefined;
     /**
      * Conditions an earlier review of the branch inferred from the change's own text, offered with
      * the candidates: a line that still holds, kept in the same words, keeps its id.
@@ -426,15 +447,16 @@ export const frameTask = (
 ) =>
   Effect.gen(function* () {
     const { ctx } = o;
+    const qualify = sourceQualifier(o, ctx.snapshot?.sources, o.supplied);
     let room = FRAME_SCOPE_TOKENS;
     const carried: string[] = [];
     if (o.carried) {
       if (!o.carried.size)
         carried.push("The earlier plan's context is unavailable.");
-      const qualify = sourceQualifier(o, undefined, o.carried.keys());
+      const qualifyCarried = sourceQualifier(o, undefined, o.carried.keys());
       for (const [path, text] of o.carried) {
         if (!text) continue;
-        const plan = qualify({
+        const plan = qualifyCarried({
           text,
           sourceRef: { path, section: null, sectionId: null },
         });
@@ -448,7 +470,7 @@ export const frameTask = (
         carried.push(block);
       }
     }
-    const scope = yield* scopeBlock(ctx, room, o);
+    const scope = yield* scopeBlock(ctx, room, o, qualify);
     const sectionsByCommit = new Map<string, { id: string; source: string }>();
     for (const source of ctx.snapshot?.sources ?? []) {
       if (source.kind !== "commit-text") continue;
@@ -527,7 +549,6 @@ export const frameTask = (
         break;
       lines.push(line);
     }
-    const qualify = sourceQualifier(o, ctx.snapshot?.sources);
     const text = [
       `Range ${ctx.manifest.range.baseOid}..${ctx.manifest.range.headOid}`,
       o.conditions === undefined
@@ -539,7 +560,9 @@ export const frameTask = (
               .map((c) => `${c.id} [${c.sectionId}] ${c.text}`)
               .join("\n"),
           )
-        : statedList(o.conditions, "conditions", qualify),
+        : statedList(o.conditions, "conditions", (row) =>
+            qualify(row, o.origins),
+          ),
       ...(o.outOfScope?.length
         ? [statedList(o.outOfScope, "out-of-scope", qualify)]
         : []),
