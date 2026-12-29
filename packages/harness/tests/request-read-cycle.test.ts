@@ -794,6 +794,44 @@ test("the same checklist with distinct proof targets keeps each review on its ow
   );
 });
 
+const infer = (cycleId: string, text: string) =>
+  Conditions.recordFirstReview({
+    cycleId,
+    actor: Identity.UNRESOLVED_ACTOR,
+    conditions: [{ text, source: "commit-text", sourceRef: null }],
+  });
+
+// Earlier inferences can already have named proof. This review's own answer is an output.
+test("inherited proof targets stay separate when two branches reach the same range", () => {
+  const repo = fixture();
+  return repo.run(
+    Effect.gen(function* () {
+      const prior = repo.commit("initial change");
+      const tip = repo.commit("follow-up");
+      repo.git("branch", "followup");
+      for (const [branch, base] of [
+        ["feature", repo.base],
+        ["followup", repo.head],
+      ] as const) {
+        const request = yield* repo.request(prior, {
+          branch,
+          range: base + ".." + prior,
+        });
+        yield* infer(request.cycleId, "Print the name.");
+      }
+      const first = yield* repo.request(tip, { branch: "feature" });
+      const second = yield* repo.request(tip, { branch: "followup" });
+      expect(second.dedupeKey).not.toBe(first.dedupeKey);
+      yield* infer(first.cycleId, "Print the full name.");
+      yield* repo.read();
+      expect((yield* repo.request(tip, { branch: "feature" })).dedupeKey).toBe(
+        first.dedupeKey,
+      );
+      expect(yield* reviewJobs).toHaveLength(4);
+    }),
+  );
+});
+
 // Records still has the checklist when it cannot keep the full document.
 test("a failed copy never substitutes an earlier checklist at the same path", () => {
   const repo = fixture();
@@ -858,13 +896,7 @@ test("a later checklist changes a review even with no new pinned file", () => {
   return repo.run(
     Effect.gen(function* () {
       const first = yield* repo.request();
-      yield* Conditions.recordFirstReview({
-        cycleId: first.cycleId,
-        actor: Identity.UNRESOLVED_ACTOR,
-        conditions: [
-          { text: "Print the name.", source: "commit-text", sourceRef: null },
-        ],
-      });
+      yield* infer(first.cycleId, "Print the name.");
       const next = yield* repo.read();
       expect((yield* repo.request()).dedupeKey).toBe(first.dedupeKey);
       const list = "## Done when\n- Print the name.";

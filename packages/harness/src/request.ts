@@ -64,6 +64,7 @@ import {
   type StubSettings,
   type ReadingsConfig,
 } from "./config.ts";
+import { reviewInputConditions } from "./conditions.ts";
 import { DEFAULT_READING_BOUNDS } from "./reading-groups.ts";
 import { READING_RECIPE_SCOPE_AND_TESTS } from "./readings/plan.ts";
 import { z } from "zod";
@@ -763,35 +764,51 @@ const pinnedFiles = (cycleId: string) =>
     );
   });
 
-/** Match what the branch carries into review. A review's own inferences never change its key. */
+const proofTargets = (held: Conditions.InForce) =>
+  held.conditions.map((row) => row.conditionId).sort();
+
+/** A later read can carry this review's answer. Rejoin it under the original inputs. */
 const localPlanIdentity = (cycleId: string, nextCycle = false) =>
   Effect.gen(function* () {
     const held = yield* Conditions.inForce(cycleId);
-    if (!held.statedIn || Conditions.isProvisional(held))
-      return nextCycle ? undefined : yield* pinnedFiles(cycleId);
+    if (!held.statedIn || Conditions.isProvisional(held)) {
+      const assignment = nextCycle ? undefined : yield* pinnedFiles(cycleId);
+      const identity = (list: Conditions.InForce) =>
+        list.conditions.length
+          ? sha256Hex(canonicalJson({ ids: proofTargets(list), assignment }))
+          : assignment;
+      const opened = nextCycle
+        ? held
+        : yield* reviewInputConditions(cycleId, held);
+      const plan = identity(opened);
+      return opened === held ? { plan } : { plan, inferred: identity(held) };
+    }
     const { statedIn, assignedIn = statedIn } = held;
-    // A named proof serves one recorded ID, even when two branches state the same words.
-    const ids = held.conditions.map((row) => row.conditionId).sort();
+    const ids = proofTargets(held);
     const assignment = yield* pinnedFiles(assignedIn);
     if (held.writtenAt === "cycle-open" && assignment) {
       // The original files preserve all headings, including repeats stored as one line.
       const original =
         statedIn === assignedIn ? assignment : yield* pinnedFiles(statedIn);
       if (original)
-        return sha256Hex(canonicalJson({ ids, original, assignment }));
+        return {
+          plan: sha256Hex(canonicalJson({ ids, original, assignment })),
+        };
     }
     // A later read states its lines without pinning the file.
     const lines = (rows: Conditions.StatedScope["outOfScope"]) =>
       rows.map(({ text, sourceRef }) => [sourceRef?.section, text]);
-    return sha256Hex(
-      canonicalJson({
-        ids,
-        assignment,
-        conditions: lines(held.conditions),
-        outOfScope: lines(held.outOfScope),
-        omitted: held.omitted,
-      }),
-    );
+    return {
+      plan: sha256Hex(
+        canonicalJson({
+          ids,
+          assignment,
+          conditions: lines(held.conditions),
+          outOfScope: lines(held.outOfScope),
+          omitted: held.omitted,
+        }),
+      ),
+    };
   });
 
 type ReviewBranch = {
@@ -815,12 +832,18 @@ const selectReviewCycle = (range: Range, target: ReviewBranch | undefined) =>
     if (bound !== undefined)
       return {
         cycle: { cycleId: bound, bound: true },
-        plan: target && (yield* localPlanIdentity(bound)),
+        plan: target && (yield* localPlanIdentity(bound)).plan,
       };
-    const plan = read && (yield* localPlanIdentity(read.cycleId, !read.open));
-    for (const cycleId of boundCycles)
-      if ((yield* localPlanIdentity(cycleId)) === plan)
-        return { cycle: { cycleId, bound: true }, plan };
+    const plan =
+      read && (yield* localPlanIdentity(read.cycleId, !read.open)).plan;
+    for (const cycleId of boundCycles) {
+      const known = yield* localPlanIdentity(cycleId);
+      if (
+        known.plan === plan ||
+        (plan !== undefined && known.inferred === plan)
+      )
+        return { cycle: { cycleId, bound: true }, plan: known.plan };
+    }
     if (read?.open)
       return { cycle: { cycleId: read.cycleId, bound: false }, plan };
     if (target?.sharedTips !== undefined) {

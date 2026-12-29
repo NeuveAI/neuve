@@ -48,11 +48,7 @@ export const cycleConditions = (ctx: RunContext["Service"]) =>
       const attached = (yield* Conditions.attachedFor(ctx.cycleId)).filter(
         (entry) => entry.cycleId < ctx.cycleId && ids.has(entry.conditionId),
       );
-      // What was in force as the cycle opened, read again once this cycle's review has inferred its
-      // own, so every Frame task of the cycle is offered the same lines.
-      const opened = inferredHere(ctx.cycleId, held)
-        ? yield* Conditions.inForce(ctx.cycleId, true)
-        : held;
+      const opened = yield* reviewInputConditions(ctx.cycleId, held);
       const offered = inferredEarlier(ctx.cycleId, opened)
         ? opened.conditions.map((entry) => entry.text)
         : [];
@@ -81,6 +77,15 @@ export const inferredHere = (
   cycleId: string,
   conditions: Pick<Conditions.InForce, "statedIn" | "writtenAt">,
 ) => conditions.statedIn === cycleId && conditions.writtenAt === "first-review";
+
+/** Admission and Frame use the same list, even after this review records its own answer. */
+export const reviewInputConditions = (
+  cycleId: string,
+  held: Conditions.InForce,
+) =>
+  inferredHere(cycleId, held)
+    ? Conditions.inForce(cycleId, true)
+    : Effect.succeed(held);
 
 /**
  * Whether the list in force was inferred by an earlier cycle's review: it is provisional, so this

@@ -39,7 +39,9 @@ Git identifies the base and head commits. Records compares the contents of the n
 
 If Neuve reads a file but cannot save a copy, Records retains its digest and reports the gap. A change to the text or a successful copy on the next read gets a fresh review.
 
-Proof that names a condition belongs to its recorded ID. When branches have identical checklists with distinct IDs, each gets its own review. When a branch keeps an earlier checklist and supplies a new assignment, the review depends on both. A later read can add a checklist without saving a new file. In that case the recorded wording, headings, exclusions and omission counts identify the list along with the IDs. A review’s own inferences cannot change its identity.
+Proof that names a condition belongs to its recorded ID. Branches with distinct IDs get separate reviews, even when an earlier review inferred the same words on both. A review’s own answer leaves its original request unchanged. A later read that carries that answer can still join the same job.
+
+When a branch keeps an earlier checklist and supplies a new assignment, the review depends on both. A later read can add a checklist without saving a new file. In that case the recorded wording, headings, exclusions and omission counts identify the list along with the IDs.
 
 ```mermaid
 stateDiagram-v2
