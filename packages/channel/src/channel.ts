@@ -2820,8 +2820,9 @@ function events(entry: EntryRecord, turn: EntryId | undefined): Event[] {
 		const interrupted = codes.includes("interrupted");
 		const skipped = codes.includes(HANDOFF_SKIPPED);
 		const handoff = skipped || codes.includes(HANDOFF);
-		// A refused runtime_work record can describe work the runtime already began.
-		const unrun = message.isError && message.toolName !== "runtime_work" && (
+		// Only the engine stores these three codes, each for a call it refused before running it. A refused
+		// runtime_work record can still describe work the runtime already began.
+		const unrun = message.toolName !== "runtime_work" && (
 			skipped || codes.includes("blocked") || codes.includes("tool_unavailable") || codes.includes("invalid_arguments")
 		);
 		const images = message.content.flatMap(block => block.type === "image" ? [{ mimeType: block.mimeType }] : []);

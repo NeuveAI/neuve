@@ -971,10 +971,10 @@ export type Event =
 		stopped?: boolean;
 		interrupted?: boolean;
 		handoff?: boolean;
-		/** Present only when the channel knows the call never began. Stops, runtime work records,
-		 * and older skipped commands can leave that unclear. If a plan is paused while a permission
-		 * request is open and the person allows it, the refusal comes during the call's own run
-		 * and the stored result looks like any other failure. */
+		/** Present only when the channel knows the call never began. Absent when the record cannot tell:
+		 * a stopped call, a command stopped while starting, a runtime's record of its own work, a skipped
+		 * command stored by an older version, or a call allowed while its plan was paused, which never
+		 * starts but is stored like a failure. */
 		unrun?: true;
 	}
 	/**

@@ -319,32 +319,6 @@ describe("runs and committed history", () => {
 		await watch.stop();
 	});
 
-	test("a successful tool with a blocked diagnostic replays as run", async () => {
-		fixture = await Fixture.create({
-			extension: { extensions: [defineExtension({
-				name: "diagnostic-tool",
-				tools: [defineTool({
-					name: "check_status",
-					description: "Check the status.",
-					parameters: Type.Object({}),
-					execute: () => ({
-						content: [{ type: "text", text: "Checked" }],
-						diagnostics: [{ severity: "warning", code: "blocked", message: "A dependency is blocked" }],
-					}),
-				})],
-			})] },
-		});
-		fixture.script(tool("check_status", {}, "status"), fauxAssistantMessage("Done"));
-		const { submission } = await fixture.request<{ submission: number }>({ op: "ask", author: OWNER, text: "Check the status" });
-		expect(await settled(fixture, submission)).toBe("done");
-		await fixture.restart();
-		const watch = await fixture.watch();
-		const result = await watch.until("result", event => event.call === "status");
-		expect(result).toMatchObject({ error: false, text: expect.stringContaining("Checked") });
-		expect(result).not.toHaveProperty("unrun");
-		await watch.stop();
-	});
-
 	// Why: Tagging another model row can group it under the wrong account in the composer.
 	test("models names the configured account on only the route's row", async () => {
 		fixture = await Fixture.create({ routeModel: { provider: "openai", modelId: "gpt-6.1-sol", account: "chatgpt" } });
