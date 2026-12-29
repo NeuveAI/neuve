@@ -31,9 +31,15 @@ describeAce("A live canvas", (use, ace) => {
 		const room = await page.tab.evaluate<number>(`[...document.querySelectorAll("[data-layout-tabs]")].at(-1).clientWidth`);
 		await page.size(800, 1280 - 2 * (room - 130));
 		await page.find("button", "All 1 tabs");
+		await page.tab.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "dark" }] });
 		await page.tab.send("Page.reload");
 		await page.find("tab", title);
 		await page.find("button", "All 1 tabs");
+		// The page behind Ace is lighter in dark, the colour of `--muted`, and would hide every fill of that colour.
+		await page.find("slider", "Kept free");
+		expect(await page.inside<string>(title, "getComputedStyle(document.body.lastElementChild).backgroundColor")).toBe(
+			await page.tab.evaluate<string>(`getComputedStyle(document.querySelector("iframe[title='${title}']").closest("section")).backgroundColor`),
+		);
 	}));
 
 	test("a change and a pointer in one window show in another, and a press that moves nothing is no change", use(async (first) => {
@@ -172,10 +178,19 @@ describeAce("A live canvas", (use, ace) => {
 				await mouse("mousePressed", x);
 				await mouse("mouseMoved", x + 60);
 				await first.wait("a tried value", async () => (await first.count(`${size} GB`)) === 0);
+				// The second window changes it meanwhile. Bringing that window to the front would end the drag, so its key is sent inside it.
+				for (const type of ["keydown", "keyup"])
+					await second.inside("Store", `document.querySelector("input[type=range]").dispatchEvent(new KeyboardEvent("${type}", { key: "ArrowRight", bubbles: true, cancelable: true }))`);
+				size++;
+				await second.text(`${size} GB`);
 				if (giveUp === "Escape") await first.key("Escape");
-				else await mouse("mouseMoved", x);
-				await first.text(`${size} GB`);
+				else {
+					// Another key's release is not the drag's end, and a hand comes back in many moves.
+					for (const type of ["rawKeyDown", "keyUp"]) await first.tab.send("Input.dispatchKeyEvent", { type, key: "Shift", code: "ShiftLeft", windowsVirtualKeyCode: 16 });
+					for (const to of [x + 9, x, x + 9, x]) await mouse("mouseMoved", to);
+				}
 				await mouse("mouseReleased", giveUp === "Escape" ? x + 60 : x);
+				await first.text(`${size} GB`);
 				await second.tab.front();
 				await second.press("slider", "Cache size");
 				await second.key("ArrowRight");
@@ -188,7 +203,7 @@ describeAce("A live canvas", (use, ace) => {
 				`[...document.querySelectorAll("section[aria-label=Store] [aria-hidden] > div")].some((pointer) => !pointer.hidden)`,
 			));
 			await first.tab.front();
-			expect(await changes(first)).toEqual(["Set the cache size to 22 GB", "Set the cache size to 21 GB", "Set the cache size to 20 GB", "Built it"]);
+			expect(await changes(first)).toEqual([24, 23, 22, 21, 20].map((to) => `Set the cache size to ${to} GB`).concat("Built it"));
 		})();
 	}));
 
@@ -199,37 +214,58 @@ describeAce("A live canvas", (use, ace) => {
 		await makeCanvas(page, ace(), `export default ({ React, Button, Input, Segmented, Slider, Switch }) => function Queue({ state, change, preview }) {
 			const h = React.createElement;
 			const set = (key, now) => [{ path: [key], now }];
-			return h("div", null,
-				h(Slider, { label: "Builds", value: state.builds, max: 8, onValueChange: (now) => preview(set("builds", now)), onValueCommit: (now) => change("Allowed " + now + " builds", set("builds", now)) }),
-				h(Segmented, { "aria-label": "Order", value: state.order, options: [{ value: "old", label: "Oldest" }, { value: "new", label: "Newest" }], onValueChange: (now) => change("Put the " + now + " first", set("order", now)) }),
+			const builds = (now) => [{ path: ["lane", "builds"], now }];
+			return h("div", { style: { width: 318 } },
+				state.lane && h(Slider, { label: "Builds", value: state.lane.builds, max: 8, onValueChange: (now) => preview(builds(now)), onValueCommit: (now) => change("Allowed " + now + " builds", builds(now)) }),
+				h(Segmented, { "aria-label": "Order", value: state.order, options: [{ value: "old", label: "Oldest first" }, { value: "new", label: "Newest first" }, { value: "large", label: "Largest first" }, { value: "small", label: "Smallest first" }], onValueChange: (now) => change("Put the " + now + " first", set("order", now)) }),
 				h(Switch, { "aria-label": "Paused", checked: state.paused, onCheckedChange: (now) => change("Set paused to " + now, set("paused", now)) }),
 				h(Input, { "aria-label": "Owner", value: state.owner, onValueChange: (now) => preview(set("owner", now)), onBlur: () => change("Made " + state.owner + " the owner", set("owner", state.owner)) }),
-				h(Button, { variant: "outline", onClick: () => change("Emptied the queue", set("left", 0)) }, "Empty"),
-				h("output", null, [state.builds, state.order, state.paused, state.owner, state.left].join(", ")));
-		}`, "Lanes", { builds: 2, order: "old", paused: false, owner: "Ana", left: 5 });
+				h(Button, { variant: "outline", onClick: () => change("Closed the lane", set("lane")) }, "Close"),
+				h("output", null, [state.lane?.builds ?? "closed", state.order, state.paused, state.owner].join(", ")));
+		}`, "Lanes", { lane: { builds: 2 }, order: "old", paused: false, owner: "Ana" });
 		await page.press("slider", "Builds");
 		await page.hold("ArrowRight");
-		await page.text("6, old, false, Ana, 5");
+		await page.text("6, old, false, Ana");
 		await page.key("Tab");
-		await page.focuses("radio", "Oldest");
+		await page.focuses("radio", "Oldest first");
 		await page.key("ArrowRight");
-		await page.focuses("radio", "Newest");
+		await page.focuses("radio", "Newest first");
 		await page.key("Tab");
 		await page.focuses("switch", "Paused");
 		await page.key("Space");
-		await page.text("6, new, true, Ana, 5");
+		await page.text("6, new, true, Ana");
 		await page.key("Tab");
 		await page.focuses("textbox", "Owner");
 		// The canvas is as narrow as a phone here, and only a finger needs the larger text.
 		expect(await page.inside("Lanes", `getComputedStyle(document.querySelector("input[aria-label=Owner]")).fontSize`)).toBe("12px");
 		await page.type("Ines");
-		await page.text("6, new, true, Ines, 5");
+		await page.text("6, new, true, Ines");
 		await page.key("Tab");
-		await page.focuses("button", "Empty");
+		await page.focuses("button", "Close");
 		await page.key("Space");
-		await page.text("6, new, true, Ines, 0");
+		await page.text("closed, new, true, Ines");
 		await page.rest();
-		expect(await changes(page)).toEqual(["Emptied the queue", "Made Ines the owner", "Set paused to true", "Put the new first", "Allowed 6 builds", "Built it"]);
+		expect(await changes(page)).toEqual(["Closed the lane", "Made Ines the owner", "Set paused to true", "Put the new first", "Allowed 6 builds", "Built it"]);
+		// Four options need two lines in the width a 350px canvas leaves, and their words stay in the box.
+		expect(await page.inside<number>("Lanes", `(() => {
+			const words = document.createRange();
+			const group = document.querySelector("[role=radiogroup]");
+			words.selectNodeContents(group.querySelector("[role=radio]:nth-last-of-type(1)"));
+			return words.getBoundingClientRect().bottom - group.getBoundingClientRect().bottom;
+		})()`)).toBeLessThan(0);
+
+		// A value removed under a held key comes back as it was, without what was tried on it. A click would let go of the key.
+		const redo = () => page.tab.evaluate(`document.querySelector("section[aria-label=Lanes] button[aria-label=Redo]").click()`);
+		await page.press("button", "Undo");
+		await page.press("slider", "Builds");
+		const right = { key: "ArrowRight", code: "ArrowRight", windowsVirtualKeyCode: 39 };
+		await page.tab.send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...right });
+		await page.text("7, new, true, Ines");
+		await redo();
+		await page.text("closed, new, true, Ines");
+		await page.tab.send("Input.dispatchKeyEvent", { type: "keyUp", ...right });
+		await page.press("button", "Undo");
+		await page.text("6, new, true, Ines");
 	}));
 
 	// Ace's own guard can't see into the frame, and Chrome opens the link in a tab over Ace.

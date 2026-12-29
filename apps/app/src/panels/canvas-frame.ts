@@ -72,10 +72,12 @@ function connect(port: MessagePort) {
 	const tell = (message: FromFrame) => port.postMessage(JSON.stringify(message));
 	const fail = (cause: unknown) => tell({ kind: "error", text: cause instanceof Error ? cause.message : String(cause) });
 	let archived = false;
-	// A value put back to what everyone has is no longer tried, so that others' later changes show.
+	/** What everyone had when the pointer, and when a key, went down, until it is lifted. */
+	const began: { pointer?: Panel["state"]; key?: Panel["state"] } = {};
+	// A value put back to where it began, or to what everyone has, is no longer tried, so that others' changes show.
 	const preview = (ops: RequestedOp[]) => {
-		const state = store.get(held);
-		if (!archived) store.set(tried, equal(applied(state, ops), state) ? [] : ops);
+		const back = [store.get(held), began.pointer, began.key].some((state) => state && equal(applied(state, ops), state));
+		if (!archived) store.set(tried, back ? [] : ops);
 	};
 	const change = (text: string, ops: RequestedOp[]) => {
 		if (archived) return;
@@ -85,7 +87,7 @@ function connect(port: MessagePort) {
 	};
 
 	const body = document.createElement("div");
-	body.className = "fixed inset-0 overflow-auto";
+	body.className = "fixed inset-0 overflow-auto bg-background";
 	const box = document.createElement("div");
 	// A canvas is often as narrow as a phone, where a field takes the larger text only a finger needs.
 	box.className = "min-h-full p-4 text-ui tabular-nums not-touch:[&_input]:text-xs/relaxed";
@@ -107,6 +109,14 @@ function connect(port: MessagePort) {
 		}
 	};
 
+	addEventListener("pointerdown", () => {
+		began.pointer = store.get(held);
+	}, true);
+	addEventListener("keydown", () => {
+		began.key ??= store.get(held);
+	}, true);
+	for (const type of ["pointerup", "lostpointercapture"]) addEventListener(type, () => delete began.pointer);
+	for (const type of ["keyup", "blur"]) addEventListener(type, () => delete began.key);
 	document.addEventListener("dragover", refuseLink);
 	body.addEventListener("pointerover", ({ target }) => {
 		if (target instanceof Element) tell({ kind: "part", part: target.closest<HTMLElement>("[data-part]")?.dataset.part });
@@ -135,6 +145,8 @@ function connect(port: MessagePort) {
 			else document.documentElement.setAttribute(name, value);
 		}
 		if (data.state) store.set(held, data.state);
+		// What was tried on a value now removed must not come back with it.
+		if (store.get(shown) === store.get(held)) store.set(tried, []);
 		if (data.archived !== undefined) archived = data.archived;
 		if (archived) store.set(tried, []);
 		if (data.parts) {

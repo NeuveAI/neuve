@@ -24,7 +24,7 @@ function Slider({ label, className, ...props }:
 			{...props}
 		>
 			<div className="flex justify-between gap-2">
-				<span className="min-w-0 font-medium">{label}</span>
+				<span className="min-w-0 font-medium wrap-anywhere">{label}</span>
 				<SliderValue className="shrink-0 tabular-nums" />
 			</div>
 			<SliderControl className="flex h-5 touch:h-touch items-center">
