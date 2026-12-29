@@ -55,7 +55,7 @@ export function install(registry: Registry, extension: Omit<ChannelExtension, "a
 			...tool,
 			async execute(args, api, context) {
 				// Pi re-enters execute directly when recovering an interrupted replay-safe tool.
-				const text = await reason(tool.name, api.conversationId, context);
+				const text = await reason(registration.name, api.conversationId, context);
 				if (text) return { content: [{ type: "text", text }], isError: true };
 				return tool.execute(args, api, context);
 			},
