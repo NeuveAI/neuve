@@ -355,11 +355,10 @@ export class Page {
 	 * What is wrong for a finger with each button, link, summary, select, switch, radio, checkbox, tab,
 	 * menu item and option shown `within` an element: under 44px, or something else where a finger lands
 	 * on it or at the middle of an edge of the 44px around that. A label that presses its control is part
-	 * of it. Judged by size alone: what its scroller can still bring into view, and a control that takes
-	 * no press now, when the browser lets presses through it. Not judged: a link in a sentence, what is
-	 * inert, and a container that asks for a mouse's sizes. Never looked at: text fields, sliders,
-	 * separators that resize, and anything in a frame, as in a live canvas, or in a shadow root, as in the
-	 * emoji picker. Says so when it found nothing wrong and nothing in view to judge.
+	 * of it. Judged by size alone: what its scroller can still bring into view. Not judged: a link in a
+	 * sentence, what is inert, and a container that asks for a mouse's sizes. Never looked at: text
+	 * fields, sliders, separators that resize, and anything in a frame, as in a live canvas, or in a
+	 * shadow root, as in the emoji picker. Says so when it found nothing wrong and nothing in view to judge.
 	 */
 	missed(within = "body"): Promise<string[]> {
 		return this.tab.evaluate(`(() => {
@@ -389,19 +388,24 @@ export class Page {
 				const boxes = seen.map((part) => part.getBoundingClientRect());
 				const left = Math.min(...boxes.map((box) => box.left)), right = Math.max(...boxes.map((box) => box.right));
 				const top = Math.min(...boxes.map((box) => box.top)), bottom = Math.max(...boxes.map((box) => box.bottom));
-				const name = (each.ariaLabel || each.ariaLabelledByElements?.[0]?.textContent || seen.at(-1).innerText).trim().slice(0, 40) || each.localName;
+				const name = (each.ariaLabel || each.ariaLabelledByElements?.[0]?.textContent || seen.at(-1).innerText || "").trim().slice(0, 40) || each.localName;
 				if (right - left < FINGER || bottom - top < FINGER) return [name + " is " + Math.floor(right - left) + "×" + Math.floor(bottom - top)];
 				if (scrolledOut(each, { left, top, right, bottom })) return [];
 				judged++;
-				// A control that takes no press now may let the point through to what is behind it.
-				if (each.matches(":disabled, [aria-disabled=true]") && getComputedStyle(each).pointerEvents === "none") return [];
 				const x = boxes[0].left + boxes[0].width / 2, y = boxes[0].top + boxes[0].height / 2, reach = FINGER / 2 - 1;
 				// A small control by the end of its label takes the finger further in.
 				const midX = Math.min(Math.max(x, left + FINGER / 2), right - FINGER / 2), midY = Math.min(Math.max(y, top + FINGER / 2), bottom - FINGER / 2);
-				return [[x, y], [midX - reach, midY], [midX + reach, midY], [midX, midY - reach], [midX, midY + reach]].flatMap(([atX, atY]) => {
-					const hit = document.elementFromPoint(atX, atY);
-					return pressed.includes(hit?.closest(controls + ", label")) ? [] : [name + " is covered at " + Math.round(atX - x) + "," + Math.round(atY - y) + " by " + (hit ? hit.closest("button, a, [data-slot]")?.ariaLabel || hit.className || hit.localName : "the window's edge")];
-				});
+				// A control that takes no press now may let the points through, so it takes them while it is judged.
+				const { pointerEvents } = each.style;
+				if (each.matches(":disabled, [aria-disabled=true]")) each.style.pointerEvents = "auto";
+				try {
+					return [[x, y], [midX - reach, midY], [midX + reach, midY], [midX, midY - reach], [midX, midY + reach]].flatMap(([atX, atY]) => {
+						const hit = document.elementFromPoint(atX, atY);
+						return pressed.includes(hit?.closest(controls + ", label")) ? [] : [name + " is covered at " + Math.round(atX - x) + "," + Math.round(atY - y) + " by " + (hit ? hit.closest("button, a, [data-slot]")?.ariaLabel || hit.className || hit.localName : "the window's edge")];
+					});
+				} finally {
+					each.style.pointerEvents = pointerEvents;
+				}
 			});
 			return judged || wrong.length ? wrong : ["Nothing to press in " + within];
 		})()`);
