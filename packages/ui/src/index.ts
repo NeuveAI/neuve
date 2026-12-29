@@ -41,7 +41,7 @@ export {
 export { QuestionInput } from "./components/requests/question-input";
 export { NOT_ALLOWED_TO_APPROVE, PlanActionsProvider } from "./components/requests/plan";
 export { BuildActionsProvider } from "./components/requests/build";
-export { CanvasBar, type CanvasChangeView, CanvasPointer } from "./components/canvas/canvas";
+export { CanvasAsk, CanvasBar, type CanvasChangeView, CanvasCompare, CanvasPointer, CanvasStrip } from "./components/canvas/canvas";
 export { CanvasOpenProvider } from "./components/requests/canvas";
 export { AgentLine, AgentModelProvider } from "./components/agents/agents";
 export { PlanView, type PlanViewProps } from "./components/plan/plan-view";

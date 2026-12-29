@@ -1,10 +1,11 @@
-import type { ComponentPropsWithRef, ReactNode } from "react";
+import { type ComponentPropsWithRef, type ReactNode, memo, useEffect, useEffectEvent, useLayoutEffect, useRef } from "react";
 
-import { IconHistory, IconPointer, IconRedo, IconUndo } from "../../icons";
+import { IconHistory, IconPoint, IconPointer, IconRedo, IconUndo } from "../../icons";
 import { cn } from "../../lib/utils";
 import { Button } from "../../ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "../../ui/popover";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../../ui/tooltip";
+import { ComposerSubmit } from "../composer/composer-submit";
 import { Facepile } from "../facepile/facepile";
 
 /** One line of a canvas's changes. */
@@ -14,6 +15,8 @@ export type CanvasChangeView = {
 	avatar?: string;
 	text: string;
 	time: string;
+	/** Who kept it, when an agent suggested it. */
+	keptBy?: string;
 	/** Who took it back, once someone has. */
 	undoneBy?: string;
 	/** The newest change still in effect. */
@@ -32,11 +35,21 @@ export type CanvasBarProps = {
 	changes: CanvasChangeView[];
 	/** Goes back to how the canvas was right after a change. Absent when the canvas cannot be changed. */
 	onBack?: (id: string) => void;
+	/** Absent where nobody can ask. */
+	point?: PointToggleProps;
 };
 
-function Tip({ tip, children }: { tip: string; children: ReactNode }) {
+type PointToggleProps = {
+	/** Whether the next press picks a part to ask about. */
+	on: boolean;
+	unavailable: string | null;
+	/** Turns it on or off, told whether by keyboard. The same function each time, so that a change to the canvas draws nothing here. */
+	onToggle: (byKeyboard: boolean) => void;
+};
+
+function Tip({ tip, disabled, children }: { tip: string; disabled?: boolean; children: ReactNode }) {
 	return (
-		<Tooltip>
+		<Tooltip disabled={disabled}>
 			<TooltipTrigger render={<span className="inline-flex shrink-0">{children}</span>} />
 			<TooltipContent>{tip}</TooltipContent>
 		</Tooltip>
@@ -51,10 +64,30 @@ function Step({ label, step, children }: { label: string; step?: CanvasStep; chi
 	);
 }
 
-/** The bar over a live canvas: its title, Undo, Redo, and the list of its changes. */
-export function CanvasBar({ title, undo, redo, changes, onBack }: CanvasBarProps) {
+const PointToggle = memo(function PointToggle({ on, unavailable, onToggle }: PointToggleProps) {
 	return (
-		<header className="touch:[--focus-offset:-2px] flex h-10 touch:h-auto shrink-0 items-center gap-1 border-b border-border pr-2 pl-4">
+		<Tip tip="Point at something and ask about it" disabled={!!unavailable}>
+			<Button
+				variant="ghost"
+				size="sm"
+				aria-label="Point"
+				aria-pressed={on}
+				unavailable={unavailable}
+				className="aria-pressed:bg-foreground! aria-pressed:text-background! [&_svg]:size-3.5!"
+				// A press from the keyboard is a click that no pointer made.
+				onClick={({ detail }) => onToggle(!detail)}
+			>
+				<IconPoint aria-hidden />
+				<span className="@max-md/bar:hidden">Point</span>
+			</Button>
+		</Tip>
+	);
+});
+
+/** The bar over a live canvas: its title, Undo, Redo, the list of its changes, and Point. */
+export function CanvasBar({ title, undo, redo, changes, onBack, point }: CanvasBarProps) {
+	return (
+		<header className="@container/bar touch:[--focus-offset:-2px] flex h-10 touch:h-auto shrink-0 items-center gap-1 border-b border-border pr-2 pl-4">
 			<h2 className="min-w-0 flex-1 truncate text-sm font-medium">{title}</h2>
 			<Step label="Undo" step={undo}><IconUndo aria-hidden /></Step>
 			<Step label="Redo" step={redo}><IconRedo aria-hidden /></Step>
@@ -75,6 +108,7 @@ export function CanvasBar({ title, undo, redo, changes, onBack }: CanvasBarProps
 							<Facepile avatars={[{ src: change.avatar, alt: change.name }]} />
 							<span className="min-w-0 flex-1">
 								{change.undoneBy ? <s>{change.text}</s> : change.text}
+								{change.keptBy && <span className="block text-xs leading-4">Kept by {change.keptBy}</span>}
 								{change.undoneBy && <span className="block text-xs leading-4">Undone by {change.undoneBy}</span>}
 							</span>
 							<time className="shrink-0 text-xs leading-5">{change.time}</time>
@@ -82,7 +116,169 @@ export function CanvasBar({ title, undo, redo, changes, onBack }: CanvasBarProps
 					))}
 				</PopoverContent>
 			</Popover>
+			{point && <PointToggle {...point} />}
 		</header>
+	);
+}
+
+type CanvasStripProps = {
+	/** Names the strip to assistive technology. */
+	label: string;
+	/** Whose words these are. */
+	name: string;
+	avatar?: string;
+	text: string;
+	/** Why the last press did nothing. */
+	error?: string;
+	onEscape?: () => void;
+	/** Where the keyboard goes when the strip closes with it inside. */
+	returnFocus: () => HTMLElement | null;
+	/** The buttons, with the filled one last. */
+	children: ReactNode;
+};
+
+/** Words under a live canvas that wait for a person's press. Where the words are longer than there is room for, they scroll and the buttons stay in view. */
+export function CanvasStrip({ label, name, avatar, text, error, onEscape, returnFocus, children }: CanvasStripProps) {
+	const strip = useRef<HTMLDivElement>(null);
+	useReturnFocus(strip, returnFocus);
+	return (
+		<div
+			ref={strip}
+			role="group"
+			aria-label={label}
+			className="flex flex-wrap items-center justify-end gap-x-3 border-t border-(--edge) bg-(--nv-agt-tint) pr-3 pl-4 text-sm leading-5 text-foreground"
+			onKeyDown={(event) => {
+				if (event.key !== "Escape" || event.defaultPrevented || !onEscape) return;
+				event.preventDefault();
+				onEscape();
+			}}
+		>
+			<div className="flex min-w-0 flex-[999_1_14rem] items-start gap-2.5 py-2">
+				<Facepile avatars={[{ src: avatar, alt: name }]} />
+				<div className="min-w-0 flex-1">
+					<p className="font-medium text-pretty wrap-anywhere whitespace-pre-wrap">{text}</p>
+					{error && <p className="text-xs leading-4 wrap-anywhere text-destructive">{error}</p>}
+				</div>
+			</div>
+			{/* Below the words they fill the row, so that nothing scrolls past beside them. */}
+			<div className="sticky bottom-0 flex grow flex-wrap justify-end gap-2 bg-(--nv-agt-tint) py-2">{children}</div>
+		</div>
+	);
+}
+
+/** Gives the keyboard to `to` when what holds it leaves the page. */
+function useReturnFocus(from: { current: HTMLElement | null }, to: () => HTMLElement | null) {
+	const leave = useEffectEvent((element: HTMLElement | null) => {
+		if (element?.contains(document.activeElement)) to()?.focus({ preventScroll: true });
+	});
+	useLayoutEffect(() => {
+		const element = from.current;
+		return () => leave(element);
+	}, [from]);
+}
+
+/** Shows what was there for as long as it is held, by a pointer or by Space or Enter. */
+export function CanvasCompare({ held, onHold }: { held: boolean; onHold: (held: boolean) => void }) {
+	const drop = () => onHold(false);
+	const left = useEffectEvent(drop);
+	// WebKit gives a pressed button no focus, so only the window tells it that the person left.
+	useEffect(() => {
+		const leave = () => left();
+		addEventListener("blur", leave);
+		return () => removeEventListener("blur", leave);
+	}, []);
+	return (
+		<Tooltip>
+			<TooltipTrigger
+				render={
+					<Button
+						variant="ghost"
+						aria-pressed={held}
+						className="touch-none [-webkit-touch-callout:none]"
+						onPointerDown={({ button, currentTarget, pointerId }) => {
+							if (button) return;
+							// A touch keeps its target when the finger leaves it, and leaving ends this.
+							if (currentTarget.hasPointerCapture(pointerId)) currentTarget.releasePointerCapture(pointerId);
+							onHold(true);
+						}}
+						onPointerUp={drop}
+						onPointerLeave={drop}
+						onPointerCancel={drop}
+						onBlur={drop}
+						onContextMenu={(event) => event.preventDefault()}
+						onKeyDown={(event) => {
+							if (event.key !== " " && event.key !== "Enter") return;
+							event.preventDefault();
+							if (!event.repeat) onHold(true);
+						}}
+						// Any key: macOS reports no release of a key while Command is held.
+						onKeyUp={drop}
+					>
+						Compare
+					</Button>
+				}
+			/>
+			<TooltipContent>Hold to see what was there</TooltipContent>
+		</Tooltip>
+	);
+}
+
+type CanvasAskProps = {
+	part: string;
+	/** The press that picked the part. Each new one brings the keyboard to the box. */
+	pick: object;
+	/** Where the part is in the window, read again while the box is open. */
+	at: () => { x: number; y: number; width: number; height: number };
+	text: string;
+	onText: (text: string) => void;
+	sending: boolean;
+	error?: string;
+	onSend: () => void;
+	onClose: () => void;
+	returnFocus: () => HTMLElement | null;
+};
+
+/** The box beside a part of a live canvas that asks about it. Only Escape and sending close it, so a press elsewhere loses no words. */
+export function CanvasAsk({ part, pick, at, text, onText, sending, error, onSend, onClose, returnFocus }: CanvasAskProps) {
+	const box = useRef<HTMLDivElement>(null);
+	const field = useRef<HTMLTextAreaElement>(null);
+	const label = `Ask about ${part}`;
+	const empty = !text.trim();
+	useReturnFocus(box, returnFocus);
+	useEffect(() => field.current?.focus({ preventScroll: true }), [pick]);
+	return (
+		<Popover open dismissible={false} onDismissAttempt={({ reason }) => reason === "escape-key" && onClose()}>
+			<PopoverContent
+				align="start"
+				sideOffset={10}
+				anchor={{ getBoundingClientRect: at }}
+				ref={box}
+				aria-label={label}
+				className="w-80 max-w-[calc(100vw-1rem)] rounded-xl p-1.5 pl-3"
+			>
+				<div className="flex items-end gap-1.5">
+					<textarea
+						ref={field}
+						rows={1}
+						aria-label={label}
+						placeholder={label}
+						value={text}
+						readOnly={sending}
+						className="field-sizing-content max-h-32 min-w-0 flex-1 resize-none bg-transparent py-1 text-sm leading-5 wrap-anywhere outline-none placeholder:text-(--nv-ink-2) touch:py-3 touch:text-base touch:leading-5"
+						onChange={(event) => onText(event.target.value)}
+						onKeyDown={(event) => {
+							const { isComposing, keyCode } = event.nativeEvent;
+							// WebKit ends a composition before it reports the key that ended it, and only 229 still marks that key.
+							if (event.key !== "Enter" || event.shiftKey || isComposing || keyCode === 229) return;
+							event.preventDefault();
+							if (!empty && !sending) onSend();
+						}}
+					/>
+					<ComposerSubmit empty={false} busy={sending} busyLabel="Sending" disabled={empty} className="shrink-0 touch:size-touch" onSend={onSend} />
+				</div>
+				{error && <p role="alert" className="pr-1.5 pb-1 text-xs leading-4 wrap-anywhere text-destructive">{error}</p>}
+			</PopoverContent>
+		</Popover>
 	);
 }
 

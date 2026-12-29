@@ -16,9 +16,12 @@ const SUMMARY = "Completed the scripted work.";
 
 /**
  * Has the agent make a canvas in the channel shown, and waits until its card has stopped moving: the
- * turn's summary shows, and its steps have folded away. Each canvas in a channel needs a title of its own.
+ * turn's summary shows, and its steps have folded away. Each canvas in a channel needs a title of its own. Answers the canvas's id.
  */
-export async function makeCanvas(page: Page, ace: Ace, source = FLOOR, title = "Floor", state: object = { floor: 50 }): Promise<void> {
+export async function makeCanvas(page: Page, ace: Ace, source = FLOOR, title = "Floor", state: object = { floor: 50 }): Promise<string> {
+	// The window remembers which canvases are open in its tabs.
+	const open = () => page.tab.evaluate<string[]>("JSON.stringify({ ...localStorage }).match(/[0-9a-f]{8}-[0-9a-f-]{27}/g) ?? []");
+	const before = await open();
 	ace.play([
 		{ tool: "live_canvas", args: { title, source, state }, id: `make-${title}` },
 		{ text: `Made ${title}` },
@@ -33,4 +36,14 @@ export async function makeCanvas(page: Page, ace: Ace, source = FLOOR, title = "
 		const turn = document.body.innerText.split(${JSON.stringify(`Made ${title}`)})[0].split("\\n go\\n").at(-1);
 		return turn.includes(${JSON.stringify(SUMMARY)}) && !turn.includes("Used 1 tool");
 	})()`));
+	return page.wait("the new canvas, remembered", async () => (await open()).find((id) => !before.includes(id)));
+}
+
+/** Has the agent suggest values for a canvas, and waits until it has finished. */
+export async function suggest(page: Page, ace: Ace, id: string, text: string, ops: object[], turn: string): Promise<void> {
+	ace.play([{ tool: "live_canvas", args: { id, change: { suggest: true, text, ops } }, id: `suggest-${turn}` }, { text: `Suggested ${turn}` }]);
+	await page.press("textbox", "Message");
+	await page.type("go");
+	await page.press("button", "Send");
+	await page.text(`Suggested ${turn}`);
 }

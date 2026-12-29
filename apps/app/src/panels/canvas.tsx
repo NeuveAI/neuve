@@ -6,33 +6,36 @@ import {
 	type RequestedOp,
 	requestedOpsSchema,
 	stateOps,
+	type Suggestion,
 	takenBack,
 } from "@ace/channel/panel-change";
 import { isAgent } from "@ace/channel/protocol";
-import { CanvasBar, type CanvasChangeView, CanvasPointer, toast } from "@ace/ui";
+import { Button, CanvasAsk, CanvasBar, type CanvasChangeView, CanvasCompare, CanvasPointer, CanvasStrip, toast } from "@ace/ui";
 import { useLocalAtom } from "@ace/ui/local-atom";
 import { randomId } from "@ace/ui/random-id";
 import { recordTime } from "@ace/ui/time";
-import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef } from "react";
+import { type RefObject, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef } from "react";
 
 import { useAgentAvatar } from "../agent-avatar";
-import { agentAuthors } from "../build-card";
+import { agentAuthors, readOnly } from "../build-card";
 import { useDetail } from "../details";
 import { host } from "../host";
 import { peopleFact, useHostFact } from "../host-facts";
-import { githubPicture } from "../hosted";
+import { agentError, githubPicture } from "../hosted";
 import {
+	type Asked,
 	askChange,
 	backStep,
 	redoStep,
 	type Step,
+	suggestedState,
 	undoStep,
 	usePanel,
 	usePointers,
 	WINDOW,
 } from "../panel-state";
 import { panelAuthor } from "../timeline";
-import type { ToFrame } from "./canvas-frame";
+import type { Place, ToFrame } from "./canvas-frame";
 import { Note } from "./note";
 
 /** How often a resting pointer says it is still there. */
@@ -40,10 +43,28 @@ const RESTING = 3000;
 /** The attributes of the page's root element that carry its theme. */
 const THEME = ["class", "style", "data-theme"];
 const RequestedOpsSchema = requestedOpsSchema();
+/**
+ * What a frame's page adds to the app's styles. Webfonts are refused to an opaque origin, so it uses the
+ * system's. The name of the part pointed at hangs on the part, or in a corner where a browser cannot
+ * hang it. While a suggestion waits, its Keep is the one filled button.
+ */
+const FRAME_STYLES = `
+:root { --font-sans: system-ui, sans-serif; --font-mono: ui-monospace, monospace; }
+[data-pointing] * { cursor: crosshair !important; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+[data-pointing] :disabled { pointer-events: auto !important; }
+:where([data-pointed]) { border-radius: 4px; }
+[data-pointed] { anchor-name: --pointed; outline: 2px solid var(--foreground) !important; outline-offset: 2px !important; }
+#pointed { position: fixed; left: 8px; top: 8px; }
+[data-pointing=asking] #pointed { display: none; }
+@supports (left: anchor(--pointed left)) {
+	#pointed { left: anchor(--pointed left, 8px); top: auto; bottom: anchor(--pointed top, calc(100% - 32px)); margin-block: 6px; position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline, --inside; }
+}
+@position-try --inside { left: 8px; top: 8px; bottom: auto; }
+[data-suggested] button.bg-primary:not(:disabled) { background: var(--background) !important; color: var(--foreground) !important; box-shadow: var(--shadow-button-neutral) !important; }
+`;
 
 type Props = { channel: string; id: string; user: string };
 type Value = RequestedOp["now"];
-type Point = { x: number; y: number };
 
 const theme = () => Object.fromEntries(THEME.map((name) => [name, document.documentElement.getAttribute(name)]));
 const tell = (port: MessagePort | undefined, message: ToFrame) => port?.postMessage(message);
@@ -75,30 +96,30 @@ function frameDocument(): string {
 		copy.removeAttribute("crossorigin");
 		return copy;
 	});
-	// Webfonts are refused to an opaque origin, so the frame uses the system fallbacks; last, to win over the app's styles.
-	const fonts = page.createElement("style");
-	fonts.textContent = ":root { --font-sans: system-ui, sans-serif; --font-mono: ui-monospace, monospace; }";
-	page.head.append(policy, ...styles, fonts);
+	// Last, to win over the app's styles.
+	const own = page.createElement("style");
+	own.textContent = FRAME_STYLES;
+	page.head.append(policy, ...styles, own);
 	page.body.append(script);
 	return `<!doctype html>${page.documentElement.outerHTML}`;
 }
 
-/** Where the frame says each named part is, in its own viewport. */
-function readPoints(value: Value): Map<string, Point> {
-	const points = new Map<string, Point>();
-	if (!Array.isArray(value)) return points;
-	for (const point of value) {
-		if (!isRecord(point)) continue;
-		const { part, x, y } = point;
-		if (typeof part === "string" && typeof x === "number" && typeof y === "number") points.set(part, { x, y });
-	}
-	return points;
+/** A named part and where the frame says it is, in its own viewport. */
+function readPlace(value: Value): Place[] {
+	if (!isRecord(value)) return [];
+	const { part, x, y, width, height } = value;
+	return part && typeof part === "string" && typeof x === "number" && typeof y === "number" && typeof width === "number" && typeof height === "number"
+		? [{ part, x, y, width, height }]
+		: [];
 }
 
-/** Shows the change here at once and asks the channel to keep it; a refusal takes it away again. */
-function ask({ channel, id: panel, user }: Props, asked: RequestedChange & { text: string }) {
+/**
+ * Shows the change here at once and asks the channel to keep it; a refusal takes it away again.
+ * `line` is what its line says of who made it, when that is not only this person.
+ */
+function ask({ channel, id: panel, user }: Props, asked: RequestedChange & Pick<Asked, "text" | "settles">, line?: Pick<Asked, "by" | "keptBy">) {
 	const change = randomId();
-	const { drop } = askChange(panel, { id: change, by: user, at: Date.now(), ...asked });
+	const { drop } = askChange(panel, { id: change, by: user, at: Date.now(), ...asked, ...line });
 	const refused = (description: string) => {
 		drop();
 		toast.error("Could not make the change", { description });
@@ -116,7 +137,7 @@ function ask({ channel, id: panel, user }: Props, asked: RequestedChange & { tex
 }
 
 /** Tells the other windows which named part of the canvas this window's pointer is on, each time it is called with one. */
-function pointing({ channel, id, user }: Props): (part?: string) => void {
+function sharePointer({ channel, id, user }: Props): (part?: string) => void {
 	let part: string | undefined;
 	let resting: ReturnType<typeof setInterval> | undefined;
 	const send = () =>
@@ -131,23 +152,42 @@ function pointing({ channel, id, user }: Props): (part?: string) => void {
 	};
 }
 
-type DrawingProps = Props & Pick<Panel, "title" | "source" | "state"> & { archived: boolean; name: (author: string) => string };
+/** A question about a part, from the press that picked it until it is sent. */
+type Question = { place: Place; text: string; sending?: boolean; error?: string };
+
+type DrawingProps = Props & Pick<Panel, "title" | "source" | "state"> & {
+	/** The values without the open suggestion, while there is one. */
+	stored?: Panel["state"];
+	archived: boolean;
+	name: (author: string) => string;
+	frame: RefObject<HTMLIFrameElement | null>;
+	pointing: boolean;
+	question?: Question;
+	onQuestion: (question: Question) => void;
+	onSend: () => void;
+	/** Escape, pressed in the frame or in the box beside a part. */
+	onEscape: () => void;
+	/** The canvas offers words to send. */
+	onStart: (text: string) => void;
+};
 
 /**
  * Runs a canvas's source in a sandboxed frame, with the other windows' pointers over it.
  * An error in it ends there until its values next change.
  */
-function Drawing({ channel, id, user, title, source, state, archived, name }: DrawingProps) {
-	const frame = useRef<HTMLIFrameElement>(null);
+function Drawing({
+	channel, id, user, title, source, state, stored, archived, name, frame, pointing, question, onQuestion, onSend, onEscape, onStart,
+}: DrawingProps) {
 	const page = useMemo(frameDocument, []);
 	const [port, setPort] = useLocalAtom<MessagePort | undefined>(() => undefined);
-	const [points, setPoints] = useLocalAtom<Map<string, Point>>(() => new Map());
+	const [points, setPoints] = useLocalAtom<Map<string, Place>>(() => new Map());
 	const [error, setError] = useLocalAtom<string | undefined>(() => undefined);
 	// Replaced after each change the frame asks for, which is always answered with the state that holds.
 	const [answer, setAnswer] = useLocalAtom<object>(() => ({}));
 	const stopped = error !== undefined;
 	const others = usePointers(id);
-	const parts = JSON.stringify([...new Set(others.map(([, { part }]) => part))]);
+	const picked = question?.place.part;
+	const parts = JSON.stringify([...new Set([...others.map(([, { part }]) => part), ...(picked ? [picked] : [])])]);
 
 	const hear = useEffectEvent((data: string, point: (part?: string) => void) => {
 		const message: Value = JSON.parse(data);
@@ -156,13 +196,21 @@ function Drawing({ channel, id, user, title, source, state, archived, name }: Dr
 		if (kind === "change") {
 			const ops = RequestedOpsSchema.safeParse(message.ops).data;
 			const same = ({ path, now }: RequestedOp) =>
-				equal(path.reduce<Value>((value, key) => isRecord(value) ? value[key] : undefined, state), now);
+				[state, stored ?? state].every((state) => equal(path.reduce<Value>((value, key) => isRecord(value) ? value[key] : undefined, state), now));
 			if (!archived && typeof text === "string" && ops && !ops.every(same)) ask({ channel, id, user }, { text, ops: stateOps(ops) });
 			setAnswer({});
 		} else if (kind === "part") {
 			point(typeof part === "string" ? part : undefined);
 		} else if (kind === "points") {
-			setPoints(readPoints(message.points));
+			setPoints(new Map((Array.isArray(message.points) ? message.points : []).flatMap(readPlace).map((place) => [place.part, place])));
+		} else if (kind === "pick") {
+			const [place] = readPlace(message);
+			// Words already typed stay for the part picked instead.
+			if (place && pointing && !question?.sending) onQuestion({ place, text: question?.text ?? "" });
+		} else if (kind === "escape") {
+			onEscape();
+		} else if (kind === "start") {
+			if (!archived && typeof text === "string" && text.trim()) onStart(text);
 		} else if (kind === "error") {
 			setError(typeof text === "string" ? text : "Unknown error");
 		}
@@ -172,7 +220,7 @@ function Drawing({ channel, id, user, title, source, state, archived, name }: Dr
 	useLayoutEffect(() => {
 		const element = frame.current;
 		if (!element) return;
-		const point = pointing({ channel, id, user });
+		const point = sharePointer({ channel, id, user });
 		let opened: MessagePort | undefined;
 		const load = () => {
 			// Only the first load is the page given here; a later one is somewhere the module went.
@@ -201,8 +249,12 @@ function Drawing({ channel, id, user, title, source, state, archived, name }: Dr
 		return () => changes.disconnect();
 	}, [port]);
 	useEffect(() => {
-		tell(port, { state, archived });
-	}, [port, state, archived, answer]);
+		tell(port, { state, stored, archived });
+	}, [port, state, stored, archived, answer]);
+	const point = pointing ? question ? "asking" : "choosing" : null;
+	useEffect(() => {
+		tell(port, { pointing: point });
+	}, [port, point]);
 	useEffect(() => {
 		tell(port, { parts: JSON.parse(parts) });
 	}, [port, parts]);
@@ -217,32 +269,119 @@ function Drawing({ channel, id, user, title, source, state, archived, name }: Dr
 			<iframe ref={frame} title={title} sandbox="allow-scripts" srcDoc={page} className="block size-full border-0" />
 			<div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden [container-type:size]">
 				{others.map(([window, { author, part }]) => {
-					const point = points.get(part);
-					return point && (
+					const place = points.get(part);
+					return place && (
 						<CanvasPointer
 							key={window}
 							name={name(author)}
 							agent={isAgent(author)}
 							className="transition-transform duration-200 motion-reduce:transition-none"
 							style={{
-								transform: `translate(clamp(0px, ${point.x}px, 100cqw - 100%), clamp(0px, ${point.y}px, 100cqh - 100%))`,
+								transform: `translate(clamp(0px, ${place.x + place.width * 0.6}px, 100cqw - 100%), clamp(0px, ${place.y + place.height * 0.6}px, 100cqh - 100%))`,
 							}}
 						/>
 					);
 				})}
 			</div>
+			{pointing && question && (
+				<CanvasAsk
+					part={question.place.part}
+					pick={question.place}
+					at={() => {
+						const { x, y, width, height } = points.get(question.place.part) ?? question.place;
+						const { left, top, right, bottom } = frame.current!.getBoundingClientRect();
+						// A part scrolled out of the canvas keeps its box at the edge it left by.
+						const [x1, x2] = [left + x, left + x + width].map((x) => Math.min(Math.max(x, left), right)) as [number, number];
+						const [y1, y2] = [top + y, top + y + height].map((y) => Math.min(Math.max(y, top), bottom)) as [number, number];
+						return { x: x1, y: y1, width: x2 - x1, height: y2 - y1 };
+					}}
+					text={question.text}
+					onText={(text) => onQuestion({ ...question, text })}
+					sending={!!question.sending}
+					error={question.error}
+					onSend={onSend}
+					onClose={onEscape}
+					returnFocus={() => frame.current}
+				/>
+			)}
 		</>
 	);
 }
 
-/** A live canvas: its bar, the interface its agent made, and everyone else's pointers on it. */
-export function Canvas({ archived, ...props }: Props & { archived: boolean }) {
+/**
+ * A live canvas: its bar, the interface its agent made, everyone else's pointers on it, and under it
+ * what waits for a press: an agent's suggestion, and words the canvas offers to send. `active` while
+ * its tab is the one shown.
+ */
+export function Canvas({ archived, owner, active, ...props }: Props & { archived: boolean; owner: string; active: boolean }) {
 	const { channel, id, user } = props;
 	const panel = usePanel(channel, id);
 	const people = useHostFact(peopleFact);
 	const builds = useDetail(channel, "builds");
 	const agents = useMemo(() => agentAuthors(builds?.list ?? []), [builds]);
 	const agentAvatar = useAgentAvatar();
+	const shared = useDetail(channel, "shared");
+	const info = useDetail(channel, "info");
+	const frame = useRef<HTMLIFrameElement>(null);
+	/** The suggestion whose values are hidden while Compare is held. */
+	const [comparing, setComparing] = useLocalAtom<string | undefined>(() => undefined);
+	const [starting, setStarting] = useLocalAtom<{ text: string; sending?: boolean; error?: string } | undefined>(() => undefined);
+	const [choosing, setChoosing] = useLocalAtom(() => false);
+	const [question, setQuestion] = useLocalAtom<Question | undefined>(() => undefined);
+
+	const suggestion = archived ? undefined : panel?.suggestion;
+	const compared = !!suggestion && comparing === suggestion.id;
+	const state = useMemo(() => panel && (suggestion && !compared ? suggestedState(panel) : panel.state), [panel, suggestion, compared]);
+
+	const blocked = shared === false && owner !== user ? "Agent access is off" : undefined;
+	const agentChat = !!panel && readOnly(panel.chat, info?.chats.find((chat) => chat.id === panel.chat), builds?.list ?? []);
+	const pointing = choosing && !archived && !agentChat && !blocked && active;
+	/** Asks the canvas's own chat, and gives why when it was refused. */
+	const send = (request: { text: string; part?: string; attended?: true }) => {
+		const { part, ...ask } = request;
+		return host.channel(channel, { op: "ask", chat: panel?.chat, author: user, ...ask, canvas: { id, ...(part === undefined ? {} : { part }) } })
+			.then(() => undefined, (error: Error) => agentError(error.message));
+	};
+	/** Pressed in two windows, the same words are one run: the channel joins them. */
+	const start = async () => {
+		if (!starting || starting.sending) return;
+		const { text } = starting;
+		setStarting({ text, sending: true });
+		const error = await send({ text });
+		setStarting(error === undefined ? undefined : { text, error });
+	};
+	const cancel = () => {
+		if (!starting?.sending) setStarting(undefined);
+	};
+	const togglePointing = useCallback((byKeyboard: boolean) => {
+		setChoosing((on) => !on);
+		// One being sent comes back if it is refused.
+		setQuestion((question) => question?.sending ? question : undefined);
+		if (byKeyboard) frame.current?.focus();
+	}, [setChoosing, setQuestion]);
+	const sendQuestion = async () => {
+		if (!question || question.sending) return;
+		setQuestion({ ...question, sending: true, error: undefined });
+		// The person is here, as when they write in the message box.
+		const error = await send({ text: question.text.trim(), part: question.place.part, attended: true });
+		setQuestion(error === undefined ? undefined : { ...question, error });
+		setChoosing(error !== undefined);
+	};
+	const escape = () => {
+		if (!question) setChoosing(false);
+		else if (!question.sending) setQuestion(undefined);
+	};
+	const escaped = useEffectEvent((event: KeyboardEvent) => {
+		if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+		event.preventDefault();
+		escape();
+	});
+	useEffect(() => {
+		if (!pointing) return;
+		const hear = (event: KeyboardEvent) => escaped(event);
+		addEventListener("keydown", hear);
+		return () => removeEventListener("keydown", hear);
+	}, [pointing]);
 
 	const name = (author: string) => panelAuthor(author, people, agents);
 	const face = (author: string) => {
@@ -254,10 +393,12 @@ export function Canvas({ archived, ...props }: Props & { archived: boolean }) {
 		const { of, ...asked } = step;
 		return { text: of, run: () => ask(props, asked) };
 	};
+	const settle = ({ id, by, text }: Suggestion, keep: boolean) =>
+		ask(props, { text: keep ? text : `Put back “${text}”`, settles: { suggestion: id, keep } }, keep ? { by, keptBy: user } : undefined);
 	const now = Date.now();
 	const taken = takenBack(panel?.changes ?? []);
 	const made = panel?.changes.filter((change) => !change.undoes) ?? [];
-	const current = made.findLast((change) => !taken.has(change.id))?.id ?? id;
+	const current = made.findLast((change) => change.ops.length && !taken.has(change.id))?.id ?? id;
 	const changes: CanvasChangeView[] = panel
 		? [
 			{ id, ...face(panel.made.by), text: "Built it", time: recordTime(panel.made.at, now), current: current === id },
@@ -268,6 +409,7 @@ export function Canvas({ archived, ...props }: Props & { archived: boolean }) {
 					...face(change.by),
 					text: change.text,
 					time: recordTime(change.at, now),
+					keptBy: change.keptBy && name(change.keptBy),
 					undoneBy: undone && name(undone.by),
 					current: current === change.id,
 				};
@@ -287,19 +429,61 @@ export function Canvas({ archived, ...props }: Props & { archived: boolean }) {
 						const step = backStep(panel, change);
 						if (step) ask(props, step);
 					}}
+					point={archived || agentChat ? undefined : {
+						on: pointing,
+						unavailable: blocked ?? null,
+						onToggle: togglePointing,
+					}}
 				/>
 			)}
-			<div className="relative min-h-0 flex-1">
-				{panel && (
+			{/* A pointer that leaves Compare over the frame would be heard only there. */}
+			<div className={`relative min-h-0 flex-1 ${compared ? "pointer-events-none" : ""}`}>
+				{panel && state && (
 					<Drawing
 						key={JSON.stringify([channel, id, user, panel.source])}
 						{...props}
 						title={panel.title}
 						source={panel.source}
-						state={panel.state}
+						state={state}
+						stored={suggestion && panel.state}
 						archived={archived}
 						name={name}
+						frame={frame}
+						pointing={pointing}
+						question={question}
+						onQuestion={setQuestion}
+						onSend={sendQuestion}
+						onEscape={escape}
+						onStart={(text) => starting || setStarting({ text })}
 					/>
+				)}
+			</div>
+			<div aria-live="polite" className="max-h-3/4 shrink-0 overflow-y-auto">
+				{suggestion && (
+					<CanvasStrip key={suggestion.id} label="Suggestion" {...face(suggestion.by)} text={suggestion.text} returnFocus={() => frame.current}>
+						<CanvasCompare held={compared} onHold={(held) => setComparing(held ? suggestion.id : undefined)} />
+						<Button variant="outline" onClick={() => settle(suggestion, false)}>Put back</Button>
+						<Button onClick={() => settle(suggestion, true)}>Keep</Button>
+					</CanvasStrip>
+				)}
+				{starting && !archived && (
+					<CanvasStrip
+						label="Start"
+						{...face(user)}
+						text={starting.text}
+						error={starting.error}
+						onEscape={cancel}
+						returnFocus={() => frame.current}
+					>
+						<Button variant="outline" aria-disabled={starting.sending} onClick={cancel}>Cancel</Button>
+						<Button
+							aria-disabled={starting.sending}
+							unavailable={agentChat ? "An agent's chat is read-only" : blocked ?? (suggestion ? "Keep or put back the suggestion first" : null)}
+							onClick={start}
+						>
+							Start
+						</Button>
+					</CanvasStrip>
 				)}
 			</div>
 		</section>

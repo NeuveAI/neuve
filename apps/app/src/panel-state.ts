@@ -19,8 +19,10 @@ import { useFresh } from "./fresh";
 
 /** What a channel says of its canvases, kept here rather than in any one chat's transcript. */
 export type PanelEvent = Extract<Event, { kind: "panel" | "panel-pointer" }>;
+/** Keeps the suggestion with this id, or puts it back. */
+export type Settles = { suggestion: string; keep: boolean };
 /** A change this window asked for and has not seen from the channel yet. */
-export type Asked = Omit<PanelChange, "ops"> & RequestedChange;
+export type Asked = Omit<PanelChange, "ops"> & RequestedChange & { settles?: Settles };
 export type Pointer = { author: string; part: string; at: number };
 /** What the channel's tabs, menus and cards need of a canvas, which none of its changes alter. */
 export type PanelFacts = Pick<Panel, "id" | "title" | "chat" | "call" | "made">;
@@ -67,10 +69,13 @@ export function askChange(panel: string, change: Asked): { drop: () => void } {
 
 /** A canvas with `changes` made on top of what the channel holds; one that no longer fits shows nothing. */
 export function withChanges(panel: Panel, changes: Asked[]): Panel {
-	return changes.reduce((panel, change) => {
+	return changes.reduce((panel, { settles, ...change }) => {
+		const { suggestion } = panel;
+		if (settles && suggestion?.id !== settles.suggestion) return panel;
 		try {
-			const { ops, ...held } = applyChange(panel, change);
-			return ops.length ? { ...panel, ...held, changes: [...panel.changes, { ...change, ops }] } : panel;
+			const { ops, ...held } = applyChange(panel, settles?.keep ? { ops: suggestion?.ops } : change);
+			if (!ops.length && !settles) return panel;
+			return { ...panel, ...held, ...(settles && { suggestion: undefined }), changes: [...panel.changes, { ...change, ops }] };
 		} catch {
 			return panel;
 		}
@@ -109,27 +114,34 @@ export function usePanelFacts(channel: string): PanelFacts[] {
 	return useMemo(() => JSON.parse(facts) as PanelFacts[], [facts]);
 }
 
+/** The canvas's values as its open suggestion would leave them. */
+export function suggestedState({ source, state, suggestion }: Panel): Panel["state"] {
+	return suggestion ? applyOps({ source, state }, suggestion.ops).state : state;
+}
+
 /** A change to take back, the words that say so, and the words of the change a person sees undone or redone. */
 export type Step = { text: string; undoes: string; of: string };
 
+/** Whether `user` may take a change back: their own, one they kept, or an agent's. */
+const owns = (user: string, { by, keptBy = by }: PanelChange) => keptBy === user || isAgent(keptBy);
 const fits = (panel: Panel, { id }: PanelChange) => applyChange(panel, { undoes: id }).ops.length > 0;
 
-/** Takes back the latest change by `user` or an agent that still stands, never another person's. */
+/** Takes back the latest change `user` owns that still stands, never another person's. */
 export function undoStep(panel: Panel, user: string): Step | undefined {
 	const taken = takenBack(panel.changes);
 	const change = panel.changes.findLast((change) =>
-		!change.undoes && !taken.has(change.id) && (change.by === user || isAgent(change.by)) && fits(panel, change)
+		!change.undoes && !taken.has(change.id) && owns(user, change) && fits(panel, change)
 	);
 	return change && { text: `Undid “${change.text}”`, undoes: change.id, of: change.text };
 }
 
-/** Puts back what `user` last took back, until `user` or an agent changes something else. */
+/** Puts back what `user` last took back, until they or an agent change something else. A line that changed nothing is no such change. */
 export function redoStep(panel: Panel, user: string): Step | undefined {
 	const taken = takenBack(panel.changes);
 	const made = new Map(panel.changes.map((change) => [change.id, change]));
 	for (const change of panel.changes.toReversed()) {
 		if (!change.undoes) {
-			if (change.by === user || isAgent(change.by)) return;
+			if (change.ops.length && owns(user, change)) return;
 			continue;
 		}
 		const of = made.get(change.undoes)!;

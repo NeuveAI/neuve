@@ -4,7 +4,7 @@
 import { expect, test } from "bun:test";
 
 import { canvasTool } from "../../../packages/channel/src/panels";
-import { makeCanvas } from "./canvas";
+import { makeCanvas, suggest } from "./canvas";
 import type { Page } from "./page";
 import { describeAce } from "./setup";
 
@@ -582,6 +582,222 @@ describeAce("A live canvas", (use, ace) => {
 			await page.press("button", "Undo");
 		}
 		await page.find("button", "Raise");
+	}));
+
+	// The strip, the pointer that leaves it over the frame, and an edit made on a suggested value cross the frame's edge in both directions.
+	test("a suggestion shows everywhere without being a value, until it is kept, put back or changed", use(async (first) => {
+		const text = "Raise the cache size to 32 GB";
+		const title = "Limits";
+		await first.press("button", "Channel other");
+		await first.rest();
+		const id = await makeCanvas(first, ace(), `export default ({ React, Button }) => function Limits({ state: { lane }, change, preview }) {
+			const h = React.createElement;
+			const size = ({ currentTarget: { value } }) => [{ path: ["lane", "size"], now: Number(value) }];
+			return h("div", null,
+				h("input", { "aria-label": "Cache size", type: "range", max: 64, value: lane.size, style: { display: "block", width: "100%" }, onChange: (event) => preview(size(event)), onPointerUp: (event) => change("Set the cache size to " + event.currentTarget.value + " GB", size(event)) }),
+				h(Button, { onClick: () => change("Raised the floor", [{ path: ["lane"], now: { ...lane, floor: lane.floor + 1 } }]) }, "Raise the floor"),
+				h("output", null, lane.size + ", " + lane.floor));
+		}`, title, { lane: { size: 16, floor: 4 } });
+		const offer = async (turn: string) => {
+			await first.tab.front();
+			await suggest(first, ace(), id, text, [{ path: ["lane", "size"], now: 32 }], turn);
+		};
+		const strips = (page: Page) => page.all("group", "Suggestion").then(({ length }) => length);
+		await offer("one");
+		await first.text("32, 4");
+		await use(async (second) => {
+			await second.press("button", "Channel other");
+			const both = async (value: string, open: number) => {
+				for (const page of [first, second]) {
+					await page.tab.front();
+					await page.text(value);
+					await page.wait(`${open} suggestions`, async () => await strips(page) === open);
+				}
+			};
+			await both("32, 4", 1);
+			await first.tab.front();
+			const { x, y } = await first.find("button", "Compare");
+			const mouse = (type: string, x: number, y: number) => first.tab.send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1 });
+			await first.moveTo(x, y);
+			await mouse("mousePressed", x, y);
+			await first.text("16, 4");
+			expect(await second.count("32, 4")).toBe(1);
+			// Off the button and over the frame, which hears the release in its place.
+			await mouse("mouseMoved", x, y - 200);
+			await first.text("32, 4");
+			await mouse("mouseReleased", x, y - 200);
+			await first.focus("button", "Compare");
+			const space = { key: " ", code: "Space", windowsVirtualKeyCode: 32 };
+			await first.tab.send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...space });
+			await first.text("16, 4");
+			await first.tab.send("Input.dispatchKeyEvent", { type: "keyUp", ...space });
+			await first.text("32, 4");
+
+			// The record is written whole, with the suggested size in it.
+			await first.press("button", "Raise the floor");
+			await both("32, 5", 1);
+			await second.press("button", "Put back");
+			await both("16, 5", 0);
+			await first.tab.front();
+			expect(await changes(first)).toEqual([`Put back “${text}”`, "Raised the floor", "Built it"]);
+			// The values are still those of the change before it.
+			await first.press("button", "Changes");
+			await first.wait("the change in effect", () => first.tab.evaluate<boolean>(`document.querySelector("[role=dialog][aria-label=Changes] > [aria-current]")?.textContent.includes("Raised the floor")`));
+			await first.press("button", "Changes");
+
+			await offer("two");
+			await both("32, 5", 1);
+			await second.press("button", "Keep");
+			await both("32, 5", 0);
+			await first.tab.front();
+			expect(await changes(first)).toEqual([`${text}Kept by owner`, `Put back “${text}”`, "Raised the floor", "Built it"]);
+			await first.press("button", "Undo");
+			await both("16, 5", 0);
+
+			// Back at the value everyone still has, or at just what was suggested, a drag is the person's own answer.
+			for (const [turn, size] of [["three", 16], ["four", 32]] as const) {
+				await offer(turn);
+				await both("32, 5", 1);
+				await first.tab.front();
+				const slider = await first.find("slider", "Cache size");
+				const quarter = (await first.inside<number>(title, `document.querySelector("output").parentElement.getBoundingClientRect().width - 16`))! / 4;
+				await first.moveTo(slider.x, slider.y);
+				await mouse("mousePressed", slider.x, slider.y);
+				await mouse("mouseMoved", slider.x - quarter, slider.y);
+				await first.text("16, 5");
+				expect(await second.count("32, 5")).toBe(1);
+				const to = size === 16 ? slider.x - quarter : slider.x;
+				await mouse("mouseMoved", to, slider.y);
+				await first.text(`${size}, 5`);
+				await mouse("mouseReleased", to, slider.y);
+				await both(`${size}, 5`, 0);
+			}
+			await first.tab.front();
+			expect((await changes(first))[0]).toBe("Set the cache size to 32 GB");
+		})();
+	}));
+
+	// Only a real browser shows that no press or key gets past pointing to a control, and which window hears Escape.
+	test("a canvas sends nothing itself: its words wait for Start, and pointing asks about a part without using it", use(async (first) => {
+		const words = "Run 20 more builds";
+		const title = "Queue rules";
+		await first.press("button", "Channel other");
+		await first.rest();
+		await makeCanvas(first, ace(), `export default ({ React, Button }) => {
+			let offered = false;
+			return function Rules({ state, change, start }) {
+				const h = React.createElement;
+				const floor = (now) => [{ path: ["floor"], now }];
+				if (!offered) start("Words from drawing");
+				offered = true;
+				return h("div", { style: { display: "grid", gap: 120 } },
+					h("div", { "data-part": "order" }, h(Button, { onClick: () => change("Raised the floor", floor(60)) }, "Raise")),
+					h("input", { "aria-label": "Floor", "data-part": "floor", type: "range", max: 100, value: state.floor, style: { width: 400 }, onChange: ({ target }) => change("Set the floor", floor(Number(target.value))) }),
+					h(Button, { onClick: () => start(${JSON.stringify(words)}) }, "Run more"),
+					h("output", null, state.floor + " GB kept"));
+			};
+		}`, title, { floor: 50 });
+		const sent = (page: Page, text: string) => page.tab.evaluate<number>(`document.body.innerText.split(${JSON.stringify(text)}).length - 1`);
+		await first.find("group", "Start");
+		await first.rest();
+		// Once, in the strip.
+		expect(await sent(first, "Words from drawing")).toBe(1);
+		await first.press("button", "Run more");
+		await first.rest();
+		expect(await sent(first, words)).toBe(0);
+		await first.focus("button", "Cancel");
+		await first.key("Escape");
+		await first.gone("group", "Start");
+		await use(async (second) => {
+			await second.press("button", "Channel other");
+			await second.press("button", "Cancel");
+			// Pressed in both windows while the first run goes on, it is still one.
+			for (const page of [second, first]) {
+				await page.tab.front();
+				await page.press("button", "Run more");
+			}
+			for (const page of [first, second]) {
+				await page.tab.front();
+				await page.press("button", "Start");
+				await page.gone("group", "Start");
+			}
+			ace().reply("Ran them");
+			ace().reply(null);
+			for (const page of [first, second]) {
+				await page.tab.front();
+				await page.text("Ran them");
+				await page.rest();
+				expect(await sent(page, words)).toBe(1);
+			}
+		})();
+
+		await first.tab.front();
+		const asks = async (part?: string) => {
+			if (part) await first.focuses("textbox", `Ask about ${part}`);
+			else await first.wait("no box", async () => (await first.all("textbox", "Ask about order")).length + (await first.all("textbox", "Ask about floor")).length === 0);
+		};
+		const points = (on: boolean) => first.wait(`pointing ${on}`, async () => await first.inside<boolean>(title, `document.documentElement.hasAttribute("data-pointing")`) === on);
+		await first.press("button", "Point");
+		await points(true);
+		await first.press("button", "Run more");
+		await first.press("button", "Raise");
+		await asks("order");
+		await first.type("Why this one?");
+		await first.press("slider", "Floor");
+		await asks("floor");
+		expect(await first.tab.evaluate(`document.activeElement.value`)).toBe("Why this one?");
+		// The box, then pointing, though the keyboard is in the page for one and in the frame for the other.
+		await first.key("Escape");
+		await asks();
+		await points(true);
+		await first.key("Escape");
+		await points(false);
+
+		// The pointer is on a part already when pointing begins.
+		const { x, y } = await first.find("button", "Raise");
+		await first.moveTo(x, y);
+		await first.focus("button", "Point");
+		await first.key("Space");
+		await points(true);
+		await first.moveTo(x + 2, y);
+		await first.wait("the part under the pointer ringed", async () => await first.inside(title, `document.querySelector("[data-pointed]")?.dataset.part`) === "order");
+		expect(await first.tab.evaluate(`document.activeElement.title`)).toBe(title);
+		await first.inside(title, `document.querySelector("input[type=range]").focus()`);
+		await first.wait("the name hung on the part", () => first.inside<boolean>(title, `(() => {
+			const [name, part] = ["#pointed", "[data-pointed]"].map((each) => document.querySelector(each).getBoundingClientRect());
+			return name.height > 0 && name.left === part.left && Math.min(Math.abs(part.top - name.bottom), Math.abs(name.top - part.bottom)) < 10;
+		})()`));
+		for (const key of ["ArrowRight", "Space"] as const) await first.key(key);
+		await first.key("Enter");
+		await asks("floor");
+		await first.key("Escape");
+		await asks();
+		await first.touch();
+		await first.rest();
+		const slider = await first.find("slider", "Floor");
+		const touch = (type: string, ...to: number[]) => first.tab.send("Input.dispatchTouchEvent", { type, touchPoints: to.map((x) => ({ x, y: slider.y })) });
+		await touch("touchStart", slider.x);
+		for (const by of [20, 60]) await touch("touchMove", slider.x + by);
+		await touch("touchEnd");
+		await asks("floor");
+		// The finger has left, and what it picked is still marked.
+		expect(await first.inside<string>(title, `document.querySelector("[data-pointed]")?.dataset.part`)).toBe("floor");
+		await first.tab.send("Emulation.setTouchEmulationEnabled", { enabled: false });
+		await first.type("Why this one?");
+		// WebKit ends a composition before it reports the key that ended it, and only 229 still marks that key.
+		await first.tab.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 229 });
+		await first.rest();
+		expect(await sent(first, "Why this one?")).toBe(0);
+		ace().play([{ text: "Oldest first" }]);
+		await first.key("Enter");
+		await first.text("Oldest first");
+		await asks();
+		await points(false);
+		expect(await sent(first, "Why this one?")).toBe(1);
+		await first.text(`floor in ${title}`);
+		await first.text("50 GB kept");
+		expect(await first.all("group", "Start")).toEqual([]);
+		expect(await changes(first)).toEqual(["Built it"]);
 	}));
 
 	test("a canvas that stopped on a value draws again once it is undone, and an archived one offers no Undo and takes no change", use(async (page) => {

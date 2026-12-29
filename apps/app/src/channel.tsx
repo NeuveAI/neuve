@@ -461,7 +461,16 @@ export function Channel(
 					);
 				}
 				if (data.type === "canvas") {
-					return <Canvas channel={channel.id} id={data.panel} user={user} archived={channel.state === "archived"} />;
+					return (
+						<Canvas
+							channel={channel.id}
+							id={data.panel}
+							user={user}
+							owner={channel.owner}
+							archived={channel.state === "archived"}
+							active={active}
+						/>
+					);
 				}
 				if (data.type === "diff") {
 					return <Diff channel={channel} chat={data.chat} user={user} active={active} />;

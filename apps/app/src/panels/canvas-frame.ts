@@ -1,4 +1,4 @@
-import { applyOps, equal, type Panel, type RequestedOp, stateOps } from "@ace/channel/panel-change";
+import { applyOps, difference, equal, isRecord, type Panel, type RequestedOp, stateOps } from "@ace/channel/panel-change";
 import * as controls from "@ace/ui/canvas-parts";
 import { refuseLink } from "@ace/ui/refuse-link";
 import { atom, createStore, useAtom } from "jotai";
@@ -17,19 +17,31 @@ import {
 } from "react";
 import { createRoot } from "react-dom/client";
 
-/** What the app sends the frame. A null theme attribute is absent; while `archived`, the state cannot be changed; `parts` are the named parts to locate. */
+/** A named part and where it is in the frame's viewport. */
+export type Place = { part: string; x: number; y: number; width: number; height: number };
+/**
+ * What the app sends the frame. A null theme attribute is absent; while `archived`, the state cannot
+ * be changed; `parts` are the named parts to locate. `state` is what to draw, and `stored`, sent with
+ * it while a suggestion is open, the values without that suggestion. While `pointing`, a press or
+ * Enter picks a part and nothing reaches the canvas; the ring stays on the part being asked about.
+ */
 export type ToFrame = {
 	theme?: Record<string, string | null>;
 	state?: Panel["state"];
+	stored?: Panel["state"];
 	archived?: boolean;
 	parts?: string[];
+	pointing?: "choosing" | "asking" | null;
 	source?: string;
 };
 /** What the frame sends the app, as JSON text. The app treats it as untrusted. */
 export type FromFrame =
 	| { kind: "change"; text: string; ops: RequestedOp[] }
+	| { kind: "start"; text: string }
 	| { kind: "part"; part?: string }
-	| { kind: "points"; points: { part: string; x: number; y: number }[] }
+	| { kind: "points"; points: Place[] }
+	| ({ kind: "pick" } & Place)
+	| { kind: "escape" }
 	| { kind: "error"; text: string };
 
 /** What a canvas's module is given each time it draws. */
@@ -37,6 +49,7 @@ type Drawn = {
 	state: Record<string, unknown>;
 	change: (text: string, ops: RequestedOp[]) => void;
 	preview: (ops: RequestedOp[]) => void;
+	start: (text: string) => void;
 };
 
 /** What a canvas's module builds with: React without its state hooks, atoms for what only one person sees, and Ace's own controls. */
@@ -56,6 +69,28 @@ function applied(state: Panel["state"], ops: RequestedOp[]): Panel["state"] {
 		return state;
 	}
 }
+
+/** `op` as only the fields it changes in `state`, where it writes a whole record. */
+function changed(state: Panel["state"], op: RequestedOp): RequestedOp[] {
+	const was = op.path.reduce<RequestedOp["now"]>((value, key) => isRecord(value) ? value[key] : undefined, state);
+	if (!isRecord(was) || !isRecord(op.now)) return [op];
+	return difference(was, op.now).map(({ path, now }) => ({ path: [...op.path, ...path], now }));
+}
+
+/** The named part that holds `target`. */
+const partOf = (target: EventTarget | null) =>
+	target instanceof Element ? target.closest<HTMLElement>("[data-part]:not([data-part=''])") : null;
+
+function place(target: HTMLElement): Place {
+	const { x, y, width, height } = target.getBoundingClientRect();
+	return { part: target.dataset.part!, x, y, width, height };
+}
+
+/** All a press, a tap or a key sends. Hovering stays the canvas's own. */
+const PRESSES = [
+	...["pointerdown", "pointermove", "pointerup", "mousedown", "mousemove", "mouseup", "click", "dblclick", "auxclick"],
+	...["contextmenu", "touchstart", "touchmove", "touchend", "keydown", "keyup", "beforeinput"],
+];
 
 const store = createStore();
 /** The state last received, with any change made here since. */
@@ -77,10 +112,12 @@ function connect(port: MessagePort) {
 	let givenUp = false;
 	/** The key last pressed, whose release alone ends what keys try. None once Escape or another window has ended it. */
 	let keyHeld: string | undefined;
+	/** The values without the open suggestion, while there is one. */
+	let stored: Panel["state"] | undefined;
 	/** What everyone had when this window began trying. */
-	let began: Panel["state"] | undefined;
+	let began: { state: Panel["state"]; stored?: Panel["state"] } | undefined;
 	const show = (ops: RequestedOp[]) => {
-		began = ops.length ? began ?? store.get(held) : undefined;
+		began = ops.length ? began ?? { state: store.get(held), stored } : undefined;
 		store.set(tried, ops);
 	};
 	const preview = (ops: RequestedOp[]) => {
@@ -88,10 +125,16 @@ function connect(port: MessagePort) {
 	};
 	const change = (text: string, ops: RequestedOp[]) => {
 		if (archived || givenUp) return;
+		const from = began ?? { state: store.get(held), stored };
+		// A field left as it was found is no edit, and must not take a suggestion nobody kept.
+		const untouched = !began && /^(blur|focusout)$/.test(window.event?.type ?? "");
+		// Nor does a record written whole carry the suggested fields beside the one that was changed.
+		const edit = stored || from.stored ? ops.flatMap((op) => changed(from.state, op)) : ops;
+		const same = (state: Panel["state"]) => equal(applied(state, edit), state);
 		// An edit brought back to where it began is no change, though someone else may have changed the value since.
-		if (!began || ![began, store.get(shown)].every((state) => equal(applied(state, ops), state))) {
-			tell({ kind: "change", text, ops });
-			store.set(held, (state) => applied(state, ops));
+		if (!(untouched && same(from.state)) && !(began && [from.state, store.get(shown), from.stored ?? from.state].every(same))) {
+			tell({ kind: "change", text, ops: edit });
+			store.set(held, (state) => applied(state, edit));
 		}
 		show([]);
 	};
@@ -115,7 +158,11 @@ function connect(port: MessagePort) {
 	const box = document.createElement("div");
 	// A canvas is often as narrow as a phone, where a field takes the larger text only a finger needs.
 	box.className = "min-h-full p-4 text-ui tabular-nums not-touch:[&_input]:text-xs/relaxed";
-	body.append(box);
+	const tag = document.createElement("div");
+	tag.id = "pointed";
+	tag.className = "pointer-events-none z-50 max-w-64 truncate rounded-md bg-foreground px-2 text-xs leading-[1.5] font-medium text-background empty:hidden";
+	// After the canvas, for a name can only hang on a part laid out before it.
+	body.append(box, tag);
 	document.body.append(body);
 	const root = createRoot(box, { onUncaughtError: fail });
 	// React reports what an event handler throws to the window. Browser notices carry no error.
@@ -123,11 +170,65 @@ function connect(port: MessagePort) {
 		if (error) fail(error);
 	});
 
+	const start = (text: string) => {
+		if (!archived) tell({ kind: "start", text: String(text) });
+	};
+
+	let pointing: ToFrame["pointing"];
+	let pointed: HTMLElement | null = null;
+	const ring = (part: HTMLElement | null) => {
+		if (part === pointed) return;
+		pointed?.removeAttribute("data-pointed");
+		pointed = part;
+		part?.setAttribute("data-pointed", "");
+		tag.textContent = part?.dataset.part ?? "";
+	};
+	const pick = (part: HTMLElement | null) => {
+		if (!part) return;
+		ring(part);
+		// A finger leaves the part as it lifts, before the app has answered.
+		pointing = "asking";
+		tell({ kind: "pick", ...place(part) });
+	};
+	/** Takes a press or key for picking a part, so that the canvas hears nothing of it. Tab and the browser's shortcuts still work. */
+	const take = (event: Event) => {
+		event.stopImmediatePropagation();
+		if (event instanceof KeyboardEvent) {
+			const { type, key, repeat, isComposing, keyCode, metaKey, ctrlKey } = event;
+			if (isComposing || keyCode === 229) return;
+			if (type === "keydown" && !repeat) {
+				if (key === "Escape") tell({ kind: "escape" });
+				if (key === "Enter") pick(pointed);
+			}
+			if (key !== "Tab" && !metaKey && !ctrlKey) event.preventDefault();
+			return;
+		}
+		// Not as it enters a part, for it may be on one already when pointing begins.
+		if (event.type === "pointermove" && pointing === "choosing") ring(partOf(event.target));
+		// A disabled control is sent no click, and a screen reader's press is nothing else.
+		if (event.type === "click" || event instanceof PointerEvent && event.type === "pointerup" && !event.button) pick(partOf(event.target));
+		// A finger may scroll, but a native slider would follow it.
+		if (/^(pointer|touch)/.test(event.type) && !(event.target instanceof HTMLInputElement)) return;
+		event.preventDefault();
+	};
+	let taking = new AbortController();
+	const point = (next: ToFrame["pointing"]) => {
+		if (!next !== !pointing) {
+			taking.abort();
+			taking = new AbortController();
+			if (next) for (const type of PRESSES) addEventListener(type, take, { capture: true, passive: false, signal: taking.signal });
+			ring(next && document.hasFocus() ? partOf(document.activeElement) : null);
+		}
+		pointing = next;
+		if (next) document.documentElement.setAttribute("data-pointing", next);
+		else document.documentElement.removeAttribute("data-pointing");
+	};
+
 	const load = async (source: string) => {
 		const url = URL.createObjectURL(new Blob([source], { type: "text/javascript" }));
 		try {
 			const component: ComponentType<Drawn> = (await import(/* @vite-ignore */ url)).default(TOOLS);
-			root.render(createElement(Live, { component, change, preview }));
+			root.render(createElement(Live, { component, change, preview, start }));
 		} finally {
 			URL.revokeObjectURL(url);
 		}
@@ -138,7 +239,7 @@ function connect(port: MessagePort) {
 		lifted();
 		pressed = true;
 		// A drawing may prevent the focus a press brings, and Escape must reach it. A finger's focus would close the keyboard under it.
-		if (pointerType !== "touch") window.focus();
+		if (pointerType !== "touch" && !pointing) window.focus();
 	}, true);
 	for (const type of ["pointerup", "pointercancel"] as const) addEventListener(type, ({ isPrimary }) => isPrimary && lift(), true);
 	// A frame can miss a release outside it. The pointer then comes back with no button held.
@@ -166,47 +267,58 @@ function connect(port: MessagePort) {
 		}
 	}, true);
 	document.addEventListener("dragover", refuseLink);
-	body.addEventListener("pointerover", ({ target }) => {
-		if (target instanceof Element) tell({ kind: "part", part: target.closest<HTMLElement>("[data-part]")?.dataset.part });
+	body.addEventListener("pointerover", ({ target }) => tell({ kind: "part", part: partOf(target)?.dataset.part }));
+	body.addEventListener("pointerleave", () => {
+		tell({ kind: "part" });
+		if (pointing === "choosing") ring(null);
 	});
-	body.addEventListener("pointerleave", () => tell({ kind: "part" }));
+	for (const type of ["focusin", "focusout"] as const)
+		body.addEventListener(type, ({ target }) => pointing === "choosing" && ring(type === "focusin" ? partOf(target) : null));
 
 	let parts: string[] = [];
 	let told = "[]";
-	const place = () => {
+	const find = (part: string) => body.querySelector<HTMLElement>(`[data-part="${CSS.escape(part)}"]`);
+	const locate = () => {
+		// The canvas may have drawn the part anew.
+		if (pointed && !pointed.isConnected) ring(find(pointed.dataset.part!));
 		const points = parts.flatMap((part) => {
-			const target = body.querySelector(`[data-part="${CSS.escape(part)}"]`)?.getBoundingClientRect();
-			return target ? [{ part, x: target.left + target.width * 0.6, y: target.top + target.height * 0.6 }] : [];
+			const target = pointed?.dataset.part === part ? pointed : find(part);
+			return target ? [place(target)] : [];
 		});
 		const next = JSON.stringify(points);
 		if (next === told) return;
 		told = next;
 		tell({ kind: "points", points });
 	};
-	new MutationObserver(place).observe(body, { subtree: true, childList: true, attributes: true, characterData: true });
-	new ResizeObserver(place).observe(body);
-	body.addEventListener("scroll", place, true);
+	new MutationObserver(locate).observe(body, { subtree: true, childList: true, attributes: true, characterData: true });
+	new ResizeObserver(locate).observe(body);
+	body.addEventListener("scroll", locate, true);
 
 	port.onmessage = ({ data }: MessageEvent<ToFrame>) => {
 		for (const [name, value] of Object.entries(data.theme ?? {})) {
 			if (value === null) document.documentElement.removeAttribute(name);
 			else document.documentElement.setAttribute(name, value);
 		}
-		if (data.state) store.set(held, data.state);
+		if (data.state) {
+			store.set(held, data.state);
+			stored = data.stored;
+			document.documentElement.toggleAttribute("data-suggested", !!stored);
+		}
+		if (data.pointing !== undefined) point(data.pointing);
 		if (data.archived !== undefined) archived = data.archived;
 		if (archived) show([]);
 		if (data.parts) {
 			parts = data.parts;
-			place();
+			locate();
 		}
 		if (data.source !== undefined) load(data.source).catch(fail);
 	};
 }
 
 /** Takes one port, from the app only: another canvas's frame can also post to this window. */
-const start = ({ source, ports: [port] }: MessageEvent) => {
+const open = ({ source, ports: [port] }: MessageEvent) => {
 	if (source !== window.parent || !port) return;
-	removeEventListener("message", start);
+	removeEventListener("message", open);
 	connect(port);
 };
-addEventListener("message", start);
+addEventListener("message", open);
