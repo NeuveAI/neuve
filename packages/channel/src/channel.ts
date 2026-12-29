@@ -4,6 +4,7 @@ import { watchTurnRecovery } from "./turn-recovery";
 import { ReviewCardsDoc } from "./review-cards";
 import { type ApprovalAdmission, ApprovalRequestsDoc, Approvals, requirePerson, watchApprovals } from "./approvals";
 import { copyJson, type Context } from "@earendil-works/chord";
+import { SharedWork } from "@neuve/records-core/shared-work";
 import { type ChannelExtension, install, observe, chatUsage, usageReceipt, type UsageReceipt } from "./extensions";
 import { admitted, claim, digest } from "./requests";
 import { conversationPages, pages } from "./pages";
@@ -293,8 +294,9 @@ export class Channel {
 	#resuming?: Promise<void>;
 	#closed?: Promise<void>;
 	#feed?: Awaited<ReturnType<NonNullable<Options["feed"]>>>;
-	#backgroundTasks = new Set<Promise<void>>();
+	#backgroundTasks = new Set<Promise<unknown>>();
 	#admissions = new Map<ChatId, Promise<unknown>>();
+	#canvasStarts = new SharedWork<MessagePosted, unknown>();
 	// Only a dormant worker’s checkout can be purged. Check its recovery refs once per opening.
 	#checkedLanes = new Set<string>();
 	#changingModes = new Map<ChatId, Promise<unknown>>();
@@ -1527,19 +1529,48 @@ export class Channel {
 
 	async #ask(request: Extract<ChannelRequest, { op: "ask" }>) {
 		this.#clientRequestId(request.requestId);
-		if (request.canvas) {
-			if (room.isAgent(request.author)) throw new ChannelRefusal("person_required", "Only a person can ask from a canvas.");
-			const { id } = request.canvas;
-			const received = await this.#harness.commit(async tx => {
-				const panel = await findPanel(tx, id);
-				if (panel) return { chat: panel.chat, title: panel.title, suggestionOpen: !!panel.suggestion };
-			}, context);
-			if (!received) throw new Error(unknownCanvas);
-			const { chat, ...canvas } = received;
-			const target = { ...request.canvas, ...canvas };
-			return this.#admitted(chat, settled => this.#admit({ ...request, chat }, settled, target));
+		if (!request.canvas) return this.#admitted(request.chat, settled => this.#admit(request, settled));
+		if (room.isAgent(request.author)) throw new ChannelRefusal("person_required", "Only a person can ask from a canvas.");
+		const { id, part } = request.canvas;
+		const received = await this.#harness.commit(async tx => {
+			const panel = await findPanel(tx, id);
+			if (panel) return { chat: panel.chat, title: panel.title, suggestionOpen: !!panel.suggestion };
+		}, context);
+		if (!received) throw new Error(unknownCanvas);
+		const { chat, title, suggestionOpen } = received;
+		const ask = { ...request, chat };
+		if (part !== undefined) return this.#admitted(chat, settled => this.#admit(ask, settled, { point: { id, part, title } }));
+
+		this.#author(request.author);
+		await this.#mayInvoke(request.author);
+		const key = CANVAS_REQUEST_PREFIX + await digest({ version: 1, canvas: id, text: request.text });
+		const { outcome } = await this.#canvasStarts.run({
+			scope: "canvas-start", key,
+			run: () => {
+				const task = this.#startCanvas(ask, key, suggestionOpen).then(
+					value => ({ kind: "succeeded" as const, value }),
+					(error: unknown) => ({ kind: "failed" as const, error }),
+				);
+				this.#backgroundTasks.add(task);
+				return task.finally(() => this.#backgroundTasks.delete(task));
+			},
+		});
+		if (outcome.kind === "failed") throw outcome.error;
+		return outcome.value;
+	}
+
+	async #startCanvas(request: Extract<ChannelRequest, { op: "ask" }>, key: string, suggestionOpen: boolean) {
+		const { id: conversationId } = await this.#writableChat(request.chat);
+		for (const status of ["queued", "placed"] as const) {
+			const query = { conversationId, status };
+			for await (const submissions of pages(cursor => this.#options.storage.scanSubmissions(query, 256, cursor, context))) {
+				const existing = submissions.find(item => item.requestId?.startsWith(key));
+				if (existing) return this.#messagePosted(existing.id);
+			}
 		}
-		return this.#admitted(request.chat, settled => this.#admit(request, settled));
+		if (suggestionOpen) throw new Error("Keep or put back the suggestion first.");
+		const startRequestId = `${key}:${crypto.randomUUID()}`;
+		return this.#admitted<MessagePosted>(conversationId, settled => this.#admit(request, settled, { startRequestId }));
 	}
 
 	async #recordPlanCommentSend(
@@ -1710,7 +1741,7 @@ export class Channel {
 	}
 
 	async #admit(request: Extract<ChannelRequest, { op: "ask" }>, settled: Promise<unknown>,
-		canvas?: { id: string; part?: string; title: string; suggestionOpen: boolean },
+		{ point, startRequestId }: { point?: { id: string; part: string; title: string }; startRequestId?: string } = {},
 	) {
 		this.#author(request.author);
 		if (request.model !== undefined || request.effort !== undefined || request.automatic !== undefined) {
@@ -1737,33 +1768,21 @@ export class Channel {
 		}
 		if (mode !== undefined && room.isAgent(author)) throw new ChannelRefusal("person_required", "Only a person can set the chat's mode.");
 		if (attended !== undefined && room.isAgent(author)) throw new ChannelRefusal("person_required", "Only a person can set the chat's attendance.");
-		const start = canvas !== undefined && canvas.part === undefined;
 		let selection: ModelSelection = request;
-		let inputRequestId = requestId;
-		if (canvas?.part !== undefined) {
-			const { id, part, title } = canvas;
+		if (point) {
+			const { id, part, title } = point;
 			const name = `${title} › ${part}`.replace(/[\r\n\u0085\u2028\u2029]+/g, " ");
 			selection = { ...request, files: [{ name, text: `Canvas ${id} › ${part}` }] };
 			room.checkAttachments(selection);
-		} else if (canvas) {
-			const key = CANVAS_REQUEST_PREFIX + await digest({ version: 1, canvas: canvas.id, text });
-			for (const status of ["queued", "placed"] as const) {
-				const query = { conversationId: conversation.id, status };
-				for await (const submissions of pages(cursor => this.#options.storage.scanSubmissions(query, 256, cursor, context))) {
-					const existing = submissions.find(item => item.requestId?.startsWith(key));
-					if (existing) return this.#messagePosted(existing.id);
-				}
-			}
-			if (canvas.suggestionOpen) throw new Error("Keep or put back the suggestion first.");
-			inputRequestId = `${key}:${crypto.randomUUID()}`;
 		}
+		const inputRequestId = startRequestId ?? requestId;
 		const input: InputSubmissionDraft = {
 			type: "input",
 			content: room.content(author, text, selection, label),
 			whenBusy: "steer",
 			...(inputRequestId ? { requestId: inputRequestId } : {}),
 		};
-		const ownerText = !start && author === this.#options.owner ? text : undefined;
+		const ownerText = startRequestId === undefined && author === this.#options.owner ? text : undefined;
 		const submission = await this.#afterMentionStops(() => this.#invoke(conversation, {
 			bound, mode, attended, input, settled, selection, ownerText,
 			localOwner: ownerText !== undefined && !!request.localOwner && !!attended && !mention && !agents && conversation.id === ROOT_CONVERSATION_ID,

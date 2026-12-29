@@ -1,11 +1,11 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall, getCurrentTools, type TranscriptContext } from "@earendil-works/pi-ai";
 import type { Harness, JsonObject, JsonValue } from "@earendil-works/pi-durable";
-import { parseFrame } from "@ace/channel/frame";
+import { errorFrame, frameError, parseFrame } from "@ace/channel/frame";
 import { RequestSchema } from "@ace/channel/parse";
 import { applyOps, difference, type RequestedOp } from "@ace/channel/panel-change";
-import { STORAGE_TOOL, type Said } from "@ace/channel/protocol";
+import { ChannelRefusal, STORAGE_TOOL, type Said } from "@ace/channel/protocol";
 import { userContent } from "../../harness/src/chat-runtime/transcript";
 import { Fixture, isolateClaudeConfig, MODEL, OWNER, type Watch } from "./helpers";
 
@@ -386,6 +386,178 @@ test("a second Start joins a queued submission, and a stopped Start can be sent 
 		release.resolve();
 		await watch.stop();
 	}
+});
+
+test.each(["running", "waiting for admission"])("Stop settles both Starts when the first is %s at the second press", async state => {
+	let harness!: Harness;
+	let hold = false;
+	const admissionHeld = Promise.withResolvers<void>();
+	const releaseAdmission = Promise.withResolvers<void>();
+	const running = Promise.withResolvers<void>();
+	const releaseRun = Promise.withResolvers<void>();
+	const releaseReceipt = Promise.withResolvers<void>();
+	const { watch, panel } = await open({
+		extension: { attach: async value => { harness = value; } },
+		prepareModels: async () => {
+			if (!hold) return;
+			hold = false;
+			admissionHeld.resolve();
+			await releaseAdmission.promise;
+			throw new Error("Older admission failed");
+		},
+	});
+	await fixture.request({ op: "share", author: OWNER, shared: true });
+	const calls = fixture.faux.state.callCount;
+	fixture.script(async (_request, options) => {
+		options?.signal?.addEventListener("abort", () => releaseRun.resolve(), { once: true });
+		running.resolve();
+		await releaseRun.promise;
+		return fauxAssistantMessage("Finished");
+	}, fauxAssistantMessage("Ran again"));
+	const holdOlder = () => {
+		hold = true;
+		return fixture.request({ op: "ask", author: OWNER, text: "Older request" }).catch((error: unknown) => error);
+	};
+	const press = (author: string) => fixture.request<{ submission: number }>(startRequest(panel, author));
+	try {
+		let first: ReturnType<typeof press>;
+		let second: ReturnType<typeof press>;
+		if (state === "running") {
+			first = press(OWNER);
+			await first;
+			await running.promise;
+			const older = holdOlder();
+			await admissionHeld.promise;
+			second = press("jo");
+			// A receipt can return before the held admission. On the old path, Stop must run first.
+			await Promise.race([second, Bun.sleep(300)]);
+			await fixture.request({ op: "stop", author: OWNER });
+			expect(await fixture.request({ op: "wait", submission: (await first).submission })).toBe("unanswered");
+			releaseAdmission.resolve();
+			expect(await older).toMatchObject({ message: "Older admission failed" });
+		} else {
+			const older = holdOlder();
+			await admissionHeld.promise;
+			const submission = harness.submission.bind(harness);
+			const receipt = Promise.withResolvers<number>();
+			spyOn(harness, "submission").mockImplementationOnce(async (id, scope) => {
+				receipt.resolve(id);
+				await releaseReceipt.promise;
+				return submission(id, scope);
+			});
+			first = press(OWNER);
+			second = press("jo");
+			await harness.commit(() => {}, context);
+			releaseAdmission.resolve();
+			expect(await older).toMatchObject({ message: "Older admission failed" });
+			await running.promise;
+			await fixture.request({ op: "stop", author: OWNER });
+			expect(await fixture.request({ op: "wait", submission: await receipt.promise })).toBe("unanswered");
+			releaseReceipt.resolve();
+		}
+		const [one, two] = await Promise.all([first, second]);
+		expect(two.submission).toBe(one.submission);
+		expect(await fixture.request({ op: "wait", submission: two.submission })).toBe("unanswered");
+		expect(fixture.faux.state.callCount - calls).toBe(1);
+	} finally {
+		releaseAdmission.resolve();
+		releaseRun.resolve();
+		releaseReceipt.resolve();
+		await watch.stop();
+	}
+});
+
+test("Agent access off refuses a teammate while the owner's identical Start is on its way", async () => {
+	let hold = false;
+	const entered = Promise.withResolvers<void>();
+	const release = Promise.withResolvers<void>();
+	const { watch, panel } = await open({ prepareModels: async () => {
+		if (!hold) return;
+		entered.resolve();
+		await release.promise;
+	} });
+	await fixture.request({ op: "share", author: OWNER, shared: false });
+	fixture.script(fauxAssistantMessage("Owner's Start ran"));
+	hold = true;
+	const first = fixture.request<{ submission: number }>(startRequest(panel));
+	try {
+		await entered.promise;
+		const teammate = fixture.request(startRequest(panel, "jo")).catch((error: unknown) => error);
+		const refusedBeforeAdmission = await Promise.race([teammate, Bun.sleep(300)]);
+		release.resolve();
+		expect(await teammate).toMatchObject({ message: expect.stringContaining("Agent access is off in this channel") });
+		expect(await fixture.request({ op: "wait", submission: (await first).submission })).toBe("done");
+		expect(refusedBeforeAdmission).toBeInstanceOf(Error);
+	} finally {
+		release.resolve();
+		await watch.stop();
+	}
+});
+
+test("turning Agent access off refuses a teammate's Start waiting for admission", async () => {
+	let harness!: Harness;
+	let hold = false;
+	const admissionHeld = Promise.withResolvers<void>();
+	const release = Promise.withResolvers<void>();
+	const received = Promise.withResolvers<void>();
+	const { watch, panel } = await open({
+		extension: { attach: async value => { harness = value; } },
+		prepareModels: async () => {
+			if (!hold) return;
+			hold = false;
+			admissionHeld.resolve();
+			await release.promise;
+			throw new Error("Older admission failed");
+		},
+	});
+	await fixture.request({ op: "share", author: OWNER, shared: true });
+	const calls = fixture.faux.state.callCount;
+	fixture.script(fauxAssistantMessage("Unexpected Start"));
+	hold = true;
+	const older = fixture.request({ op: "ask", author: OWNER, text: "Older request" }).catch((error: unknown) => error);
+	try {
+		await admissionHeld.promise;
+		const conversation = harness.conversation.bind(harness);
+		spyOn(harness, "conversation").mockImplementationOnce((id, scope) => {
+			// Start looks up the chat after its receipt access check.
+			received.resolve();
+			return conversation(id, scope);
+		});
+		const start = fixture.request(startRequest(panel, "jo")).catch((error: unknown) => error);
+		await received.promise;
+		await fixture.request({ op: "share", author: OWNER, shared: false });
+		release.resolve();
+		expect(await older).toMatchObject({ message: "Older admission failed" });
+		const error = await start;
+		expect(error).toBeInstanceOf(ChannelRefusal);
+		expect(error).toMatchObject({
+			reason: "agent_access_off",
+			message: "Agent access is off in this channel, so only its owner, owner, can ask its agents.",
+		});
+		expect(fixture.faux.state.callCount).toBe(calls);
+	} finally {
+		release.resolve();
+		await watch.stop();
+	}
+});
+
+test("a Start refusal keeps its class, message and reason on the client", async () => {
+	const refusal = new ChannelRefusal("routing_hold", "This model is unavailable.");
+	let hold = false;
+	const { watch, panel } = await open({ prepareModels: async () => {
+		if (hold) throw refusal;
+	} });
+	hold = true;
+	const error = await fixture.request(startRequest(panel)).catch((error: unknown) => error);
+	expect(error).toBe(refusal);
+	const frame = parseFrame(JSON.stringify(errorFrame(1, error)));
+	expect(frame).toEqual({ id: 1, ok: false, error: refusal.message, reason: refusal.reason });
+	if ("ok" in frame && !frame.ok) {
+		const client = frameError(frame);
+		expect(client).toBeInstanceOf(ChannelRefusal);
+		expect(client).toMatchObject({ message: refusal.message, reason: refusal.reason });
+	}
+	await watch.stop();
 });
 
 test("Start refuses an open suggestion, Agent access off, an agent author and an unknown canvas", async () => {
