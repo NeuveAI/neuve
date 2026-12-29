@@ -137,7 +137,7 @@ function connect(port: MessagePort) {
 	}, true);
 	for (const type of ["pointerup", "pointercancel"] as const) addEventListener(type, ({ isPrimary }) => isPrimary && lift(), true);
 	// A frame can miss a release outside it. The pointer then comes back with no button held.
-	addEventListener("pointermove", ({ isPrimary, buttons }) => press && isPrimary && !buttons && lift(), true);
+	addEventListener("pointermove", ({ buttons }) => press && !buttons && lift(), true);
 	// Another window or the menu a press opens can take its release.
 	for (const type of ["blur", "contextmenu"]) addEventListener(type, lift);
 	addEventListener("keyup", () => press || lift(), true);

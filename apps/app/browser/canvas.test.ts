@@ -22,7 +22,7 @@ const changes = async (page: Page): Promise<string[]> => {
 };
 
 describeAce("A live canvas", (use, ace) => {
-	test("a title too long for its tab offers the menu of tabs again after a reload", use(async (page) => {
+	test("a title too long for its tab draws no scrollbar, and offers the menu of tabs again after a reload", use(async (page) => {
 		const title = "Memory floor under a build burst with twelve builds";
 		await page.press("button", "Channel other");
 		await page.rest();
@@ -40,6 +40,8 @@ describeAce("A live canvas", (use, ace) => {
 		expect(await page.inside<string>(title, "getComputedStyle(document.body.lastElementChild).backgroundColor")).toBe(
 			await page.tab.evaluate<string>(`getComputedStyle(document.querySelector("iframe[title='${title}']").closest("section")).backgroundColor`),
 		);
+		// Read from the style, which says so on a Mac too, where scrollbars may take no room.
+		expect(await page.tab.evaluate<string>(`getComputedStyle(document.querySelector("[data-layout-tabs]")).scrollbarWidth`)).toBe("none");
 	}));
 
 	test("a change and a pointer in one window show in another, and a press that moves nothing is no change", use(async (first) => {
