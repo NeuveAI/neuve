@@ -764,7 +764,7 @@ const pinnedFiles = (cycleId: string) =>
   });
 
 const proofTargets = (held: Conditions.InForce) =>
-  held.conditions.map((row) => row.conditionId).sort();
+  held.conditions.map((row) => row.conditionId);
 
 /** A later read can carry this review's answer. Rejoin it under the original inputs. */
 const localPlanIdentity = (cycleId: string, nextCycle = false) =>

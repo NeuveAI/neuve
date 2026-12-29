@@ -35,7 +35,7 @@ flowchart TD
 
 ## The review cycle, as reads see it
 
-Git identifies the base and head commits. Records compares the contents of the named files. Reordering or renaming them leaves the review in place. A tracked file keeps its Git object ID and the same content digest a working file would get. An older record with only the object ID can need one fresh review when compared with a new read.
+Git identifies the base and head commits. Records compares the contents of the named files. Renaming or reordering files keeps the review when the recorded list stays the same. A change to the order of conditions gets a new review because Frame selects by position. A tracked file keeps its Git object ID and the same content digest a working file would get. An older record with only the object ID can need one fresh review when compared with a new read.
 
 If Neuve reads a file but cannot save a copy, Records retains its digest and reports the gap. A change to the text or a successful copy on the next read gets a fresh review.
 

@@ -799,6 +799,30 @@ test("the same checklist with distinct proof targets keeps each review on its ow
   );
 });
 
+// Frame selects by position. Reversing the recorded list changes which proof belongs to position one.
+test("a review follows the recorded order of conditions across files", () => {
+  const repo = fixture();
+  writeFileSync(
+    join(repo.repository, "a.md"),
+    "## Done when\n- Print the name.",
+  );
+  writeFileSync(
+    join(repo.repository, "b.md"),
+    "## Done when\n- Reject blank names.",
+  );
+  return repo.run(
+    Effect.gen(function* () {
+      yield* repo.readFiles(["a.md", "b.md"]);
+      const first = yield* repo.request();
+      const next = yield* repo.readFiles(["b.md", "a.md"]);
+      const review = yield* repo.request();
+      expect(review.cycleId).toBe(next.cycleId);
+      expect(review.dedupeKey).not.toBe(first.dedupeKey);
+      expect((yield* repo.request()).dedupeKey).toBe(review.dedupeKey);
+    }),
+  );
+});
+
 const infer = (cycleId: string, text: string) =>
   Conditions.recordFirstReview({
     cycleId,
