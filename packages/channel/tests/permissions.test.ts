@@ -468,6 +468,7 @@ test("one permission request controls exactly one real shell call, even with Ful
 			await fixture.request({ op: "approval-answer", requestId: request.requestId, author: OWNER, decision });
 		}
 		expect(await fixture.request({ op: "wait", submission })).toBe("done");
+		expect(await watch.until("result", event => event.call === "deny")).toMatchObject({ error: true, unrun: true });
 		expect(existsSync(join(fixture.lane.path, "first"))).toBe(true);
 		for (const path of ["denied", "second"]) expect(existsSync(join(fixture.lane.path, path))).toBe(false);
 		expect(watch.of("approval-requests").at(-1)?.requests).toHaveLength(2);

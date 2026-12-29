@@ -73,7 +73,7 @@ import { environment, type HostEnvironment } from "./environment";
 import { capabilities } from "./capabilities";
 import { changes, fetchBase, patch, type Tip } from "./changes";
 import { type Desktop, desktop, DESKTOP_EXTENSION } from "./desktop";
-import { HANDOFF, Handoffs } from "./handoffs";
+import { HANDOFF, HANDOFF_SKIPPED, Handoffs } from "./handoffs";
 import { type Images, images } from "./images";
 import { ForeignLaneError, LanesDoc } from "./lanes";
 import { checkoutDrafts, laneSnapshots, planAssignments, registeredWorktree } from "./external-lanes";
@@ -2809,7 +2809,12 @@ function events(entry: EntryRecord, turn: EntryId | undefined): Event[] {
 		const stopped = codes.includes("aborted");
 		// pi reports this only when recovery finds an unsafe call that a previous worker started.
 		const interrupted = codes.includes("interrupted");
-		const handoff = codes.includes(HANDOFF);
+		const skipped = codes.includes(HANDOFF_SKIPPED);
+		const handoff = skipped || codes.includes(HANDOFF);
+		// A refused runtime_work record can describe work the runtime already began.
+		const unrun = message.toolName !== "runtime_work" && (
+			skipped || codes.includes("blocked") || codes.includes("tool_unavailable") || codes.includes("invalid_arguments")
+		);
 		const images = message.content.flatMap(block => block.type === "image" ? [{ mimeType: block.mimeType }] : []);
 		return [{
 			kind: "result",
@@ -2822,6 +2827,7 @@ function events(entry: EntryRecord, turn: EntryId | undefined): Event[] {
 			...(stopped ? { stopped: true } : {}),
 			...(interrupted ? { interrupted: true } : {}),
 			...(handoff ? { handoff: true } : {}),
+			...(unrun ? { unrun: true } : {}),
 		}];
 	}
 	return [];

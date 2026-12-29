@@ -289,6 +289,7 @@ export const EventSchema = z.discriminatedUnion("kind", [
 		stopped: z.boolean().optional(),
 		interrupted: z.boolean().optional(),
 		handoff: z.boolean().optional(),
+		unrun: z.literal(true).optional(),
 	}),
 	z.object({ kind: z.literal("caption"), ...base, calls: z.array(text), text }),
 	z.object({ kind: z.literal("recap"), ...base, calls: z.array(text), text }),

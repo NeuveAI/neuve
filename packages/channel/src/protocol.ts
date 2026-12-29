@@ -957,6 +957,7 @@ export type Event =
 	 * `interrupted` when the channel restarted while the tool ran, so it may have partially run.
 	 * `handoff` when another channel's agent's message stopped the shell command or kept it from
 	 * starting.
+	 * `unrun` when the call never began.
 	 */
 	| {
 		kind: "result";
@@ -971,6 +972,7 @@ export type Event =
 		stopped?: boolean;
 		interrupted?: boolean;
 		handoff?: boolean;
+		unrun?: true;
 	}
 	/**
 	 * A fast model's one-line description of a group of consecutive tool calls, sent on attachment

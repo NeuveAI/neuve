@@ -15,11 +15,13 @@ import { createBashTool } from "@earendil-works/pi-durable/tools";
 import { type Directory, senders } from "./agents";
 import * as room from "./room";
 
-/** Marks a shell result that a queued handoff stopped or skipped. */
+/** Marks a shell command stopped by a queued handoff, or an older result for either outcome. */
 export const HANDOFF = "handoff";
+/** Marks a shell command that a queued handoff kept from starting. */
+export const HANDOFF_SKIPPED = "handoff_skipped";
 
-function result(message: string): ToolExecutionResult {
-	return { isError: true, diagnostics: [{ severity: "error", code: HANDOFF, message }] };
+function result(code: string, message: string): ToolExecutionResult {
+	return { isError: true, diagnostics: [{ severity: "error", code, message }] };
 }
 
 /**
@@ -70,6 +72,7 @@ export class Handoffs {
 					const queued = this.#queued.get(chat);
 					if (queued) {
 						return result(
+							HANDOFF_SKIPPED,
 							`Not run: ${await this.#sender(queued, context)} sent a message to this chat.`,
 						);
 					}
@@ -87,6 +90,7 @@ export class Handoffs {
 					} catch (error) {
 						if (!by || context.abortSignal?.aborted) throw error;
 						return result(
+							HANDOFF,
 							`Stopped: ${await this.#sender(by, context)} sent a message to this chat.`,
 						);
 					} finally {
