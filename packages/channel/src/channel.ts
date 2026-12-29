@@ -93,7 +93,7 @@ import { sameModel } from "./models";
 import { measuredContext, ModelSettings, OwnerInputDoc, PendingModelDoc, type ModelSelection, type ModelSettingsOptions } from "./model-settings";
 import { modelNamedByOwner, modelTool } from "./model-tool";
 import { storageTool, type ManageStorage } from "./storage-tool";
-import { canvasTool, changePanel, findPanel, PanelsDoc, type PanelsState } from "./panels";
+import { canvasTool, changePanel, findPanel, PanelsDoc, unknownCanvas, type PanelsState } from "./panels";
 import { Plans, PlansDoc, type PlanCommentReceipt, type PlanFiles, type PlansState } from "./plan";
 import {
 	changePlanComment, discardPlanCommentBatch, keepPlanComment, KEPT_PLAN_REPLIES_REASON, planCommentAnswers, planCommentBatch,
@@ -129,7 +129,7 @@ import type {
 	QueuedMessage,
 	Said,
 } from "./protocol";
-import { buildId, ChannelRefusal, MENTION, reservedBuildRequestId, reservedPlanRequestId, reservedReviewRequestId, ReviewFeedDefinition, STORAGE_TOOL } from "./protocol";
+import { buildId, CANVAS_REQUEST_PREFIX, ChannelRefusal, MENTION, reservedBuildRequestId, reservedPlanRequestId, reservedReviewRequestId, ReviewFeedDefinition, STORAGE_TOOL } from "./protocol";
 import { queue, withdrawn } from "./queue";
 import * as room from "./room";
 import { exportSeed, importSeed, type Seed } from "./seed";
@@ -1525,8 +1525,15 @@ export class Channel {
 		}
 	}
 
-	#ask(request: Extract<ChannelRequest, { op: "ask" }>) {
+	async #ask(request: Extract<ChannelRequest, { op: "ask" }>) {
 		this.#clientRequestId(request.requestId);
+		if (request.canvas) {
+			if (room.isAgent(request.author)) throw new ChannelRefusal("person_required", "Only a person can ask from a canvas.");
+			const { id } = request.canvas;
+			const chat = await this.#harness.commit(async tx => (await findPanel(tx, id))?.chat, context);
+			if (chat === undefined) throw new Error(unknownCanvas);
+			request = { ...request, chat };
+		}
 		return this.#admitted(request.chat, settled => this.#admit(request, settled));
 	}
 
@@ -1598,6 +1605,7 @@ export class Channel {
 		if (reservedReviewRequestId(requestId)) throw new Error("The neuve.review: request-ID namespace is reserved for the host");
 		if (reservedBuildRequestId(requestId)) throw new Error("The neuve.build: request-ID namespace is reserved for the host.");
 		if (reservedPlanRequestId(requestId)) throw new Error("The neuve.plan:enter: request-ID namespace is reserved for the host.");
+		if (requestId?.startsWith(CANVAS_REQUEST_PREFIX)) throw new Error("The neuve.canvas: request-ID namespace is reserved for the host");
 	}
 
 	async #admitted<T>(id: ChatId | undefined, admit: (settled: Promise<T>) => Promise<T>): Promise<T> {
@@ -1707,7 +1715,7 @@ export class Channel {
 		const label = room.label(request.author, this.#options.people);
 		const mention = this.#mention(request, conversation.id, label);
 		const requestId = mention?.requestId ?? request.requestId;
-		const { author, text, images, files, model, automatic, effort, mode, attended, agents } = request;
+		const { author, text, images, files, model, automatic, effort, mode, attended, agents, canvas } = request;
 		let bound: ((tx: Tx) => Promise<void>) | undefined;
 		if (requestId) {
 			const value = await digest({ op: "ask", author, text, images, files, model, automatic, effort, mode, attended, agents });
@@ -1722,16 +1730,40 @@ export class Channel {
 		}
 		if (mode !== undefined && room.isAgent(author)) throw new ChannelRefusal("person_required", "Only a person can set the chat's mode.");
 		if (attended !== undefined && room.isAgent(author)) throw new ChannelRefusal("person_required", "Only a person can set the chat's attendance.");
+		const start = canvas !== undefined && canvas.part === undefined;
+		let message = text;
+		let inputRequestId = requestId;
+		if (canvas) {
+			const prepared = await this.#harness.commit(async tx => {
+				const panel = await findPanel(tx, canvas.id);
+				if (!panel) throw new Error(unknownCanvas);
+				if (canvas.part !== undefined) return { text: `${panel.title} › ${canvas.part}: ${text}` };
+				if (panel.suggestion) throw new Error("Keep or put back the suggestion first.");
+
+				const key = CANVAS_REQUEST_PREFIX + await digest({ version: 1, canvas: canvas.id, text });
+				let attempt = key;
+				// Pi keeps terminal request IDs. Each terminal submission names its next attempt.
+				for (;;) {
+					const existing = await tx.submissionByRequest(conversation.id, attempt);
+					if (!existing) return { requestId: attempt };
+					if (existing.status === "queued" || existing.status === "placed") return { submission: existing.id };
+					attempt = `${key}:${existing.id}`;
+				}
+			}, context);
+			if (prepared.submission !== undefined) return this.#messagePosted(prepared.submission);
+			message = prepared.text ?? text;
+			inputRequestId = prepared.requestId;
+		}
 		const input: InputSubmissionDraft = {
 			type: "input",
-			content: room.content(request.author, request.text, request, label),
+			content: room.content(author, message, request, label, canvas ? message.length - (start ? 0 : text.length) : undefined),
 			whenBusy: "steer",
-			...(requestId ? { requestId } : {}),
+			...(inputRequestId ? { requestId: inputRequestId } : {}),
 		};
-		const ownerText = author === this.#options.owner ? text : undefined;
+		const ownerText = !start && author === this.#options.owner ? text : undefined;
 		const submission = await this.#afterMentionStops(() => this.#invoke(conversation, {
 			bound, mode, attended, input, settled, selection: request, ownerText,
-			localOwner: !!request.localOwner && !!attended && !mention && !agents && conversation.id === ROOT_CONVERSATION_ID,
+			localOwner: !canvas && !!request.localOwner && !!attended && !mention && !agents && conversation.id === ROOT_CONVERSATION_ID,
 		}));
 		return this.#messagePosted(submission);
 	}
@@ -2108,7 +2140,7 @@ export class Channel {
 	#said(entry: EntryRecord, suppressMentions = false): void {
 		const human = room.human(entry);
 		if (!human) return;
-		const names = suppressMentions ? [] : [...human.text.matchAll(MENTION)].map(match => match[1]!.toLowerCase());
+		const names = suppressMentions ? [] : [...human.text.slice(human.mentionOffset).matchAll(MENTION)].map(match => match[1]!.toLowerCase());
 		const mentions = [...new Set(names)];
 		try {
 			this.#options.onSaid?.({

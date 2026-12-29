@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { EffortSchema } from "./effort";
 import type { Request } from "./protocol";
-import { requestedOpsSchema, reservedBuildRequestId, reservedPlanRequestId, reservedReviewRequestId } from "./protocol";
+import { CANVAS_REQUEST_PREFIX, requestedOpsSchema, reservedBuildRequestId, reservedPlanRequestId, reservedReviewRequestId } from "./protocol";
 
 export { EffortSchema };
 
@@ -44,6 +44,8 @@ const requestId = z.string().min(1).max(200).refine(value => !reservedReviewRequ
 	message: "The neuve.build: request-ID namespace is reserved for the host",
 }).refine(value => !reservedPlanRequestId(value), {
 	message: "The neuve.plan:enter: request-ID namespace is reserved for the host",
+}).refine(value => !value.startsWith(CANVAS_REQUEST_PREFIX), {
+	message: "The neuve.canvas: request-ID namespace is reserved for the host",
 }).optional();
 const agents = z.array(id).min(1).optional();
 /** Supplies an empty claim for clients that omit the author. */
@@ -101,6 +103,12 @@ export const RequestSchema = z.discriminatedUnion("op", [
 		agents,
 		requestId,
 		attended: z.boolean().optional(),
+		canvas: z.strictObject({ id: z.string().min(1), part: z.string().min(1).optional() }).optional(),
+	}).superRefine((request, context) => {
+		if (!request.canvas) return;
+		for (const field of ["model", "automatic", "effort", "mode", "images", "files", "agents", "requestId"] as const) {
+			if (request[field] !== undefined) context.addIssue({ code: "custom", path: [field], message: `A canvas ask cannot include ${field}.` });
+		}
 	}),
 	z.strictObject({
 		op: z.literal("select"),
@@ -154,6 +162,9 @@ export const RequestSchema = z.discriminatedUnion("op", [
 		op: z.literal("panel-change"), author, panel: z.string().min(1), change: z.string().min(1), text: z.string(),
 		ops: requestedOpsSchema().optional(),
 		undoes: z.string().optional(),
+		settles: z.strictObject({ suggestion: z.string().min(1), keep: z.boolean() }).optional(),
+	}).refine(request => !request.settles || (request.ops === undefined && request.undoes === undefined), {
+		message: "Keep or put back a suggestion without ops or undoes.",
 	}),
 	z.strictObject({
 		op: z.literal("panel-pointer"), author, window: z.string(), panel: z.string().min(1), part: z.string().optional(),

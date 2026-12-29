@@ -2,7 +2,7 @@ import type { TurnRetryStatus } from "@neuve/records-schema/turn-recovery";
 import type { ApprovalAsked as RuntimeApprovalAsked, WorkKind } from "@neuve/runtime/approval";
 import type { JSONType } from "zod";
 import type { Panel, RequestedChange } from "./panel-change";
-export { type Panel, type PanelChange, type PanelOp, type RequestedChange, type RequestedOp, requestedOpsSchema } from "./panel-change";
+export { type Panel, type PanelChange, type PanelOp, type RequestedChange, type RequestedOp, type Suggestion, requestedOpsSchema } from "./panel-change";
 import type { ReviewCard } from "./review-cards";
 export type { ReviewCard } from "./review-cards";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
@@ -231,6 +231,7 @@ export type Plan = {
 
 /** The tool agents use to create, read and change a channel's live canvases. */
 export const CANVAS_TOOL = "live_canvas";
+export const CANVAS_REQUEST_PREFIX = "neuve.canvas:";
 /** Prefix of a stale write result that returns the current interface. */
 export const CANVAS_MOVED_ON = "The interface has changed since the version you started from, so nothing was recorded; make your change to the current one below and send it with its version.";
 /** The tool by which a planning chat's agent writes its plan; the only writer of plan files. */
@@ -697,6 +698,8 @@ export type Request =
 		chat?: ChatId;
 		author: string;
 		text: string;
+		/** Ask in this canvas's chat. Text is the person's question when part is present and the canvas's Start text otherwise. */
+		canvas?: { id: string; part?: string };
 		images?: Image[];
 		files?: TextFile[];
 		model?: ModelRef;
@@ -787,10 +790,10 @@ export type Request =
 	 */
 	| { op: "plan-comments-send"; chat?: ChatId; author: string; plan: string; requestId?: string }
 	/**
-	 * Send either `ops` or `undoes`, the id of the recorded change to take back.
-	 * Resolves with `{ recorded: boolean }`.
+	 * Send `ops`, `undoes` to take back a change, or `settles` to keep or put back a suggestion.
+	 * Settling uses the stored suggestion's text and resolves with `{ recorded: boolean }`, like an edit.
 	 */
-	| ({ op: "panel-change"; author: string; panel: string; change: string; text: string } & RequestedChange)
+	| ({ op: "panel-change"; author: string; panel: string; change: string; text: string; settles?: { suggestion: string; keep: boolean } } & RequestedChange)
 	/** Share this window's pointer without storing it. A missing `part` means the pointer left. */
 	| { op: "panel-pointer"; author: string; window: string; panel: string; part?: string }
 	/** Add, or `remove`, the author's reaction to a human message or agent reply. */
