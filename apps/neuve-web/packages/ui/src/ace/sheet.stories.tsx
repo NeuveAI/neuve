@@ -22,7 +22,9 @@ import { RowMenu } from "../../../../../../packages/ui/src/components/session-it
 import {
   Button,
   buttonVariants,
+  ChoiceCards,
   CommandPalette,
+  ConfirmDialog,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -30,10 +32,12 @@ import {
   Input,
   Layout,
   type LayoutEdge,
+  Segmented,
   SessionDetailsView,
   Spinner,
   ThemeProvider,
 } from "../../../../../../packages/ui/src/index"
+import { useLocalAtom } from "../../../../../../packages/ui/src/hooks/use-local-atom"
 import { Waveform } from "../../../../../../packages/ui/src/ui/waveform"
 
 type RowMenuData = Parameters<typeof RowMenu>[0]["data"]
@@ -163,6 +167,82 @@ export const Buttons: Story = {
 }
 
 export const ButtonsDark: Story = { ...Buttons, globals: { theme: "dark" } }
+
+const PLACES = [
+  {
+    value: "here",
+    title: "This Mac",
+    detail: "Nothing to deploy. Pauses while this Mac is offline.",
+  },
+  { value: "server", title: "A machine that stays on" },
+]
+const THEMES = [
+  { value: "system", label: "System" },
+  { value: "light", label: "Light" },
+  { value: "dark", label: "Dark" },
+]
+
+/** One choice among a few: short names side by side, and cards where each needs a sentence. */
+export const Choices: Story = {
+  render: function Chosen() {
+    const [theme, setTheme] = useLocalAtom<string>(() => "light")
+    const [place, setPlace] = useLocalAtom<string>(() => "here")
+    return (
+      <div className="flex max-w-sm flex-col items-start gap-6">
+        <Segmented
+          aria-label="Theme"
+          value={theme}
+          options={THEMES}
+          onValueChange={setTheme}
+        />
+        <ChoiceCards
+          label="Where it runs"
+          value={place}
+          choices={PLACES}
+          onValueChange={setPlace}
+        />
+        <ChoiceCards
+          label="Where it runs, while it can't change"
+          value="here"
+          choices={PLACES}
+          disabled
+          onValueChange={() => {}}
+        />
+      </div>
+    )
+  },
+}
+
+export const ChoicesDark: Story = { ...Choices, globals: { theme: "dark" } }
+
+/** What Ace asks before an action that can't be undone. */
+export const Question: Story = {
+  render: () => (
+    <ConfirmDialog
+      title="Delete #checkout?"
+      description="This permanently removes the channel's messages, runs, chats, and tool results."
+      action="Delete channel"
+      variant="destructive"
+      onCancel={() => {}}
+    />
+  ),
+}
+
+export const QuestionDark: Story = { ...Question, globals: { theme: "dark" } }
+
+/** The same question while its action runs. */
+export const QuestionBusy: Story = {
+  render: () => (
+    <ConfirmDialog
+      title="Delete #checkout?"
+      description="This permanently removes the channel's messages, runs, chats, and tool results."
+      action="Delete channel"
+      variant="destructive"
+      busy="Deleting…"
+      onCancel={() => {}}
+    />
+  ),
+}
 
 /** The one mark for what the keyboard is on. */
 export const Focus: Story = {

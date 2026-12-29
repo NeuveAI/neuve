@@ -3,6 +3,7 @@ import { useEffect, useMemo } from "react";
 
 import {
 	Button,
+	ConfirmDialog,
 	Dialog,
 	DialogContent,
 	DialogDescription,
@@ -607,22 +608,16 @@ function Manage({ stores, state, offline }: {
 						</Button>
 					</DialogFooter>
 					{/* Inside the list's dialog, so Escape closes only the question. */}
-					<Dialog open={view.at === "confirming"} onOpenChange={(open) => open || dismiss()}>
-						<DialogContent className="gap-3 sm:max-w-80" showCloseButton={false}>
-							<DialogHeader>
-								<DialogTitle>Purge {summary}?</DialogTitle>
-								<DialogDescription className="flex flex-col gap-2 text-foreground">
-									{cleaning.map(({ words }) => <span key={words.title}>{words.purge}</span>)}
-								</DialogDescription>
-							</DialogHeader>
-							<DialogFooter>
-								<Button variant="outline" onClick={dismiss}>Cancel</Button>
-								<Button variant="destructive" disabled={locked} onClick={() => void clean("purge")}>
-									Purge {summary}
-								</Button>
-							</DialogFooter>
-						</DialogContent>
-					</Dialog>
+					<ConfirmDialog
+						open={view.at === "confirming"}
+						title={`Purge ${summary}?`}
+						description={cleaning.map(({ words }) => <span key={words.title} className="block not-first:mt-2">{words.purge}</span>)}
+						action={`Purge ${summary}`}
+						variant="destructive"
+						disabled={locked}
+						onConfirm={() => clean("purge")}
+						onCancel={dismiss}
+					/>
 				</DialogContent>
 			</Dialog>
 		</>

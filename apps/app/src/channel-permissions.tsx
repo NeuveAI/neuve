@@ -4,9 +4,10 @@ import type { ChannelAccess as Access, ChannelPermissions } from "@ace/channel/p
 import type { Listing, People } from "@ace/host/protocol";
 import {
 	Button,
+	ChoiceCards,
+	ConfirmDialog,
 	Dialog,
 	DialogContent,
-	DialogDescription,
 	DialogFooter,
 	DialogHeader,
 	DialogTitle,
@@ -138,35 +139,25 @@ export function PermissionsDialog({ channel, user, owner, access, people, onClos
 						if (ready) save();
 					}}
 				>
-					<fieldset className="flex flex-col gap-1">
-						<legend className="mb-1 text-xs font-medium">Mode</legend>
-						<Mode
-							name={`${id}-mode`}
-							value="default"
-							checked={mode === "default"}
-							title="Default"
-							detail="Run routine work within each runtime's usual limits. Ask before actions like discarding changes."
-							disabled={!owner || saving}
-							onChange={() => setMode("default")}
-						/>
-						<Mode
-							name={`${id}-mode`}
-							value="ask"
-							checked={mode === "ask"}
-							title={ASK_FIRST}
-							disabled={!owner || saving}
-							onChange={() => setMode("ask")}
-						/>
-						<Mode
-							name={`${id}-mode`}
-							value="full-access"
-							checked={mode === "full-access"}
-							title="Full access"
-							detail={`Run commands and file changes without asking, ${reach}, except where Ask and Deny rules apply.`}
-							disabled={!owner || saving}
-							onChange={() => setMode("full-access")}
-						/>
-					</fieldset>
+					<ChoiceCards
+						label="Mode"
+						value={mode}
+						disabled={!owner || saving}
+						onValueChange={setMode}
+						choices={[
+							{
+								value: "default",
+								title: "Default",
+								detail: "Run routine work within each runtime's usual limits. Ask before actions like discarding changes.",
+							},
+							{ value: "ask", title: ASK_FIRST },
+							{
+								value: "full-access",
+								title: "Full access",
+								detail: `Run commands and file changes without asking, ${reach}, except where Ask and Deny rules apply.`,
+							},
+						]}
+					/>
 					<fieldset className="flex flex-col gap-2">
 						<legend className="mb-1 text-xs font-medium">Shell command rules</legend>
 						{LISTS.map(({ key, label, example }) => (
@@ -216,60 +207,24 @@ export function PermissionsDialog({ channel, user, owner, access, people, onClos
 							</>
 						)}
 				</DialogFooter>
-				<Dialog open={confirming} onOpenChange={setConfirming}>
-					<DialogContent className="gap-3 sm:max-w-80" showCloseButton={false}>
-						<DialogHeader>
-							<DialogTitle>Turn on Full access?</DialogTitle>
-							<DialogDescription>
-								Agents in this channel will run commands and change files without asking, {reach}, except where Ask and Deny rules apply.
-								{opened.shared && " Teammates' runs in this channel get the same access."}
-							</DialogDescription>
-						</DialogHeader>
-						{stale && staleNotice}
-						<DialogFooter>
-							<Button type="button" variant="outline" onClick={() => setConfirming(false)}>
-								Cancel
-							</Button>
-							<Button
-								type="button"
-								variant={opened.isolated ? "default" : "destructive"}
-								disabled={stale}
-								onClick={send}
-							>
-								Turn on Full access
-							</Button>
-						</DialogFooter>
-					</DialogContent>
-				</Dialog>
+				<ConfirmDialog
+					open={confirming}
+					title="Turn on Full access?"
+					description={
+						<>
+							Agents in this channel will run commands and change files without asking, {reach}, except where Ask and Deny rules apply.
+							{opened.shared && " Teammates' runs in this channel get the same access."}
+						</>
+					}
+					action="Turn on Full access"
+					variant={opened.isolated ? "default" : "destructive"}
+					disabled={stale}
+					onConfirm={send}
+					onCancel={() => setConfirming(false)}
+				>
+					{stale && staleNotice}
+				</ConfirmDialog>
 			</DialogContent>
 		</Dialog>
-	);
-}
-
-function Mode({ name, value, checked, disabled, title, detail, onChange }: {
-	name: string;
-	value: ChannelPermissions["mode"];
-	checked: boolean;
-	disabled: boolean;
-	title: string;
-	detail?: string;
-	onChange: () => void;
-}) {
-	return (
-		<label className="flex cursor-pointer items-start gap-2 rounded-md border border-border px-2 py-1.5 transition-colors has-checked:border-primary has-checked:bg-primary/5 has-disabled:cursor-default outline-offset-2 outline-ring has-focus-visible:outline-2 dark:has-checked:bg-primary/10">
-			<input
-				type="radio"
-				name={name}
-				value={value}
-				checked={checked}
-				disabled={disabled}
-				onChange={onChange}
-				className="mt-0.5 accent-primary"
-			/>
-			<span className="min-w-0 text-xs wrap-anywhere">
-				<span className="font-medium">{title}.</span>
-				{detail && ` ${detail}`}
-			</span>
-		</label>
 	);
 }

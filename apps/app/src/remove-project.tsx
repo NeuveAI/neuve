@@ -1,14 +1,6 @@
 import { useId } from "react";
 
-import {
-	Button,
-	Dialog,
-	DialogContent,
-	DialogDescription,
-	DialogFooter,
-	DialogHeader,
-	DialogTitle,
-} from "@ace/ui";
+import { ConfirmDialog } from "@ace/ui";
 import { useLocalAtom } from "@ace/ui/local-atom";
 
 /**
@@ -36,59 +28,39 @@ export function RemoveProject({ name, path, channels, onRemove, onCancel }: {
 		}
 	}
 
+	if (channels) {
+		const one = channels === 1;
+		return (
+			<ConfirmDialog
+				title={`${name} still has ${one ? "a channel" : "channels"}`}
+				description={`It has ${one ? "a channel" : `${channels} channels`}, counting archived ones. Archive ${
+					one ? "it" : "each"
+				} from its ⋯ menu, delete it from the Archived group, then remove the project.`}
+				onCancel={onCancel}
+			/>
+		);
+	}
+
 	return (
-		<Dialog open onOpenChange={next => (next || busy ? undefined : onCancel())}>
-			<DialogContent className="gap-3 sm:max-w-80" showCloseButton={false}>
-				<DialogHeader>
-					<DialogTitle className="break-all">
-						{channels
-							? `${name} still has ${channels === 1 ? "a channel" : "channels"}`
-							: `Remove ${name}?`}
-					</DialogTitle>
-					<DialogDescription className="break-words">
-						{channels
-							? `It has ${
-								channels === 1 ? "a channel" : `${channels} channels`
-							}, counting archived ones. Archive ${
-								channels === 1 ? "it" : "each"
-							} from its ⋯ menu, delete it from the Archived group, then remove the project.`
-							: `Neuve forgets the project. Its files and lanes stay in ${path}, and opening the folder adds it back.`}
-					</DialogDescription>
-				</DialogHeader>
-				{channels > 0
-					? (
-						<DialogFooter>
-							<Button type="button" variant="outline" onClick={onCancel}>OK</Button>
-						</DialogFooter>
-					)
-					: (
-						<>
-							<label htmlFor={id} className="flex items-center gap-2 text-xs text-muted-foreground">
-								<input
-									id={id}
-									type="checkbox"
-									checked={skip}
-									disabled={busy}
-									onChange={(event) => setSkip(event.target.checked)}
-								/>
-								Don't ask again
-							</label>
-							<DialogFooter>
-								<Button type="button" variant="outline" disabled={busy} onClick={onCancel}>
-									Cancel
-								</Button>
-								<Button
-									type="button"
-									variant="destructive"
-									disabled={busy}
-									onClick={() => void confirm()}
-								>
-									{busy ? "Removing…" : "Remove project"}
-								</Button>
-							</DialogFooter>
-						</>
-					)}
-			</DialogContent>
-		</Dialog>
+		<ConfirmDialog
+			title={`Remove ${name}?`}
+			description={`Neuve forgets the project. Its files and lanes stay in ${path}, and opening the folder adds it back.`}
+			action="Remove project"
+			variant="destructive"
+			busy={busy && "Removing…"}
+			onConfirm={confirm}
+			onCancel={onCancel}
+		>
+			<label htmlFor={id} className="flex w-fit items-center gap-2 text-xs touch:min-h-touch">
+				<input
+					id={id}
+					type="checkbox"
+					checked={skip}
+					disabled={busy}
+					onChange={(event) => setSkip(event.target.checked)}
+				/>
+				Don't ask again
+			</label>
+		</ConfirmDialog>
 	);
 }

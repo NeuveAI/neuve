@@ -1,4 +1,4 @@
-import { type ComponentProps, type ComponentType, type ReactNode } from "react";
+import { type ComponentProps, type ComponentType, type KeyboardEvent, type ReactNode } from "react";
 
 import { Button, Input } from "@ace/ui";
 import type { CredentialStatus } from "@ace/host/protocol";
@@ -15,6 +15,11 @@ export function Link({ href, children }: { href: string; children: ReactNode }) 
 			{children}
 		</a>
 	);
+}
+
+/** Keeps Enter from submitting the form around a field or a choice, where that would test or save before the person asks. */
+export function holdEnter(event: KeyboardEvent) {
+	if (event.key === "Enter") event.preventDefault();
 }
 
 export function Page({ children }: { children: ReactNode }) {

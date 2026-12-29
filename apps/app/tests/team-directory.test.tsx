@@ -17,6 +17,7 @@ Object.assign(globalThis, {
 	requestAnimationFrame: (callback: () => void) => setTimeout(callback, 0),
 	cancelAnimationFrame: (id: number) => clearTimeout(id),
 	matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+	CSS: { escape: (value: string) => value },
 	IS_REACT_ACT_ENVIRONMENT: true,
 });
 Object.assign(window, { matchMedia: globalThis.matchMedia });
@@ -228,7 +229,7 @@ test("a folder the host refuses is explained, and another can be used", async ()
 test("only a directory created here offers a folder", async () => {
 	await create();
 	expect(find(CHOOSE)).toBeDefined();
-	const machine = [...document.querySelectorAll<HTMLElement>("[role=radio]")].find((value) => value.textContent!.includes("A machine that stays on"))!;
+	const machine = [...document.querySelectorAll("label")].find((value) => value.textContent!.includes("A machine that stays on"))!;
 	await act(async () => machine.click());
 	expect(find(CHOOSE)).toBeUndefined();
 });

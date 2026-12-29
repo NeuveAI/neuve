@@ -1,4 +1,4 @@
-import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef } from "react";
+import { type ReactNode, useEffect, useId, useRef } from "react";
 
 import { Button, Input, Segmented } from "@ace/ui";
 import { age } from "@ace/ui/time";
@@ -9,7 +9,7 @@ import { destinationRefusal, EndpointName, endpointRef, EndpointUrl, loopback } 
 import { host } from "./host";
 import { routeLabel } from "./route-label";
 import { compact, decimalNumber, exact, wholeNumber } from "./routing-data";
-import { Confirm, Group, Problem, Row, Status } from "./settings-layout";
+import { Confirm, Group, holdEnter, Problem, Row, Status } from "./settings-layout";
 
 const NAME_LENGTH = 48;
 const SCHEME = /^[a-z][a-z0-9+.-]*:\/\//i;
@@ -403,11 +403,6 @@ const AUTHS = [
 	{ value: "none" as const, label: "No key" },
 	{ value: "key" as const, label: "API key" },
 ];
-
-/** Keeps Enter in a field used before a model is chosen from submitting a test, which can incur charges. */
-function holdEnter(event: KeyboardEvent) {
-	if (event.key === "Enter") event.preventDefault();
-}
 
 /**
  * Connects or changes one server, or connects another model `from` a saved server, starting from

@@ -3,10 +3,10 @@ import { useEffect } from "react";
 import { type Listing, type Person, type ProjectAccess, TEAM } from "@ace/host/protocol";
 import {
 	Button,
+	ConfirmDialog,
 	Dialog,
 	DialogContent,
 	DialogDescription,
-	DialogFooter,
 	DialogHeader,
 	DialogTitle,
 	Switch,
@@ -112,38 +112,22 @@ export function ShareProject({ project, name, user, channels, onClose }: Props) 
 	if (pending) {
 		const team = pending.person === TEAM;
 		return (
-			<Dialog open onOpenChange={(next) => next || busy ? undefined : setPending(undefined)}>
-				<DialogContent className="gap-3 sm:max-w-96" showCloseButton={false}>
-					<DialogHeader>
-						<DialogTitle className="break-all">
-							Share {name} with {team ? "the whole team" : pending.name}?
-						</DialogTitle>
-						<DialogDescription>
-							{team ? "Everyone on the team" : pending.name} will see every channel in it
-							{exposed(pending.person)}{" "}
-							and any created later, and can post in them. Whether they can invoke a channel's agent
-							stays that channel's agent access setting.
-						</DialogDescription>
-					</DialogHeader>
-					<DialogFooter>
-						<Button
-							type="button"
-							variant="outline"
-							disabled={busy}
-							onClick={() => setPending(undefined)}
-						>
-							Cancel
-						</Button>
-						<Button
-							type="button"
-							disabled={busy}
-							onClick={() => void change(pending.person, true)}
-						>
-							{busy ? "Sharing…" : "Share"}
-						</Button>
-					</DialogFooter>
-				</DialogContent>
-			</Dialog>
+			<ConfirmDialog
+				className="sm:max-w-96"
+				title={`Share ${name} with ${team ? "the whole team" : pending.name}?`}
+				description={
+					<>
+						{team ? "Everyone on the team" : pending.name} will see every channel in it
+						{exposed(pending.person)}{" "}
+						and any created later, and can post in them. Whether they can invoke a channel's agent
+						stays that channel's agent access setting.
+					</>
+				}
+				action="Share"
+				busy={busy && "Sharing…"}
+				onConfirm={() => change(pending.person, true)}
+				onCancel={() => setPending(undefined)}
+			/>
 		);
 	}
 

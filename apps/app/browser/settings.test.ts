@@ -1,0 +1,198 @@
+// Why: a person makes a single choice by one Tab stop and the arrows, and only a browser decides
+// which group an arrow moves in, whether Enter reaches the form around it, and whether the chosen
+// option's mark moves the options beside it. A question asked before an action must not be
+// dismissed once that action runs, whatever is pressed.
+import { expect, test } from "bun:test";
+
+import type { Page } from "./page";
+import { describeAce } from "./setup";
+
+/** Answers these requests in the page, in place of the host, and never those without an answer. `asked()` lists the requests kept from the host. */
+const intercept = (page: Page, answers: Record<string, unknown>) =>
+	page.tab.evaluate(`(() => {
+		const answers = ${JSON.stringify(answers)}, send = WebSocket.prototype.send, kept = [];
+		globalThis.asked = () => kept;
+		WebSocket.prototype.send = function (data) {
+			const { id, op: outer, request } = JSON.parse(data), op = request?.op ?? outer;
+			if (!(op in answers)) return send.call(this, data);
+			kept.push(op);
+			if (answers[op] !== null) setTimeout(() => this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ id, ok: true, value: answers[op] }) })));
+		};
+	})()`);
+const asked = (page: Page) => page.tab.evaluate<string[]>("asked()");
+
+/** Presses Enter as a keyboard does, with the character by which Chrome submits a form. */
+const enter = async (page: Page) => {
+	const key = { key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 };
+	await page.tab.send("Input.dispatchKeyEvent", { type: "keyDown", text: "\r", ...key });
+	await page.tab.send("Input.dispatchKeyEvent", { type: "keyUp", ...key });
+};
+
+/** The group that holds the keyboard and its chosen option, or nothing where another control holds it. */
+const held = (page: Page) =>
+	page.tab.evaluate<string | undefined>(`(() => {
+		const at = document.activeElement, group = at.closest("[role=radiogroup], fieldset");
+		if (!group || !at.matches("[role=radio], [type=radio]")) return;
+		const name = group.ariaLabel ?? document.getElementById(group.getAttribute("aria-labelledby"))?.textContent ?? group.querySelector("legend").textContent;
+		return name + ": " + (at.matches(":checked, [aria-checked=true]") ? "" : "not chosen, ") + (at.value || at.textContent);
+	})()`);
+/** Moves the keyboard by Tab until a group holds it, and answers which. */
+const tabToGroup = (page: Page) =>
+	page.wait("a group with the keyboard", async () => {
+		await page.key("Tab");
+		return held(page);
+	});
+
+const openSettings = async (page: Page, section?: string) => {
+	await page.press("button", "Open account menu");
+	await page.press("menuitem", "Settings");
+	await page.find("dialog", "Settings");
+	if (section) await page.press("button", section);
+};
+
+describeAce("Ace's choices and questions", (use) => {
+	test("an arrow changes the theme, whose chosen option is outlined without moving its neighbours", use(async (page) => {
+		const options = () => page.tab.evaluate<{ chosen: string; boxes: string; dark: boolean }>(`(() => {
+			const all = [...document.querySelector('[role=radiogroup][aria-labelledby=theme-label]').querySelectorAll("[role=radio]")];
+			return {
+				chosen: all.filter((option) => option.ariaChecked === "true").map(({ textContent }) => textContent).join(),
+				boxes: all.map((option) => { const { x, y, width, height } = option.getBoundingClientRect(); return [x, y, width, height].join(); }).join(" "),
+				dark: document.documentElement.classList.contains("dark"),
+			};
+		})()`);
+		/** The options that draw an outline where the system replaces every colour, as with high contrast. */
+		const outlined = () => page.tab.evaluate<string>(`[...document.querySelectorAll('[role=radiogroup][aria-labelledby=theme-label] [role=radio]')].filter((option) => getComputedStyle(option).outlineStyle !== "none").map(({ textContent }) => textContent).join()`);
+		await openSettings(page);
+		await page.press("radio", "Light");
+		await page.rest();
+		const light = await options();
+		expect(light).toMatchObject({ chosen: "Light", dark: false });
+		await page.key("ArrowRight");
+		await page.rest();
+		expect(await held(page)).toBe("Theme: Dark");
+		expect(await options()).toEqual({ ...light, chosen: "Dark", dark: true });
+		await page.key("Tab");
+		expect(await held(page)).toBeUndefined();
+		await page.tab.send("Emulation.setEmulatedMedia", { features: [{ name: "forced-colors", value: "active" }] });
+		expect(await outlined()).toBe("Dark");
+		await page.motion("no-preference");
+		await page.press("radio", "System");
+		await page.rest();
+	}));
+
+	test("in the form for a server each group is one Tab stop with arrows of its own, Enter saves nothing, and neither changes while the server is tested", use(async (page) => {
+		await intercept(page, { "routing-endpoint": null });
+		await openSettings(page, "Usage & routing");
+		await page.press("radio", "Servers");
+		await page.press("button", "Connect a server");
+		for (const [name, value] of [["Base URL", "http://127.0.0.1:9/v1"], ["Model", "made-up"], ["Context window", "65536"], ["Output cap", "8192"]] as const) {
+			await page.press("textbox", name);
+			await page.type(value);
+		}
+		await page.press("textbox", "Base URL");
+		expect(await tabToGroup(page)).toBe("Inference runs: Remote or gateway");
+		await page.key("ArrowRight");
+		expect(await held(page)).toBe("Inference runs: This machine");
+		await enter(page);
+		await page.key("Tab");
+		const auth = await held(page);
+		expect(auth).toStartWith("Authentication: ");
+		await enter(page);
+		await page.rest();
+		expect(await asked(page)).toEqual([]);
+		await page.press("button", "Test and save");
+		await page.find("button", "Testing…");
+		await page.press("radio", "This machine");
+		await page.key("ArrowLeft");
+		await page.rest();
+		expect(await held(page)).toStartWith("Inference runs: ");
+		expect(await page.tab.evaluate<string>(`document.activeElement.closest("[role=radiogroup]").querySelector("[aria-checked=true]").textContent`)).toBe("This machine");
+		expect(await asked(page)).toEqual(["routing-endpoint"]);
+	}));
+
+	test("Enter on Welcome's provider saves no key", use(async (page) => {
+		// A person new to Ace has no project and no channel yet.
+		await page.tab.send("Page.addScriptToEvaluateOnNewDocument", { source: `(() => {
+			const listen = WebSocket.prototype.addEventListener;
+			WebSocket.prototype.addEventListener = function (type, listener, options) {
+				listen.call(this, type, type !== "message" ? listener : (event) => {
+					// The tests' own listener takes what the host sent and passes it on.
+					if (event.isTrusted) return listener(event);
+					const message = JSON.parse(event.data);
+					if (message.projects) message.projects = [];
+					if (message.channels) message.channels = [];
+					if (message.value?.[0]?.project) message.value = [];
+					listener({ data: JSON.stringify(message) });
+				}, options);
+			};
+		})()` });
+		await page.tab.send("Page.reload");
+		await page.find("dialog", "Welcome to Neuve");
+		await intercept(page, { "key-set": null });
+		await page.press("textbox", "Anthropic API key");
+		await page.type("made-up");
+		await page.press("radio", "Anthropic");
+		await page.key("ArrowRight");
+		expect(await held(page)).toBe("Provider: OpenAI");
+		await enter(page);
+		await page.rest();
+		expect(await asked(page)).toEqual([]);
+		await page.press("textbox", "OpenAI API key");
+		await enter(page);
+		await page.find("button", "Checking…");
+		expect(await asked(page)).toEqual(["key-set"]);
+	}));
+
+	test("Team setup's cards are one Tab stop that arrows move in, and choosing a provider chooses the hosted directory", use(async (page) => {
+		await page.tab.evaluate(`dispatchEvent(new Event("ace:team-setup"))`);
+		await page.press("button", "Continue");
+		await page.find("radio", "Cloudflare");
+		const directory = "Where should your team's channels be listed?";
+		const focusCards = () => page.tab.evaluate(`document.querySelector("fieldset [type=radio]:checked").focus()`);
+		await focusCards();
+		expect(await held(page)).toBe(`${directory}: hosted`);
+		await page.key("ArrowDown");
+		expect(await held(page)).toBe(`${directory}: peers`);
+		const chosen = () => page.tab.evaluate<string>(`[...document.querySelectorAll("[role=dialog] [role=radio][aria-checked=true]")].map(({ textContent }) => textContent).join()`);
+		expect(await chosen()).toBe("");
+		await page.press("radio", "Fly.io");
+		await page.rest();
+		expect(await chosen()).toBe("Fly.io");
+		await focusCards();
+		expect(await held(page)).toBe(`${directory}: hosted`);
+	}));
+
+	test("a question closes by a press outside, but not while what it asked about runs", use(async (page) => {
+		await page.press("button", "Channel other", "right");
+		await page.press("menuitem", "Archive channel");
+		await page.press("button", "Show archived channels");
+		await page.find("button", "Archived channel other");
+		await intercept(page, { delete: null });
+		const ask = async () => {
+			await page.rest();
+			await page.press("button", "Archived channel other", "right");
+			await page.press("menuitem", "Delete channel");
+			await page.find("dialog", "Delete #other?");
+			await page.rest();
+		};
+		await ask();
+		await page.pressAt(5, 5);
+		await page.gone("dialog", "Delete #other?");
+		await ask();
+		await page.press("button", "Delete channel");
+		await page.find("button", "Deleting…");
+		await page.pressAt(5, 5);
+		await page.key("Escape");
+		await page.rest();
+		expect(await page.all("dialog", "Delete #other?")).toHaveLength(1);
+		expect(await asked(page)).toEqual(["delete"]);
+		await page.tab.send("Page.reload");
+		await page.wait("the page after its reload", () => page.tab.evaluate<boolean>("!('asked' in globalThis)"));
+		await page.press("button", "Show archived channels");
+		await page.find("button", "Archived channel other");
+		await page.rest();
+		await page.press("button", "Archived channel other", "right");
+		await page.press("menuitem", "Unarchive channel");
+		await page.find("button", "Channel other");
+	}));
+});

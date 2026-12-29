@@ -4,6 +4,7 @@ import { type ReactNode, useEffect, useId, useMemo } from "react";
 import {
 	Button,
 	buttonVariants,
+	ChoiceCards,
 	Dialog,
 	DialogContent,
 	DialogDescription,
@@ -11,6 +12,7 @@ import {
 	DialogHeader,
 	DialogTitle,
 	Input,
+	Segmented,
 	toast,
 	Spinner,
 } from "@ace/ui";
@@ -28,15 +30,15 @@ import { parseTeamLink } from "./team-link";
 
 const DOCS = "https://github.com/githubnext/ace/blob/main/docs/setup.md";
 export const TEAM_SETUP = "ace:team-setup";
-const PROVIDERS = {
-	cloudflare: { label: "Cloudflare" },
-	fly: { label: "Fly.io" },
-};
+const PROVIDERS = [
+	{ value: "cloudflare" as const, label: "Cloudflare" },
+	{ value: "fly" as const, label: "Fly.io" },
+];
 
 // Names, URLs, and secrets are typed exactly; macOS would otherwise capitalize and correct them.
 const RAW = { autoCorrect: "off", autoCapitalize: "off", spellCheck: false } as const;
 
-type Provider = keyof typeof PROVIDERS;
+type Provider = (typeof PROVIDERS)[number]["value"];
 type Step = "fork" | "join" | "directory" | "setup" | "invite" | "solo";
 const STEPS: Partial<Record<Step, string>> = {
 	directory: "Directory",
@@ -133,25 +135,26 @@ export function TeamSetup({ github, invite, inviting, onClose }: {
 				{step === "fork" && !pending && !directory && (
 					<>
 						<Nearby peers={peers} onJoined={onClose} />
-						<div role="radiogroup" className="flex flex-col gap-2">
-							<Choice
-								selected={starting}
-								onSelect={() => setStarting(true)}
-								title={team ? "Set up a separate directory" : "Get your team started"}
-							>
-								{team
-									? "Your tailnet already has a team. Only list your channels apart from theirs if you mean to."
-									: "You're the first on this tailnet. Pick where the team's channels are listed. You can change it later."}
-							</Choice>
-							<Choice
-								selected={!starting}
-								onSelect={() => setStarting(false)}
-								title="Join your team"
-							>
-								Someone already set Neuve up. Ask them to let you in, or use the directory URL they
-								sent you.
-							</Choice>
-						</div>
+						<ChoiceCards
+							label="Set up Neuve for your team"
+							labelHidden
+							value={starting ? "start" : "join"}
+							onValueChange={(value) => setStarting(value === "start")}
+							choices={[
+								{
+									value: "start",
+									title: team ? "Set up a separate directory" : "Get your team started",
+									detail: team
+										? "Your tailnet already has a team. Only list your channels apart from theirs if you mean to."
+										: "You're the first on this tailnet. Pick where the team's channels are listed. You can change it later.",
+								},
+								{
+									value: "join",
+									title: "Join your team",
+									detail: "Someone already set Neuve up. Ask them to let you in, or use the directory URL they sent you.",
+								},
+							]}
+						/>
 						<Footer
 							back={<Button variant="ghost" onClick={onClose}>Just me for now</Button>}
 							next={
@@ -178,47 +181,35 @@ export function TeamSetup({ github, invite, inviting, onClose }: {
 							title="Where should your team's channels be listed?"
 							description="A directory lists every channel, so they stay visible while their Mac sleeps, and lets you share projects and see who's here."
 						/>
-						<div role="radiogroup" className="flex flex-col gap-2">
-							<Choice
-								selected={listed === "hosted"}
-								onSelect={() => setListed("hosted")}
-								title={
-									<>
-										Hosted directory <Pill recommended>Recommended</Pill>
-									</>
-								}
-							>
-								Runs in your own cloud account.
-								<div className="mt-2 flex gap-1.5">
-									{(Object.keys(PROVIDERS) as Provider[]).map(id => (
-										<Button
-											key={id}
-											size="sm"
-											variant="outline"
-											aria-pressed={listed === "hosted" && provider === id}
-											className={`border ${
-												listed === "hosted" && provider === id ? "border-primary text-primary" : ""
-											}`}
-											onClick={(event) => {
-												event.stopPropagation();
+						<ChoiceCards
+							label="Where should your team's channels be listed?"
+							labelHidden
+							value={listed}
+							onValueChange={setListed}
+							choices={[
+								{
+									value: "hosted",
+									title: <>Hosted directory <Pill recommended>Recommended</Pill></>,
+									detail: "Runs in your own cloud account.",
+									children: (
+										<Segmented
+											aria-label="Provider"
+											value={listed === "hosted" ? provider : null}
+											options={PROVIDERS}
+											onValueChange={(value) => {
 												setListed("hosted");
-												setProvider(id);
+												setProvider(value);
 											}}
-										>
-											{PROVIDERS[id].label}
-										</Button>
-									))}
-								</div>
-							</Choice>
-							<Choice
-								selected={listed === "peers"}
-								onSelect={() => setListed("peers")}
-								title="Peer to peer only"
-							>
-								Nothing to deploy. Teammates on the tailnet see your channels only while your Mac is
-								awake, with no shared projects or presence.
-							</Choice>
-						</div>
+										/>
+									),
+								},
+								{
+									value: "peers",
+									title: "Peer to peer only",
+									detail: "Nothing to deploy. Teammates on the tailnet see your channels only while your Mac is awake, with no shared projects or presence.",
+								},
+							]}
+						/>
 						<Footer
 							back={
 								<>
@@ -752,38 +743,10 @@ export function Header({ title, description }: { title: string; description: Rea
 
 export function Footer({ back, next }: { back?: ReactNode; next: ReactNode }) {
 	return (
-		<DialogFooter className="flex-row items-center justify-between sm:justify-between">
+		<DialogFooter className="flex-row flex-wrap items-center justify-between sm:justify-between">
 			<div className="flex items-center gap-1">{back}</div>
 			{next}
 		</DialogFooter>
-	);
-}
-
-export function Choice({ selected, onSelect, title, children }: {
-	selected: boolean;
-	onSelect: () => void;
-	title: ReactNode;
-	children: ReactNode;
-}) {
-	return (
-		<div
-			role="radio"
-			aria-checked={selected}
-			tabIndex={0}
-			onClick={onSelect}
-			onKeyDown={(event) => {
-				if (event.key === " " || event.key === "Enter") {
-					event.preventDefault();
-					onSelect();
-				}
-			}}
-			className={`cursor-pointer rounded-lg border bg-card px-3.5 py-3 text-left ${
-				selected ? "border-primary ring-1 ring-primary" : ""
-			}`}
-		>
-			<div className="flex items-center gap-2 text-sm font-medium">{title}</div>
-			<div className="mt-0.5 text-xs leading-5 text-muted-foreground">{children}</div>
-		</div>
 	);
 }
 

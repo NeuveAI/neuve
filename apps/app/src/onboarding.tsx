@@ -1,7 +1,7 @@
 import { atom, useAtom } from "jotai";
 import { useEffect, useId, useMemo, useSyncExternalStore } from "react";
 
-import { Button, Dialog, DialogContent, Input, Spinner, Tooltip, TooltipContent, TooltipTrigger } from "@ace/ui";
+import { Button, ChoiceCards, Dialog, DialogContent, Input, Segmented, Spinner, Tooltip, TooltipContent, TooltipTrigger } from "@ace/ui";
 import { IconCheck, IconDatabase, IconLaptop, IconX } from "@ace/ui/icons";
 import type { Diagnostics, Member, ProviderId, Settings } from "@ace/host/protocol";
 import { useLocalAtom } from "@ace/ui/local-atom";
@@ -10,8 +10,8 @@ import { here } from "./desktop";
 import { ChooseFolder } from "./folder-chooser";
 import { host } from "./host";
 import { hosted } from "./hosted";
-import { Link, Row } from "./settings-layout";
-import { Checks, Choice, Copyable, Footer, Header, OpenTeamLink, Pill } from "./team-setup";
+import { holdEnter, Link, Row } from "./settings-layout";
+import { Checks, Copyable, Footer, Header, OpenTeamLink, Pill } from "./team-setup";
 
 const DOWNLOAD = "https://ace.githubnext.com";
 const TAILSCALE_USERS = "https://login.tailscale.com/admin/users";
@@ -119,9 +119,9 @@ export function People({ roster, status }: {
 	);
 }
 
-const PROVIDERS: { id: ProviderId; label: string; placeholder: string }[] = [
-	{ id: "anthropic", label: "Anthropic", placeholder: "sk-ant-…" },
-	{ id: "openai", label: "OpenAI", placeholder: "sk-…" },
+const PROVIDERS: { value: ProviderId; label: string; placeholder: string }[] = [
+	{ value: "anthropic", label: "Anthropic", placeholder: "sk-ant-…" },
+	{ value: "openai", label: "OpenAI", placeholder: "sk-…" },
 ];
 
 /**
@@ -161,7 +161,7 @@ export function Welcome({ github, onClose }: { github?: string; onClose: () => v
 		}
 	}
 
-	const label = (id: ProviderId) => PROVIDERS.find(entry => entry.id === id)!.label;
+	const label = (id: ProviderId) => PROVIDERS.find(({ value }) => value === id)!.label;
 	return (
 		<Dialog open onOpenChange={next => next || onClose()}>
 			<DialogContent className="gap-4 sm:max-w-[34rem]">
@@ -188,21 +188,13 @@ export function Welcome({ github, onClose }: { github?: string; onClose: () => v
 									Channels here use your own model key. You can add it later in Settings.
 								</p>
 							</div>
-							<div className="flex gap-1.5">
-								{PROVIDERS.map(({ id, label }) => (
-									<Button
-										key={id}
-										type="button"
-										size="sm"
-										variant="outline"
-										aria-pressed={provider === id}
-										className={`border ${provider === id ? "border-primary text-primary" : ""}`}
-										onClick={() => setProvider(id)}
-									>
-										{label}
-									</Button>
-								))}
-							</div>
+							<Segmented
+								aria-label="Provider"
+								value={provider}
+								options={PROVIDERS}
+								onKeyDownCapture={holdEnter}
+								onValueChange={setProvider}
+							/>
 							<div className="flex gap-2">
 								<Input
 									type="password"
@@ -212,7 +204,7 @@ export function Welcome({ github, onClose }: { github?: string; onClose: () => v
 									className="font-mono text-xs"
 									placeholder={saving.saved
 										? `${label(saving.saved)} key saved. Paste another to replace it`
-										: PROVIDERS.find(entry => entry.id === provider)!.placeholder}
+										: PROVIDERS.find(({ value }) => value === provider)!.placeholder}
 									value={value}
 									disabled={saving.busy}
 									onChange={(event) => setValue(event.target.value)}
@@ -465,26 +457,20 @@ export function CreateDirectory({ onAdd, onClose }: { onAdd: () => void; onClose
 							title="Create your team's directory"
 							description="It lists every channel, shares projects, and shows who's around. It runs on your tailnet, so only your team can reach it."
 						/>
-						<div role="radiogroup" className="flex flex-col gap-2">
-							<Choice
-								selected={where === "here"}
-								onSelect={() => setWhere("here")}
-								title="This Mac"
-							>
-								Nothing to deploy. Pauses while this Mac is offline.
-							</Choice>
-							<Choice
-								selected={where === "machine"}
-								onSelect={() => setWhere("machine")}
-								title={
-									<>
-										A machine that stays on <Pill recommended>Best for teams</Pill>
-									</>
-								}
-							>
-								A Mac mini or server on your tailnet that runs Neuve.
-							</Choice>
-						</div>
+						<ChoiceCards
+							label="Create your team's directory"
+							labelHidden
+							value={where}
+							onValueChange={setWhere}
+							choices={[
+								{ value: "here", title: "This Mac", detail: "Nothing to deploy. Pauses while this Mac is offline." },
+								{
+									value: "machine",
+									title: <>A machine that stays on <Pill recommended>Best for teams</Pill></>,
+									detail: "A Mac mini or server on your tailnet that runs Neuve.",
+								},
+							]}
+						/>
 						{where === "here" && !placed && (
 							<div className="@container px-3.5">
 								<Row label="Storage folder" description={folder ?? "Default"}>

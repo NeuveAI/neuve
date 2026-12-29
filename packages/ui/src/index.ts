@@ -84,6 +84,8 @@ export { buttonVariants } from "./lib/button-variants";
 export { Alert, AlertDescription } from "./ui/alert";
 export { Badge } from "./ui/badge";
 export { Button } from "./ui/button";
+export { ChoiceCards } from "./ui/choice-card";
+export { ConfirmDialog } from "./ui/confirm-dialog";
 export {
 	ContextMenu,
 	ContextMenuContent,
