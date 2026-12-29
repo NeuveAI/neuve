@@ -196,7 +196,7 @@ describeAce("Ace's chat", (use, ace) => {
 	};
 
 	const send = async (page: Page, text: string) => {
-		await page.press("generic", "Message");
+		await page.press("textbox", "Message");
 		await page.type(text);
 		await page.press("button", "Send");
 	};
@@ -229,7 +229,7 @@ describeAce("Ace's chat", (use, ace) => {
 
 	test("the chat is one Tab stop, and arrows reach each message and everything on it", use(async (page) => {
 		await open(page, "wrapped", "quoted");
-		await page.press("generic", "Message");
+		await page.press("textbox", "Message");
 		await page.key("Tab", 8);
 		for (let presses = 0; presses < 40 && !(await page.tab.evaluate<boolean>("!!document.activeElement.closest('[data-row]')")); presses++) await page.key("Tab", 8);
 		expect(await at(page)).toStartWith("Neuve, ");
@@ -345,7 +345,7 @@ describeAce("Ace's chat", (use, ace) => {
 		await send(page, "push");
 		await page.press("button", "Deny");
 		await stream(page, "going");
-		await page.press("generic", "Message");
+		await page.press("textbox", "Message");
 		await page.key("Tab", 8);
 		for (let presses = 0; presses < 40 && !(await inRow(page)); presses++) await page.key("Tab", 8);
 		for (let presses = 0; presses < 10 && !(await at(page)).startsWith("git push"); presses++) await page.key("ArrowDown");
@@ -370,7 +370,7 @@ describeAce("Ace's chat", (use, ace) => {
 		await send(page, "after it");
 		await page.gone("button", "Stop response");
 		await page.rest();
-		await page.press("generic", "Message");
+		await page.press("textbox", "Message");
 		await page.key("Tab", 8);
 		for (let presses = 0; presses < 40 && !(await inRow(page)); presses++) await page.key("Tab", 8);
 		await page.tab.evaluate("void (window.__from = document.activeElement)");
@@ -385,7 +385,7 @@ describeAce("Ace's chat", (use, ace) => {
 		ace().play([]);
 		const box = "[aria-label=Message]";
 		const places = () => page.tab.evaluate<string>(`JSON.stringify([${JSON.stringify(box)}, "[aria-label=Send], [aria-label=Sending]", "[aria-label='Chat usage'], [aria-label^='Context ']"].map((each) => document.querySelector(each).getBoundingClientRect()))`);
-		await page.press("generic", "Message");
+		await page.press("textbox", "Message");
 		await page.type("Look at the worker");
 		for (const [width, answer] of [[1280, "refuse"], [320, "pass"]] as const) {
 			await page.size(800, width);
