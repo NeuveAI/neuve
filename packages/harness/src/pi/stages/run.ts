@@ -367,7 +367,8 @@ export const stageRun = (
         const carried =
           recorded.writtenAt === "cycle-open" &&
           recorded.statedIn !== ctx.cycleId
-            ? await readConditionContext(ctx, run, recorded, signal)
+            ? (await readConditionContext(ctx, run, recorded, signal))
+                .introductions
             : undefined;
         const step = await run(
           frameStep(

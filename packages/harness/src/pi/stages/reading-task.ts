@@ -1611,9 +1611,9 @@ export const readingStep = async (
         : undefined;
     const frame =
       request && p.frame !== undefined ? await frameOf(p.frame) : undefined;
-    const introductions =
+    const pinned =
       request && (await readConditionContext(ctx, run, request, signal));
-    return { request, frame, introductions };
+    return { request, frame, ...pinned };
   };
   const verifyClaim = async (
     p: KindParams<"verify-claim">,
@@ -1720,7 +1720,11 @@ export const readingStep = async (
         condition: row.text,
         ...scope,
         ...(scope?.request &&
-          selectedSource(scope.request)(row.text, row.conditionId)),
+          selectedSource(
+            scope.request,
+            scope.origins,
+            scope.introductions?.keys(),
+          )(row.text, row.conditionId)),
         excerpts,
       });
     }
@@ -2350,6 +2354,7 @@ export const readingTask = (
         return {
           ...(gap === "MissingDigest" ||
           gap === "MissingPlan" ||
+          gap === "IncompleteList" ||
           gap === "ScopeTooLarge"
             ? { scopeGap: gap }
             : {}),

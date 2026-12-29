@@ -29,7 +29,11 @@ import {
   outOfScopeItems,
   suppliedList,
 } from "../src/checklist.ts";
-import { conditionsJudged, overallFigure } from "../src/conditions.ts";
+import {
+  conditionsJudged,
+  overallFigure,
+  selectedSource,
+} from "../src/conditions.ts";
 import { defaultConfig } from "../src/config.ts";
 import { requestReview } from "../src/request.ts";
 import { keepScopeText } from "../src/scope-storage.ts";
@@ -1416,7 +1420,9 @@ test("a named file whose first heading is Request digest is recorded as the requ
   const held = await run(Conditions.inForce(next.cycleId));
   expect(next.cycleId).not.toBe(opened.cycleId);
   expect(held.statedIn).toBe(opened.cycleId);
-  expect(await run(conditionIntroductions(repository, location, held))).toEqual(
+  const context = (recorded = held) =>
+    run(conditionIntroductions(repository, location, recorded));
+  expect((await context()).introductions).toEqual(
     new Map([
       [
         "request.md",
@@ -1431,12 +1437,7 @@ test("a named file whose first heading is Request digest is recorded as the requ
     ]),
   );
   expect(
-    await run(
-      conditionIntroductions(repository, location, {
-        ...held,
-        writtenAt: "later-read",
-      }),
-    ),
+    (await context({ ...held, writtenAt: "later-read" })).introductions,
   ).toEqual(new Map());
   // A file with no rows can still limit the subject. It cannot silently disappear.
   const part = read.sources[2];
@@ -1449,9 +1450,7 @@ test("a named file whose first heading is Request digest is recorded as the requ
       "A different assignment.",
     ),
   );
-  expect(await run(conditionIntroductions(repository, location, held))).toEqual(
-    new Map(),
-  );
+  expect((await context()).introductions).toEqual(new Map());
 });
 
 // The same two sentences can describe opposite callers when just the neighbouring
@@ -1495,7 +1494,50 @@ test("a pinned plan keeps each condition beside the words that qualify it", asyn
       const context = await run(
         conditionIntroductions(repository, location, held),
       );
-      expect(context.get("plan.md")).toBe(headings ? details : body);
+      expect(context.introductions.get("plan.md")).toBe(
+        headings ? details : body,
+      );
     }
   }
+});
+
+// Records keeps one ID per wording. The same words can apply to two different subjects.
+test("a pinned list keeps all headings for repeated conditions and exclusions", async () => {
+  const { repository, location, run, base } = fixture();
+  const repeated = (heading: string, text: string) =>
+    ["Local", "Hosted"]
+      .map((caller) => `## ${caller} callers\n### ${heading}\n- ${text}`)
+      .join("\n");
+  const files = new Map([
+    ["plan.md", repeated("Done when", "Reject empty names.")],
+    ["except.md", repeated("Out of scope", "Guest greetings.")],
+    [
+      "same.md",
+      "## Acceptance\nFor local callers\n- Keep the order.\n## Acceptance\nFor hosted callers\n- Keep the order.",
+    ],
+  ]);
+  for (const [file, text] of files) writeFileSync(join(repository, file), text);
+  const read = await run(readLocalScope(repository, base, [...files.keys()]));
+  const opened = await run(
+    Cycles.openOrJoinCycle(
+      { baseOid: base, baseRef: base, branch: "feature", branchTipOid: base },
+      Identity.UNRESOLVED_ACTOR,
+      (cycleId) => keepLocalScope({ location, cycleId }, read, () => {}),
+      statedScope(read),
+    ),
+  );
+  const held = await run(Conditions.inForce(opened.cycleId));
+  expect(held.conditions).toHaveLength(2);
+  expect(held.outOfScope).toHaveLength(1);
+  const { introductions, origins } = await run(
+    conditionIntroductions(repository, location, held),
+  );
+  expect(introductions).toEqual(files);
+  const source = selectedSource(held, origins, introductions.keys());
+  expect(source("Reject empty names.")).toEqual({
+    from: "File 2 · plan.md · Local callers · Done when AND File 2 · plan.md · Hosted callers · Done when",
+  });
+  expect(source("Keep the order.")).toEqual({
+    from: "File 3 · same.md · Acceptance",
+  });
 });

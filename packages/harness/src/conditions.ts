@@ -7,6 +7,7 @@ import type { RunLogRecord } from "./run-log.ts";
 import { harnessActor, withRecords, type RunContext } from "./pipeline.ts";
 import { PROOF_WEAKEST, servesRow } from "./proof-state.ts";
 import type { ScopeSnapshot } from "./scope.ts";
+import type { FrameLine } from "./scope-text.ts";
 
 /**
  * A review's side of the done-when conditions in force for its cycle (`Conditions` in
@@ -178,15 +179,24 @@ export const settleConditions = (
   );
 
 /** Keep a selected line's source separate from its wording. A listed row also has its recorded ID. */
-export const selectedSource = (recorded: Conditions.Recorded) => {
-  const qualify = sourceQualifier(recorded);
+export const selectedSource = (
+  recorded: Conditions.Recorded,
+  origins: readonly FrameLine[] = [],
+  files?: Iterable<string>,
+) => {
+  const qualify = sourceQualifier(recorded, undefined, files);
   const stated = Conditions.isProvisional(recorded) ? [] : recorded.conditions;
   return (text: string, id?: string) => {
     const condition = stated.find(
       (entry) =>
         entry.text === text && (id === undefined || entry.conditionId === id),
     );
-    const from = condition && qualify(condition);
+    if (!condition) return {};
+    const subjects = new Set(
+      origins.filter((row) => row.text === text).map(qualify),
+    );
+    const from =
+      subjects.size > 1 ? [...subjects].join(" AND ") : qualify(condition);
     return from ? { from } : {};
   };
 };

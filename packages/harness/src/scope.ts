@@ -1,3 +1,4 @@
+import type { FrameLine } from "./scope-text.ts";
 import {
   constants,
   mkdirSync,
@@ -1108,11 +1109,16 @@ export const conditionIntroductions = (
   held: Conditions.InForce,
 ) =>
   Effect.gen(function* () {
+    const unavailable = {
+      introductions: new Map<string, string>(),
+      origins: [],
+    };
     const introductions = new Map<string, string>();
+    const origins: FrameLine[] = [];
     const cycleId = held.statedIn;
-    if (!cycleId || held.writtenAt !== "cycle-open") return introductions;
+    if (!cycleId || held.writtenAt !== "cycle-open") return unavailable;
     const pins = yield* selectedLocalScope(cycleId);
-    if (!pins || pins.omitted) return introductions;
+    if (!pins || pins.omitted) return unavailable;
     const blobs = yield* readBlobs(
       repository,
       pins.sources.flatMap((s) =>
@@ -1120,12 +1126,12 @@ export const conditionIntroductions = (
       ),
     ).pipe(Effect.orElseSucceed(() => new Map<string, Uint8Array>()));
     for (const pin of pins.sources) {
-      if (pin.kind === "gap") return new Map<string, string>();
+      if (pin.kind === "gap") return unavailable;
       const { text } =
         pin.kind === "working-file"
           ? heldLocalText({ location, cycleId }, pin.sourceId, pin.sha256)
           : gitBlobText(pin.blob, blobs.get(pin.blob));
-      if (text === undefined) return new Map<string, string>();
+      if (text === undefined) return unavailable;
       const lists = {
         conditions: held.conditions.filter(
           (row) => row.sourceRef?.path === pin.path,
@@ -1134,6 +1140,20 @@ export const conditionIntroductions = (
           (row) => row.sourceRef?.path === pin.path,
         ),
       };
+      // Records keeps repeated wording once. Each occurrence may name a different subject.
+      const items = doneWhenItems(text);
+      for (const item of items)
+        origins.push({
+          text: item.text,
+          sourceRef: { path: pin.path, section: item.heading, sectionId: null },
+        });
+      if (
+        items.length !== lists.conditions.length ||
+        outOfScopeItems(text).length !== lists.outOfScope.length
+      ) {
+        introductions.set(pin.path, maskText(text.trim()));
+        continue;
+      }
       const rows = [...lists.conditions, ...lists.outOfScope];
       const lines = text.split("\n");
       const context = sectionsOf("S1", text).flatMap(
@@ -1156,7 +1176,7 @@ export const conditionIntroductions = (
       );
       introductions.set(pin.path, maskText(context.join("\n").trim()));
     }
-    return introductions;
+    return { introductions, origins };
   });
 
 const fetchCycleLocalScope = (

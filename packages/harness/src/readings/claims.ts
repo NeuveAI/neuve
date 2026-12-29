@@ -169,6 +169,8 @@ type Excerpt = {
 export const scopeGaps = {
   MissingDigest: "The originating request digest was unavailable.",
   MissingPlan: "The originating plan was unavailable.",
+  IncompleteList:
+    "The recorded request omitted one or more conditions or exclusions.",
   ScopeTooLarge:
     "The condition's full scope did not fit alongside the cited observations.",
 } as const;
@@ -201,7 +203,9 @@ const verificationTask = (
     let scope = request
       .map((line) => (typeof line === "string" ? line : line.cited))
       .join("");
-    if (met && (scope.length > available || request.includes(omittedRequest)))
+    if (met && request.includes(omittedRequest))
+      throw new IncompleteScope("IncompleteList");
+    if (met && scope.length > available)
       throw new IncompleteScope("ScopeTooLarge");
     if (scope.length > available) {
       const limit = available - omittedRequest.length;

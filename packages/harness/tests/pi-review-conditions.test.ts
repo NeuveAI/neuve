@@ -142,7 +142,7 @@ const answerer = (script: {
     | "drop"
     | "conflict"
     | "third-refutes"
-    | ((task: string) => "keep" | "drop" | "conflict");
+    | ((task: readonly string[]) => "keep" | "drop" | "conflict");
   readonly withoutResult?: string | undefined;
 }): Answer => {
   const turns = new Map<string, number>();
@@ -209,7 +209,7 @@ const answerer = (script: {
           resultsOf(
             _messages,
             typeof script.decision === "function"
-              ? script.decision(textOf(_messages))
+              ? script.decision(linesOf(_messages))
               : script.decision,
             script.withoutResult,
           ),
@@ -1449,6 +1449,7 @@ const subjects = [
   "caller",
   "other checklist",
   "sibling condition",
+  "repeated heading",
 ] as const;
 test.each(subjects)(
   "a met check follows the assigned %s and reuses only the same assignment",
@@ -1467,7 +1468,16 @@ test.each(subjects)(
       const path = (file: string) =>
         by === "directory" ? `${file}/plan.md` : `/private/${file}.md`;
       const assignment = `Check only the ${subject} callers.`;
-      const heading = `Acceptance for ${subject} callers`;
+      const heading =
+        by === "repeated heading"
+          ? "Acceptance for local callers"
+          : by === "heading"
+            ? `Acceptance for ${subject} callers`
+            : undefined;
+      const added =
+        by === "repeated heading" && !local
+          ? "## Acceptance for hosted callers\n- " + STATED[0]
+          : "";
       const result = await runReview({
         directory: where,
         session: `${cycleId}.sqlite`,
@@ -1478,12 +1488,11 @@ test.each(subjects)(
         message: "Greet the caller named in the plan's file or heading.",
         configure: async (input) => {
           const records = input.records as unknown as Records;
-          const named =
-            by === "heading" || by === "caller" || second ? "plan" : subject;
+          const named = heading || by === "caller" || second ? "plan" : subject;
           const plans = {
-            [path(named)]:
-              `## ${by === "heading" ? heading : "Done when"}\n- ${STATED[0]}`,
+            [path(named)]: `## ${heading ?? "Done when"}\n- ${STATED[0]}`,
           };
+          if (added) plans[path(named)] += "\n" + added;
           if (by === "file")
             plans[path(local ? "hosted" : "local")] =
               "## Out of scope\n- Change the help page.";
@@ -1538,7 +1547,12 @@ test.each(subjects)(
           verify: (messages) => {
             const results = resultsOf(messages);
             // The other file's exclusion must not change the subject of D1.
-            const target = by === "file" ? "hosted.md · Done when" : "hosted";
+            const target =
+              by === "file"
+                ? "hosted.md · Done when"
+                : by === "repeated heading"
+                  ? " AND plan.md · Acceptance for hosted callers]"
+                  : "hosted";
             return textOf(messages).includes(target)
               ? results.map(() => ({ excerpt: "", outcome: "unobserved" }))
               : results;
@@ -1567,7 +1581,7 @@ test.each(subjects)(
           .filter(({ agent }) => agent.startsWith(name))
           .map(({ messages }) => linesOf(messages).join("\n"));
       const label =
-        by === "heading"
+        heading !== undefined
           ? `plan.md · ${heading}`
           : by === "file"
             ? `File ${local ? 2 : 1} · ${subject}.md · Done when`
@@ -1584,6 +1598,10 @@ test.each(subjects)(
           expect(sent(stage).join("")).toContain(label);
       const checks = sent("verify.claim.");
       expect(checks).toHaveLength(i === 2 ? 0 : 1);
+      if (added && i !== 2) {
+        expect(sent("frame").join("")).toContain(added);
+        expect(checks[0]).toContain(added.replace("\n", "⏎"));
+      }
       if (by === "caller" && i !== 2) {
         expect(sent("frame").join("")).toContain(assignment);
         expect(sent("frame").join("")).toContain("File 2 · plan.md");
@@ -1605,7 +1623,10 @@ test.each(subjects)(
         expect(checks[0]).toContain(
           `Excluded: [File ${local ? "1 · hosted" : "2 · local"}.md · Out of scope] Change the help page.`,
         );
-      for (const task of checks) observed.push([task, label]);
+      const subjectLabel = added
+        ? label + " AND plan.md · Acceptance for hosted callers"
+        : label;
+      for (const task of checks) observed.push([task, subjectLabel]);
     }
     for (const [task, label] of observed) {
       expect(task).toContain("src/greet.ts\nD1 [" + label + "] " + STATED[0]);
@@ -2158,7 +2179,9 @@ test.each(["keep", "drop"] as const)(
         },
         linked,
         decision: (task) =>
-          task.includes(conditions[0]!) ? "conflict" : decision,
+          task.includes(`D1 [plan.md] ${conditions[0]}`)
+            ? "conflict"
+            : decision,
         assessment: () => ({
           classes: [
             {
@@ -3604,7 +3627,8 @@ test.each(["keep", "drop"] as const)(
         // The last condition's third matching observation is absent from Lane's citations.
         unnamed: { 8: stated[3]! },
         telemetryAt: 8,
-        decision: (task) => (task.includes(stated[1]!) ? "conflict" : decision),
+        decision: (task) =>
+          task.includes(`D2 [plan.md] ${stated[1]}`) ? "conflict" : decision,
       },
     );
     const kept = decision === "keep";
