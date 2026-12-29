@@ -3,8 +3,9 @@ import { fauxAssistantMessage, fauxProvider, fauxToolCall, getCurrentTools, type
 import type { JsonObject, JsonValue } from "@earendil-works/pi-durable";
 import { parseFrame } from "@ace/channel/frame";
 import { RequestSchema } from "@ace/channel/parse";
-import { applyOps, type RequestedOp } from "@ace/channel/panel-change";
+import { applyOps, difference, type RequestedOp } from "@ace/channel/panel-change";
 import { STORAGE_TOOL, type Said } from "@ace/channel/protocol";
+import { userContent } from "../../harness/src/chat-runtime/transcript";
 import { Fixture, isolateClaudeConfig, MODEL, OWNER, type Watch } from "./helpers";
 
 let fixture: Fixture;
@@ -76,7 +77,7 @@ test("a suggestion leaves stored values alone and is readable after reopening th
 	await replay.stop();
 });
 
-test("Keep works with Agent access off and gives Undo and Redo to the keeper", async () => {
+test("Keep works with Agent access off and gives Undo and Redo to the person who kept it", async () => {
 	const { watch, panel, change } = await open();
 	const { suggestion } = await propose(watch, panel);
 	await fixture.request({ op: "share", author: OWNER, shared: false });
@@ -93,6 +94,8 @@ test("Keep works with Agent access off and gives Undo and Redo to the keeper", a
 	expect(undone.panel.suggestion).toBeUndefined();
 	expect(await change(OWNER, "others-redo", "undo")).toEqual({ recorded: false });
 	expect(await change("jo", "redo", "undo")).toEqual({ recorded: true });
+	expect((await watch.until("panel", event => event.panel.changes.at(-1)?.id === "redo")).panel.state)
+		.toEqual({ ...canvas.state, floor: 24, cap: 48 });
 	await watch.stop();
 });
 
@@ -137,12 +140,31 @@ test.each(["edit", "same value", "undo", "going back"])("a person's %s of a cove
 	const { watch, panel, change } = await open();
 	if (action === "undo" || action === "going back") await change("jo", "raise", limits(16));
 	const { suggestion } = await propose(watch, panel);
-	const edit = action === "undo" ? "raise" : limits(action === "edit" ? 20 : 12);
+	let edit: RequestedOp[] | string = limits(action === "edit" ? 20 : 12);
+	if (action === "undo") edit = "raise";
+	if (action === "going back") {
+		const { source, state } = (await watch.until("panel", event => !!event.panel.suggestion)).panel;
+		edit = difference({ source, state }, { source: canvas.source, state: canvas.state });
+		expect(edit).toEqual([{ path: ["state", "floor"], if: { value: 16 }, now: 12 }]);
+	}
 	expect(await change("jo", action, edit)).toEqual({ recorded: true });
 	const current = await watch.until("panel", event => event.panel.changes.at(-1)?.id === action);
 	expect(current.panel.suggestion).toBeUndefined();
 	expect(current.panel.state).toEqual({ ...canvas.state, floor: action === "edit" ? 20 : 12 });
 	expect(await settle(panel, suggestion.id, true)).toEqual({ recorded: false });
+	await watch.stop();
+});
+
+test("a write to a covered parent drops the suggestion only when its guard matches", async () => {
+	const { watch, panel: id, change } = await open({}, { ...canvas, state: { ...canvas.state, jobs: { a: 12 } } });
+	const { suggestion } = await call(watch, "suggest", {
+		id, change: { suggest: true, text: "Raised A", ops: [{ path: ["jobs", "a"], now: 24 }] },
+	});
+	const path = ["state", "jobs"];
+	expect(await change("jo", "miss", [{ path, if: { value: { a: 99 } }, now: {} }])).toEqual({ recorded: false });
+	expect((await call(watch, "still-open", { id })).suggestion).toEqual(suggestion);
+	expect(await change("jo", "parent", [{ path, if: { value: { a: 12 } }, now: {} }])).toEqual({ recorded: true });
+	expect(await call(watch, "dropped", { id })).not.toHaveProperty("suggestion");
 	await watch.stop();
 });
 
@@ -180,44 +202,94 @@ test("an agent's edit to a covered value drops the whole suggestion and allows S
 test("a suggestion with the values already stored succeeds and leaves the open suggestion alone", async () => {
 	const { watch, panel: id } = await open();
 	const same = { id, change: { suggest: true, text: "Set the floor to 12", ops: [{ path: ["floor"], now: 12 }] } };
-	expect(await call(watch, "same", same)).toEqual({ id, title: canvas.title, state: canvas.state });
+	const message = "The canvas already has these values.";
+	expect(await call(watch, "same", same)).toEqual({ id, title: canvas.title, state: canvas.state, message });
 	const original = await propose(watch, id);
-	expect(await call(watch, "same-again", same)).toEqual(original);
+	expect(await call(watch, "same-again", same)).toEqual({ ...original, message });
 	expect((await call(watch, "read", { id })).suggestion).toEqual(original.suggestion);
+	await watch.stop();
+});
+
+test("a read reports Put back as the last settlement when no suggestion is open", async () => {
+	const { watch, panel: id, change } = await open();
+	const first = await propose(watch, id);
+	await settle(id, first.suggestion.id, false);
+	const unrelated = await call(watch, "elsewhere", { id, change: { text: "Added A", ops: [{ path: ["jobs", "a"], now: true }] } });
+	expect(unrelated).not.toHaveProperty("putBack");
+	expect(await call(watch, "read-put-back", { id })).toHaveProperty("putBack", `Put back “${suggestionText}”`);
+	await propose(watch, id, "another-suggestion");
+	expect(await call(watch, "read-open", { id })).not.toHaveProperty("putBack");
+	await change("jo", "drop", limits(20));
+	expect(await call(watch, "read-after-drop", { id })).toHaveProperty("putBack", `Put back “${suggestionText}”`);
+	const next = await propose(watch, id, "suggest-again");
+	expect(await settle(id, next.suggestion.id, true)).toEqual({ recorded: true });
+	expect(await call(watch, "read-after-keep", { id })).not.toHaveProperty("putBack");
 	await watch.stop();
 });
 
 const startRequest = (id: string, author = OWNER, text = "Run 20 more") =>
 	({ op: "ask" as const, author, text, canvas: { id } });
 
-test.each(["at once", "while running"])("two people starting the same canvas %s share one submission and result", async timing => {
+test.each(["at once", "while running", "while its agent's suggestion is open"])("two people starting the same canvas %s share one submission and result", async timing => {
 	const { watch, panel } = await open();
 	await fixture.request({ op: "share", author: OWNER, shared: true });
 	const before = fixture.faux.state.callCount;
 	const entered = Promise.withResolvers<void>();
 	const release = Promise.withResolvers<void>();
+	const suggesting = timing === "while its agent's suggestion is open";
+	if (suggesting) {
+		fixture.script(fauxAssistantMessage(fauxToolCall("live_canvas", {
+			id: panel, change: { suggest: true, text: suggestionText, ops: [{ path: ["floor"], now: 24 }] },
+		}), { stopReason: "toolUse" }));
+	}
 	fixture.script(async () => {
 		entered.resolve();
 		await release.promise;
 		return fauxAssistantMessage("Finished 20 more");
-	}, fauxAssistantMessage("Ran again"));
+	});
 	try {
 		const first = Promise.resolve().then(() => fixture.request<{ submission: number }>(startRequest(panel)));
-		if (timing === "while running") {
+		if (timing !== "at once") {
 			await first;
 			await entered.promise;
 		}
+		if (suggesting) await watch.until("panel", event => event.panel.suggestion?.text === suggestionText);
 		const [one, two] = await Promise.all([first, Promise.resolve().then(() =>
 			fixture.request<{ submission: number }>(startRequest(panel, "jo")))]);
 		expect(two.submission).toBe(one.submission);
 		release.resolve();
 		expect(await Promise.all([one, two].map(({ submission }) => fixture.request({ op: "wait", submission })))).toEqual(["done", "done"]);
-		expect(fixture.faux.state.callCount - before).toBe(1);
+		expect(fixture.faux.state.callCount - before).toBe(suggesting ? 2 : 1);
 		expect(watch.of("message").filter(event => event.text === "Run 20 more")).toHaveLength(1);
-		const again = await fixture.request<{ submission: number }>(startRequest(panel));
-		expect(again.submission).not.toBe(one.submission);
+	} finally {
+		release.resolve();
+		await watch.stop();
+	}
+});
+
+test("Starts with different canvases or words have separate submissions, and a finished Start can run again", async () => {
+	const { watch, panel } = await open();
+	const other = (await call(watch, "another", canvas)).id;
+	const entered = Promise.withResolvers<void>();
+	const release = Promise.withResolvers<void>();
+	fixture.script(async () => {
+		entered.resolve();
+		await release.promise;
+		return fauxAssistantMessage("Ready");
+	}, fauxAssistantMessage("Ready"), fauxAssistantMessage("Ready"), fauxAssistantMessage("Ready"));
+	const ask = (id: string, text?: string) => fixture.request<{ submission: number }>(startRequest(id, OWNER, text));
+	try {
+		const first = await ask(panel);
+		await entered.promise;
+		const second = await ask(other);
+		const third = await ask(panel, "Run fewer");
+		const submissions = [first.submission, second.submission, third.submission];
+		expect(new Set(submissions).size).toBe(3);
+		release.resolve();
+		expect(await Promise.all(submissions.map(submission => fixture.request({ op: "wait", submission })))).toEqual(["done", "done", "done"]);
+		const again = await ask(panel);
+		expect(again.submission).not.toBe(first.submission);
 		expect(await fixture.request({ op: "wait", submission: again.submission })).toBe("done");
-		expect(fixture.faux.state.callCount - before).toBe(2);
 	} finally {
 		release.resolve();
 		await watch.stop();
@@ -242,7 +314,19 @@ test("a second Start joins a queued submission, and a stopped Start can be sent 
 		expect(first.entry).toBeUndefined();
 		const joined = await fixture.request<{ submission: number }>(startRequest(panel, "jo"));
 		expect(joined.submission).toBe(first.submission);
+		const point = await fixture.request<{ submission: number }>({
+			op: "ask", author: OWNER, text: "Why this?", canvas: { id: panel, part: "floor" },
+		});
+		const expected = [
+			{ submission: first.submission, author: OWNER, text: "Run 20 more", invoked: true },
+			{ submission: point.submission, author: OWNER, text: "Why this?", invoked: true,
+				files: [{ name: "Queue › floor", text: `Canvas ${panel} › floor` }] },
+		];
+		const queued = await watch.until("queue", event => event.messages.some(message => message.submission === point.submission));
 		await fixture.request({ op: "stop", author: OWNER });
+		const returned = await watch.until("queue", event => !!event.withdrawn?.some(message => message.submission === point.submission));
+		expect(parseFrame(JSON.stringify({ id: 1, event: queued }))).toMatchObject({ event: { messages: expected } });
+		expect(parseFrame(JSON.stringify({ id: 1, event: returned }))).toMatchObject({ event: { withdrawn: expected } });
 		expect(await fixture.request({ op: "wait", submission: first.submission })).toBe("unanswered");
 		fixture.script(fauxAssistantMessage("Started again"));
 		const next = await fixture.request<{ submission: number }>(startRequest(panel, "jo"));
@@ -295,7 +379,7 @@ test("Point sends the canvas and part names but only the person's typed words ca
 	fixture.scripted.models.setProvider({ ...fixture.faux.provider, getModels: () => [model] });
 	fixture.script(request => {
 		expect(JSON.stringify(request.messages.findLast(message => message.role === "user")?.content))
-			.toContain("Queue › max size: Why this value?");
+			.toContain(`Canvas ${panel} › max size`);
 		return modelCall("part", { effort: "max" });
 	}, fauxAssistantMessage("Ready"), modelCall("typed", { effort: "max" }), fauxAssistantMessage("Ready"));
 	const point = (text: string) => fixture.request<{ submission: number }>({
@@ -314,7 +398,7 @@ test("Point sends the canvas and part names but only the person's typed words ca
 	await watch.stop();
 });
 
-test("Point is never an attended local owner's turn for storage access", async () => {
+test("Point keeps the local owner's storage access and Start does not grant it", async () => {
 	const { watch, panel } = await open({ manageStorage: async () => ({}) });
 	await fixture.request({ op: "share", author: OWNER, shared: false });
 	const offered: boolean[] = [];
@@ -322,13 +406,13 @@ test("Point is never an attended local owner's turn for storage access", async (
 		offered.push(getCurrentTools(request.messages).some(tool => tool.name === STORAGE_TOOL));
 		return fauxAssistantMessage("Ready");
 	};
-	fixture.script(reply, reply);
+	fixture.script(reply, reply, reply);
 	const local = { op: "ask" as const, author: OWNER, text: "What is this?", attended: true, localOwner: true as const };
-	for (const request of [local, { ...local, canvas: { id: panel, part: "floor" } }]) {
+	for (const request of [local, { ...local, canvas: { id: panel, part: "floor" } }, { ...local, canvas: { id: panel } }]) {
 		const { submission } = await fixture.channel.handle(request, () => {}) as { submission: number };
 		expect(await fixture.request({ op: "wait", submission })).toBe("done");
 	}
-	expect(offered).toEqual([true, false]);
+	expect(offered).toEqual([true, true, false]);
 	await watch.stop();
 });
 
@@ -343,9 +427,47 @@ test.each(["Start", "Point"])("%s only notifies teammates named in the person's 
 	const before = said.length;
 	const { submission } = await fixture.request<{ submission: number }>(request);
 	expect(await fixture.request({ op: "wait", submission })).toBe("done");
-	expect(watch.of("message").at(-1)?.text).toBe(start ? request.text : "Queue for @title › limits for @part: @typed Can you check this?");
-	expect(said.slice(before).map(event => event.mentions)).toEqual([start ? undefined : ["typed"]]);
+	expect(watch.of("message").at(-1)?.text).toBe(request.text);
+	expect(said.slice(before).map(event => event.mentions)).toEqual([start ? ["start"] : ["typed"]]);
 	await watch.stop();
+});
+
+test("Start and Point pass the native parser and preserve text and attachments through export", async () => {
+	const { watch, panel } = await open({}, { ...canvas, title: "Queue for @title" });
+	const start = startRequest(panel, OWNER, "Run this with @start");
+	const point = { ...startRequest(panel, OWNER, "@typed Can you check this?"), canvas: { id: panel, part: "limits for @part" } };
+	const name = "Queue for @title › limits for @part";
+	const attachment = { name, text: `Canvas ${panel} › limits for @part` };
+	const blocks: ReturnType<typeof userContent>[] = [];
+	const reply = (request: TranscriptContext) => {
+		blocks.push(userContent(request.messages.slice(request.messages.findLastIndex(message => message.role === "user"))));
+		return fauxAssistantMessage("Ready");
+	};
+	fixture.script(reply, reply);
+	for (const request of [start, point]) {
+		const { submission } = await fixture.request<{ submission: number }>(request);
+		expect(await fixture.request({ op: "wait", submission })).toBe("done");
+	}
+	expect(blocks).toEqual([
+		[{ type: "text", text: `${OWNER}: ${start.text}` }],
+		[{ type: "text", text: `${OWNER}: ${point.text}` }, { type: "text", text: `<attachment name="${name}">\n${attachment.text}\n</attachment>` }],
+	]);
+	const posted = watch.of("message").slice(-2);
+	expect(posted.map(event => parseFrame(JSON.stringify({ id: 1, event })))).toMatchObject([
+		{ event: { text: start.text } },
+		{ event: { text: point.text, files: [attachment] } },
+	]);
+	const seed = await fixture.channel.export();
+	const imported = await Fixture.create();
+	try {
+		await imported.channel.import(seed);
+		const replay = await imported.watch();
+		expect(replay.of("message").slice(-2)).toMatchObject([{ text: start.text }, { text: point.text, files: [attachment] }]);
+		await replay.stop();
+	} finally {
+		await imported.dispose();
+		await watch.stop();
+	}
 });
 
 test("two people pointing at the same part send separate questions to the canvas's chat", async () => {
@@ -364,7 +486,7 @@ test("two people pointing at the same part send separate questions to the canvas
 	const [one, two] = await Promise.all([point(OWNER), point("jo")]);
 	expect(one.submission).not.toBe(two.submission);
 	expect(await Promise.all([one, two].map(({ submission }) => fixture.request({ op: "wait", submission })))).toEqual(["done", "done"]);
-	const text = "Queue › floor: What is this?";
+	const text = "What is this?";
 	const messages = other.of("message").filter(event => event.text === text);
 	expect(messages.map(event => event.author)).toEqual([OWNER, "jo"]);
 	expect(watch.of("message").some(event => event.text === text)).toBe(false);
@@ -388,7 +510,7 @@ test("canvas asks and suggestion settlements refuse extra fields", () => {
 	expect(() => RequestSchema.parse({ ...ask, canvas: { id: "canvas", seen: "old" } })).toThrow("seen");
 	expect(RequestSchema.parse(change)).toEqual(change);
 	for (const extra of [{ ops: [] }, { undoes: "old" }]) {
-		expect(() => RequestSchema.parse({ ...change, ...extra })).toThrow("Keep or put back a suggestion without ops or undoes.");
+		expect(() => RequestSchema.parse({ ...change, ...extra })).toThrow("When keeping or putting back a suggestion, omit `ops` and `undoes`.");
 	}
 });
 
@@ -401,11 +523,11 @@ test("live_canvas gives agents the visual, suggestion and Start guidance in the 
 	});
 	const { submission } = await fixture.request<{ submission: number }>({ op: "ask", author: OWNER, text: "Show me the queue." });
 	expect(await fixture.request({ op: "wait", submission })).toBe("done");
-	expect(tool?.description).toContain("build");
-	expect(tool?.description).toContain("a visual");
-	expect(tool?.description).toContain("Not for code questions or project changes.");
-	expect(tool?.description).toContain("change.suggest");
-	expect(tool?.description).toContain("start(text)");
+	expect(tool?.description).toBe([
+		"Use a live canvas over prose or HTML to build or show a visual, see or try a behaviour, or build or explore an interface. People and agents edit shared values beside the chat. Not for code questions or project changes. Create with title, source and state. Read by id. Edit with id, change.text and change.ops. Replace with id, version from a read, source and change.text. Reply with canvas title and model assumptions.",
+		"Set change.suggest: true to propose values and wait for a person to keep them. Suggest values in records keyed by id.",
+		"Call start(text) in a button's click handler to show the exact words in Ace. A person presses Start to send them.",
+	].join("\n"));
 });
 
 // Why: A stale write can lose a neighbour's work, and a missed undo can invent history.

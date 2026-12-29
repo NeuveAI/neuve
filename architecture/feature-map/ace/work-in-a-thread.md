@@ -23,7 +23,7 @@ A person writes in a thread and an agent works in the chat's work lane, on the m
 ## How an agent reaches it
 
 - The chat's tools run in its work lane. [The host's sandbox choice](manage-sandboxes.md) determines where a new channel runs.
-- Build, read or change a live canvas. The agent's tool reaches only the canvases of its own channel: no file, command or address. A planning chat does not have it.
+- Build, read or change a live canvas, or suggest values for a person to keep. The agent's tool reaches only the canvases of its own channel: no file, command or address. A planning chat does not have it.
 - Raise a question, or a permission request, and wait. An agent cannot answer a permission request or set whether a chat is attended.
 
 ## What shows it worked

@@ -78,11 +78,11 @@ const parameters = Type.Object({
 	}, { additionalProperties: false, description: "Recorded edits show under your name." })),
 }, { additionalProperties: false });
 
-/** What an agent is told of a canvas. `seen` is what it now knows of the interface; a value change, which shows it none, names no version. */
-function told({ id, title, state, suggestion, changes }: Panel, seen: { version?: string; source?: string; changes?: string[] } = {}) {
-	const settled = changes.findLast(change => change.keptBy !== undefined || !change.ops.length);
-	const putBack = settled?.ops.length === 0 ? settled.text : undefined;
-	return JSON.stringify({ id, title, ...seen, state, suggestion, putBack });
+/** A tool result includes canvas values and the interface version when it shows the interface. */
+function told({ id, title, state, suggestion }: Panel, details: {
+	version?: string; source?: string; changes?: string[]; putBack?: string; message?: string;
+} = {}) {
+	return JSON.stringify({ id, title, ...details, state, suggestion });
 }
 
 function success(text: string): ToolExecutionResult {
@@ -99,7 +99,7 @@ export function canvasTool(point: (author: string, panel: string, part: string) 
 		name: "neuve-panels",
 		tools: [defineTool({
 			name: CANVAS_TOOL,
-			description: "Use a live canvas over prose or HTML to see, try, build or explore a visual, a behaviour or an interface. People and agents edit shared values beside the chat. Not for code questions or project changes. Create with title, source and state. Read by id. Edit with id, change.text and change.ops. Replace with id, version from a read, source and change.text. Reply with canvas title and model assumptions.\nEdit values as asked. Set change.suggest to true for other value changes.\nCall start(text) to show the words in Ace. A person presses Start to send them.",
+			description: "Use a live canvas over prose or HTML to build or show a visual, see or try a behaviour, or build or explore an interface. People and agents edit shared values beside the chat. Not for code questions or project changes. Create with title, source and state. Read by id. Edit with id, change.text and change.ops. Replace with id, version from a read, source and change.text. Reply with canvas title and model assumptions.\nSet change.suggest: true to propose values and wait for a person to keep them. Suggest values in records keyed by id.\nCall start(text) in a button's click handler to show the exact words in Ace. A person presses Start to send them.",
 			parameters,
 			async execute({ id, version, title, source, state, change }, api, context) {
 				const chat = api.conversationId;
@@ -124,7 +124,11 @@ export function canvasTool(point: (author: string, panel: string, part: string) 
 					movedOn = source !== undefined && version !== current.version;
 					if (movedOn) return success(`${CANVAS_MOVED_ON}\n${told(panel, current)}`);
 					if (source !== undefined && !change) return refuse("Say what you changed in change.text when you replace the interface.");
-					if (!change) return success(told(panel, current));
+					if (!change) {
+						const settled = panel.suggestion ? undefined : panel.changes.findLast(line => line.keptBy !== undefined || !line.ops.length);
+						const putBack = settled?.ops.length === 0 ? settled.text : undefined;
+						return success(told(panel, { ...current, putBack }));
+					}
 					const next = crypto.randomUUID();
 					const ops = stateOps(change.ops ?? []);
 					if (change.suggest) {
@@ -132,7 +136,8 @@ export function canvasTool(point: (author: string, panel: string, part: string) 
 						if (proposed.some(op => hasList(op.if?.value) || hasList(op.now))) {
 							return refuse("Suggest values in records keyed by id, not lists.");
 						}
-						if (proposed.length) panel.suggestion = { id: next, by, at: Date.now(), text: change.text, ops: stateOps(proposed) };
+						if (!proposed.length) return success(told(panel, { message: "The canvas already has these values." }));
+						panel.suggestion = { id: next, by, at: Date.now(), text: change.text, ops: stateOps(proposed) };
 						return success(told(panel));
 					}
 					changePanel(panel, by, next, {

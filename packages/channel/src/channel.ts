@@ -1730,40 +1730,38 @@ export class Channel {
 		}
 		if (mode !== undefined && room.isAgent(author)) throw new ChannelRefusal("person_required", "Only a person can set the chat's mode.");
 		if (attended !== undefined && room.isAgent(author)) throw new ChannelRefusal("person_required", "Only a person can set the chat's attendance.");
-		const start = canvas !== undefined && canvas.part === undefined;
-		let message = text;
+		const startCanvas = canvas?.part === undefined ? canvas?.id : undefined;
+		let selection: ModelSelection = request;
 		let inputRequestId = requestId;
-		if (canvas) {
-			const prepared = await this.#harness.commit(async tx => {
-				const panel = await findPanel(tx, canvas.id);
-				if (!panel) throw new Error(unknownCanvas);
-				if (canvas.part !== undefined) return { text: `${panel.title} › ${canvas.part}: ${text}` };
-				if (panel.suggestion) throw new Error("Keep or put back the suggestion first.");
-
-				const key = CANVAS_REQUEST_PREFIX + await digest({ version: 1, canvas: canvas.id, text });
-				let attempt = key;
-				// Pi keeps terminal request IDs. Each terminal submission names its next attempt.
-				for (;;) {
-					const existing = await tx.submissionByRequest(conversation.id, attempt);
-					if (!existing) return { requestId: attempt };
-					if (existing.status === "queued" || existing.status === "placed") return { submission: existing.id };
-					attempt = `${key}:${existing.id}`;
+		if (canvas?.part !== undefined) {
+			const { id, part } = canvas;
+			const title = await this.#harness.commit(async tx => (await findPanel(tx, id))?.title, context);
+			if (title === undefined) throw new Error(unknownCanvas);
+			selection = { ...request, files: [{ name: `${title} › ${part}`, text: `Canvas ${id} › ${part}` }] };
+			room.checkAttachments(selection);
+		} else if (startCanvas !== undefined) {
+			const key = CANVAS_REQUEST_PREFIX + await digest({ version: 1, canvas: startCanvas, text });
+			for (const status of ["queued", "placed"] as const) {
+				const query = { conversationId: conversation.id, status };
+				for await (const submissions of pages(cursor => this.#options.storage.scanSubmissions(query, 256, cursor, context))) {
+					const existing = submissions.find(item => item.requestId?.startsWith(key));
+					if (existing) return this.#messagePosted(existing.id);
 				}
-			}, context);
-			if (prepared.submission !== undefined) return this.#messagePosted(prepared.submission);
-			message = prepared.text ?? text;
-			inputRequestId = prepared.requestId;
+			}
+			const suggestionOpen = await this.#harness.commit(async tx => !!(await findPanel(tx, startCanvas))?.suggestion, context);
+			if (suggestionOpen) throw new Error("Keep or put back the suggestion first.");
+			inputRequestId = `${key}:${crypto.randomUUID()}`;
 		}
 		const input: InputSubmissionDraft = {
 			type: "input",
-			content: room.content(author, message, request, label, canvas ? message.length - (start ? 0 : text.length) : undefined),
+			content: room.content(author, text, selection, label),
 			whenBusy: "steer",
 			...(inputRequestId ? { requestId: inputRequestId } : {}),
 		};
-		const ownerText = !start && author === this.#options.owner ? text : undefined;
+		const ownerText = startCanvas === undefined && author === this.#options.owner ? text : undefined;
 		const submission = await this.#afterMentionStops(() => this.#invoke(conversation, {
-			bound, mode, attended, input, settled, selection: request, ownerText,
-			localOwner: !canvas && !!request.localOwner && !!attended && !mention && !agents && conversation.id === ROOT_CONVERSATION_ID,
+			bound, mode, attended, input, settled, selection, ownerText,
+			localOwner: ownerText !== undefined && !!request.localOwner && !!attended && !mention && !agents && conversation.id === ROOT_CONVERSATION_ID,
 		}));
 		return this.#messagePosted(submission);
 	}
@@ -2140,7 +2138,7 @@ export class Channel {
 	#said(entry: EntryRecord, suppressMentions = false): void {
 		const human = room.human(entry);
 		if (!human) return;
-		const names = suppressMentions ? [] : [...human.text.slice(human.mentionOffset).matchAll(MENTION)].map(match => match[1]!.toLowerCase());
+		const names = suppressMentions ? [] : [...human.text.matchAll(MENTION)].map(match => match[1]!.toLowerCase());
 		const mentions = [...new Set(names)];
 		try {
 			this.#options.onSaid?.({

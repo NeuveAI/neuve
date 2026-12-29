@@ -164,7 +164,7 @@ export const RequestSchema = z.discriminatedUnion("op", [
 		undoes: z.string().optional(),
 		settles: z.strictObject({ suggestion: z.string().min(1), keep: z.boolean() }).optional(),
 	}).refine(request => !request.settles || (request.ops === undefined && request.undoes === undefined), {
-		message: "Keep or put back a suggestion without ops or undoes.",
+		message: "When keeping or putting back a suggestion, omit `ops` and `undoes`.",
 	}),
 	z.strictObject({
 		op: z.literal("panel-pointer"), author, window: z.string(), panel: z.string().min(1), part: z.string().optional(),

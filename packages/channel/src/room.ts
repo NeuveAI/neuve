@@ -93,7 +93,7 @@ function prefix(body: string) {
 }
 
 /** Pi persists input content unchanged both in the inbox and in the resulting user entry. */
-type AuthoredText = TextContent & { neuveDisplay?: string; neuveMentionOffset?: number };
+type AuthoredText = TextContent & { neuveDisplay?: string };
 
 export function savedDisplay(content: UserMessage["content"]): string | undefined {
 	if (typeof content === "string" || content[0]?.type !== "text") return;
@@ -176,23 +176,18 @@ export type Attached = { images?: Image[]; files?: TextFile[] };
 /**
  * Agents see every participant's messages as `author: text`. Invocations are pi inputs, which carry
  * only content, so the author prefix is also how an input's author is recovered. Files follow as
- * their own text blocks, so the first block is always the message. The mention offset marks where
- * the person's words begin within `text`.
+ * their own text blocks, so the first block is always the message.
  */
 export function content(
 	author: string,
 	text: string,
 	{ images = [], files = [] }: Attached = {},
 	neuveDisplay?: string,
-	neuveMentionOffset?: number,
 ): UserMessage["content"] {
 	const body = `${author}: ${text}`;
-	if (!images.length && !files.length && !neuveDisplay && neuveMentionOffset === undefined) return body;
+	if (!images.length && !files.length && !neuveDisplay) return body;
 	return [
-		{
-			type: "text", text: body, ...(neuveDisplay && { neuveDisplay }),
-			...(neuveMentionOffset !== undefined && { neuveMentionOffset }),
-		} satisfies AuthoredText,
+		{ type: "text", text: body, ...(neuveDisplay && { neuveDisplay }) } satisfies AuthoredText,
 		...files.map((file): TextContent => ({ type: "text", text: wrap(file) })),
 		...images.map(({ mimeType, data }): ImageContent => ({ type: "image", mimeType, data })),
 	];
@@ -301,7 +296,6 @@ export type Human = {
 	files?: TextFile[];
 	at: number;
 	invoked: boolean;
-	mentionOffset?: number;
 };
 
 /** A human entry's author, text, and time, or undefined for any other entry. */
@@ -322,9 +316,7 @@ export function human(entry: EntryRecord): Human | undefined {
 		};
 	}
 	if (entry.kind !== "pi.user") return;
-	const first = typeof user.content === "string" ? undefined : user.content[0];
-	const mentionOffset = first?.type === "text" ? (first as AuthoredText).neuveMentionOffset : undefined;
-	return { ...input(user.content), ...metadata, invoked: true, ...(mentionOffset !== undefined && { mentionOffset }) };
+	return { ...input(user.content), ...metadata, invoked: true };
 }
 
 /** The author prefix is shared by queued inputs and their eventual transcript entries. */
