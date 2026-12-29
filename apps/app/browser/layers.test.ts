@@ -880,11 +880,20 @@ describeAce("Ace's layers", (use, ace) => {
 		await shows("later");
 	}));
 
-	test("what is typed after a picked emoji lands behind it in the message", use(async (page) => {
+	test("the wheel brings Emoji into a narrow message box's bar, and what is typed after a picked emoji lands behind it", use(async (page) => {
 		// After the test that sends from this channel, since a tab opened later finds the draft again.
 		await page.press("button", "Channel other");
 		await page.find("tab", "other");
+		await page.size(HEIGHT, 640);
 		await page.rest();
+		const { x, y } = await page.find("button", "Emoji");
+		const cut = () => page.tab.evaluate<number>(`(() => {
+			const bar = document.elementFromPoint(${x}, ${y}).closest("[data-axis=x]");
+			return bar.querySelector("[aria-label=Emoji]").getBoundingClientRect().right - bar.getBoundingClientRect().right;
+		})()`);
+		expect(await cut()).toBeGreaterThan(0);
+		await page.wheel(x, y, 200);
+		await page.wait("Emoji inside the bar", async () => (await cut()) <= 0);
 		await page.focus("button", "Emoji");
 		await page.key("Space");
 		await page.find("button", "Dark skin tone");
