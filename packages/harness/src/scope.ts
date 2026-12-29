@@ -1101,8 +1101,8 @@ const selectedLocalScope = (cycleId: string) =>
   );
 
 /**
- * Any file the person supplied can qualify the others. Read the opening selection as one
- * pinned request. An incomplete selection has no entry, unlike a list with no further prose.
+ * The original selection identifies the conditions. The latest assignment qualifies them.
+ * A missing part of either selection is a gap, even if the request has no stated conditions.
  */
 export const conditionIntroductions = (
   repository: string,
@@ -1110,7 +1110,7 @@ export const conditionIntroductions = (
   held: Conditions.InForce,
 ) =>
   Effect.gen(function* () {
-    const unavailable = {
+    const empty = {
       introductions: new Map<string, string>(),
       origins: [],
       request: held,
@@ -1119,17 +1119,29 @@ export const conditionIntroductions = (
     const outOfScope = [...held.outOfScope];
     const introductions = new Map<string, string>();
     const origins: FrameLine[] = [];
-    const cycleId = held.statedIn;
-    if (!cycleId || held.writtenAt !== "cycle-open") return unavailable;
-    const pins = yield* selectedLocalScope(cycleId);
-    if (!pins || pins.omitted) return unavailable;
-    const blobs = yield* readBlobs(
-      repository,
-      pins.sources.flatMap((s) =>
-        s.kind === "repository-document" ? [s.blob] : [],
+    const assignedIn = held.assignedIn ?? held.statedIn;
+    if (!assignedIn || held.writtenAt === "later-read") return empty;
+    const statedIn = held.writtenAt === "cycle-open" ? held.statedIn : null;
+    const unavailable = { ...empty, missingPlan: true };
+    const files: Array<{ cycleId: string; pin: LocalPin }> = [];
+    const cycles =
+      statedIn && statedIn !== assignedIn
+        ? [statedIn, assignedIn]
+        : [assignedIn];
+    for (const cycleId of cycles) {
+      const pins = yield* selectedLocalScope(cycleId);
+      if (!pins) return empty;
+      if (pins.omitted) return unavailable;
+      for (const pin of pins.sources) files.push({ cycleId, pin });
+    }
+    const blobs = yield* readBlobs(repository, [
+      ...new Set(
+        files.flatMap(({ pin }) =>
+          pin.kind === "repository-document" ? [pin.blob] : [],
+        ),
       ),
-    ).pipe(Effect.orElseSucceed(() => new Map<string, Uint8Array>()));
-    for (const pin of pins.sources) {
+    ]).pipe(Effect.orElseSucceed(() => new Map<string, Uint8Array>()));
+    for (const { cycleId, pin } of files) {
       if (pin.kind === "gap") return unavailable;
       const { text } =
         pin.kind === "working-file"
@@ -1157,17 +1169,28 @@ export const conditionIntroductions = (
         return rows.filter((row) => row.sourceRef?.path === pin.path);
       };
       const items = doneWhenItems(text);
+      const stated = cycleId === statedIn ? pinned(conditions, items) : [];
+      // Records keeps repeated wording once. Each occurrence may name a different subject.
+      if (cycleId === statedIn)
+        for (const item of items)
+          origins.push({
+            text: item.text,
+            sourceRef: {
+              path: pin.path,
+              section: item.heading,
+              sectionId: null,
+            },
+          });
+      if (cycleId !== assignedIn) {
+        // Keep the condition's source available without carrying a superseded assignment.
+        if (stated.length || items.length) introductions.set(pin.path, "");
+        continue;
+      }
       const exclusions = outOfScopeItems(text);
       const lists = {
-        conditions: pinned(conditions, items),
+        conditions: stated,
         outOfScope: pinned(outOfScope, exclusions),
       };
-      // Records keeps repeated wording once. Each occurrence may name a different subject.
-      for (const item of items)
-        origins.push({
-          text: item.text,
-          sourceRef: { path: pin.path, section: item.heading, sectionId: null },
-        });
       if (
         items.length !== lists.conditions.length ||
         exclusions.length !== lists.outOfScope.length

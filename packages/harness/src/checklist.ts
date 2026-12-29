@@ -6,7 +6,8 @@
 
 const HEADING = /^\s{0,3}(#{1,6})\s+(.+?)\s*#*\s*$/;
 /** The desk's contract names "Done when"; acceptance criteria are its common synonym. */
-const DONE_WHEN = /\bdone when\b|^acceptance\b|\bdefinition of done\b/i;
+const DONE_WHEN =
+  /\bdone when\b|\bacceptance criteria\b|\bdefinition of done\b|^acceptance\b/i;
 const ITEM = /^\s{0,6}(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?(.+)$/;
 
 /** A request digest's title: the implementer's short written account of what the person asked for. */
@@ -53,7 +54,7 @@ const indentOf = (line: string) =>
  */
 const itemsUnder = (text: string, wanted: RegExp, unwanted?: RegExp) => {
   const out: Array<ChecklistItem> = [];
-  let open: { level: number; heading: string; indent?: number } | undefined;
+  const lists: Array<{ level: number; heading: string; indent?: number }> = [];
   const headings: string[] = [];
   let section = "";
   let excluded: number | undefined;
@@ -81,14 +82,19 @@ const itemsUnder = (text: string, wanted: RegExp, unwanted?: RegExp) => {
       headings.length = depth - 1;
       headings.push(digest ? "" : title);
       if (excluded !== undefined && depth <= excluded) excluded = undefined;
-      if (open !== undefined && depth <= open.level) open = undefined;
-      if (unwanted?.test(title) === true)
+      while (lists.length && depth <= lists.at(-1)!.level) lists.pop();
+      const parts = title.split(/\p{P}\s+/u);
+      if (unwanted && parts.some((part) => unwanted.test(part)))
         excluded = Math.min(excluded ?? depth, depth);
-      else if (excluded === undefined && wanted.test(title))
-        open = { level: depth, heading: title };
-      if (open !== undefined) section = headings.filter(Boolean).join(" · ");
+      else if (
+        excluded === undefined &&
+        parts.some((part) => wanted.test(part))
+      )
+        lists.push({ level: depth, heading: title });
+      if (lists.length) section = headings.filter(Boolean).join(" · ");
       return;
     }
+    const open = lists.at(-1);
     if (open === undefined || excluded !== undefined) return;
     const item = ITEM.exec(line);
     if (item === null) return;

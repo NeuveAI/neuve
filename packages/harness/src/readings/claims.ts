@@ -445,7 +445,6 @@ const requestClauses = (p: ClaimEvidence): RequestClause[] => {
   const subject = met
     ? stated.find((row) => row.text === p.condition)
     : undefined;
-  if (met && !subject) return [];
   const path = subject?.sourceRef?.path;
   const doneWhen = met ? undefined : p.doneWhen;
   const source = selectedSource(request, p);
@@ -459,9 +458,10 @@ const requestClauses = (p: ClaimEvidence): RequestClause[] => {
       (row.source === "request-digest" || row.source === "checklist") &&
       (!row.sourceRef || !p.introductions?.has(row.sourceRef.path)),
   );
-  if (missing && met)
+  const unavailable = missing || p.missingPlan;
+  if (unavailable && met)
     throw new IncompleteScope(
-      missing.source === "request-digest" ? "MissingDigest" : "MissingPlan",
+      missing?.source === "request-digest" ? "MissingDigest" : "MissingPlan",
     );
   const scope = [...(p.introductions ?? [])].flatMap(([file, intro]) => {
     if (!intro) return [];
@@ -511,7 +511,7 @@ const requestClauses = (p: ClaimEvidence): RequestClause[] => {
       return `Excluded: ${same ? oneLine(row.text) + "\n" : line(row.text, qualify(row))}`;
     }),
     ...scope,
-    ...(missing || request.omitted.conditions || request.omitted.outOfScope
+    ...(unavailable || request.omitted.conditions || request.omitted.outOfScope
       ? [omittedRequest]
       : []),
   ];

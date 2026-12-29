@@ -180,6 +180,7 @@ export const settleConditions = (
 
 export interface ConditionContext {
   readonly request?: Conditions.Recorded | undefined;
+  readonly missingPlan?: boolean;
   readonly introductions?: ReadonlyMap<string, string> | undefined;
   readonly origins?: readonly FrameLine[] | undefined;
 }

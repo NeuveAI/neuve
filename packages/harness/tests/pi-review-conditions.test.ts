@@ -1439,6 +1439,127 @@ test("the seventh stated condition carries its own proof to Verify and publicati
   keep("priority.json", { ids, cites, rows, judged });
 }, 120_000);
 
+// A branch can keep a condition and both observations while the written assignment changes.
+test.each([
+  ["inferred", "exclusion"],
+  ["inferred", "assignment"],
+  ["stated", "exclusion"],
+  ["stated", "assignment"],
+] as const)(
+  "the %s condition follows the latest written %s",
+  async (basis, change) => {
+    const stated = basis === "stated";
+    const exclusion = change === "exclusion";
+    const first = exclusion ? "Hosted callers." : "Local callers only.";
+    const next = exclusion ? "Local callers." : "Hosted callers only.";
+    const cycles = [first, next, next, ...(stated ? [undefined] : [])];
+    const cites: string[] = [];
+    const checks: string[][] = [];
+    let id: unknown;
+    let range: { baseOid: string; headOid: string } | undefined;
+    for (const [i, subject] of cycles.entries()) {
+      const cycleId = mintUlid();
+      const result = await runReview({
+        directory: join(directory, basis + "-" + change),
+        session: cycleId + ".sqlite",
+        cycleId,
+        base,
+        head,
+        ...(range ? { range } : {}),
+        message: "Greet the caller by name.",
+        configure: async (input) => {
+          const records = input.records as unknown as Records;
+          const plan =
+            subject === undefined
+              ? []
+              : await pinPlans(records, cycleId, input, {
+                  "/private/plan.md":
+                    "# Request digest\n" +
+                    (exclusion ? "## Out of scope\n- " : "") +
+                    subject +
+                    (stated && !i ? "\n## Done when\n- " + STATED[0] : ""),
+                });
+          await openOnBranch(records, cycleId, input, plan);
+          if (!cites.length)
+            for (const kind of ["test-run", "log"] as const)
+              cites.push(
+                await recordProof(
+                  records,
+                  input,
+                  input.headOid,
+                  kind,
+                  "",
+                  "src/greet.ts",
+                  STATED[0],
+                  kind === "test-run"
+                    ? "PASS local command greets Ada"
+                    : "local command printed Hi Ada",
+                ),
+              );
+          return input.config;
+        },
+        answer: answerer({
+          frame: {
+            goal: "Greet the caller by name",
+            ...(stated && subject !== undefined
+              ? planSource
+              : { stratum: "nothing", sourceIds: [] }),
+            ...(stated
+              ? { selected: [1], outside: [] }
+              : {
+                  doneWhen: [
+                    { text: STATED[0]!, candidateId: null, sectionId: null },
+                  ],
+                }),
+          },
+          linked: ["D1"],
+          assessment: greetingAssessment,
+          rows: () => [greetingRow("D1", cites)],
+          verify: (messages) => {
+            checks.push(linesOf(messages));
+            const results = resultsOf(messages);
+            return textOf(messages).includes(next)
+              ? results.map(() => ({ outcome: "unobserved", excerpt: "" }))
+              : results;
+          },
+        }),
+      });
+      expect(result.outcome.status).toBe("completed");
+      range = result.manifest.range;
+      const frame = result.sent.find(({ agent }) => agent === "frame")!;
+      expect(textOf(frame.messages)).toContain(subject ?? next);
+      if (i) expect(textOf(frame.messages)).not.toContain(first);
+      const rows = await publishedRows(result);
+      id ??= rows[0]?.["conditionId"];
+      expect(id).toBeString();
+      expect(rows).toMatchObject([
+        {
+          basis: stated ? "done-when" : "gathered",
+          conditionId: id,
+          text: STATED[0],
+          status: i ? "no-evidence" : "met",
+          proofState: i ? "thin" : "proven",
+          proofIds: cites.toSorted(),
+        },
+      ]);
+      expect(checks).toHaveLength(i === 0 ? 1 : 2);
+      expect(checks.at(-1)).toContain(
+        (stated ? "D1 [plan.md] " : "D1 ") + STATED[0],
+      );
+      expect(checks.at(-1)).toContain(
+        (exclusion
+          ? stated
+            ? "Excluded: "
+            : "Excluded: [plan.md] "
+          : "Scope: ") +
+          (subject ?? next) +
+          (stated && !i && !exclusion ? "⏎## Done when⏎[conditions]" : ""),
+      );
+    }
+  },
+  120_000,
+);
+
 // Neither the recorded words nor the proof IDs change when a different subject
 // inherits the line. An observation about the first subject cannot prove the second.
 const subjects = [

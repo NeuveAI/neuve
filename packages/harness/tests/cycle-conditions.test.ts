@@ -196,6 +196,9 @@ test("the checklist finder gives each line whole, and what the plan leaves out",
 test.each([
   ["Warn when a file is out of scope", "Done when", "Out of scope"],
   ["Scope and non-goals", "Scope and Done when", "Non-goals"],
+  ["Numbered plan", "1. Acceptance criteria", "2. Out of scope"],
+  ["Guest access", "User acceptance criteria", "Hosted — Out of scope"],
+  ["Caller limits", "Local · Acceptance", "Hosted: Not in scope"],
   [
     "Improve payment acceptance rates",
     "Acceptance on a named, packaged build",
@@ -235,6 +238,42 @@ test.each([
     ]);
   },
 );
+
+// A nested checklist owns its indentation and label only until its next sibling.
+test("a sibling resumes the outer checklist for conditions and exclusions", () => {
+  const plan = [
+    "## Done when",
+    "- A.",
+    "### Hosted — Out of scope",
+    "- Guest access.",
+    "### Acceptance for local",
+    "  - B.",
+    "### Hosted",
+    "- C.",
+    "  - Detail.",
+    "## Out of scope",
+    "  - D.",
+    "### Non-goals for local",
+    "- E.",
+    "### Hosted",
+    "  - F.",
+  ].join("\n");
+  expect(
+    doneWhenItems(plan).map(({ text, checklist }) => [text, checklist]),
+  ).toEqual([
+    ["A.", "Done when"],
+    ["B.", "Acceptance for local"],
+    ["C.", "Done when"],
+  ]);
+  expect(
+    outOfScopeItems(plan).map(({ text, checklist }) => [text, checklist]),
+  ).toEqual([
+    ["Guest access.", "Hosted — Out of scope"],
+    ["D.", "Out of scope"],
+    ["E.", "Non-goals for local"],
+    ["F.", "Out of scope"],
+  ]);
+});
 
 // Why: each item becomes a condition with its own id and takes one of the five rows a review
 // judges, so a detail written under a condition must not become a condition of its own.

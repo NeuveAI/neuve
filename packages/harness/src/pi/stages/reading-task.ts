@@ -1718,7 +1718,9 @@ export const readingStep = async (
         signal,
       );
       const scope =
-        row.conditionId === undefined ? undefined : await claimScope(p);
+        row.conditionId === undefined && p.frame === undefined
+          ? undefined
+          : await claimScope(p);
       return check(p, section, {
         met: claim,
         condition: row.text,
