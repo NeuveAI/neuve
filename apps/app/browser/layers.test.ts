@@ -123,7 +123,43 @@ describeAce("Ace's layers", (use, ace) => {
 		await page.find("button", "Dark skin tone");
 	}));
 
-	test("a second right-click leaves the keyboard with the open menu", use(async (page) => {
+	// A dialog removed from under the pointer sends no leave, without which React reports no enter for the message below.
+	test("a message shows its buttons once Escape closes a dialog over it, and keeps them under a reaction's tooltip", use(async (page) => {
+		// Tall enough to show the channel from its first message.
+		await page.size(2 * HEIGHT);
+		await page.press("button", "Channel other");
+		await page.find("StaticText", "Picture");
+		await page.rest();
+		/** For each message with buttons, whether it holds this text. */
+		const shown = (text: string) => page.tab.evaluate<boolean[]>(`[...document.querySelectorAll("[data-message-toolbar]")].map((bar) => bar.closest("[data-message-id]").textContent.includes("${text}"))`);
+		// The first and the last message of one group, and an agent's.
+		for (const text of ["Picture", " Question 1", "Answer 1"]) {
+			const { x, y } = await page.find("StaticText", text);
+			await page.hover("StaticText", " Question 1");
+			await page.press("button", "More");
+			await page.press("menuitem", "Delete");
+			await page.find("button", "Delete message");
+			await page.moveTo(x, y);
+			await page.key("Escape");
+			await page.gone("dialog");
+			await page.moveTo(x + 3, y + 1);
+			await page.rest();
+			expect(await shown(text)).toEqual([true]);
+		}
+		// On a tooltip, which is drawn outside the group, and beside it, the group's last message must not take the buttons.
+		await page.hover("StaticText", "Picture");
+		await page.press("button", "Add reaction");
+		await page.press("button", "😀");
+		await page.gone("button", "Dark skin tone");
+		await page.hover("button", "😀 1");
+		const tooltip = await page.find("tooltip");
+		for (let y = tooltip.bottom; y > tooltip.y; y -= 4) await page.moveTo(tooltip.x, y);
+		await page.moveTo(tooltip.x - 40, tooltip.y);
+		await page.rest();
+		expect(await shown("Picture")).toEqual([true]);
+	}));
+
+	test("a second right-click leaves the keyboard with the open menu, where an unavailable item reads as one at full strength", use(async (page) => {
 		const row = await page.find("button", "Channel other");
 		for (let press = 0; press < 2; press++) {
 			await page.pressAt(row.x, row.y, "right");
@@ -132,6 +168,19 @@ describeAce("Ace's layers", (use, ace) => {
 		}
 		await page.key("ArrowDown");
 		await page.focuses("menuitem", "Pin channel");
+		const look = (name: string) => page.tab.evaluate<{ color: string; icon: string; opacity: string }>(`(() => {
+			const item = [...document.querySelectorAll("[role=menuitem]")].find((each) => each.textContent.startsWith("${name}"));
+			const { color, opacity } = getComputedStyle(item);
+			return { color, icon: getComputedStyle(item.querySelector("svg")).color, opacity };
+		})()`);
+		const resting = await look("Delete channel");
+		const { color } = await look("Rename channel");
+		expect(resting).toEqual({ color: resting.icon, icon: resting.icon, opacity: "1" });
+		expect(resting.color).not.toBe(color);
+		// Highlighted, it must not take the colour of an item that can be chosen.
+		await page.key("End");
+		await page.focuses("menuitem", "Delete channel Archive first");
+		expect(await look("Delete channel")).toEqual(resting);
 	}));
 
 	// The menu stands at the end of the page, so from there the browser would go on from the top.
@@ -423,7 +472,7 @@ describeAce("Ace's layers", (use, ace) => {
 		const sidebar = () => page.tab.evaluate<string>("document.querySelector('nav[data-state]').dataset.state");
 		await loadOn(page, "MacIntel", ace().url);
 		const before = await sidebar();
-		await page.press("generic", "Message");
+		await page.press("textbox", "Message");
 		await page.key("b", META);
 		await page.type("x");
 		await page.rest();
@@ -548,7 +597,7 @@ describeAce("Ace's layers", (use, ace) => {
 	test("a refused first message stays until it is closed", use(async (page) => {
 		await answer(page, { ask: new Error("Reconnect the lanes folder at /Volumes/Work and retry.") });
 		await page.press("link", "Dashboard");
-		await page.press("generic", "Message");
+		await page.press("textbox", "Message");
 		await page.type("go");
 		await page.press("button", "Send");
 		await page.text("Could not invoke agent");
@@ -634,7 +683,7 @@ describeAce("Ace's layers", (use, ace) => {
 
 	// The emoji library keeps the first Escape for its own search field.
 	test("Escape gives focus back to the button whose popup the keyboard opened", use(async (page) => {
-		await page.press("generic", "Message");
+		await page.press("textbox", "Message");
 		await page.focus("button", "Link");
 		await page.key("Space");
 		await page.find("textbox", "Link");
@@ -656,7 +705,7 @@ describeAce("Ace's layers", (use, ace) => {
 
 	test("an opened picture's menu copies it", use(async (page) => {
 		await page.press("button", "Channel other");
-		const { x: across, y: down } = await page.find("generic", "Message");
+		const { x: across, y: down } = await page.find("textbox", "Message");
 		await page.rest();
 		await page.wheel(across, down - 200, -10_000);
 		await page.rest();
@@ -676,7 +725,7 @@ describeAce("Ace's layers", (use, ace) => {
 		await page.find("listbox");
 		await page.tap(await page.find("option", "Automatic (coder)"));
 		await page.gone("listbox");
-		await page.focuses("generic", "Message");
+		await page.focuses("textbox", "Message");
 	}));
 
 	test("a tapped model picker opens at the chosen model, wherever it was last scrolled", use(async (page) => {
@@ -716,14 +765,14 @@ describeAce("Ace's layers", (use, ace) => {
 		await page.rest();
 	}));
 
-	// The list is a layer that never takes focus, so Escape is the message box's to share out.
+	// The list is a layer that never takes focus, so Escape reaches it from the message box.
 	test("Escape in the message box closes the mention list and keeps the draft", use(async (page) => {
-		await page.press("generic", "Message");
+		await page.press("textbox", "Message");
 		await page.type("draft @");
-		await page.find("dialog");
+		await page.find("listbox");
 		await page.key("Escape");
-		await page.gone("dialog");
-		await page.focuses("generic", "Message");
+		await page.gone("listbox");
+		await page.focuses("textbox", "Message");
 		await page.text(" draft ");
 		await page.text("@");
 	}));
@@ -797,7 +846,7 @@ describeAce("Ace's layers", (use, ace) => {
 		})()`));
 		const at = () => page.tab.evaluate<number>(`${view}.scrollTop`);
 		const write = async (text: string) => {
-			await page.press("generic", "Message");
+			await page.press("textbox", "Message");
 			await page.type(text);
 		};
 		const lines = (word: string) => Array.from({ length: 60 }, (_, line) => `${word}${line + 1}\n\n`).join("");
@@ -815,7 +864,7 @@ describeAce("Ace's layers", (use, ace) => {
 		ace().reply(lines("b"));
 		await shows("b60");
 
-		const { x, y } = await page.find("generic", "Message");
+		const { x, y } = await page.find("textbox", "Message");
 		await page.wheel(x, y - 300, -1_500);
 		await page.rest();
 		const reading = await at();
@@ -831,11 +880,20 @@ describeAce("Ace's layers", (use, ace) => {
 		await shows("later");
 	}));
 
-	test("what is typed after a picked emoji lands behind it in the message", use(async (page) => {
+	test("the wheel brings Emoji into a narrow message box's bar, and what is typed after a picked emoji lands behind it", use(async (page) => {
 		// After the test that sends from this channel, since a tab opened later finds the draft again.
 		await page.press("button", "Channel other");
 		await page.find("tab", "other");
+		await page.size(HEIGHT, 640);
 		await page.rest();
+		const { x, y } = await page.find("button", "Emoji");
+		const cut = () => page.tab.evaluate<number>(`(() => {
+			const bar = document.elementFromPoint(${x}, ${y}).closest("[data-axis=x]");
+			return bar.querySelector("[aria-label=Emoji]").getBoundingClientRect().right - bar.getBoundingClientRect().right;
+		})()`);
+		expect(await cut()).toBeGreaterThan(0);
+		await page.wheel(x, y, 200);
+		await page.wait("Emoji inside the bar", async () => (await cut()) <= 0);
 		await page.focus("button", "Emoji");
 		await page.key("Space");
 		await page.find("button", "Dark skin tone");
@@ -854,13 +912,13 @@ describeAce("Ace's layers", (use, ace) => {
 		await page.press("button", "Channel long");
 		await page.find("tab", "long");
 		await page.rest();
-		await page.press("generic", "Message");
+		await page.press("textbox", "Message");
 		await page.type("push");
 		ace().play([{ tool: "bash", args: { command: "git push origin main" }, id: "asked" }, { text: "Done" }]);
 		await page.key("Enter");
 		await page.find("button", "Allow");
 		await answer(page, { ask: new Error("Reconnect the lanes folder at /Volumes/Work and retry.") });
-		await page.press("generic", "Message");
+		await page.press("textbox", "Message");
 		await page.type("go");
 		await page.key("Enter");
 		await page.find("button", "Close toast");
@@ -894,7 +952,7 @@ describeAce("Ace's layers", (use, ace) => {
 	// A person must see what they are about to confirm, with a toast there first or brought by the dialog.
 	test("a dialog that asks one thing opens clear of the longest refusal at every width", use(async (page) => {
 		await answer(page, { ask: new Error("Reconnect the lanes folder. ".repeat(60)) });
-		await page.press("generic", "Message");
+		await page.press("textbox", "Message");
 		await page.type("go");
 		await page.press("button", "Send");
 		await page.find("button", "Close toast");
@@ -910,7 +968,7 @@ describeAce("Ace's layers", (use, ace) => {
 		await page.gone("dialog");
 		await page.press("button", "Close toast");
 		await page.gone("button", "Close toast");
-		await page.press("generic", "Message");
+		await page.press("textbox", "Message");
 		for (let letter = 0; letter < 2; letter++) await page.key("Backspace");
 		// Ace remembers for the tabs after it that so narrow a window closed the sidebar.
 		await page.size(HEIGHT);

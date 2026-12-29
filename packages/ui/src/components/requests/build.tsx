@@ -11,7 +11,7 @@ import { FONT } from "../blocks/constants";
 import { checkSummary } from "../checks/checks";
 import { needPerson, PULL_ICONS } from "../session-details/session-details";
 
-import { CARD, CARD_FOOTER, CARD_HEAD, RequestCard, RequestCardBody, RequestCardFooter, RequestCardHead, StatePill } from "./card";
+import { CARD, CARD_HEAD, cardFooterHeight, RequestCard, RequestCardBody, RequestCardFooter, RequestCardHead, StatePill } from "./card";
 import { planCardWidth } from "./plan";
 import { LaneGlyph, REVIEW_LANE_COLORS, useReviewActions } from "./review";
 
@@ -65,7 +65,7 @@ export function buildCardHeight(view: BuildCardView, width: number) {
 	const plan = planRows(view);
 	const rows = (plan ? (head ? CARD.border : 0) + ROWS_PAD_Y * 2 + plan * ROW : 0)
 		+ (view.agents.length
-			? (head || plan ? CARD.border : 0) + ROWS_PAD_Y * 2 + view.agents.length * ROW + CARD_FOOTER
+			? (head || plan ? CARD.border : 0) + ROWS_PAD_Y * 2 + view.agents.length * ROW + cardFooterHeight()
 			: 0);
 	return CARD.border * 2 + head + rows;
 }
@@ -197,11 +197,11 @@ export function BuildCard({ view, width }: { view: BuildCardView; width: number 
 							<Button
 								size="sm"
 								variant="ghost"
-								className="aria-disabled:opacity-50"
-								aria-disabled={!allowed || stopping || undefined}
-								title={allowed ? undefined : NOT_ALLOWED_TO_STOP}
+								unavailable={allowed ? null : NOT_ALLOWED_TO_STOP}
+								disabled={stopping}
+								focusableWhenDisabled
 								onClick={() => {
-									if (!actions || !allowed || stopping) return;
+									if (!actions) return;
 									setStopping(true);
 									void actions.stop(view.build).finally(() => setStopping(false));
 								}}
@@ -219,12 +219,11 @@ export function BuildCard({ view, width }: { view: BuildCardView; width: number 
 						{view.mergeable && (
 							<Button
 								size="sm"
-								className="aria-disabled:opacity-50"
-								// Still focusable while it merges or can't, so focus stays and the reason can be read.
-								aria-disabled={!allowed || merging || undefined}
-								title={allowed ? undefined : NOT_ALLOWED_TO_MERGE}
+								unavailable={allowed ? null : NOT_ALLOWED_TO_MERGE}
+								disabled={merging}
+								focusableWhenDisabled
 								onClick={() => {
-									if (!actions || !allowed || merging) return;
+									if (!actions) return;
 									setMerging(true);
 									// Merge stays pending until the build records the merge; a refusal offers it again.
 									void actions.merge(view.build).catch(() => setMerging(false));

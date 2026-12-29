@@ -50,7 +50,7 @@ function Diff({
 		return (
 			<pre
 				className={cn(
-					"m-0 rounded-lg scrollbar-none overflow-x-auto overflow-y-hidden border border-border bg-code px-3 pt-2 pb-0.5 font-mono text-xs leading-5 whitespace-pre select-text contain-content",
+					"m-0 rounded-lg overflow-x-auto overflow-y-hidden border border-border bg-code px-3 pt-2 pb-0.5 font-mono text-xs leading-5 whitespace-pre select-text contain-content",
 					className,
 				)}
 				style={{

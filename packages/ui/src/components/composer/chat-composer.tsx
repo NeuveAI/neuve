@@ -1284,7 +1284,7 @@ function ComposerMode({ state }: { state: ComposerState }) {
 							<Button
 								variant="ghost"
 								size="sm"
-								className="h-6 px-2 text-muted-foreground disabled:opacity-40"
+								className="h-6 px-2 text-muted-foreground"
 							/>
 						}
 					/>

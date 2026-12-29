@@ -1,4 +1,5 @@
 import type { Block } from "../../lib/block";
+import { controlHeight } from "../../lib/control-height";
 import { SYSTEM_HEIGHT } from "./constants";
 import { ReviewNewCommitsLine } from "./review-row";
 import { SystemLine, Text } from "./system-view";
@@ -11,7 +12,7 @@ function systemMeasure(width: number) {
 /** The reviewed branch moved after a Neuve review was admitted; offers a new review. */
 function reviewNewCommits(review: string, branch: string, head: string, label: string): Block {
 	return {
-		measure: systemMeasure,
+		measure: (width) => ({ height: controlHeight(SYSTEM_HEIGHT), fit: width }),
 		render: () => <ReviewNewCommitsLine review={review} branch={branch} head={head} label={label} />,
 	};
 }

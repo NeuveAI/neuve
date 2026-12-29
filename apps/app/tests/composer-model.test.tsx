@@ -32,7 +32,7 @@ Object.assign(globalThis, {
 	matchMedia: (query: string) => ({ matches: query === "(any-pointer: fine)", addEventListener() {}, removeEventListener() {} }),
 });
 Object.assign(window, { matchMedia: globalThis.matchMedia });
-Object.assign(window.document, { fonts: { ready: Promise.resolve(), check: () => true, addEventListener() {}, removeEventListener() {} } });
+Object.assign(window.document, { fonts: Object.assign(new Set(), { ready: Promise.resolve(), addEventListener() {}, removeEventListener() {} }) });
 // The terminal the app bundles probes a canvas as it loads; this DOM has none.
 window.HTMLCanvasElement.prototype.getContext = () => null;
 pageGlobals(window);

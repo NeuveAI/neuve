@@ -7,7 +7,7 @@ import { planCardWidth } from "../requests/plan";
 export function canvasCard(view: CanvasCardView): Block {
 	return {
 		key: `canvas-card:${view.canvas}`,
-		measure: (width) => ({ height: canvasCardHeight, fit: planCardWidth(width) }),
+		measure: (width) => ({ height: canvasCardHeight(), fit: planCardWidth(width) }),
 		render: (width) => <CanvasCard view={view} width={width} />,
 	};
 }

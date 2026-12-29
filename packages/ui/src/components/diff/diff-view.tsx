@@ -262,7 +262,7 @@ const FileSection = memo(function FileSection({
 	let diff = useMemo(() => patch === undefined ? null : parseDiff(patch), [patch]);
 	return (
 		<section className="isolate">
-			<div className="sticky top-0 z-1 h-8 overflow-hidden bg-[color-mix(in_oklch,var(--popover),transparent_4%)] shadow-[inset_0_-1px_var(--border)]">
+			<div className="touch:[--focus-offset:-2px] sticky top-0 z-1 h-8 touch:h-touch overflow-hidden bg-[color-mix(in_oklch,var(--popover),transparent_4%)] shadow-[inset_0_-1px_var(--border)]">
 				<Header
 					active={active}
 					file={file}
@@ -499,8 +499,9 @@ function DiffViewContent(props: DiffViewProps & { kept: Kept }) {
 				className,
 			)}
 		>
-			<header className="flex h-9 shrink-0 items-center gap-3 border-b border-border py-0.5 pr-1 pl-3">
-				<div className="flex min-w-0 flex-1 items-center gap-4">
+			<header className="touch:[--focus-offset:-2px] flex h-9 touch:h-auto shrink-0 touch:flex-wrap items-center gap-3 touch:gap-y-0 border-b border-border py-0.5 pr-1 pl-3">
+				{/* On a touch screen, the names take a line of their own once they would have less than this beside the buttons. */}
+				<div className="flex min-w-0 flex-1 touch:min-h-8 touch:basis-56 items-center gap-4">
 					<div className="flex min-w-0 items-center gap-2 text-xs font-medium">
 						<IconFileDiff className="size-4 shrink-0 text-muted-foreground" aria-hidden />
 						<span className="min-w-0 truncate">{head}</span>
@@ -532,7 +533,7 @@ function DiffViewContent(props: DiffViewProps & { kept: Kept }) {
 						))}
 					</div>
 				</div>
-				<div className="flex shrink-0 items-center gap-1.5">
+				<div className="flex shrink-0 touch:ml-auto touch:max-w-full touch:flex-wrap items-center touch:justify-end gap-1.5">
 					{actions?.map((action) => (
 						<GitActionButton key={action.label} action={action} variant="outline" />
 					))}

@@ -1,0 +1,419 @@
+// Why: how large a button is to a finger, whether two of them share a point and whether text can be
+// selected are settled by the browser's layout and hit testing, which tests without one do not have.
+import { expect, test } from "bun:test";
+import { join } from "node:path";
+
+import { EDITED } from "./ace";
+import { makeCanvas } from "./canvas";
+import type { Page } from "./page";
+import { describeAce } from "./setup";
+
+const HEIGHT = 800;
+const FINGER = 44;
+/** The space the chat leaves under each row. */
+const GAP = 4;
+
+/** What is wrong with each shown button `within` an element for a finger, but those in a container that asks for a mouse's sizes: too small, or a corner of it that answers for something else. */
+const missed = (page: Page, within = "body") =>
+	page.tab.evaluate<string[]>(`(() => {
+		const shown = [...document.querySelectorAll("${within} [data-slot=button]")].filter((each) =>
+			each.checkVisibility({ visibilityProperty: true, opacityProperty: true, contentVisibilityAuto: true }) && !each.closest("[inert], [class*='--button-touch:0px']"));
+		return shown.flatMap((each) => {
+			const { left, top, right, bottom, width, height } = each.getBoundingClientRect();
+			if (right <= 0 || bottom <= 0 || left >= innerWidth || top >= innerHeight) return [];
+			const view = each.closest("[data-slot=scroll-view]")?.getBoundingClientRect();
+			if (view && (top < view.top || bottom > view.bottom)) return [];
+			const name = each.ariaLabel || each.textContent.trim();
+			if (width < ${FINGER} || height < ${FINGER}) return [name + " is " + Math.round(width) + "×" + Math.round(height)];
+			const x = left + width / 2, y = top + height / 2, reach = ${FINGER / 2} - 1;
+			return [[-reach, 0], [reach, 0], [0, -reach], [0, reach]].flatMap(([dx, dy]) => {
+				const hit = document.elementFromPoint(x + dx, y + dy);
+				return each.contains(hit) ? [] : [name + " is covered at " + dx + "," + dy + " by " + (hit?.closest("button,a,[data-slot]")?.ariaLabel || hit?.className || hit)];
+			});
+		});
+	})()`);
+
+/** Every shown button that is taller than the row it is in: a bar, a form or a file's own header. */
+const outgrown = (page: Page) =>
+	page.tab.evaluate<string[]>(`[...document.querySelectorAll("[data-slot=button]")].filter((each) => each.checkVisibility() && !each.closest("[inert]")).flatMap((each) => {
+		const row = each.closest("header, form, .sticky")?.getBoundingClientRect(), { top, bottom } = each.getBoundingClientRect();
+		return row && (top < row.top - 1 || bottom > row.bottom + 1) ? [(each.ariaLabel || each.textContent.trim()) + " is " + Math.round(bottom - top) + " in " + Math.round(row.height)] : [];
+	})`);
+
+/** Each shown button `within` an element whose focus ring is cut off by what it is in, short of what scrolls, and the sides it loses. */
+const cutRings = (page: Page, within = "body") =>
+	page.tab.evaluate<string[]>(`(() => {
+		const cut = [...document.querySelectorAll("${within} [data-slot=button]")].filter((each) => each.checkVisibility() && !each.disabled && !each.closest("[inert]")).flatMap((each) => {
+			each.focus({ preventScroll: true, focusVisible: true });
+			const name = each.ariaLabel || each.textContent.trim(), { outlineStyle, outlineWidth, outlineOffset } = getComputedStyle(each);
+			if (outlineStyle !== "solid") return [name + " has no ring"];
+			const reach = parseFloat(outlineWidth) + parseFloat(outlineOffset), ring = each.getBoundingClientRect();
+			for (let box = each.parentElement; box; box = box.parentElement) {
+				const { overflowX, overflowY, contain } = getComputedStyle(box);
+				if (/auto|scroll/.test(overflowX + overflowY)) break;
+				if (overflowX === "visible" && overflowY === "visible" && !/paint|content|strict/.test(contain)) continue;
+				const { left, top } = box.getBoundingClientRect(), x = left + box.clientLeft, y = top + box.clientTop;
+				const lost = Object.entries({ left: x - ring.left, top: y - ring.top, right: ring.right - x - box.clientWidth, bottom: ring.bottom - y - box.clientHeight }).filter(([, past]) => past + reach > 0.5);
+				if (lost.length) return [name + " loses " + lost.map(([side]) => side).join(", ")];
+			}
+			return [];
+		});
+		document.activeElement.blur();
+		return cut;
+	})()`);
+
+/** Leaves the chat for a page without one. */
+const leave = async (page: Page) => {
+	await page.press("link", "Dashboard");
+	await page.wait("the chat to go", () => page.tab.evaluate<boolean>("!document.querySelector('[data-slot=scroll-view]')"));
+};
+
+/** Forgets what Ace keeps in this browser: a window as narrow as a phone closes the sidebar for the next one too. */
+const forget = (page: Page) => page.tab.evaluate("localStorage.clear()");
+
+/** Shows this person the channel as someone else's that they may not ask until `__share()`, with a commit made after its review. */
+const guest = async (page: Page) => {
+	await page.tab.send("Page.addScriptToEvaluateOnNewDocument", { source: `(() => {
+		const dispatch = WebSocket.prototype.dispatchEvent;
+		WebSocket.prototype.dispatchEvent = function (event) {
+			if (event.type !== "message") return dispatch.call(this, event);
+			const send = (data) => dispatch.call(this, new MessageEvent("message", { data }));
+			send(event.data.replaceAll('"owner":"owner"', '"owner":"ines"'));
+			const { id, event: { kind, chat } = {} } = JSON.parse(event.data);
+			if (kind === "live") window.__share = () => send(JSON.stringify({ id, event: { kind: "metadata", chat, shared: true, name: "other", summary: "Work", revision: 1 } }));
+			if (kind === "live") send(JSON.stringify({ id, event: { kind: "neuve:review:new-commits", chat, entry: 9999, at: Date.now(), review: "review", branch: "fix", reviewedHead: "a".repeat(40), head: "b".repeat(40), label: "fix against main" } }));
+			return true;
+		};
+	})()` });
+	await page.tab.send("Page.reload");
+	await page.find("button", "Channel other");
+};
+
+/** Whichever of the turn with the edited files, that card's first row, the plan's card and the row it is in needs another height than the one worked out for it. */
+const misfit = (page: Page) =>
+	page.tab.evaluate<string[]>(`(() => {
+		const rows = [...document.querySelectorAll("[data-slot=scroll-view] [style*='content-visibility']")].filter((row) => row.textContent.includes("Edited 30 files"));
+		const plan = document.querySelector("section[aria-label=Plan][style*='block-size']");
+		const cards = [plan, document.querySelector("section[aria-label='Edited files'] > :first-child")].filter(Boolean);
+		const natural = (each, more) => {
+			const css = each.style.cssText;
+			Object.assign(each.style, { blockSize: "auto", height: "auto", ...more });
+			const { height } = each.getBoundingClientRect();
+			each.style.cssText = css;
+			return height;
+		};
+		const off = (each, taken) => Math.abs(taken - each.getBoundingClientRect().height) < 1 ? [] : [each.textContent.slice(0, 40) + " has " + each.getBoundingClientRect().height + " and needs " + taken];
+		if (rows.length !== 1 || cards.length !== 2) return [rows.length + " turns and " + cards.length + " cards"];
+		return [
+			...rows.flatMap((row) => off(row, natural(row, { contain: "none", contentVisibility: "visible" }) + ${GAP})),
+			...cards.flatMap((card) => off(card, natural(card))),
+			...off(plan.closest("[style*='content-visibility']"), natural(plan)),
+		];
+	})()`);
+
+/** Writes a draft plan at the step that edited a file, as an agent's planning tool does. */
+const plan = (page: Page) =>
+	page.tab.evaluate(`(() => {
+		const dispatch = WebSocket.prototype.dispatchEvent;
+		WebSocket.prototype.dispatchEvent = function (event) {
+			const { id, event: { kind, chat } = {} } = event.type === "message" ? JSON.parse(event.data) : {};
+			const done = dispatch.call(this, event);
+			if (kind === "live") dispatch.call(this, new MessageEvent("message", { data: JSON.stringify({ id, event: { kind: "plans", chat, plans: [{ id: "plan", hash: "a".repeat(64), title: "Stop the retries", call: "${EDITED[0]}", state: "draft", written: Date.now() }] } }) }));
+			return done;
+		};
+	})()`);
+
+/** Shows this person a plan's two agents, one of which wrote `text` to the other: Ace opens the work log behind the chat. */
+const agents = async (page: Page, text: string) => {
+	const hash = "a".repeat(64), at = Date.now();
+	const agent = { started: at, state: "done", caption: "" };
+	const builds = {
+		builds: [{
+			id: `1:${hash}`,
+			chat: 1,
+			plan: { id: "plan", hash, title: "Stop the retries", call: EDITED[0] },
+			approved: { by: "owner", at },
+			state: { kind: "started" },
+			agents: [{ ...agent, chat: 2, role: "implementer" }, { ...agent, chat: 3, role: "reviewer", by: 2 }],
+		}],
+		messages: [{ build: `1:${hash}`, from: 2, to: 3, at, text }],
+	};
+	await page.tab.send("Page.addScriptToEvaluateOnNewDocument", { source: `(() => {
+		const dispatch = WebSocket.prototype.dispatchEvent;
+		WebSocket.prototype.dispatchEvent = function (event) {
+			const { id, event: { kind, chat } = {} } = event.type === "message" ? JSON.parse(event.data) : {};
+			if (kind === "builds") return true;
+			if (kind === "live") dispatch.call(this, new MessageEvent("message", { data: JSON.stringify({ id, event: { kind: "builds", chat, ...${JSON.stringify(builds)} } }) }));
+			return dispatch.call(this, event);
+		};
+	})()` });
+};
+
+const REVIEW = "Request a new review";
+const REVIEW_ROW = "div:has(> [title^='New commit on'])";
+/** The ends of the review button's words that don't fit in it. */
+const cutWords = (page: Page) =>
+	page.tab.evaluate<string[]>(`(() => {
+		const button = document.querySelector("${REVIEW_ROW} > [data-slot=button]"), range = document.createRange();
+		range.selectNodeContents(button);
+		const words = range.getBoundingClientRect(), box = button.getBoundingClientRect();
+		return [words.left < box.left && "start", words.right > box.right && "end"].filter(Boolean);
+	})()`);
+const REASON = "Only people who may ask this channel's agent can request a review";
+
+/** Goes from the chat to the review button by keyboard, past nothing that has a tooltip. Right goes through the controls of a row that is one stop. */
+const tabToReview = async (page: Page) => {
+	await page.tab.evaluate(`document.querySelector("[role=tabpanel]").focus()`);
+	const on = (what: string) => page.tab.evaluate<boolean>(what);
+	for (let presses = 0; presses < 60 && !(await on(`document.activeElement.textContent.trim() === "${REVIEW}"`)); presses++) {
+		await page.key((await on("document.activeElement.matches('[data-row]')")) ? "ArrowRight" : "Tab");
+	}
+	await page.focuses("button", REVIEW);
+};
+
+describeAce("Ace's buttons", (use, ace) => {
+	// The reason lives in a layer that hover, focus, a press and a tap open by different rules.
+	test("a button that can't be used says why to a pointer, the keyboard and a finger, and does nothing", use(async (page) => {
+		await guest(page);
+		await page.press("button", "Channel other");
+		await page.find("button", REVIEW);
+		await page.rest();
+		const sent = () => page.tab.evaluate<number>("__sent");
+		await page.tab.evaluate(`(() => {
+			window.__sent = 0;
+			const { send } = WebSocket.prototype;
+			WebSocket.prototype.send = function (data) { if (JSON.parse(data).request?.op === "ask") __sent++; return send.call(this, data); };
+		})()`);
+		await page.hover("button", REVIEW);
+		await page.find("tooltip", REASON);
+		await page.moveTo(1, 1);
+		await page.gone("tooltip", REASON);
+		await page.press("button", REVIEW);
+		await page.moveTo(1, 1);
+		await page.key("Escape");
+		await page.gone("tooltip", REASON);
+		await page.key("Tab", 8);
+		await page.key("Tab");
+		await page.focuses("button", REVIEW);
+		await page.find("tooltip", REASON);
+		await page.key("Escape");
+		await page.gone("tooltip", REASON);
+		await page.key("Space");
+		await page.find("tooltip", REASON);
+		await page.key("Escape");
+		await page.gone("tooltip", REASON);
+		await page.tap(await page.find("button", REVIEW));
+		await page.find("tooltip", REASON);
+		expect(await sent()).toBe(0);
+	}));
+
+	// The first tooltip of a page adds a stylesheet, which must not take away the row it opens from.
+	test("the first Tab and the first tap after a page load show why, and the button keeps the keyboard", use(async (page) => {
+		await guest(page);
+		await page.press("button", "Channel other");
+		for (const how of ["Tab", "tap"]) {
+			await page.moveTo(1, 1);
+			await page.tab.send("Page.reload");
+			await page.find("button", REVIEW);
+			await page.rest();
+			if (how === "tap") await page.tap(await page.find("button", REVIEW));
+			else await tabToReview(page);
+			await page.find("tooltip", REASON);
+			await page.rest();
+			await page.find("tooltip", REASON);
+			await page.focuses("button", REVIEW);
+		}
+	}));
+
+	// The bubble is a layer that stays while the pointer or the keyboard does, whatever becomes of its words.
+	test("the reason goes once the button can be used, and the button keeps the keyboard", use(async (page) => {
+		await guest(page);
+		await page.press("button", "Channel other");
+		await page.find("button", REVIEW);
+		await page.rest();
+		await page.hover("button", REVIEW);
+		await page.find("tooltip", REASON);
+		await page.rest();
+		await page.press("button", REVIEW);
+		await page.focuses("button", REVIEW);
+		await page.find("tooltip", REASON);
+		await page.tab.evaluate(`(() => { window.__asked = document.activeElement; __share(); })()`);
+		await page.wait("the button to work", () => page.tab.evaluate<boolean>("!__asked.ariaDisabled"));
+		await page.rest();
+		expect(await page.tab.evaluate(`[document.querySelectorAll("[role=tooltip]").length, __asked.textContent.trim(), document.activeElement === __asked]`)).toEqual([0, REVIEW, true]);
+	}));
+
+	// What went wrong is what a person pastes when they ask for help.
+	test("the reason an answer was refused can be selected", use(async (page) => {
+		await page.press("button", "Channel long");
+		await page.find("tab", "long");
+		await page.rest();
+		await page.press("textbox", "Message");
+		await page.type("push");
+		ace().play([{ tool: "bash", args: { command: "git push origin main" }, id: "refused" }, { text: "Done" }]);
+		await page.key("Enter");
+		await page.find("button", "Deny");
+		await page.tab.evaluate(`(() => {
+			const { send } = WebSocket.prototype;
+			WebSocket.prototype.send = function (data) {
+				const { id, request } = JSON.parse(data);
+				if (request?.op !== "approval-answer") return send.call(this, data);
+				WebSocket.prototype.send = send;
+				setTimeout(() => this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ id, ok: false, error: "The lane is gone" }) })));
+			};
+		})()`);
+		await page.press("button", "Deny");
+		await page.text("The lane is gone");
+		await page.rest();
+		const { left, right, y } = await page.tab.evaluate<{ left: number; right: number; y: number }>(`(() => {
+			const range = document.createRange();
+			range.selectNodeContents([...document.querySelectorAll("[role=alert]")].find((each) => each.textContent === "The lane is gone"));
+			const { left, right, top, bottom } = range.getBoundingClientRect();
+			return { left, right, y: (top + bottom) / 2 };
+		})()`);
+		expect(await page.select({ x: left + 1, y }, { x: right - 1, y })).toBe("The lane is gone");
+		await page.press("button", "Deny");
+		await page.gone("button", "Deny");
+		await page.rest();
+	}));
+
+	// A chat's rows clip what they hold, and a message's button shows only once a finger is on the message.
+	test("a tap on a message shows all of its More button and hides none of a short message", use(async (page) => {
+		await page.press("button", "Channel other");
+		await page.text("Edited them");
+		await page.touch();
+		for (const width of [1280, 320]) {
+			await page.size(2400, width);
+			await page.rest();
+			const messages = await page.tab.evaluate<{ id: string; x: number; y: number }[]>(`[...document.querySelectorAll("[data-message-id]")].map((each) => { const { left, top } = each.getBoundingClientRect(); return { id: each.dataset.messageId, x: left + 6, y: top + 17 }; })`);
+			expect(messages).toHaveLength(7);
+			for (const { id, x, y } of messages) {
+				// Chrome reports its own resting mouse again after a tap, so it rests where the finger goes.
+				await page.moveTo(x, y);
+				await page.tap({ x, y });
+				await page.wait("its More button", () => page.tab.evaluate<boolean>(`!!document.querySelector('[data-message-id="${id}"] [aria-label=More]')`));
+				await page.rest();
+				expect({ width, id, missed: await missed(page) }).toEqual({ width, id, missed: [] });
+				expect(await page.tab.evaluate<boolean>(`(() => {
+					const message = document.querySelector('[data-message-id="${id}"]'), bar = message.querySelector("[aria-label=More]").parentElement.getBoundingClientRect();
+					const words = document.createTreeWalker(message, NodeFilter.SHOW_TEXT), range = document.createRange();
+					for (let each; (each = words.nextNode());) {
+						range.selectNodeContents(each);
+						for (const { left, right, top, bottom } of range.getClientRects()) if (left < bar.right && right > bar.left && top < bar.bottom && bottom > bar.top) return true;
+					}
+					return false;
+				})()`)).toBe(false);
+				const more = await page.find("button", "More");
+				await page.tap({ x: more.x, y: more.y - FINGER / 2 + 2 });
+				await page.find("menuitem");
+				await page.key("Escape");
+				await page.gone("menuitem");
+			}
+		}
+		await forget(page);
+	}));
+
+	// These rows have a set height or clip, and the buttons in them grow for a finger.
+	test("on a touch screen the rows over a canvas, a diff and each of its files hold their buttons and the whole focus ring", use(async (page) => {
+		await Bun.write(join(ace().project, "worker.ts"), "export const retries = 3;\n");
+		await page.touch();
+		const seen: string[] = [];
+		const look = async (name: string, button: string) => {
+			await page.find("button", button);
+			await page.rest();
+			seen.push(...[...(await outgrown(page)), ...(await cutRings(page))].map((each) => `${name}: ${each}`));
+		};
+		await page.press("button", "New tab");
+		await page.press("menuitem", "Diff");
+		await look("diff", "Show file tree");
+		await page.press("tab", "short");
+		await makeCanvas(page, ace());
+		await look("canvas", "Undo");
+		expect(seen).toEqual([]);
+	}));
+
+	// The chat places its rows by these heights, so a card worked out for a mouse cuts off what a finger needs.
+	test.each([["", false], [" while no chat shows", true]] as const)("cards are as tall as what they hold once a finger replaces the mouse%s", (_, away) => use(async (page) => {
+		await plan(page);
+		await page.press("button", "Channel other");
+		await page.find("button", "Approve and implement");
+		await page.size(4000);
+		await page.rest();
+		if (away) await leave(page);
+		await page.touch();
+		if (away) await page.press("link", "Channels");
+		await page.find("button", "Approve and implement");
+		await page.rest();
+		expect(await misfit(page)).toEqual([]);
+		await page.size(4000, 320);
+		await page.rest();
+		expect(await misfit(page)).toEqual([]);
+		await forget(page);
+	})());
+
+	// The chat breaks lines and places rows by the widths of the text, which another font changes.
+	test("the chat and the work log are as tall once their fonts load late as when they were there first, on screen or away from them", use(async (page) => {
+		const text = "The worker retries three times and then gives up. ".repeat(80);
+		const heights = () => page.tab.evaluate<number[]>("[...document.querySelectorAll('[data-slot=scroll-view] [style*=content-visibility]')].filter((row) => row.textContent.includes('gives up')).map((row) => row.getBoundingClientRect().height)");
+		const settled = async () => {
+			await page.wait("the reply and the agent's message", async () => (await heights()).length === 2);
+			await page.rest();
+			return heights();
+		};
+		const loaded = () => page.tab.evaluate<boolean>("[...document.fonts].some((font) => font.status === 'loaded')");
+		await page.press("button", "Channel long");
+		await page.find("tab", "long");
+		await page.rest();
+		ace().play([{ text }]);
+		await page.press("textbox", "Message");
+		await page.type("explain");
+		await page.key("Enter");
+		await page.wait("the reply", async () => (await heights()).length === 1);
+		await page.rest();
+		await agents(page, text);
+		await page.tab.send("Page.reload");
+		const right = await settled();
+		const held: string[] = [];
+		page.tab.on("Fetch.requestPaused", ({ requestId }) => void held.push(requestId as string));
+		await page.tab.send("Fetch.enable", { patterns: [{ urlPattern: "*.woff2*" }] });
+		for (const away of [false, true]) {
+			await page.tab.send("Page.reload", { ignoreCache: true });
+			const early = await settled();
+			expect(early.filter((height, index) => height === right[index])).toEqual([]);
+			expect(await loaded()).toBe(false);
+			if (away) await leave(page);
+			for (const requestId of held.splice(0)) await page.tab.send("Fetch.continueRequest", { requestId });
+			await page.wait("the fonts", loaded);
+			if (away) await page.press("link", "Channels");
+			expect({ away, heights: await settled() }).toEqual({ away, heights: right });
+		}
+		await forget(page);
+	}));
+
+	// The narrowest chat is beside a channel list dragged wide, not in the narrowest window, which hides that list. The bar over that chat cuts its own buttons off.
+	test("every button in a chat shows its whole focus ring, and on a touch screen takes a finger, wide and narrow", use(async (page) => {
+		await guest(page);
+		await page.press("button", "Channel other");
+		await page.find("button", REVIEW);
+		await page.size(HEIGHT, 700);
+		await page.drag("separator", "Resize sidebar", 40, 10);
+		for (const touch of [false, true]) {
+			if (touch) {
+				await page.touch();
+				// A window as narrow as a phone closed the channel list.
+				await page.size(HEIGHT);
+				await page.press("button", "Toggle channels sidebar");
+				await page.find("separator", "Resize sidebar");
+			}
+			for (const [width, within] of [[1280, "body"], [780, "[data-slot=scroll-view]"], [700, REVIEW_ROW], [320, "body"]] as const) {
+				await page.size(HEIGHT, width);
+				await page.rest();
+				await tabToReview(page);
+				expect({ touch, width, cut: await cutRings(page, within), missed: touch ? await missed(page, within) : [] }).toEqual({ touch, width, cut: [], missed: [] });
+				// Beside the widest channel list the row is narrower than the button.
+				expect({ touch, width, words: await cutWords(page) }).toEqual({ touch, width, words: width === 700 ? ["end"] : [] });
+			}
+		}
+		await forget(page);
+	}));
+});

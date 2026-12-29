@@ -113,6 +113,7 @@ jobs:
             packages,
             browser-1,
             browser-2,
+            browser-3,
             host-1,
             host-2,
             cli-1,
@@ -207,7 +208,7 @@ jobs:
                 "./tests", ...part.testArguments,
                 `--shard=${shard}/${group === "cli" ? 2 : 8}`,
                 "--timings=test-timings.json",
-              ] : shard ? [...part.command, `--shard=${shard}/2`] : part.command;
+              ] : shard ? [...part.command, `--shard=${shard}/${group === "browser" ? 3 : 2}`] : part.command;
               console.log(`Running ${part.id}`);
               const child = Bun.spawn(command, {
                 cwd: part.cwd, stdin: "ignore", stdout: "inherit", stderr: "inherit",

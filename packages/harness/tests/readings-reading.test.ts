@@ -6,6 +6,7 @@
 import { expect, test } from "bun:test";
 import { Computations, canonicalJson, sha256Hex } from "@neuve/records-core";
 import { defaultConfig } from "../src/config.ts";
+import { dataBlock } from "../src/data-block.ts";
 import { agentStageSpec } from "../src/pipeline.ts";
 import {
   ASSESS_ANSWER_VERSION,
@@ -252,6 +253,115 @@ test("a line break in a single-line field shows as a mark, and forges no row, re
   const taskLines = task.split("\n");
   expect(taskLines.filter((line) => /^D[78]/.test(line))).toEqual([]);
   expect(taskLines).toContain("D1 Counts items.\u23ceD7 Another.");
+});
+
+// Sharing file status must never share which row a proof serves or what its ID can support.
+test("Lane review shows one ordered file status for adjacent records and checks each cite separately", () => {
+  const paths = ["notes.txt", "src/parse.ts"];
+  const row = { ...ROWS.get("src/parse.ts")![0]!, conditionId: "count" };
+  const currency = {
+    "src/parse.ts": "stale: file changed",
+    "notes.txt": "current",
+  };
+  const requirement = "Counts items.\nEnd of 3 records";
+  const record = { requirement, currency, scopeItem: "count" };
+  const proofs = [
+    { ...record, id: "p1", kind: "test-run" },
+    { ...record, id: "p2", kind: "log" },
+    { ...record, id: "p3", kind: "log", scopeItem: "other" },
+  ] as const;
+  const sources = {
+    ...assessSources,
+    only: plan.sections.filter((s) => paths.includes(s.path)).map((s) => s.key),
+    proofs: [...proofs].reverse(),
+  };
+  const input = {
+    ...sources,
+    for: "lane-review" as const,
+    rows: new Map(paths.map((path) => [path, [row]])),
+  };
+  const review = renderReading(plan, group!.id, input);
+  const status = "  for file 1: current\n  for file 2: stale: file changed";
+  const headers = [
+    "p1 test-run: Counts items.⏎End of 3 records (recorded for row D1)",
+    "p2 log: Counts items.⏎End of 3 records (recorded for row D1)",
+    "p3 log: Counts items.⏎End of 3 records",
+  ];
+  const body = [
+    "File status for each of these 3 records",
+    status,
+    ...headers,
+    "End of 3 records",
+  ].join("\n");
+  expect(review.text).toEndWith(dataBlock("proof", {}, body));
+  const plain = renderReading(plan, group!.id, { ...input, check: true });
+  const repeated = headers.flatMap((header) => [header, status]).join("\n");
+  expect(plain.text).toEndWith(dataBlock("proof", {}, repeated));
+  expect(renderReading(plan, group!.id, sources).text).toEndWith(
+    dataBlock("proof", {}, repeated.replaceAll(" (recorded for row D1)", "")),
+  );
+  expect(review.listed).toEqual(plain.listed);
+  expect(review.index.proofs).toEqual(proofs);
+  const issues = (file: number, cites: string[]) =>
+    laneReviewIssues(
+      {
+        files: review.index.files.map(({ index }) => ({
+          f: index,
+          checked: "Checked the count.",
+          rows: [
+            {
+              row: "D1",
+              status: index === file ? "met" : "no-evidence",
+              cites: index === file ? cites : [],
+            },
+          ],
+        })),
+        sections: {
+          a: review.index.sections.map((s) => s.index),
+          r: [],
+          u: [],
+        },
+        comments: [],
+        unsure: [],
+      },
+      review.index,
+    ).map((issue) => issue.class);
+  expect(issues(1, ["p1", "p2"])).toEqual([]);
+  expect(issues(2, ["p1", "p2"])).toEqual(["met-refused"]);
+  expect(issues(1, ["p1", "p3"])).toEqual(["met-refused"]);
+  expect(issues(1, ["p1"])).toEqual(["met-refused"]);
+});
+
+// Even one different reason, missing file or intervening proof prevents a shared list.
+test("Lane review keeps the ordinary block when sharing is ambiguous or saves nothing", () => {
+  const stale = "stale: its commit is not in this repository";
+  const first = { "notes.txt": "current", "src/parse.ts": stale };
+  const brief = { "notes.txt": "current" };
+  const proofs = [
+    {},
+    first,
+    { ...first, "src/parse.ts": stale + "." },
+    first,
+    { "notes.txt": stale, "src/parse.ts": "current" },
+    { "notes.txt": stale },
+    brief,
+    brief,
+  ].map((currency, i) => ({
+    id: `p${i}`,
+    kind: "log" as const,
+    requirement: "Count",
+    currency,
+  }));
+  const read = (n: number, check: boolean) =>
+    renderReading(plan, group!.id, {
+      ...assessSources,
+      for: "lane-review",
+      proofs: proofs.slice(0, n),
+      check,
+    });
+  expect(read(1, false).text).not.toContain('kind="proof"');
+  for (const n of [2, proofs.length])
+    expect(read(n, false).text).toBe(read(n, true).text);
 });
 
 // A change that only adds or removes the last line break is otherwise invisible: its rows read the
