@@ -349,6 +349,16 @@ describeAce("Ace's chat", (use, ace) => {
 			draft = `${draft.slice(0, start)}X${draft.slice(end)}`;
 			expect([from, await page.tab.evaluate<string>(`document.querySelector("${BOX}").textContent`)]).toEqual([from, expect.stringMatching(new RegExp(`\\b${draft}$`))]);
 		}
+		// A press on a message's edge puts no caret of its own there.
+		await page.press("textbox", "Message");
+		await page.rest();
+		const edge = await page.tab.evaluate<{ x: number; y: number }>(`(() => {
+			const { right, top, height } = [...document.querySelectorAll("[data-row]")].at(-1).getBoundingClientRect();
+			return { x: right - 4, y: top + height / 2 };
+		})()`);
+		await page.pressAt(edge.x, edge.y);
+		expect([await inRow(page), await caretInBox(page)]).toEqual([true, false]);
+		await page.press("textbox", "Message");
 		await select(0, draft.length);
 		await page.rest();
 		await page.key("Backspace");
