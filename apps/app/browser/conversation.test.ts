@@ -60,7 +60,7 @@ const wrapped: Seed = {
 			return [
 				{ author: "owner", text: `Task ${turn + 1}`, at: new Date(at).toISOString(), invoke: true, ...(turn ? {} : { reactions: REACTIONS.map((emoji) => ({ from: "ines", emoji })) }) },
 				say(at + 1000, [{ type: "toolCall", id: `call-${turn}`, name: "bash", arguments: { command: "bun test" } }]),
-				ran(at + 95_000, `call-${turn}`, "ok\n"),
+				ran(at + 95_000, `call-${turn}`, turn === 3 ? "wide ".repeat(200) : "ok\n"),
 				say(at + 100_000, [{ type: "text", text: reply }]),
 			];
 		}),
@@ -99,7 +99,7 @@ const ended: Seed = {
 	}],
 };
 
-/** What both the chat and the details sidebar say of how a sub-agent ended, and the code and words its result is stored with. The sidebar says stopped of a call that never began or has no result. */
+/** What both the chat and the details sidebar say of how a sub-agent ended, and the code and words its result is stored with. The sidebar says stopped of a call that has no result, of which the chat says nothing. */
 const HELPERS = {
 	aborted: ["Stopped", "aborted", "Tool subagent was aborted"],
 	interrupted: ["Stopped", "interrupted", "Tool subagent was interrupted and may have partially run"],
@@ -295,6 +295,15 @@ describeAce("Ace's chat", (use, ace) => {
 		// The pointer takes the buttons back from the keyboard with its first move.
 		await page.hover("StaticText", " Task 3");
 		await page.wait("the buttons where the pointer is", () => page.tab.evaluate<boolean>(`document.querySelector("[data-message-toolbar]")?.parentElement.textContent.includes("Task 3") ?? false`));
+		// Safari puts the keyboard on what scrolls sideways only where a tab index allows it.
+		for (const [key, name] of [["ArrowDown", "Worked for"], ["Space", "Worked for"], ["ArrowDown", "bun test"], ["Space", "bun test"], ["ArrowDown", "wide wide"]] as const) {
+			await page.key(key);
+			await page.rest();
+			expect(await at(page)).toStartWith(name);
+		}
+		expect(await page.tab.evaluate<string | null>("document.activeElement.getAttribute('tabindex')")).toBe("-1");
+		await page.key("ArrowDown");
+		expect(await at(page)).toStartWith("Neuve, ");
 	}));
 
 	test.each(["mouse", "finger"])("a message pressed after a row that folds, or after an arrow key, shows its buttons and keeps them, by %s", (pointer) => use(async (page) => {
@@ -337,12 +346,15 @@ describeAce("Ace's chat", (use, ace) => {
 	})());
 
 	test("each card in each state is as tall as counted and shows its whole state, at a phone's width and at the widest", use(async (page) => {
-		await drawAlone(page, "cards.tsx");
-		await page.wait("the cards", () => page.tab.evaluate<boolean>("!!document.querySelector('[data-card]')"));
-		expect(await misdrawn(page)).toEqual([]);
-		// The page's own size, as the browser's setting also reaches every tab behind this one.
-		await page.tab.evaluate("void (document.documentElement.style.fontSize = '20px')");
-		expect(await misdrawn(page)).toEqual([]);
+		for (const pointer of ["mouse", "finger"]) {
+			if (pointer === "finger") await page.touch();
+			await drawAlone(page, "cards.tsx");
+			await page.wait("the cards", () => page.tab.evaluate<boolean>("!!document.querySelector('[data-card]')"));
+			expect([pointer, ...(await misdrawn(page))]).toEqual([pointer]);
+			// The page's own size, as the browser's setting also reaches every tab behind this one.
+			await page.tab.evaluate("void (document.documentElement.style.fontSize = '20px')");
+			expect([`${pointer}, larger text`, ...(await misdrawn(page))]).toEqual([`${pointer}, larger text`]);
+		}
 	}));
 
 	test("a screen reader is told once of each finished reply, question and permission request", use(async (page) => {
@@ -426,13 +438,26 @@ describeAce("Ace's chat", (use, ace) => {
 		for (const [code, [word]] of Object.entries(HELPERS)) {
 			await unfold(page, code);
 			const [said] = await step(page, code);
-			expect([code, said, await beside(code)]).toEqual([code, word, word === "Failed" ? "failed" : "stopped"]);
+			expect([code, said, await beside(code)]).toEqual([code, word, word.toLowerCase() || "stopped"]);
 		}
-		// A later turn never brings it back, and has its own running.
+		// A later turn never brings it back, and has its own running before the page hears of the run from the host's own state.
+		await page.tab.evaluate(`(() => {
+			const { send } = WebSocket.prototype, held = [];
+			WebSocket.prototype.send = function (data) {
+				if (JSON.parse(data).request?.op !== "info") return send.call(this, data);
+				held.push(() => send.call(this, data));
+			};
+			globalThis.release = () => {
+				WebSocket.prototype.send = send;
+				for (const each of held) each();
+				return held.length;
+			};
+		})()`);
 		ace().play([{ tool: "subagent", id: "live", args: { task: "Look into live" } }]);
 		await send(page, "go on");
 		expect(await beside("live")).toBe("running");
 		expect([await step(page, "missing"), await beside("missing")]).toEqual([["", false], "stopped"]);
+		expect(await page.tab.evaluate<number>("release()")).toBeGreaterThan(0);
 		await page.press("button", "Stop response");
 		await page.gone("button", "Stop response");
 	}));

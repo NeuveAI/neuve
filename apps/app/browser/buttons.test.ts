@@ -390,6 +390,25 @@ describeAce("Ace's buttons", (use, ace) => {
 		await forget(page);
 	}));
 
+	// A person who follows an agent must see which one, and the date beside its name is as wide as the name.
+	test("the work log says an agent's whole name in the narrowest window, also with larger text", use(async (page) => {
+		await agents(page, "Look at the worker");
+		await page.tab.send("Page.reload");
+		await page.press("button", "Channel long");
+		await page.find("tab", "long");
+		await page.rest();
+		await page.press("tab", "Work log New");
+		await page.press("button", "Implementer");
+		await page.find("heading", "Implementer");
+		for (const text of [16, 20]) {
+			await page.size(800, 320);
+			await page.tab.evaluate(`document.documentElement.style.fontSize = "${text}px"`);
+			await page.rest();
+			expect({ text, cut: await page.tab.evaluate<boolean>("[...document.querySelectorAll('h2')].some((each) => each.textContent === 'Implementer' && each.scrollWidth > each.clientWidth)") }).toEqual({ text, cut: false });
+		}
+		await forget(page);
+	}));
+
 	// The narrowest chat is beside a channel list dragged wide, not in the narrowest window, which hides that list. The bar over that chat cuts its own buttons off.
 	test("every button in a chat shows its whole focus ring, and on a touch screen takes a finger, wide and narrow", use(async (page) => {
 		await guest(page);

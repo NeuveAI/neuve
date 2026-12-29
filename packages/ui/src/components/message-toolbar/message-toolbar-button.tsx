@@ -12,10 +12,10 @@ type MessageToolbarButtonProps =
 		label: string;
 	};
 
-/** One action on a message: an icon in the message toolbar, named in its tooltip. */
+/** One action on a message: an icon in the message toolbar, named in its tooltip unless its popup is open. */
 function MessageToolbarButton({ className, icon, label, ...props }: MessageToolbarButtonProps) {
 	return (
-		<Tooltip>
+		<Tooltip disabled={props["aria-expanded"] === "true"}>
 			<TooltipTrigger
 				render={
 					<ToolbarButton

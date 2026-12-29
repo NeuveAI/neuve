@@ -118,7 +118,7 @@ function subagents(items: Item[], busy: boolean, turn: number | undefined): Deta
 		item.kind === "reply"
 			? item.tools.filter((tool) => tool.name === "subagent").map((tool) => {
 				const args = tool.args as { task?: string; model?: string };
-				const state = tool.unrun ? "stopped" : SUBAGENT_STATES[statusOf(tool, underWay(item, busy, turn) && !item.stopped)];
+				const state = tool.unrun ? "not run" : SUBAGENT_STATES[statusOf(tool, underWay(item, busy, turn) && !item.stopped)];
 				const task = args.task?.trim().split("\n")[0] || "Subagent";
 				const model = args.model?.split("/").at(-1);
 				return { id: tool.call, task, model, state };
@@ -288,7 +288,7 @@ export function ChannelDetails({ channel, user, chat = 1 }: { channel: Listing; 
 		for (const { files } of changes.dirs || []) add(GROUPS.untracked, files);
 		return groups.size ? [...groups.values()] : [{ adds: 0, dels: 0, files: 0, lines: true }];
 	}, [changes]);
-	const agents = useMemo(() => items && subagents(items, busy, turn), [items, busy, turn]);
+	const agents = useMemo(() => items && subagents(items, !!details.busy, turn), [items, details.busy, turn]);
 	const working = useMemo(() => workers(builds?.list ?? [], details.work), [builds, details.work]);
 	const review = useCallback((path: string) => void openReview(channel.id, path), [channel.id]);
 	return (

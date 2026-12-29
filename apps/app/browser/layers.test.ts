@@ -701,6 +701,14 @@ describeAce("Ace's layers", (use, ace) => {
 		await page.gone("button", "Dark skin tone");
 		await page.rest();
 		await page.focuses("button", "Add reaction");
+		// Under the pointer too, whose tooltip would take an Escape of its own.
+		await page.press("button", "Add reaction");
+		await page.find("button", "Dark skin tone");
+		// Longer than the pointer rests before a tooltip opens.
+		await Bun.sleep(600);
+		await page.key("Escape");
+		await page.key("Escape");
+		await page.gone("button", "Dark skin tone");
 	}));
 
 	test("an opened picture's menu copies it", use(async (page) => {

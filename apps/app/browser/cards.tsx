@@ -89,7 +89,7 @@ const element = document.createElement("main");
 element.style.cssText = "position: fixed; inset: 0; overflow: auto; display: flex; flex-wrap: wrap; align-items: flex-start; gap: 16px; padding: 16px";
 document.body.replaceChildren(element);
 /** Every state of the chat's cards, in place of Ace, at a phone's widths and at the widest, each with the height counted for it. */
-const draw = () => createRoot(element).render([300, 310, 600].flatMap((width) => CARDS.map(({ name, block }) => (
+const draw = () => createRoot(element).render([240, 300, 310, 600].flatMap((width) => CARDS.map(({ name, block }) => (
 	<div key={`${name} ${width}`} data-card={`${name}, at ${width}`} data-counted={block.measure(width).height}>{block.render(width)}</div>
 ))));
 // Heights are counted from the font's own letters.

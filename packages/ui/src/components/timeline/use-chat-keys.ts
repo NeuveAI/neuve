@@ -43,7 +43,7 @@ export function useChatKeys({ view, keep, onMove }: Options) {
 	let active = useRef(false);
 
 	let focus = (element: HTMLElement) => {
-		if (!element.matches(CONTROL)) element.tabIndex = -1;
+		if (element.tabIndex < 0) element.tabIndex = -1;
 		element.focus({ preventScroll: true });
 	};
 	let go = (element: HTMLElement) => {

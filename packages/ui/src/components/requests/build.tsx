@@ -49,19 +49,21 @@ function reviewWords({ phase, humanRequired = 0 }: Review) {
 	return phase === "finished" ? needPerson(humanRequired) : `Neuve review ${phase}`;
 }
 
-/** Whether what follows the review's words has a row of its own, as it doesn't fit beside them. */
-function reviewWraps(review: Review, width: number) {
+/** How many rows the review takes: what follows its words goes under them where it doesn't fit beside them, each part on its own where they don't fit beside each other. */
+function reviewRows(review: Review, width: number) {
 	const rest = [
 		...(review.stale ? [textWidth(NEWER_COMMITS, 12, 500) + CARD.pillPadX * 2] : []),
 		...(review.phase === "finished" && review.desk ? [textWidth(OPEN_DESK, 13)] : []),
 	];
-	const row = [CARD.icon, textWidth(reviewWords(review), 13, 500), ...rest].reduce((sum, part) => sum + part + ROW_GAP);
-	return rest.length > 0 && row > cardWidth(width) - CARD.border * 2 - CARD.padX * 2;
+	const fits = (...parts: number[]) =>
+		parts.reduce((sum, part) => sum + ROW_GAP + part, CARD.icon) <= cardWidth(width) - CARD.border * 2 - CARD.padX * 2;
+	if (!rest.length || fits(textWidth(reviewWords(review), 13, 500), ...rest)) return 1;
+	return fits(...rest) ? 2 : 1 + rest.length;
 }
 
 /** The plan's rows over its agents: its pull request, then its newest Neuve review. */
 function planRows({ pull, review }: BuildCardView, width: number) {
-	return (pull ? 1 : 0) + (review ? reviewWraps(review, width) ? 2 : 1 : 0);
+	return (pull ? 1 : 0) + (review ? reviewRows(review, width) : 0);
 }
 
 const wraps = (view: BuildCardView) => view.wrap || view.tone === "error";
@@ -128,26 +130,25 @@ function ReviewRow({ review, width }: { review: Review; width: number }) {
 	const finished = review.phase === "finished";
 	const required = finished && !!review.humanRequired;
 	const desk = review.desk;
-	const wrapped = reviewWraps(review, width);
-	const rest = (
-		<>
-			{review.stale && <StatePill tone="muted">{NEWER_COMMITS}</StatePill>}
-			{finished && desk && (
-				<a
-					href={desk}
-					onClick={(event: MouseEvent) => {
-						// Modified clicks keep the browser's own handling, such as a new window.
-						if (!actions || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-						event.preventDefault();
-						actions.open(desk);
-					}}
-					className="ml-auto flex shrink-0 items-center self-stretch rounded-sm text-muted-foreground underline-offset-2 -outline-offset-2 hover:text-foreground hover:underline"
-				>
-					{OPEN_DESK}
-				</a>
-			)}
-		</>
-	);
+	const rows = reviewRows(review, width);
+	const rest = [
+		review.stale && <StatePill key="newer" tone="muted">{NEWER_COMMITS}</StatePill>,
+		finished && desk && (
+			<a
+				key="desk"
+				href={desk}
+				onClick={(event: MouseEvent) => {
+					// Modified clicks keep the browser's own handling, such as a new window.
+					if (!actions || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+					event.preventDefault();
+					actions.open(desk);
+				}}
+				className="ml-auto flex shrink-0 items-center self-stretch rounded-sm text-muted-foreground underline-offset-2 -outline-offset-2 hover:text-foreground hover:underline"
+			>
+				{OPEN_DESK}
+			</a>
+		),
+	].filter(Boolean);
 	const row = { blockSize: rowHeight(), gap: ROW_GAP };
 	return (
 		<>
@@ -160,9 +161,11 @@ function ReviewRow({ review, width }: { review: Review; width: number }) {
 					)
 					: <Spinner className="size-4 text-muted-foreground" />}
 				<span className={cn("min-w-0 truncate", required && "font-medium text-person")}>{reviewWords(review)}</span>
-				{!wrapped && rest}
+				{rows === 1 && rest}
 			</div>
-			{wrapped && <div className="flex min-w-0 items-center" style={{ ...row, paddingInlineStart: CARD.icon + ROW_GAP }}>{rest}</div>}
+			{(rows === 1 ? [] : rows === 2 ? [rest] : rest).map((line, index) => (
+				<div key={index} className="flex min-w-0 items-center" style={{ ...row, paddingInlineStart: CARD.icon + ROW_GAP }}>{line}</div>
+			))}
 		</>
 	);
 }

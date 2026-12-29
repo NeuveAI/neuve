@@ -19,9 +19,9 @@ type Icon = ComponentType<{ className?: string }>;
 /**
  * A build's agent's state, with `waiting` for an open question. Its run ends `done` after every
  * exchange, which says nothing of the work, so it is muted; `landed` is its work merged into the
- * plan's branch, drawn as a merge is.
+ * plan's branch, drawn as a merge is. Only a subagent is ever `not run`: its call never began.
  */
-export const AGENT_STATE_ICONS: Record<AgentLineView["state"], [Icon, string]> = {
+export const AGENT_STATE_ICONS: Record<AgentLineView["state"] | "not run", [Icon, string]> = {
 	held: [IconHourglass, "text-muted-foreground"],
 	queued: [IconCircleDashed, "text-muted-foreground"],
 	running: [Spinner, "text-muted-foreground"],
@@ -30,6 +30,7 @@ export const AGENT_STATE_ICONS: Record<AgentLineView["state"], [Icon, string]> =
 	landed: [IconMerge, "text-merged"],
 	failed: [IconCircleX, "text-destructive"],
 	stopped: [IconCircleDashed, "text-muted-foreground"],
+	"not run": [IconCircleDashed, "text-muted-foreground"],
 };
 
 /** A subagent's `done` is the answer its call returned, so it keeps the success tone. */
