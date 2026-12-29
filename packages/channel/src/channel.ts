@@ -1772,8 +1772,8 @@ export class Channel {
 		let selection: ModelSelection = request;
 		if (point) {
 			const { id, part, title } = point;
-			const name = `${title} › ${part}`.replace(/[\r\n\u0085\u2028\u2029]+/g, " ");
-			selection = { ...request, files: [{ name, text: `Canvas ${id} › ${part}` }] };
+			const name = `${part} in ${title}`.replace(/[\r\n\u0085\u2028\u2029]+/g, " ");
+			selection = { ...request, files: [{ name, text: `${name}\nCanvas ${id}` }] };
 			room.checkAttachments(selection);
 		}
 		const inputRequestId = startRequestId ?? requestId;

@@ -372,7 +372,7 @@ test("a second Start joins a queued submission, and a stopped Start can be sent 
 		const expected = [
 			{ submission: first.submission, author: OWNER, text: "Run 20 more", invoked: true },
 			{ submission: point.submission, author: OWNER, text: "Why this?", invoked: true,
-				files: [{ name: "Queue › floor", text: `Canvas ${panel} › floor` }] },
+				files: [{ name: "floor in Queue", text: `floor in Queue\nCanvas ${panel}` }] },
 		];
 		const queued = await watch.until("queue", event => event.messages.some(message => message.submission === point.submission));
 		await fixture.request({ op: "stop", author: OWNER });
@@ -649,7 +649,7 @@ test("Point sends the canvas and part names but only the person's typed words ca
 	fixture.scripted.models.setProvider({ ...fixture.faux.provider, getModels: () => [model] });
 	fixture.script(request => {
 		expect(JSON.stringify(request.messages.findLast(message => message.role === "user")?.content))
-			.toContain(`Canvas ${panel} › max size`);
+			.toContain(`max size in Queue\\nCanvas ${panel}`);
 		return modelCall("part", { effort: "max" });
 	}, fauxAssistantMessage("Ready"), modelCall("typed", { effort: "max" }), fauxAssistantMessage("Ready"));
 	const point = (text: string) => fixture.request<{ submission: number }>({
@@ -703,9 +703,9 @@ test.each(["Start", "Point"])("%s only notifies teammates named in the person's 
 });
 
 test.each([
-	["title", "Queue\nby week", "floor", "Queue by week › floor"],
-	["part", "Queue", "minimum\r\nsize", "Queue › minimum size"],
-] as const)("Point folds line breaks in the %s of the attachment name and preserves the exact part", async (_label, title, part, name) => {
+	["title", "Queue\nby week", "floor", "floor in Queue by week"],
+	["part", "Queue", "minimum\r\nsize", "minimum size in Queue"],
+] as const)("Point folds line breaks in the %s of the attachment label", async (_label, title, part, name) => {
 	const { watch, panel } = await open({}, { ...canvas, title });
 	fixture.script(fauxAssistantMessage("Ready"));
 	const text = "Why this value?";
@@ -714,7 +714,7 @@ test.each([
 	});
 	expect(await fixture.request({ op: "wait", submission })).toBe("done");
 	expect(await watch.until("message", event => event.text === text))
-		.toMatchObject({ files: [{ name, text: `Canvas ${panel} › ${part}` }] });
+		.toMatchObject({ files: [{ name, text: `${name}\nCanvas ${panel}` }] });
 	await watch.stop();
 });
 
@@ -722,8 +722,8 @@ test("Start and Point pass the native parser and preserve text and attachments t
 	const { watch, panel } = await open({}, { ...canvas, title: "Queue for @title" });
 	const start = startRequest(panel, OWNER, "Run this with @start");
 	const point = { ...startRequest(panel, OWNER, "@typed Can you check this?"), canvas: { id: panel, part: "limits for @part" } };
-	const name = "Queue for @title › limits for @part";
-	const attachment = { name, text: `Canvas ${panel} › limits for @part` };
+	const name = "limits for @part in Queue for @title";
+	const attachment = { name, text: `${name}\nCanvas ${panel}` };
 	const blocks: ReturnType<typeof userContent>[] = [];
 	const reply = (request: TranscriptContext) => {
 		blocks.push(userContent(request.messages.slice(request.messages.findLastIndex(message => message.role === "user"))));
