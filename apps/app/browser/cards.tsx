@@ -10,6 +10,7 @@ import type { BuildCardView, PlanCardView, ReviewCardView } from "../../../packa
 
 const TITLE = "Redraw the conversation, its cards and the work log in the new design, without losing a control";
 const PATH = "/Volumes/work/exports/packages/ui/src/components/requests/review-of-one-branch.tsx";
+const LOCKED = "SQLITE_BUSY: database is locked (records.sqlite-wal, records.sqlite-shm) after 5000ms";
 const LONG_NAME = "exports/every_state_of_the_review_card_at_every_width_it_takes.tsx";
 const LINKS = { batch: "/review/x/cycles/y", desk: "/review/x/cycles/y/desk" };
 const STAGES = ["Understand", "Investigate", "Assemble", "Dispose", "Publish"];
@@ -48,6 +49,7 @@ const REVIEWS: Record<string, ReviewCardView> = {
 	incomplete: review({ phase: "finished", finished: finished(0, false), links: LINKS }),
 	"newer commits": review({ phase: "finished", finished: finished(12), links: LINKS, newCommits: { head: "b71d004c2a" } }),
 	stopped: review({ phase: "stopped", stage: { done: 1, of: 5, name: "Investigate" }, stopped: { reason: `Could not read ${PATH}` }, links: LINKS }),
+	locked: review({ phase: "stopped", stage: { done: 1, of: 5, name: "Investigate" }, stopped: { reason: LOCKED } }),
 	reconnecting: review({ phase: "connection_lost", stage: { done: 1, of: 5, name: "Investigate" } }),
 };
 
@@ -86,8 +88,8 @@ const CARDS = Object.entries({
 const element = document.createElement("main");
 element.style.cssText = "position: fixed; inset: 0; overflow: auto; display: flex; flex-wrap: wrap; align-items: flex-start; gap: 16px; padding: 16px";
 document.body.replaceChildren(element);
-/** Every state of the chat's cards, in place of Ace, at a phone's width and at the widest, each with the height counted for it. */
-const draw = () => createRoot(element).render([300, 600].flatMap((width) => CARDS.map(({ name, block }) => (
+/** Every state of the chat's cards, in place of Ace, at a phone's widths and at the widest, each with the height counted for it. */
+const draw = () => createRoot(element).render([300, 310, 600].flatMap((width) => CARDS.map(({ name, block }) => (
 	<div key={`${name} ${width}`} data-card={`${name}, at ${width}`} data-counted={block.measure(width).height}>{block.render(width)}</div>
 ))));
 // Heights are counted from the font's own letters.

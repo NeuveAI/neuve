@@ -177,8 +177,8 @@ export function BuildCard({ view, width }: { view: BuildCardView; width: number 
 	return (
 		<RequestCard
 			aria-label="Build"
-			className={cn("overflow-hidden", REVIEW_LANE_COLORS)}
-			style={{ inlineSize: cardWidth(width), blockSize: buildCardHeight(view, width) }}
+			className={REVIEW_LANE_COLORS}
+			counted={{ width: cardWidth(width), height: buildCardHeight(view, width) }}
 		>
 			{view.title !== undefined && (
 				<RequestCardHead

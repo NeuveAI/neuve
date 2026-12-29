@@ -20,7 +20,7 @@ export function Announcements({ who, reply, question, approvals }: {
 	/** Who asks and replies. */
 	who: string;
 	reply?: Reply;
-	question?: Tool | false;
+	question?: Tool;
 	approvals: readonly ApprovalCardView[];
 }) {
 	const id = reply && (reply.turn ?? reply.key);

@@ -31,8 +31,7 @@ export function AgentAsks({ channel, chat, name, user, mayAnswer }: {
 		channel.moving ? `${placement} → ${channel.moving}` : placement,
 	);
 	const people = useSyncExternalStore(host.subscribe, () => host.people);
-	const reply = transcript.items.findLast((item) => item.kind === "reply");
-	const question = reply?.kind === "reply" && pendingQuestion(reply.tools, transcript.busy);
+	const question = pendingQuestion(transcript);
 	const approvals = useMemo(
 		() =>
 			transcript.approvals.flatMap((request) =>

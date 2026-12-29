@@ -641,8 +641,8 @@ export function ReviewCard({ view, width }: { view: ReviewCardView; width: numbe
 	return (
 		<RequestCard
 			aria-label={view.kind === "refused" ? "Neuve review refusal" : "Neuve review"}
-			className={cn("overflow-hidden", REVIEW_LANE_COLORS)}
-			style={{ inlineSize: plan.width, blockSize: plan.height }}
+			className={REVIEW_LANE_COLORS}
+			counted={plan}
 		>
 			<p role="status" className="sr-only">{plan.announce}</p>
 			<RequestCardHead

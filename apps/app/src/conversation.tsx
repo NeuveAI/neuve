@@ -146,8 +146,7 @@ export const Conversation = memo(function Conversation(
 		? "Starting channel"
 		: "Sending";
 	const retrying = retryLine(transcript.turnRetry);
-	const reply = transcript.items.findLast((item) => item.kind === "reply");
-	const question = reply?.kind === "reply" && pendingQuestion(reply.tools, transcript.busy);
+	const question = pendingQuestion(transcript);
 	const last = transcript.items.at(-1);
 	const failure = !transcript.busy && last?.kind === "reply" ? last.error : undefined;
 	const senders = useMemo(() => sources(channels, channel.host), [channels, channel.host]);

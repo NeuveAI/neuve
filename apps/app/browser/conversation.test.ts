@@ -340,6 +340,9 @@ describeAce("Ace's chat", (use, ace) => {
 		await drawAlone(page, "cards.tsx");
 		await page.wait("the cards", () => page.tab.evaluate<boolean>("!!document.querySelector('[data-card]')"));
 		expect(await misdrawn(page)).toEqual([]);
+		// The page's own size, as the browser's setting also reaches every tab behind this one.
+		await page.tab.evaluate("void (document.documentElement.style.fontSize = '20px')");
+		expect(await misdrawn(page)).toEqual([]);
 	}));
 
 	test("a screen reader is told once of each finished reply, question and permission request", use(async (page) => {
@@ -358,11 +361,13 @@ describeAce("Ace's chat", (use, ace) => {
 		]);
 		await send(page, "again");
 		await page.find("button", "Submit answer");
+		await open(page, "wrapped", "quoted");
+		await page.press("button", "Needs you: the agent is waiting for your answer short");
 		await page.press("button", "Skip");
 		await page.gone("button", "Submit answer");
 		await stream(page, "second");
 		ace().reply(null);
-		await page.wait("the end of the second run", async () => (await told(page)).length > 2);
+		await page.wait("the end of the second run", async () => (await told(page)).length > 3);
 		await page.rest();
 		ace().play([{ tool: "bash", id: "push", args: { command: "git push origin main" } }]);
 		await send(page, "push");
@@ -370,9 +375,9 @@ describeAce("Ace's chat", (use, ace) => {
 		await page.gone("button", "Deny");
 		await stream(page, "third");
 		await page.press("button", "Stop response");
-		await page.wait("the end of the third run", async () => (await told(page)).length > 4);
+		await page.wait("the end of the third run", async () => (await told(page)).length > 5);
 		await page.rest();
-		expect(await told(page)).toEqual(["Neuve replied", "Neuve needs your input", "Neuve replied", "Neuve needs permission: Asked to run a command", "Neuve stopped"]);
+		expect(await told(page)).toEqual(["Neuve replied", "Neuve needs your input", "Neuve needs your input", "Neuve replied", "Neuve needs permission: Asked to run a command", "Neuve stopped"]);
 	}));
 
 	test("a reply that ended while the person was in another chat is not told when they come back", use(async (page) => {
@@ -423,12 +428,12 @@ describeAce("Ace's chat", (use, ace) => {
 			const [said] = await step(page, code);
 			expect([code, said, await beside(code)]).toEqual([code, word, word === "Failed" ? "failed" : "stopped"]);
 		}
-		// A later turn never brings it back.
-		ace().play([]);
+		// A later turn never brings it back, and has its own running.
+		ace().play([{ tool: "subagent", id: "live", args: { task: "Look into live" } }]);
 		await send(page, "go on");
-		await stream(page, "going");
+		expect(await beside("live")).toBe("running");
 		expect([await step(page, "missing"), await beside("missing")]).toEqual([["", false], "stopped"]);
-		ace().reply(null);
+		await page.press("button", "Stop response");
 		await page.gone("button", "Stop response");
 	}));
 

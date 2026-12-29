@@ -48,8 +48,7 @@ export function PlanCard({ view, width }: { view: PlanCardView; width: number })
 	return (
 		<RequestCard
 			aria-label="Plan"
-			className="overflow-hidden"
-			style={{ inlineSize: cardWidth(width), blockSize: planCardHeight(view) }}
+			counted={{ width: cardWidth(width), height: planCardHeight(view) }}
 		>
 			<RequestCardHead
 				icon={IconTasks}

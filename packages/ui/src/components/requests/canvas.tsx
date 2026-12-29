@@ -23,8 +23,7 @@ export function CanvasCard({ view, width }: { view: CanvasCardView; width: numbe
 	return (
 		<RequestCard
 			aria-label={view.title}
-			className="overflow-hidden"
-			style={{ inlineSize: cardWidth(width), blockSize: canvasCardHeight() }}
+			counted={{ width: cardWidth(width), height: canvasCardHeight() }}
 		>
 			<RequestCardHead
 				icon={IconCanvas}

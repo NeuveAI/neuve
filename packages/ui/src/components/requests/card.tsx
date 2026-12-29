@@ -1,5 +1,5 @@
 import { layout, measureNaturalWidth, prepare, prepareWithSegments } from "@chenglou/pretext";
-import { type ComponentPropsWithRef, type ComponentType, Fragment, type ReactNode } from "react";
+import { type ComponentPropsWithRef, type ComponentType, type CSSProperties, Fragment, type ReactNode } from "react";
 
 import { controlHeight } from "../../lib/control-height";
 import { cn } from "../../lib/utils";
@@ -60,21 +60,40 @@ export function textHeight(text: string, size: number, line: number, width: numb
 	return layout(prepare(text, font(size, weight)), Math.max(1, width - 2), line).height;
 }
 
-/** Words that wrap where `textHeight` counts a break: a path at its slashes, and a word too long for a line anywhere. */
+/** Words that can wrap wherever `textHeight` counts a break, which is the same at every size. */
 export function WrappedText({ children }: { children: string }) {
 	return (
 		<span className="[overflow-wrap:anywhere]">
-			{children.split(/(\/)/).map((part, index) => <Fragment key={index}>{part}<wbr /></Fragment>)}
+			{prepareWithSegments(children, font(12)).segments.map((part, index) => <Fragment key={index}>{part}<wbr /></Fragment>)}
 		</span>
 	);
 }
 
+/** The theme's sizes in the px a card is counted in, as the timeline's messages have, whatever size the browser's text is. */
+const COUNTED = {
+	"--spacing": "4px",
+	"--spacing-touch": "44px",
+	"--text-xs": "12px",
+	"--text-ui": "13px",
+	"--text-ui--line-height": "20px",
+	"--text-sm": "14px",
+} as CSSProperties;
+
 /**
  * The shell of a card that asks a person for something: a question, a review, a plan to approve.
- * Its head, then body parts and a footer, each divided from the one above.
+ * Its head, then body parts and a footer, each divided from the one above. `counted` is the size a
+ * card in the timeline was given before it is drawn.
  */
-export function RequestCard({ className, ...props }: ComponentPropsWithRef<"section">) {
-	return <section {...props} className={cn("rounded-xl border border-edge bg-card text-ui", className)} />;
+export function RequestCard(
+	{ counted, className, style, ...props }: ComponentPropsWithRef<"section"> & { counted?: { width: number; height: number } },
+) {
+	return (
+		<section
+			{...props}
+			className={cn("rounded-xl border border-edge bg-card text-ui", counted && "overflow-hidden", className)}
+			style={counted ? { ...COUNTED, inlineSize: counted.width, blockSize: counted.height, ...style } : style}
+		/>
+	);
 }
 
 /**

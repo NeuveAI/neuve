@@ -14,7 +14,8 @@ import type { Listing } from "@ace/host/protocol";
 import { useLocalAtom } from "@ace/ui/local-atom";
 
 import { host } from "./host";
-import type { Tool } from "./transcript";
+import type { Tool, Transcript } from "./transcript";
+import { underWay } from "./under-way";
 
 type Args = {
 	questions: readonly {
@@ -27,10 +28,11 @@ type Args = {
 
 const EMPTY: QuestionDraft[string] = { mode: "choices", choice: null, options: {}, custom: "" };
 
-/** The newest call that waits on the person's answer, still without its result, if the run is. */
-export function pendingQuestion(tools: Tool[], busy: boolean): Tool | undefined {
-	if (!busy) return;
-	return tools.findLast((tool) => QUESTION_TOOLS.has(tool.name) && !tool.result);
+/** The newest call that waits on the person's answer, still without its result, while the run that asked it is under way. */
+export function pendingQuestion({ items, busy, turn }: Pick<Transcript, "items" | "busy" | "turn">): Tool | undefined {
+	const reply = items.findLast((item) => item.kind === "reply");
+	if (!reply || !underWay(reply, busy, turn)) return;
+	return reply.tools.findLast((tool) => QUESTION_TOOLS.has(tool.name) && !tool.result);
 }
 
 /** Answers the agent's pending question; the first submission in the chat wins. */
