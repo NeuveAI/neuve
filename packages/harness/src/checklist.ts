@@ -6,7 +6,7 @@
 
 const HEADING = /^\s{0,3}(#{1,6})\s+(.+?)\s*#*\s*$/;
 /** The desk's contract names "Done when"; acceptance criteria are its common synonym. */
-const DONE_WHEN = /\bdone when\b|\bacceptance\b|\bdefinition of done\b/i;
+const DONE_WHEN = /\bdone when\b|^acceptance\b|\bdefinition of done\b/i;
 const ITEM = /^\s{0,6}(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?(.+)$/;
 
 /** A request digest's title: the implementer's short written account of what the person asked for. */
@@ -25,7 +25,7 @@ export const isRequestDigest = (text: string) => {
 };
 
 /** What a plan or ticket says is left out. */
-const OUT_OF_SCOPE = /\bout of scope\b|\bnot in scope\b|\bnon-goals?\b/i;
+const OUT_OF_SCOPE = /^(?:out of scope|not in scope|non-goals?)\b/i;
 
 /** A checklist line as its document wrote it: the text after the list marker, its 1-based line and its heading. */
 export interface ChecklistItem {

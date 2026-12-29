@@ -192,6 +192,50 @@ test("the checklist finder gives each line whole, and what the plan leaves out",
   );
 });
 
+// A title can mention exclusions or acceptance without assigning the lists below it.
+test.each([
+  ["Warn when a file is out of scope", "Done when", "Out of scope"],
+  ["Scope and non-goals", "Scope and Done when", "Non-goals"],
+  [
+    "Improve payment acceptance rates",
+    "Acceptance on a named, packaged build",
+    "Not in scope for this release",
+  ],
+])(
+  "a named plan keeps %s as context for its checklist",
+  async (title, wanted, excluded) => {
+    const { repository, base, run } = fixture();
+    const plan = [
+      "# " + title,
+      "## Background",
+      "- The last release had a known issue.",
+      "## " + wanted,
+      "- Show the warning.",
+      "## " + excluded,
+      "### Acceptance for hosted callers",
+      "- Change the receipt.",
+    ].join("\n");
+    writeFileSync(join(repository, "plan.md"), plan);
+    const scope = statedScope(
+      await run(readLocalScope(repository, base, ["plan.md"])),
+    );
+    expect(scope.conditions).toMatchObject([
+      {
+        text: "Show the warning.",
+        sourceRef: { section: `${title} · ${wanted}` },
+      },
+    ]);
+    expect(scope.outOfScope).toMatchObject([
+      {
+        text: "Change the receipt.",
+        sourceRef: {
+          section: `${title} · ${excluded} · Acceptance for hosted callers`,
+        },
+      },
+    ]);
+  },
+);
+
 // Why: each item becomes a condition with its own id and takes one of the five rows a review
 // judges, so a detail written under a condition must not become a condition of its own.
 test("a sub-item under a condition is part of it, not a condition", () => {
