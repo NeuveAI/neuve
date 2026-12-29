@@ -1294,6 +1294,12 @@ type TimelineProps =
 		ref?: Ref<ScrollViewHandle>;
 	};
 
+/** The message `node` is in, or the last one of the group it is in. */
+function messageAt(node: Element | undefined) {
+	let at = node?.closest<HTMLElement>("[data-message-id], [data-hover-message-id]");
+	return at?.dataset.messageId || at?.dataset.hoverMessageId;
+}
+
 /**
  * Virtualized chat timeline. Takes a stream of events, compiles them into
  * message groups and system rows, then renders each with pixel-precise heights
@@ -1467,11 +1473,16 @@ function useTimeline(
 	let focused = () =>
 		scroll.current?.viewport()?.querySelector(":focus-visible")?.closest<HTMLElement>("[data-message-id]")
 			?.dataset.messageId ?? null;
-	/** Hides the hovered message's toolbar, once its popups are closed. */
+	/** The message the pointer is on, or the last one of the group it is in. */
+	let hovered = () => {
+		let under = scroll.current?.viewport()?.querySelectorAll(":hover") ?? [];
+		return messageAt([...under].at(-1)) ?? null;
+	};
+	/** Hides the toolbar shown, once its popups are closed, unless the keyboard or the pointer is on its message. */
 	let scheduleHide = () => {
 		cancelHide();
 		timer.current = setTimeout(() => {
-			if (!held.current) setHover(focused());
+			if (!held.current) setHover(focused() ?? hovered());
 		}, 150);
 	};
 	let keys = useChatKeys({
@@ -1500,8 +1511,7 @@ function useTimeline(
 		let target = document.elementFromPoint(pos.x, pos.y);
 		if (!(target instanceof Element) || !vp.contains(target)) return;
 
-		let node = target.closest<HTMLElement>("[data-message-id], [data-hover-message-id]");
-		let id = node?.dataset.messageId || node?.dataset.hoverMessageId;
+		let id = messageAt(target);
 		if (id) onRowEnter(id);
 	};
 	let onScrollStart = () => {
@@ -1820,6 +1830,7 @@ function Timeline(input: TimelineProps) {
 				onClickCapture={onClick}
 				onPointerEnter={onEnter}
 				onPointerMove={onMove}
+				onPointerDown={onMove}
 				{...keys.view}
 				onBlur={onBlur}
 				className={className}

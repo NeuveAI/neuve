@@ -188,6 +188,10 @@ const listen = (page: Page) =>
 	})()`);
 const told = (page: Page) => page.tab.evaluate<string[]>("__told");
 
+/** The task each message with buttons asks for, or all it says. */
+const buttonsOn = (page: Page) =>
+	page.tab.evaluate<string[]>(`[...document.querySelectorAll("[data-message-toolbar]")].map((bar) => { const { textContent } = bar.closest("[data-message-id]"); return textContent.match(/ Task \\d/)?.[0] ?? textContent; })`);
+
 describeAce("Ace's chat", (use, ace) => {
 	const open = async (page: Page, channel: string, text: string) => {
 		await page.press("button", `Channel ${channel}`);
@@ -245,6 +249,22 @@ describeAce("Ace's chat", (use, ace) => {
 		await page.key("ArrowLeft");
 		await page.key("ArrowLeft");
 		expect(await at(page)).toStartWith("owner, ");
+		await page.tab.evaluate("void (window.__from = document.activeElement)");
+		for (const close of ["Escape", "Cancel"] as const) {
+			for (let presses = 0; presses < 10 && (await at(page)) !== "More"; presses++) await page.key("ArrowRight");
+			await page.key("Space");
+			await page.find("menuitem", "Delete");
+			await page.key("End");
+			await page.key("Space");
+			await page.find("button", "Delete message");
+			await page.rest();
+			if (close === "Cancel") await page.focus("button", close);
+			await page.key(close === "Cancel" ? "Space" : close);
+			await page.gone("dialog");
+			await page.rest();
+			expect([close, await page.tab.evaluate<boolean>("document.activeElement === __from")]).toEqual([close, true]);
+			expect(await buttonsOn(page)).toEqual([" Task 4"]);
+		}
 		const before = await page.tab.evaluate<string>("document.activeElement.textContent");
 		await page.key("Tab");
 		expect(await page.tab.evaluate<boolean>("!!document.activeElement.closest('[data-row]')")).toBe(false);
@@ -254,6 +274,42 @@ describeAce("Ace's chat", (use, ace) => {
 		await page.hover("StaticText", " Task 3");
 		await page.wait("the buttons where the pointer is", () => page.tab.evaluate<boolean>(`document.querySelector("[data-message-toolbar]")?.parentElement.textContent.includes("Task 3") ?? false`));
 	}));
+
+	test.each(["mouse", "finger"])("a message pressed after a row that folds, or after an arrow key, shows its buttons and keeps them, by %s", (pointer) => use(async (page) => {
+		await page.size(2400);
+		await open(page, "wrapped", "quoted");
+		if (pointer === "finger") {
+			// Chrome reports its resting mouse again after a tap, so the page starts over without one.
+			await page.touch();
+			await page.tab.send("Page.reload");
+			await page.rest();
+			await page.tap(await page.find("button", "Channel wrapped"));
+			await page.text("quoted");
+			await page.rest();
+		}
+		const press = async (found: { x: number; y: number }) => {
+			await (pointer === "finger" ? page.tap(found) : page.pressAt(found.x, found.y));
+			// Longer than the buttons wait before they go.
+			await Bun.sleep(300);
+			await page.rest();
+		};
+		const fold = () => page.tab.evaluate<{ x: number; y: number }>(`(() => {
+			const { x, y, width, height } = document.querySelector("button[aria-controls$='-working']").getBoundingClientRect();
+			return { x: x + width / 2, y: y + height / 2 };
+		})()`);
+		// On the message, then in the empty space beside it.
+		for (const beside of [0, 200]) {
+			await press(await fold());
+			const { x, y } = await page.find("StaticText", " Task 2");
+			await press({ x: x + beside, y });
+			expect([beside, await buttonsOn(page)]).toEqual([beside, [" Task 2"]]);
+		}
+		await page.focus("button", "More");
+		await page.key("ArrowLeft");
+		await press(await page.find("StaticText", " Task 3"));
+		expect(await buttonsOn(page)).toEqual([" Task 3"]);
+		await forget(page);
+	})());
 
 	test("a screen reader is told once of each finished reply, question and permission request", use(async (page) => {
 		await listen(page);

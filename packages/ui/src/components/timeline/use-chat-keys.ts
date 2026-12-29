@@ -35,6 +35,8 @@ type Options = {
  */
 export function useChatKeys({ view, keep, onMove }: Options) {
 	let place = useRef<HTMLElement | null>(null);
+	// The row `place` is in, for when a control on it goes, as a message's buttons do under a dialog.
+	let home = useRef<HTMLElement | null>(null);
 	let start = useRef<HTMLSpanElement | null>(null);
 	let end = useRef<HTMLSpanElement | null>(null);
 	let leaving = useRef(false);
@@ -53,7 +55,7 @@ export function useChatKeys({ view, keep, onMove }: Options) {
 	let nearest = () => {
 		let root = view();
 		if (!root) return;
-		if (place.current && root.contains(place.current)) return place.current;
+		for (let { current } of [place, home]) if (current && root.contains(current)) return current;
 		let box = root.getBoundingClientRect();
 		let shown = stops(root).filter(element => {
 			let { top, bottom } = element.getBoundingClientRect();
@@ -110,6 +112,7 @@ export function useChatKeys({ view, keep, onMove }: Options) {
 		let target = event.target;
 		if (!(target instanceof HTMLElement) || !view()?.contains(target)) return;
 		place.current = target;
+		home.current = target.closest<HTMLElement>(ROW);
 		if (active.current) onMove(target.closest<HTMLElement>("[data-message-id]")?.dataset.messageId ?? null);
 	};
 
