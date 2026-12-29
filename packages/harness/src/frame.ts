@@ -385,8 +385,7 @@ export const sourceQualifier = (
       const subjects = new Set(
         origins
           .filter((item) => item.text === row.text)
-          .map(label)
-          .filter(Boolean),
+          .map((item) => label(item) || "Done when"),
       );
       if (subjects.size > 1) return [...subjects].join(" AND ");
     }
@@ -416,7 +415,6 @@ const statedList = (
 export const frameTask = (
   o: FrameLists & {
     ctx: LookupContext;
-    candidates: CandidateObligation[];
     carried?: ReadonlyMap<string, string> | undefined;
     origins?: readonly FrameLine[] | undefined;
     supplied?: Iterable<string> | undefined;
@@ -448,7 +446,12 @@ export const frameTask = (
         carried.push(block);
       }
     }
-    const scope = yield* scopeBlock(ctx, room, o, qualify);
+    const { text: scope, candidates } = yield* scopeBlock(
+      ctx,
+      room,
+      o,
+      qualify,
+    );
     const sectionsByCommit = new Map<string, { id: string; source: string }>();
     for (const source of ctx.snapshot?.sources ?? []) {
       if (source.kind !== "commit-text") continue;
@@ -533,8 +536,7 @@ export const frameTask = (
         ? dataBlock(
             "candidates",
             {},
-            o.candidates
-              .slice(0, 60)
+            candidates
               .map((c) => `${c.id} [${c.sectionId}] ${c.text}`)
               .join("\n"),
           )
@@ -565,6 +567,7 @@ export const frameTask = (
     ].join("\n\n");
     return {
       text,
+      candidates,
       sectionIds: [
         ...(ctx.snapshot?.sources ?? [])
           .filter((s) => s.kind !== "commit-text")

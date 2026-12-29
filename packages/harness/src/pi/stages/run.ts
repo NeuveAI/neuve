@@ -4,7 +4,7 @@ import { copyJson, type Context } from "@earendil-works/chord";
 import type { DocumentReader, TaskId } from "@earendil-works/pi-durable";
 import { Effect } from "effect";
 import { z } from "zod";
-import { Conditions, Proofs } from "@neuve/records-core";
+import { Proofs } from "@neuve/records-core";
 import { SourcePin } from "@neuve/records-schema";
 import {
   FRAME_DEADLINE_MS,
@@ -23,12 +23,7 @@ import {
 } from "../../pipeline.ts";
 import { snapshotByKey } from "../../scope.ts";
 import type { ToolSpec } from "../../toolkit.ts";
-import {
-  type CandidateObligation,
-  candidateObligations,
-  commitsByPath,
-} from "../../scope-text.ts";
-import { lookupContext } from "../../pipeline.ts";
+import { commitsByPath } from "../../scope-text.ts";
 import { type AgentStepInput } from "./agent-step.ts";
 import { RunSetupDoc, type AgentKind } from "./docs.ts";
 import type { StageServices } from "./services.ts";
@@ -207,11 +202,6 @@ export interface StageRun {
     },
     signal: AbortSignal | undefined,
   ) => Promise<RangeView>;
-  /** Candidate done-when conditions extracted from the scope snapshot. */
-  readonly candidates: (
-    view: RangeView,
-    signal: AbortSignal | undefined,
-  ) => Promise<CandidateObligation[]>;
   /** An agent as a step task with `input` would prepare it, built afresh (Front's preflight). */
   readonly preview: (
     input: AgentStepInput,
@@ -247,7 +237,6 @@ export const stageRun = (
   const run = services.run;
   const facts = cached<string, PrecomputeOutput>();
   const views = cached<string, RangeView>();
-  const candidates = cached<RangeView, CandidateObligation[]>();
   const prepared = cached<number, ResolvedAgent>();
   const vents = new Map<AgentStage, ToolSpec<unknown>>();
 
@@ -316,11 +305,6 @@ export const stageRun = (
       };
     });
 
-  const candidatesOf: StageRun["candidates"] = (view, signal) =>
-    candidates(view, () =>
-      run(candidateObligations(lookupContext(ctx, view)), signal),
-    );
-
   const ventOf = (stage: AgentStage) => {
     const held = vents.get(stage);
     if (held !== undefined) return held;
@@ -365,15 +349,15 @@ export const stageRun = (
         );
         const recorded = await run(cycleConditions(ctx), signal);
         const pinned =
-          recorded.writtenAt === "cycle-open"
-            ? await readConditionContext(ctx, run, recorded, signal)
+          recorded.writtenAt === "cycle-open" ||
+          recorded.writtenAt === "later-read"
+            ? await readConditionContext(ctx, run, signal, recorded)
             : undefined;
         const step = await run(
           frameStep(
             ctx,
             setup.precompute,
             view,
-            await candidatesOf(view, signal),
             { ...recorded, ...pinned?.request },
             pinned?.introductions,
             pinned?.origins,
@@ -384,10 +368,6 @@ export const stageRun = (
       }
       case "map": {
         const params = readData(KindParams.map, input.params);
-        const recorded = await run(
-          withRecords(ctx, Conditions.inForce(ctx.cycleId)),
-          signal,
-        );
         const frame = await read(params.frame, Frame, signal);
         const manifest = await read(params.manifest, MapManifest, signal);
         // Only a successful selection from a stated list records the outside positions.
@@ -395,15 +375,12 @@ export const stageRun = (
           frame.outside !== undefined && frame.doneWhen.length > 0;
         const step = mapStep(
           ctx,
-          recorded,
           { key: params.frame, value: frame },
           { key: params.manifest, value: manifest },
           selected && manifest.entries.length > 1 && !manifest.rolledUp.length
             ? (await view()).hunks
             : undefined,
-          selected
-            ? await readConditionContext(ctx, run, recorded, signal)
-            : undefined,
+          selected ? await readConditionContext(ctx, run, signal) : undefined,
         );
         return {
           step: erased({
@@ -458,7 +435,6 @@ export const stageRun = (
     facts: factsOf,
     setup: setupOf,
     view: viewOf,
-    candidates: candidatesOf,
     preview: prepareStep,
     prepare: (taskId, input, reader, context) =>
       prepared(taskId, () => prepareStep(input, reader, context)),

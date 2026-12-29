@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { Data, Effect } from "effect";
 import {
   Blobs,
+  Log,
   STORE_DIRECTORY_MODE,
   STORE_FILE_MODE,
   type StoreLocation,
@@ -10,6 +11,16 @@ import {
 import type { ExternalReviewSource } from "@neuve/records-schema";
 import type { IntegrationServer } from "./integrations.ts";
 import { declaredValues, scopeMasker } from "./scope-masking.ts";
+
+/** The pinned selection from the opening of this cycle, if one was made. */
+export const selectedLocalScope = (cycleId: string) =>
+  Effect.map(
+    Log.history({ kind: "cycle.local-scope-selected@1", cycleId, limit: 1 }),
+    ([entry]) =>
+      entry?.event.kind === "cycle.local-scope-selected@1"
+        ? entry.event.payload
+        : undefined,
+  );
 
 /** A fetched item could not be kept; the snapshot records it as a gap. */
 export class ScopeNotKept extends Data.TaggedError("ScopeNotKept")<{

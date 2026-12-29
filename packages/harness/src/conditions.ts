@@ -186,12 +186,14 @@ export interface ConditionContext {
 }
 
 /** Keep a selected line's source separate from its wording. A listed row also has its recorded ID. */
-export const selectedSource = (
-  recorded: Conditions.Recorded,
-  { origins = [], introductions, request = recorded }: ConditionContext = {},
-) => {
-  const qualify = sourceQualifier(request, introductions?.keys());
-  const stated = Conditions.isProvisional(request) ? [] : request.conditions;
+export const selectedSource = ({
+  request,
+  origins,
+  introductions,
+}: ConditionContext = {}) => {
+  const qualify = sourceQualifier(request ?? {}, introductions?.keys());
+  const stated =
+    request && !Conditions.isProvisional(request) ? request.conditions : [];
   return (text: string, id?: string) => {
     const condition = stated.find(
       (entry) =>
@@ -203,12 +205,8 @@ export const selectedSource = (
   };
 };
 
-export const qualifiedRows = (
-  frame: Frame,
-  recorded: Conditions.Recorded,
-  context?: ConditionContext,
-) => {
-  const source = selectedSource(recorded, context);
+export const qualifiedRows = (frame: Frame, context?: ConditionContext) => {
+  const source = selectedSource(context);
   return frame.doneWhen.map((row) => ({ ...row, ...source(row.text) }));
 };
 

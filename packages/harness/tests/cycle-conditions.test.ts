@@ -23,12 +23,7 @@ import {
   storeLocationIn,
 } from "@neuve/records-core";
 import { MAX_CYCLE_CONDITIONS_BYTES } from "@neuve/records-schema";
-import {
-  doneWhenItems,
-  isRequestDigest,
-  outOfScopeItems,
-  suppliedList,
-} from "../src/checklist.ts";
+import { checklistOf, suppliedList } from "../src/checklist.ts";
 import {
   conditionsJudged,
   overallFigure,
@@ -84,9 +79,9 @@ const fixture = () => {
     lines: ReadonlyArray<string>,
     source: "checklist" | "request-digest" = "checklist",
   ): Conditions.StatedScope => ({
-    conditions: doneWhenItems(
+    conditions: checklistOf(
       `# Plan\n\n## Done when\n\n${lines.map((line) => `- ${line}`).join("\n")}\n`,
-    ).map((item) => ({
+    ).conditions.map((item) => ({
       text: item.text,
       source,
       sourceRef: {
@@ -168,17 +163,17 @@ const fixture = () => {
 
 test("the checklist finder gives each line whole, and what the plan leaves out", () => {
   const plan = `# Plan\n\n## Done when\n\n- [ ] First line.\n- ${LONG}\n\nProse is no item.\n\n## Out of scope\n\n- Localising.\n\n## Notes\n\n- Not a condition.\n`;
-  expect(doneWhenItems(plan).map((item) => item.text)).toEqual([
+  expect(checklistOf(plan).conditions.map((item) => item.text)).toEqual([
     "First line.",
     LONG,
   ]);
-  expect(outOfScopeItems(plan).map((item) => item.text)).toEqual([
+  expect(checklistOf(plan).outOfScope.map((item) => item.text)).toEqual([
     "Localising.",
   ]);
   // Only an exact, complete list is redundant. A qualification or a change of order matters.
   const lists = {
-    conditions: doneWhenItems(plan),
-    outOfScope: outOfScopeItems(plan),
+    conditions: checklistOf(plan).conditions,
+    outOfScope: checklistOf(plan).outOfScope,
   };
   expect(suppliedList(plan, lists)).toBeUndefined();
   expect(
@@ -206,8 +201,7 @@ test.each([
   ],
 ])(
   "a named plan keeps %s as context for its checklist",
-  async (title, wanted, excluded) => {
-    const { repository, base, run } = fixture();
+  (title, wanted, excluded) => {
     const plan = [
       "# " + title,
       "## Background",
@@ -218,22 +212,14 @@ test.each([
       "### Acceptance for hosted callers",
       "- Change the receipt.",
     ].join("\n");
-    writeFileSync(join(repository, "plan.md"), plan);
-    const scope = statedScope(
-      await run(readLocalScope(repository, base, ["plan.md"])),
-    );
+    const scope = checklistOf(plan);
     expect(scope.conditions).toMatchObject([
-      {
-        text: "Show the warning.",
-        sourceRef: { section: `${title} · ${wanted}` },
-      },
+      { text: "Show the warning.", heading: `${title} · ${wanted}` },
     ]);
     expect(scope.outOfScope).toMatchObject([
       {
         text: "Change the receipt.",
-        sourceRef: {
-          section: `${title} · ${excluded} · Acceptance for hosted callers`,
-        },
+        heading: `${title} · ${excluded} · Acceptance for hosted callers`,
       },
     ]);
   },
@@ -249,10 +235,10 @@ test.each(["Explicitly out of scope", "**Out of scope**"])(
       "### " + heading,
       "- Replace the customer database.",
     ].join("\n");
-    expect(doneWhenItems(text).map((item) => item.text)).toEqual([
+    expect(checklistOf(text).conditions.map((item) => item.text)).toEqual([
       "Show the caller's name.",
     ]);
-    expect(outOfScopeItems(text)).toMatchObject([
+    expect(checklistOf(text).outOfScope).toMatchObject([
       {
         text: "Replace the customer database.",
         heading: "Done when · " + heading,
@@ -281,14 +267,20 @@ test("a sibling resumes the outer checklist for conditions and exclusions", () =
     "  - F.",
   ].join("\n");
   expect(
-    doneWhenItems(plan).map(({ text, checklist }) => [text, checklist]),
+    checklistOf(plan).conditions.map(({ text, checklist }) => [
+      text,
+      checklist,
+    ]),
   ).toEqual([
     ["A.", "Done when"],
     ["B.", "Acceptance for local"],
     ["C.", "Done when"],
   ]);
   expect(
-    outOfScopeItems(plan).map(({ text, checklist }) => [text, checklist]),
+    checklistOf(plan).outOfScope.map(({ text, checklist }) => [
+      text,
+      checklist,
+    ]),
   ).toEqual([
     ["Guest access.", "Hosted — Out of scope"],
     ["D.", "Out of scope"],
@@ -310,14 +302,14 @@ test("a sub-item under a condition is part of it, not a condition", () => {
     "1. A numbered line.",
     "   1. its detail",
   ].join("\n");
-  expect(doneWhenItems(plan).map((item) => item.text)).toEqual([
+  expect(checklistOf(plan).conditions.map((item) => item.text)).toEqual([
     "An empty name is refused.",
     "The greeting names the caller.",
     "A numbered line.",
   ]);
   // A list indented as a whole still gives its items.
   expect(
-    doneWhenItems("## Done when\n\n  - One.\n  - Two.\n").map(
+    checklistOf("## Done when\n\n  - One.\n  - Two.\n").conditions.map(
       (item) => item.text,
     ),
   ).toEqual(["One.", "Two."]);
@@ -363,14 +355,14 @@ test("the finder leaves out what a sub-heading marks out of scope and what a cod
     const text = plan.join(ending);
     // The earlier excluded A must not claim the later condition before Records deduplicates it.
     expect(
-      doneWhenItems(text).map(({ text, heading }) => [text, heading]),
+      checklistOf(text).conditions.map(({ text, heading }) => [text, heading]),
     ).toEqual([
       ["A.", "Callers · Done when"],
       ["B.", "Callers · Done when · Also · Local"],
       ["D.", "Callers · Done when · After"],
     ]);
     expect(
-      outOfScopeItems(text).map(({ text, heading }) => [text, heading]),
+      checklistOf(text).outOfScope.map(({ text, heading }) => [text, heading]),
     ).toEqual([
       ["A.", "Out of scope · Acceptance for hosted callers"],
       ["Hosted only.", "Out of scope · Acceptance for hosted callers"],
@@ -379,8 +371,8 @@ test("the finder leaves out what a sub-heading marks out of scope and what a cod
     ]);
     expect(
       suppliedList(text, {
-        conditions: doneWhenItems(text),
-        outOfScope: outOfScopeItems(text),
+        conditions: checklistOf(text).conditions,
+        outOfScope: checklistOf(text).outOfScope,
       }),
     ).toBeUndefined();
   }
@@ -1068,6 +1060,38 @@ test("a later read of an open cycle whose opening stated nothing records the pla
   expect(
     (await repo.events()).map((event) => event.payload.writtenAt).sort(),
   ).toEqual(["cycle-open", "later-read"]);
+  // An assignment pinned on a later cycle still qualifies these lines on the next review.
+  await repo.run(repo.request());
+  const assignment = "Local callers only.";
+  writeFileSync(join(repo.repository, "part.md"), assignment);
+  const selected = await repo.run(
+    readLocalScope(repo.repository, repo.head, ["part.md"]),
+  );
+  const part = await repo.run(
+    Cycles.openOrJoinCycle(
+      {
+        baseOid: repo.head,
+        baseRef: repo.head,
+        branch: "feature",
+        branchTipOid: repo.head,
+      },
+      Identity.UNRESOLVED_ACTOR,
+      (cycleId) =>
+        keepLocalScope(
+          { location: repo.location, cycleId },
+          selected,
+          () => {},
+        ),
+      statedScope(selected),
+    ),
+  );
+  const carried = await repo.run(Conditions.inForce(part.cycleId));
+  expect(carried.statedIn).toBe(first.cycleId);
+  expect(carried.assignedIn).toBe(part.cycleId);
+  const context = await repo.run(
+    conditionIntroductions(repo.repository, repo.location, carried),
+  );
+  expect(context.introductions.get("part.md")).toBe(assignment);
   // A cycle whose opening stated lines keeps them: a later read records nothing.
   const other = fixture();
   await other.run(other.read(["Stated at the opening."]));
@@ -1465,10 +1489,15 @@ test("a named file whose first heading is Request digest is recorded as the requ
     "- Localised greetings.",
   ].join("\r\n");
   const plan = "# Plan\n\n## Done when\n\n- The farewell prints the name.\n";
-  expect(isRequestDigest(digest)).toBe(true);
-  expect(isRequestDigest("# request DIGEST\n")).toBe(true);
-  expect(isRequestDigest(plan)).toBe(false);
-  expect(isRequestDigest("# Plan\n\n## Request digest\n")).toBe(false);
+  expect(checklistOf(digest).digest).toBe(true);
+  expect(checklistOf("# request DIGEST\n").digest).toBe(true);
+  expect(checklistOf(plan).digest).toBe(false);
+  // A fenced example cannot decide whether the actual request came from a plan or a digest.
+  expect(checklistOf("~~~md\n# Request digest\n~~~\n" + plan).digest).toBe(
+    false,
+  );
+  expect(checklistOf("~~~md\n# Plan\n~~~\n" + digest).digest).toBe(true);
+  expect(checklistOf("# Plan\n\n## Request digest\n").digest).toBe(false);
   const repo = fixture();
   const { repository, location, run } = repo;
   writeFileSync(join(repository, "request.md"), digest);
@@ -1667,10 +1696,10 @@ test("a pinned list keeps all headings for repeated conditions and exclusions", 
     origins,
     introductions,
   });
-  expect(objection.spec.task).toContain(`D1 from [${both}]`);
+  expect(objection.spec.task).toContain(`D1 [${both}] Reject empty names.`);
   expect(objection.spec.task).toContain("[Some request clauses omitted.]");
   expect(objection.spec.task).toContain("2: if (!name) exit(2)");
-  const source = selectedSource(held, { origins, introductions });
+  const source = selectedSource({ request: held, origins, introductions });
   expect(source("Reject empty names.")).toEqual({ from: both });
   expect(source("Keep the order.")).toEqual({
     from: "Plan 3 · Acceptance",

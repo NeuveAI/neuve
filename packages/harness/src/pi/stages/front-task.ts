@@ -266,7 +266,6 @@ export const frontTask = (
             ctx,
             input.precompute,
             view,
-            await run.candidates(view, runtime.signal),
             await services.run(cycleConditions(ctx), runtime.signal),
           ),
           runtime.signal,
@@ -348,11 +347,7 @@ export const frontTask = (
     const settled = await records(runtime, context);
     const held = settled.stages.find((r) => r.agent === "map" && done(r));
     const map =
-      held ??
-      (await fallbackRecord(
-        mapStep(ctx, frame.recorded, frame, manifest),
-        runtime,
-      ));
+      held ?? (await fallbackRecord(mapStep(ctx, frame, manifest), runtime));
     if (map.key === undefined) throw new Error("Map did not store an output");
     const facts = await run.facts(input.precompute, runtime.signal);
     const additions =

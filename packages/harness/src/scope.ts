@@ -34,12 +34,7 @@ import {
   type CycleOpenedV2,
   type Range,
 } from "@neuve/records-schema";
-import {
-  type ChecklistItem,
-  checklistOf,
-  isRequestDigest,
-  suppliedList,
-} from "./checklist.ts";
+import { type ChecklistItem, checklistOf, suppliedList } from "./checklist.ts";
 import { git, resolveCommit } from "./git.ts";
 import { maskText } from "./masking.ts";
 import {
@@ -74,6 +69,7 @@ import {
   readScopeBytes,
   scopeFolder,
   ScopeNotKept,
+  selectedLocalScope,
 } from "./scope-storage.ts";
 
 import {
@@ -808,8 +804,8 @@ export const statedScope = (read: LocalScopeRead): Conditions.StatedScope => {
       section: heading,
       sectionId: null,
     });
-    const kind = isRequestDigest(text) ? "request-digest" : "checklist";
     const list = checklistOf(text);
+    const kind = list.digest ? "request-digest" : "checklist";
     for (const item of list.conditions)
       conditions.push({
         text: item.text,
@@ -1091,15 +1087,6 @@ const localScopeSources = (
     } satisfies LocalScope;
   });
 
-const selectedLocalScope = (cycleId: string) =>
-  Effect.map(
-    Log.history({ kind: "cycle.local-scope-selected@1", cycleId, limit: 1 }),
-    ([entry]) =>
-      entry?.event.kind === "cycle.local-scope-selected@1"
-        ? entry.event.payload
-        : undefined,
-  );
-
 /**
  * The original selection identifies the conditions. The latest assignment qualifies them.
  * A missing part of either selection is a gap, even if the request has no stated conditions.
@@ -1120,7 +1107,8 @@ export const conditionIntroductions = (
     const introductions = new Map<string, string>();
     const origins: FrameLine[] = [];
     const assignedIn = held.assignedIn ?? held.statedIn;
-    if (!assignedIn || held.writtenAt === "later-read") return empty;
+    const unpinned = held.writtenAt === "later-read";
+    if (!assignedIn || (unpinned && assignedIn === held.statedIn)) return empty;
     const statedIn = held.writtenAt === "cycle-open" ? held.statedIn : null;
     const unavailable = { ...empty, missingPlan: true };
     const files: Array<{ cycleId: string; pin: LocalPin }> = [];
@@ -1168,7 +1156,11 @@ export const conditionIntroductions = (
         }
         return rows.filter((row) => row.sourceRef?.path === pin.path);
       };
-      const { conditions: items, outOfScope: exclusions } = checklistOf(text);
+      const {
+        conditions: items,
+        outOfScope: exclusions,
+        digest,
+      } = checklistOf(text);
       const stated = cycleId === statedIn ? pinned(conditions, items) : [];
       // Records keeps repeated wording once. Each occurrence may name a different subject.
       if (cycleId === statedIn)
@@ -1210,7 +1202,7 @@ export const conditionIntroductions = (
         if (
           i === 0 &&
           title &&
-          (isRequestDigest(text) ||
+          (digest ||
             (rows.length > 0 &&
               rows.every((row) =>
                 row.sourceRef?.section?.startsWith(title + " · "),
@@ -1229,6 +1221,7 @@ export const conditionIntroductions = (
       introductions,
       origins,
       request: { ...held, conditions, outOfScope },
+      ...(unpinned && { missingPlan: true }),
     };
   });
 

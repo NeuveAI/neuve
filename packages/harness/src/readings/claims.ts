@@ -187,14 +187,13 @@ class IncompleteScope extends Error {
 }
 
 const omittedRequest = "[Some request clauses omitted.]\n";
-type RequestClause = string | { readonly cited: string };
 
 /** Share space evenly for source context. Only whole observations can establish a met claim. */
 const verificationTask = (
   body: string,
   excerpts: ReadonlyArray<Excerpt>,
   searched = "",
-  request: readonly RequestClause[] = [],
+  request: readonly string[] = [],
 ) => {
   const wrap = (body: string) => dataBlock("verify-evidence", {}, body);
   const room = VERIFY_INPUT_CHARS - wrap("").length;
@@ -204,23 +203,16 @@ const verificationTask = (
     const primary = bounded(text, room, "\n[evidence truncated]\n");
     // Keep source first. A cut clause can reverse the meaning of the request.
     const available = room - primary.length;
-    let scope = request
-      .map((line) => (typeof line === "string" ? line : line.cited))
-      .join("");
+    let scope = request.join("");
     if (met && request.includes(omittedRequest))
       throw new IncompleteScope("IncompleteList");
     if (met && scope.length > available)
       throw new IncompleteScope("ScopeTooLarge");
     if (scope.length > available) {
       const limit = available - omittedRequest.length;
-      const cited = request.find((line) => typeof line !== "string")?.cited;
-      scope = cited && cited.length <= limit ? cited : "";
+      scope = "";
       for (const line of request)
-        if (
-          typeof line === "string" &&
-          line !== omittedRequest &&
-          scope.length + line.length <= limit
-        )
+        if (line !== omittedRequest && scope.length + line.length <= limit)
           scope += line;
       if (limit >= 0) scope += omittedRequest;
     }
@@ -288,7 +280,7 @@ export const claimTask = (
   evidence: ReadonlyArray<Evidence> = [],
   found: ReadonlyArray<FoundRow> = [],
   doneWhen?: DoneWhen,
-  request?: readonly RequestClause[],
+  request?: readonly string[],
 ) => {
   const searched =
     found.length === 0
@@ -302,7 +294,7 @@ export const claimTask = (
     })}\n`,
     doneWhen === undefined
       ? ""
-      : `The done-when condition the claim rests on\n${oneLine(doneWhen.id)} ${oneLine(doneWhen.text)}\n`,
+      : `The done-when condition the claim rests on\n${conditionLine(doneWhen)}\n`,
     `The claim's own section and any sections its comment cites\n${reading.text}\n`,
   ].join("");
   const excerpts = evidence.map(({ anchor, source }) => {
@@ -408,7 +400,7 @@ interface MetEvidence extends ClaimScope {
 
 const metClaimTask = (
   { met, condition, from, excerpts }: MetEvidence,
-  request: readonly RequestClause[],
+  request: readonly string[],
 ) =>
   verificationTask(
     [
@@ -437,7 +429,7 @@ export interface DefectEvidence extends ClaimScope {
 }
 
 /** Any stated line can qualify the subject of a check, even one beyond the five selected. */
-const requestClauses = (p: ClaimEvidence): RequestClause[] => {
+const requestClauses = (p: ClaimEvidence): string[] => {
   const { request, frame } = p;
   if (!request) return [];
   const stated = Conditions.isProvisional(request) ? [] : request.conditions;
@@ -447,7 +439,6 @@ const requestClauses = (p: ClaimEvidence): RequestClause[] => {
     : undefined;
   const path = subject?.sourceRef?.path;
   const doneWhen = met ? undefined : p.doneWhen;
-  const source = selectedSource(request, p);
   const qualify = sourceQualifier(
     { conditions: stated, outOfScope: request.outOfScope },
     p.introductions?.keys(),
@@ -475,17 +466,13 @@ const requestClauses = (p: ClaimEvidence): RequestClause[] => {
   const line = (text: string, from: string | undefined) =>
     `${from ? `[${from}] ` : ""}${oneLine(text)}\n`;
   return [
-    ...stated.flatMap<RequestClause>((condition, position) => {
+    ...stated.flatMap((condition, position) => {
       if (met && condition === subject)
         return stated.length > 1
           ? [`Scope ${oneLine(p.met.answer.row)}\n`]
           : [];
-      const { from } = source(condition.text, condition.conditionId);
-      if (condition.text === doneWhen?.text) {
-        return from
-          ? [{ cited: `${oneLine(doneWhen.id)} from [${from}]\n` }]
-          : [];
-      }
+      if (condition.text === doneWhen?.text) return [];
+      const from = qualify(condition, p.origins);
       const selected = frame?.doneWhen.find(
         ({ text }) => text === condition.text,
       );
@@ -535,7 +522,9 @@ export const claimVerifyStep = (
             p.reading,
             p.evidence,
             p.found,
-            p.doneWhen,
+            p.doneWhen && p.request
+              ? { ...p.doneWhen, ...selectedSource(p)(p.doneWhen.text) }
+              : p.doneWhen,
             request,
           ),
           inspections: undefined,

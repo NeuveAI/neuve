@@ -1,13 +1,9 @@
 import { Effect } from "effect";
+import { sha256Hex } from "@neuve/records-core";
 import type { CycleCondition } from "@neuve/records-schema";
 import { estimateTokens } from "./budget.ts";
-import { doneWhenItems, suppliedList } from "./checklist.ts";
-import {
-  dataBlock,
-  sectionBody,
-  sourceText,
-  type LookupContext,
-} from "./lookups.ts";
+import { checklistOf, suppliedList } from "./checklist.ts";
+import { dataBlock, sourceText, type LookupContext } from "./lookups.ts";
 import type { RangeManifest } from "./manifest.ts";
 import type { ChangeMap } from "./review-map.ts";
 import { scopeStratum } from "./scope.ts";
@@ -19,41 +15,6 @@ export type CandidateObligation = ChangeMap["candidates"][number] & {
   readonly heading: string;
   readonly checklist?: string;
 };
-
-/**
- * Checklist items under "Done when" or acceptance headings of fetched scope, with their exact text,
- * as candidate obligations the agent confirms, merges or rejects.
- */
-export const candidateObligations = (ctx: LookupContext) =>
-  Effect.gen(function* () {
-    const out: CandidateObligation[] = [];
-    for (const source of ctx.snapshot?.sources ?? []) {
-      if (
-        source.status !== "fetched" ||
-        source.kind === "commit-text" ||
-        source.contextOnly
-      )
-        continue;
-      const read = yield* sourceText(ctx, source);
-      if (read.text === undefined) continue;
-      for (const item of doneWhenItems(read.text)) {
-        if (out.length >= 60) break;
-        const section = source.sections.find(
-          (entry) => entry.startLine <= item.line && entry.endLine >= item.line,
-        );
-        if (section === undefined) continue;
-        out.push({
-          id: `O${out.length + 1}`,
-          sourceId: source.id,
-          sectionId: section.id,
-          heading: item.heading,
-          checklist: item.checklist,
-          text: item.text,
-        });
-      }
-    }
-    return out;
-  });
 
 /** Which commits of the range touched each path, oldest first. */
 export const commitsByPath = (
@@ -99,9 +60,47 @@ export const scopeBlock = (
   fileLabel: (path: string) => string = () => "",
 ) =>
   Effect.gen(function* () {
+    const candidates: CandidateObligation[] = [];
     const snapshot = ctx.snapshot;
     if (snapshot === undefined)
-      return "No scope snapshot: the cycle's scope could not be fetched (a disclosed gap).";
+      return {
+        candidates,
+        text: "No scope snapshot: the cycle's scope could not be fetched (a disclosed gap).",
+      };
+    // Number candidates in source order. The listing ranks those same sources for the available space.
+    const sources = yield* Effect.forEach(snapshot.sources, (source) =>
+      Effect.map(Effect.cached(sourceText(ctx, source)), (read) => ({
+        source,
+        read,
+      })),
+    );
+    for (const { source, read } of sources) {
+      if (candidates.length === 60) break;
+      if (
+        source.status !== "fetched" ||
+        source.kind === "commit-text" ||
+        source.contextOnly
+      )
+        continue;
+      const { text } = yield* read;
+      if (text === undefined) continue;
+      for (const item of checklistOf(text).conditions) {
+        if (candidates.length >= 60) break;
+        const section = source.sections.find(
+          (entry) => entry.startLine <= item.line && entry.endLine >= item.line,
+        );
+        if (section === undefined) continue;
+        candidates.push({
+          id: `O${candidates.length + 1}`,
+          sourceId: source.id,
+          sectionId: section.id,
+          heading: item.heading,
+          checklist: item.checklist,
+          text: lists.conditions ? item.text : item.text.slice(0, 400),
+        });
+      }
+    }
+
     const listing: Array<string> = [
       `Scope snapshot of cycle ${snapshot.cycleId}, fetched ${snapshot.fetchedAt}; strongest stratum ${snapshot.strata.strongest}.`,
     ];
@@ -117,8 +116,8 @@ export const scopeBlock = (
             : source.ref.path?.endsWith("AGENTS.md")
               ? 4
               : 3;
-    const sources = [...snapshot.sources].sort((a, b) => rank(a) - rank(b));
-    for (const source of sources) {
+    sources.sort((a, b) => rank(a.source) - rank(b.source));
+    for (const { source, read } of sources) {
       const listedOnly = lists.conditions !== undefined && source.contextOnly;
       const title =
         source.kind === "working-file" ||
@@ -128,6 +127,7 @@ export const scopeBlock = (
       listing.push(
         `${source.id} ${source.kind} · ${scopeStratum(source)} · fetched ${source.fetchedAt}${title ? ` · ${title}` : ""}${listedOnly ? " (context only, do not cite)" : ""}${source.status === "gap" ? ` · gap: ${source.gap ?? ""}` : ""}`,
       );
+      let lines: string[] | undefined;
       for (const section of source.kind === "commit-text"
         ? []
         : source.sections) {
@@ -135,21 +135,32 @@ export const scopeBlock = (
         if (source.status === "fetched" && !listedOnly) {
           const cost = estimateTokens(section.bytes);
           if (tokens + cost <= bound) {
-            const read = yield* sectionBody(ctx, source, section);
-            if (read.text !== undefined) {
+            const loaded = yield* read;
+            lines ??= loaded.text?.split("\n");
+            if (lines) {
+              const text = lines
+                .slice(section.startLine - 1, section.endLine)
+                .join("\n");
+              const disclosure =
+                loaded.disclosure ??
+                (sha256Hex(text) === section.sha256
+                  ? undefined
+                  : "this section's text differs from what the snapshot recorded (the copy changed since the fetch)");
               tokens += cost;
               inlined = true;
               const label =
-                read.disclosure === undefined
-                  ? suppliedList(read.text, lists)
+                disclosure === undefined
+                  ? suppliedList(text, lists)
                   : undefined;
               bodies.push(
                 label === undefined
-                  ? `${read.disclosure === undefined ? "" : `(Note: ${read.disclosure}.)\n`}${dataBlock("scope", { section: section.id, source: source.id, stratum: source.stratum, fetched: source.fetchedAt, title: section.title }, read.text)}`
+                  ? `${disclosure === undefined ? "" : `(Note: ${disclosure}.)\n`}${dataBlock("scope", { section: section.id, source: source.id, stratum: source.stratum, fetched: source.fetchedAt, title: section.title }, text)}`
                   : `${section.id} contains the ${label} list above, in the same order.`,
               );
-            } else if (read.disclosure !== undefined)
-              listing.push(`  ${section.id} not available: ${read.disclosure}`);
+            } else if (loaded.disclosure !== undefined)
+              listing.push(
+                `  ${section.id} not available: ${loaded.disclosure}`,
+              );
           }
         }
         ctx.handles.noteSeen(
@@ -164,5 +175,5 @@ export const scopeBlock = (
     for (const named of snapshot.named)
       listing.push(`named ${named.key} (${named.where}): ${named.status}`);
     for (const gap of snapshot.gaps) listing.push(`gap: ${gap}`);
-    return [listing.join("\n"), ...bodies].join("\n\n");
+    return { candidates, text: [listing.join("\n"), ...bodies].join("\n\n") };
   });

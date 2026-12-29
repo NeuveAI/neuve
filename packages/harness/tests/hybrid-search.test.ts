@@ -657,15 +657,13 @@ test("excerpts never shorten what the claim check is given of the claim and its 
     body(claimTask(comment, reading, uneven, [], doneWhen)),
   );
 
-  // When only one request line fits, identify the cited row before an unrelated clause.
+  // A cited condition and its subject stay together even when no supplemental row fits.
+  const qualified = { ...doneWhen, from: "Plan 2" };
   const free =
     VERIFY_INPUT_CHARS -
-    claimTask(comment, { text: "" }, [], [], doneWhen).length;
-  const firstClause =
-    "Assignment unresolved: [File 1 · hosted.md · Done when] Unrelated work.\n";
-  const citedLabel = "D1 from [File 2 · local.md · Done when]\n";
+    claimTask(comment, { text: "" }, [], [], qualified).length;
   const narrow = {
-    text: "z".repeat(free - firstClause.length - citedLabel.length + 1),
+    text: "z".repeat(free - "[Some request clauses omitted.]\n".length),
   };
   const citedLast = claimVerifyStep({
     key: "a".repeat(64),
@@ -695,9 +693,10 @@ test("excerpts never shorten what the claim check is given of the claim and its 
   }).spec.task;
   expect(citedLast.length).toBeLessThanOrEqual(VERIFY_INPUT_CHARS);
   expect(body(citedLast)).toStartWith(
-    body(claimTask(comment, narrow, [], [], doneWhen)),
+    body(claimTask(comment, narrow, [], [], qualified)),
   );
-  expect(citedLast).toContain(`${citedLabel}[Some request clauses omitted.]`);
+  expect(citedLast).toContain("D1 [Plan 2] Retain local writes.");
+  expect(citedLast).toContain("[Some request clauses omitted.]");
   expect(citedLast).not.toContain("Unrelated work.");
   // When evidence fills the entire task, only the system can signal omissions.
   const saturated = claimVerifyStep({

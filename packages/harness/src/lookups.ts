@@ -1433,30 +1433,6 @@ export const sourceText = (ctx: LookupContext, source: ScopeSource) =>
         } satisfies SectionText);
   });
 
-/** A section's body: its lines of the source text, checked against the snapshot's hash. */
-export const sectionBody = (
-  ctx: LookupContext,
-  source: ScopeSource,
-  section: ScopeSource["sections"][number],
-) =>
-  Effect.gen(function* () {
-    const read = yield* sourceText(ctx, source);
-    if (read.text === undefined) return read;
-    const body = read.text
-      .split("\n")
-      .slice(section.startLine - 1, section.endLine)
-      .join("\n");
-    const matches = sha256Hex(body) === section.sha256;
-    return {
-      text: body,
-      disclosure:
-        read.disclosure ??
-        (matches
-          ? undefined
-          : "this section's text differs from what the snapshot recorded (the copy changed since the fetch)"),
-    } satisfies SectionText;
-  });
-
 /**
  * A search that could not answer in one attempt of a run: the reason, kept for its replay, and
  * whether the search was still running when the agent stopped waiting (Graph).

@@ -1,4 +1,4 @@
-import { type Conditions, sha256Hex } from "@neuve/records-core";
+import { sha256Hex } from "@neuve/records-core";
 import { Effect } from "effect";
 import { turnLimitFor } from "../../config.ts";
 import {
@@ -34,7 +34,6 @@ import {
   renderMapManifest,
   repairMap,
 } from "../../review-map.ts";
-import type { CandidateObligation } from "../../scope-text.ts";
 import {
   codeStage,
   lookupContext,
@@ -64,7 +63,6 @@ export const frameStep = (
   ctx: RunContext["Service"],
   precompute: string,
   view: RangeView,
-  items: CandidateObligation[],
   recorded?: ReviewConditions | undefined,
   introductions?: ConditionContext["introductions"],
   origins?: ConditionContext["origins"],
@@ -85,13 +83,8 @@ export const frameStep = (
         ? statedFrameScope(view.snapshot, recorded)
         : view.snapshot;
     const lookups = lookupContext(ctx, { ...view, snapshot });
-    // Recorded lines need exact matches. Only the candidate list offered for inference is clipped.
-    const candidates = atOpening
-      ? items
-      : items.map((item) => ({ ...item, text: item.text.slice(0, 400) }));
     const task = yield* frameTask({
       ctx: lookups,
-      candidates,
       conditions: atOpening ? held : undefined,
       carried: recorded?.assignedIn !== ctx.cycleId ? introductions : undefined,
       origins,
@@ -100,7 +93,7 @@ export const frameStep = (
       earlier,
     });
     const checks = {
-      candidates,
+      candidates: task.candidates,
       statedIn: recorded?.statedIn,
       snapshot:
         atOpening && snapshot
@@ -315,7 +308,6 @@ export const mapManifestStage = (
   );
 export const mapStep = (
   ctx: RunContext["Service"],
-  recorded: Conditions.Recorded,
   frame: { key: string; value: Frame },
   manifest: { key: string; value: MapManifest },
   hunks?: RangeView["hunks"],
@@ -323,7 +315,7 @@ export const mapStep = (
 ): AgentStep<MapSubmission, ReviewMap> => {
   const rendered = renderMapManifest(manifest.value, hunks);
   const { outside: _outside, ...selected } = frame.value;
-  const doneWhen = qualifiedRows(frame.value, recorded, context);
+  const doneWhen = qualifiedRows(frame.value, context);
   const task = `Frame:\n${JSON.stringify({ ...selected, doneWhen })}\n\nManifest:\n${rendered}`;
   const fallback = () => fallbackMap(frame.value, manifest.value, frame.key);
   return {

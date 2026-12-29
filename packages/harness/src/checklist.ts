@@ -15,18 +15,6 @@ const ITEM = /^\s{0,6}(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?(.+)$/;
 /** A request digest's title: the implementer's short written account of what the person asked for. */
 const DIGEST_TITLE = /^request digest$/i;
 
-/**
- * Whether a document is a request digest: its first heading is "Request digest". A digest stands
- * in for a plan where the work has none, and its lines are recorded as the digest's, not a plan's.
- */
-export const isRequestDigest = (text: string) => {
-  for (const line of text.split(/\r?\n/)) {
-    const heading = HEADING.exec(line);
-    if (heading !== null) return DIGEST_TITLE.test(heading[2]!.trim());
-  }
-  return false;
-};
-
 /** What a plan or ticket says is left out. */
 const OUT_OF_SCOPE = /\b(?:out of scope|not in scope|non-goals?)\b/i;
 
@@ -61,6 +49,7 @@ export const checklistOf = (text: string) => {
     indent?: number;
   }> = [];
   const headings: string[] = [];
+  let digest = false;
   let section = "";
   let fence: string | undefined;
   text.split(/\r?\n/).forEach((line, index) => {
@@ -83,9 +72,9 @@ export const checklistOf = (text: string) => {
       const depth = heading[1]!.length;
       const title = heading[2]!;
       const first = headings.length === 0;
-      const digest = first && DIGEST_TITLE.test(title);
+      if (first) digest = DIGEST_TITLE.test(title.trim());
       headings.length = depth - 1;
-      headings.push(digest ? "" : title);
+      headings.push(first && digest ? "" : title);
       while (lists.length && depth <= lists.at(-1)!.level) lists.pop();
       // The document title can mention exclusions without excluding the entire plan.
       const parts = plainLines(fileLines(line)).split(/\p{P}\s+/u);
@@ -120,14 +109,8 @@ export const checklistOf = (text: string) => {
         checklist: open.heading,
       });
   });
-  return { conditions, outOfScope };
+  return { conditions, outOfScope, digest };
 };
-
-/** The checklist items under a document's "Done when" or acceptance headings, word for word. */
-export const doneWhenItems = (text: string) => checklistOf(text).conditions;
-
-/** The checklist items under a document's out-of-scope headings, word for word. */
-export const outOfScopeItems = (text: string) => checklistOf(text).outOfScope;
 
 type ListedLines = readonly Pick<ChecklistItem, "text">[];
 
@@ -139,14 +122,16 @@ export const suppliedList = (
     outOfScope?: ListedLines | undefined;
   },
 ) => {
-  if (!lists.conditions && !lists.outOfScope?.length) return;
-  const lines = text.split("\n").filter((line) => line.trim()).length;
-  for (const [label, rows, read] of [
-    ["conditions", lists.conditions, doneWhenItems],
-    ["out-of-scope", lists.outOfScope, outOfScopeItems],
+  if (!lists.conditions?.length && !lists.outOfScope?.length) return;
+  const count = text.split("\n").filter((line) => line.trim()).length - 1;
+  if (count !== lists.conditions?.length && count !== lists.outOfScope?.length)
+    return;
+  const parsed = checklistOf(text);
+  for (const [label, rows, items] of [
+    ["conditions", lists.conditions, parsed.conditions],
+    ["out-of-scope", lists.outOfScope, parsed.outOfScope],
   ] as const) {
-    if (!rows?.length || lines !== rows.length + 1) continue;
-    const items = read(text);
+    if (!rows?.length || rows.length !== count) continue;
     if (
       items.length === rows.length &&
       items.every((item, i) => item.text === rows[i]?.text)

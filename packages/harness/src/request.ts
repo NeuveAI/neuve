@@ -95,7 +95,7 @@ import {
   type Settings,
   reviewStepEffort,
 } from "./settings.ts";
-import { keepExternalFetched } from "./scope-storage.ts";
+import { keepExternalFetched, selectedLocalScope } from "./scope-storage.ts";
 import { externalScopeText } from "./github-scope.ts";
 import {
   AccountName,
@@ -743,13 +743,9 @@ const formatBranchNames = (
 
 const pinnedFiles = (cycleId: string) =>
   Effect.gen(function* () {
-    const [entry] = yield* Log.history({
-      kind: "cycle.local-scope-selected@1",
-      cycleId,
-      limit: 1,
-    });
-    if (entry?.event.kind !== "cycle.local-scope-selected@1") return undefined;
-    const { sources, omitted } = entry.event.payload;
+    const pins = yield* selectedLocalScope(cycleId);
+    if (!pins) return undefined;
+    const { sources, omitted } = pins;
     return sha256Hex(
       canonicalJson({
         omitted,

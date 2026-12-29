@@ -146,7 +146,7 @@ Frame selects up to five applicable conditions from the written request. Explici
 
 A plan’s filename locates the source in Records. Its text, headings and exclusions define the assignment. When several files supply it, the review links each clause to its file by position. Repeated wording keeps one condition ID and all its distinct headings. Frame, Map, Lane review and Verify keep these links with the selected words.
 
-Map can see the masked lines Git added and removed when several files could satisfy a row. Each file must fit its allowance beside the path and symbols, and the complete list must fit the token limit. Otherwise Map keeps the original list. Folder summaries omit changed lines.
+Map can see the masked lines Git added and removed when several files could satisfy a row. The changed lines together must fit one tool result and the complete list must fit Map’s token limit. Otherwise Map keeps the original list. Folder summaries omit changed lines.
 
 A new assignment can narrow an earlier checklist without changing its words or IDs. Frame and Verify use the latest assignment and exclusions even on a later read without a new file. Earlier inferences remain provisional. Only the current cycle supplies the written assignment for an inferred list.
 

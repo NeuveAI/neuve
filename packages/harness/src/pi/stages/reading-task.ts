@@ -567,21 +567,38 @@ export const remembered = async <V>(
 
 type Run = StageServices["run"];
 
+const readConditions = (
+  ctx: Ctx,
+  run: Run,
+  signal?: AbortSignal,
+  afterFrame = true,
+) =>
+  remembered(
+    ctx,
+    afterFrame ? "conditions" : "conditions-before-frame",
+    (shared) => run(cycleConditions(ctx), shared),
+    signal,
+  );
+
 /** Share the original pinned words and their subjects across the review. */
 export const readConditionContext = (
   ctx: Ctx,
   run: Run,
-  request: Conditions.InForce,
   signal?: AbortSignal,
+  request?: Conditions.InForce,
 ) =>
   remembered(
     ctx,
     "condition-introductions",
-    (shared) =>
+    async (shared) =>
       run(
         withRecords(
           ctx,
-          conditionIntroductions(ctx.repository, ctx.location, request),
+          conditionIntroductions(
+            ctx.repository,
+            ctx.location,
+            request ?? (await readConditions(ctx, run, shared)),
+          ),
         ),
         shared,
       ),
@@ -1347,12 +1364,7 @@ const proofsFor = async (
   );
   // Assess can run before Frame settles inferred conditions. Its snapshot must never supply
   // the list in force for Lane review or for the publication.
-  const inForce = await remembered(
-    ctx,
-    afterFrame ? "conditions" : "conditions-before-frame",
-    (shared) => run(cycleConditions(ctx), shared),
-    signal,
-  );
+  const inForce = await readConditions(ctx, run, signal, afterFrame);
   const conditions = new Set(
     inForce.conditions.map((condition) => condition.conditionId),
   );
@@ -1497,12 +1509,7 @@ export const assessOf = async (
   signal?: AbortSignal,
 ): Promise<Map<string, AssessJudgement | undefined>> => {
   const out = new Map<string, AssessJudgement | undefined>();
-  const inForce = await remembered(
-    ctx,
-    "conditions",
-    (shared) => run(cycleConditions(ctx), shared),
-    signal,
-  );
+  const inForce = await readConditions(ctx, run, signal);
   for (const key of keys) {
     const stored = await run(storedOutput(ctx, key, AssessStored), signal);
     for (const { key: section, outcome } of assessOutcomes(
@@ -1568,13 +1575,6 @@ export const readingStep = async (
   const { params } = input;
   const plan = await readPlan(ctx, run, params.plan, signal);
   const manifest = await readManifest(ctx, run, params.manifest, signal);
-  const conditions = () =>
-    remembered(
-      ctx,
-      "conditions",
-      (shared) => run(cycleConditions(ctx), shared),
-      signal,
-    );
   const frameOf = (key: string) =>
     remembered(
       ctx,
@@ -1609,15 +1609,11 @@ export const readingStep = async (
       p.effort,
     );
   const claimScope = async (p: KindParams<"verify-claim">) => {
-    const request =
-      p.crossBatch === undefined || p.crossBatch.comment.kind === "defect"
-        ? await conditions()
-        : undefined;
-    const frame =
-      request && p.frame !== undefined ? await frameOf(p.frame) : undefined;
-    const pinned =
-      request && (await readConditionContext(ctx, run, request, signal));
-    return { request, frame, ...pinned };
+    if (p.crossBatch && p.crossBatch.comment.kind !== "defect") return;
+    return {
+      ...(await readConditionContext(ctx, run, signal)),
+      frame: p.frame === undefined ? undefined : await frameOf(p.frame),
+    };
   };
   const verifyClaim = async (
     p: KindParams<"verify-claim">,
@@ -1649,7 +1645,7 @@ export const readingStep = async (
       reading,
       evidence,
       found,
-      doneWhen: scope.frame?.doneWhen.find(({ id }) => id === row),
+      doneWhen: scope?.frame?.doneWhen.find(({ id }) => id === row),
       ...scope,
     });
   };
@@ -1725,8 +1721,7 @@ export const readingStep = async (
         met: claim,
         condition: row.text,
         ...scope,
-        ...(scope?.request &&
-          selectedSource(scope.request, scope)(row.text, row.conditionId)),
+        ...(scope?.request && selectedSource(scope)(row.text, row.conditionId)),
         excerpts,
       });
     }
@@ -1835,7 +1830,7 @@ export const readingStep = async (
   const p = input.params;
   const frame = await frameOf(p.frame);
   const map = await run(storedOutput(ctx, p.map, ReviewMap), signal);
-  const inForce = await conditions();
+  const inForce = await readConditions(ctx, run, signal);
   const lookups = lookupContext(ctx, await view());
   const { assessed, requirements } = await assessedOf(
     ctx,
@@ -1885,8 +1880,7 @@ export const readingStep = async (
             goal: frame.goal,
             doneWhen: qualifiedRows(
               frame,
-              inForce,
-              await readConditionContext(ctx, run, inForce, signal),
+              await readConditionContext(ctx, run, signal, inForce),
             ),
           },
           tools: budget.tools,

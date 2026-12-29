@@ -8,6 +8,7 @@ import {
   frameProblems,
   frameTask,
   recordedRows,
+  sourceQualifier,
   repairFrame,
   type FrameSubmission,
 } from "../src/frame.ts";
@@ -202,7 +203,7 @@ test("repair deduplicates conditions after restoring their candidate wording", (
 // Why: Frame has no lookup tools, including when its scope exceeds the input bound.
 import { Effect } from "effect";
 import { lookupContext } from "../src/pipeline.ts";
-import { candidateObligations, scopeBlock } from "../src/scope-text.ts";
+import { scopeBlock } from "../src/scope-text.ts";
 import { view } from "./find-fixture.ts";
 import { storeFixture } from "./fixtures/link.ts";
 import { frameStep, mapStep } from "../src/pi/stages/front-steps.ts";
@@ -214,7 +215,7 @@ test("Frame lists omitted scope without naming an unavailable tool", async () =>
     Effect.gen(function* () {
       const ctx = yield* store.ctx();
       const lookup = lookupContext(ctx, { ...view(), snapshot });
-      return yield* scopeBlock(lookup, 0);
+      return (yield* scopeBlock(lookup, 0)).text;
     }),
   );
   expect(text).toContain("not included");
@@ -253,7 +254,6 @@ const renderCommitMessages = (body: string) => {
           commits,
           snapshot: { ...snapshot, sources: [commitSource] },
         }),
-        candidates: [],
       });
     }),
   );
@@ -336,7 +336,6 @@ test("Frame shows an identical plain list once, retaining mixed and reordered se
       );
       const task = yield* frameTask({
         ctx: lookup,
-        candidates: [],
         conditions,
         outOfScope,
       });
@@ -349,7 +348,7 @@ test("Frame shows an identical plain list once, retaining mixed and reordered se
       expect(task.sectionIds).toContain("S1.2");
       // The referenced list and the nested list have identical words. Their own
       // checklist headings pick the occurrence, and its containing section is the link.
-      const candidates = yield* candidateObligations(lookup);
+      const { candidates } = task;
       const links = (section: string, statedIn = range.snapshot.cycleId) =>
         recordedRows(
           conditions.map((row) => ({
@@ -376,7 +375,6 @@ test("Frame shows an identical plain list once, retaining mixed and reordered se
       expect(links("Acceptance", "earlier")).toEqual([null, null]);
       const named = yield* frameTask({
         ctx: lookup,
-        candidates,
         conditions: conditions.map((row) => ({
           ...row,
           sourceRef: { path: "S1.md", section: "Done when", sectionId: null },
@@ -388,11 +386,10 @@ test("Frame shows an identical plain list once, retaining mixed and reordered se
       expect(task.text).not.toContain("Project-wide conventions.");
       const reordered = yield* frameTask({
         ctx: lookup,
-        candidates: [],
         conditions: [...conditions].reverse(),
       });
       expect(reordered.text.match(/Save drafts/g)).toHaveLength(3);
-      const unstated = yield* frameTask({ ctx: lookup, candidates: [] });
+      const unstated = yield* frameTask({ ctx: lookup });
       expect(unstated.text).toContain(background);
     }),
   );
@@ -447,15 +444,9 @@ test("Map sees complete changes or the original inventory to assign stated outco
     key: "map",
     value: buildMapManifest(view([order, query]).manifest),
   };
-  const original = mapStep(ctx, recorded, frame, inventory);
+  const original = mapStep(ctx, frame, inventory);
   const withQuery = (text: string) =>
-    mapStep(
-      ctx,
-      recorded,
-      frame,
-      inventory,
-      view([order, { ...query, text }]).hunks,
-    );
+    mapStep(ctx, frame, inventory, view([order, { ...query, text }]).hunks);
   const first = withQuery(query.text);
   expect(first.spec.task).toContain(
     "-return all;\n+const local = find(page);\n+return [...all, ...local];",
@@ -465,24 +456,39 @@ test("Map sees complete changes or the original inventory to assign stated outco
   expect(withQuery(query.text.replace("trim", "trimStart")).inputs).not.toEqual(
     first.inputs,
   );
-  for (const text of [
-    query.text.replace("trim", "界".repeat(120)),
-    "@@ -1 +1 @@\n+unpaired",
-  ]) {
-    const skipped = withQuery(text);
-    expect(skipped.spec.task).toBe(original.spec.task);
-    expect(skipped.inputs).toEqual(original.inputs);
-  }
+  // Moving the same small change under a long path or using CRLF must not hide either file.
+  const moved = {
+    ...hunk("directory/".repeat(18) + "b.ts"),
+    text: query.text.replace("trim", "界".repeat(120)).replaceAll("\n", "\r\n"),
+  };
+  const relocated = view([order, moved]);
+  const full = mapStep(
+    ctx,
+    frame,
+    {
+      key: inventory.key,
+      value: buildMapManifest(relocated.manifest),
+    },
+    relocated.hunks,
+  );
+  expect(full.spec.task).toContain("+return [...all, ...local];");
+  expect(full.spec.task).toContain("+return raw." + "界".repeat(120));
+  const large = withQuery(query.text.replace("trim", "界".repeat(30_000)));
+  expect(large.spec.task).toBe(original.spec.task);
+  expect(large.inputs).toEqual(original.inputs);
+  const missing = mapStep(ctx, frame, inventory, view([order]).hunks);
+  expect(missing.spec.task).toBe(original.spec.task);
 });
 
 // A section ID alone cannot certify a heading when the same file is rediscovered.
 test("a recorded citation keeps its heading across duplicate candidates and section fallback", async () => {
+  const text =
+    "## Acceptance for hosted\n- Save drafts\n## Acceptance for local\n- Save drafts";
   const plan = {
     ...source("S1", "plan-or-ticket-at-base"),
-    sections: sectionsOf(
-      "S1",
-      "## Acceptance for hosted\n- Save drafts\n## Acceptance for local\n- Save drafts",
-    ),
+    kind: "working-file" as const,
+    sha256: textHash(text),
+    sections: sectionsOf("S1", text),
   };
   const current = { ...snapshot, sources: [plan] };
   const held = stated("earlier", ["Save drafts"], "Upload");
@@ -522,16 +528,17 @@ test("a recorded citation keeps its heading across duplicate candidates and sect
     Effect.gen(function* () {
       const ctx = yield* store.ctx();
       const range = { ...view(), snapshot: current };
-      const key = (items: typeof choices) =>
-        frameStep(ctx, "precomputed", range, items, {
+      yield* keepScopeText(ctx.location, ctx.cycleId, "S1", text);
+      const key = (sectionId: string) =>
+        frameStep(ctx, "precomputed", range, {
           ...held,
-          conditions: [row],
+          conditions: [{ ...row, sourceRef: { ...row.sourceRef, sectionId } }],
         });
-      const bound = yield* key(choices);
-      const moved = yield* key(choices.slice(0, 1));
+      const bound = yield* key("S1.2");
+      const moved = yield* key("S1.1");
       expect(bound.spec.task).toBe(moved.spec.task);
       expect(bound.inputs).not.toEqual(moved.inputs);
-      expect((yield* key(choices)).inputs).toEqual(bound.inputs);
+      expect((yield* key("S1.2")).inputs).toEqual(bound.inputs);
     }),
   );
 });
@@ -563,7 +570,6 @@ test("Frame keeps carried conditions and exclusions under their own headings and
           ctx,
           "precomputed",
           { ...range, commits: [commit] },
-          [],
           recorded,
           priority ? new Map([["/private/local.md", priority]]) : undefined,
         );
@@ -617,6 +623,12 @@ test("Frame keeps carried conditions and exclusions under their own headings and
           sourceRef: ref("Done when"),
         })),
       };
+      // An unqualified occurrence still counts when the same requirement has another subject.
+      const firstLine = pinned.conditions[0]!;
+      const other = { ...firstLine, sourceRef: ref("Hosted · Done when") };
+      expect(sourceQualifier(pinned)(firstLine, [firstLine, other])).toBe(
+        "Done when AND Hosted · Done when",
+      );
       const priority = "Put history first.";
       const carried = yield* step(pinned, priority);
       expect(carried.spec.task).toContain('kind="carried-scope"');
@@ -715,7 +727,6 @@ test("Frame distinguishes an explicit plan from incidental documents while keepi
           ctx,
           "precomputed",
           original,
-          [],
           recorded,
         );
         expect(spec.task).not.toContain(text);
@@ -732,7 +743,7 @@ test("Frame distinguishes an explicit plan from incidental documents while keepi
           }),
         ).toEqual([]);
         expect(original.snapshot).toEqual(before);
-        const inferred = yield* frameStep(ctx, "precomputed", original, []);
+        const inferred = yield* frameStep(ctx, "precomputed", original);
         expect(inferred.spec.task).toContain(text);
       }
       yield* keepScopeText(ctx.location, ctx.cycleId, "S1", text);
@@ -762,7 +773,6 @@ test("Frame distinguishes an explicit plan from incidental documents while keepi
           ctx,
           "precomputed",
           input(found, kind),
-          [],
           { ...recorded, ...origin },
         );
         expect(spec.task).toContain(text);
@@ -789,7 +799,6 @@ test("Frame sees the full list and exclusions, and refuses ambiguous, missing or
           ctx,
           "precomputed",
           { ...view(), snapshot: { ...snapshot, sources: [context] } },
-          [],
           stated(ctx.cycleId, texts, exclusion),
         );
       }),

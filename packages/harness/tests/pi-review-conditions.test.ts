@@ -2238,7 +2238,7 @@ test("local and incoming defects use the stated request, including unselected li
   for (const task of checks(split)) {
     expect(task).toContain(
       task.includes(rejected)
-        ? "D1 from [Plan 1]"
+        ? `D1 [Plan 1] ${STATED[1]}`
         : `Requested D1: [Plan 1] ${STATED[1]}`,
     );
     expect(task).toContain(`Requested D2: [Plan 2] ${guest}`);

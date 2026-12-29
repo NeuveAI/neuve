@@ -1,6 +1,6 @@
 import { posix } from "node:path";
 import { z } from "zod";
-import { estimateTokens } from "./budget.ts";
+import { estimateTokens, TOOL_RESULT_BYTES } from "./budget.ts";
 import { maskText } from "./masking.ts";
 import { rowText } from "./readings/reading.ts";
 import type { ManifestHunk, RangeManifest } from "./manifest.ts";
@@ -239,10 +239,7 @@ const entryLine = (entry: MapManifest["entries"][number]) => {
   );
   return `${entry.id} ${safe(entry.path)} ${entry.rolledUp ? `${files.length} files ${["A", "M", "D", "R", "T"].map((s) => `${s}${files.filter((f) => f.status === s).length}`).join(" ")}` : (files[0]?.status ?? "")} ${files.some((f) => f.binary) ? "binary " : ""}+${added} -${deleted} h${files.reduce((n, f) => n + f.hunkIds.length, 0)}${contexts.length ? ` · ${contexts.map((c) => safe(c, CONTEXT_CHARS)).join("; ")}` : ""}${tags.length ? ` [${tags.join(",")}]` : ""}`;
 };
-/**
- * Show the signed changes only when every file fits. A partial excerpt could hide the
- * file that implements a condition. Count the path and context allowance in UTF-8 bytes.
- */
+/** Map can read one lookup's worth of changed lines. Keep every file or just the inventory. */
 export const renderMapManifest = (
   m: MapManifest,
   hunks?: ReadonlyMap<string, ManifestHunk>,
@@ -253,43 +250,21 @@ export const renderMapManifest = (
   ];
   const inventory = lines.join("\n");
   if (!hunks) return inventory;
-  const allowance = PATH_CHARS + CONTEXTS * CONTEXT_CHARS;
+  let remaining = TOOL_RESULT_BYTES;
   for (const [i, entry] of m.entries.entries()) {
     const file = entry.files[0];
-    if (!file || entry.rolledUp || entry.files.length !== 1 || file.binary)
-      return inventory;
-    let line = lines[i]!,
-      added = 0,
-      deleted = 0;
+    if (!file || entry.rolledUp) return inventory;
     for (const id of file.hunkIds) {
       const hunk = hunks.get(id);
-      if (
-        hunk?.kind !== "text" ||
-        hunk.path !== entry.path ||
-        !hunk.text.startsWith("@@ ")
-      )
-        return inventory;
+      if (hunk?.kind !== "text" || hunk.path !== entry.path) return inventory;
       for (const row of hunk.text.split("\n")) {
-        if (row[0] === "+") added++;
-        else if (row[0] === "-") deleted++;
-        else continue;
-        if (
-          row.length > allowance ||
-          row.includes("\0") ||
-          rowText(row) !== row
-        )
-          return inventory;
-        line += "\n" + row[0] + maskText(row.slice(1));
-        if (Buffer.byteLength(line) > allowance) return inventory;
+        if (row[0] !== "+" && row[0] !== "-") continue;
+        const change = "\n" + row[0] + rowText(maskText(row.slice(1)));
+        remaining -= Buffer.byteLength(change);
+        if (remaining < 0) return inventory;
+        lines[i] += change;
       }
     }
-    if (
-      (!added && !deleted) ||
-      added !== file.added ||
-      deleted !== file.deleted
-    )
-      return inventory;
-    lines[i] = line;
   }
   const rendered = lines.join("\n");
   return estimateTokens(Buffer.byteLength(rendered)) <= MAP_MANIFEST_TOKENS
