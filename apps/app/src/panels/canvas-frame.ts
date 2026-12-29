@@ -75,9 +75,11 @@ function connect(port: MessagePort) {
 	/** What everyone had when the pointer, and when a key, went down, with what was changed here since, until it is lifted. */
 	const began = new Map<"pointer" | "key", Panel["state"]>();
 	// A value put back to where it began, or to what everyone has, is no longer tried, so that others' changes show.
+	// Nor is one that everyone's state cannot take now: it would come back with the value it was tried on.
 	const preview = (ops: RequestedOp[]) => {
+		const now = store.get(held);
 		// A state the ops cannot be made on, as it is from before the value was added, comes back as the same object.
-		const back = [store.get(held), ...began.values()].some((state) => applied(state, ops) !== state && equal(applied(state, ops), state));
+		const back = equal(applied(now, ops), now) || [...began.values()].some((state) => applied(state, ops) !== state && equal(applied(state, ops), state));
 		if (!archived) store.set(tried, back ? [] : ops);
 	};
 	const change = (text: string, ops: RequestedOp[]) => {

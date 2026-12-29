@@ -214,7 +214,8 @@ describeAce("A live canvas", (use, ace) => {
 			await first.wait("a value tried by touch", async () => (await first.count(`${size} GB`)) === 0);
 			await raise();
 			await touch("touchStart", x + 60, x);
-			await touch("touchMove", x, x);
+			await first.tab.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [{ x, y: y + 200, id: 1 }] });
+			await touch("touchMove", x);
 			await touch("touchEnd");
 			await first.text(`${size} GB`);
 			await second.tab.front();
@@ -322,7 +323,13 @@ describeAce("A live canvas", (use, ace) => {
 		await mouse("mousePressed", x);
 		await mouse("mouseMoved", x + 20);
 		await page.text("Dot at 1");
-		await mouse("mouseReleased", x + 20);
+		// A move made while it is removed does not come back with it.
+		await step("Undo");
+		await page.text("No dot");
+		await mouse("mouseMoved", x + 30);
+		await step("Redo");
+		await page.text("Dot at 0");
+		await mouse("mouseReleased", x + 30);
 
 		const data = { items: [{ mimeType: "text/uri-list", data: new URL("/elsewhere", ace().url).href }], dragOperationsMask: 1 };
 		for (const type of ["dragEnter", "dragOver", "drop"])
