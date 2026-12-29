@@ -75,6 +75,8 @@ function connect(port: MessagePort) {
 	let pressed = false;
 	/** Escape gave up a press, or what a held key tried. Nothing it asks for is taken until it is lifted or another begins. */
 	let givenUp = false;
+	/** The key last pressed, whose release alone ends what keys try. None once Escape or another window has ended it. */
+	let keyHeld: string | undefined;
 	/** What everyone had when this window began trying. */
 	let began: Panel["state"] | undefined;
 	const show = (ops: RequestedOp[]) => {
@@ -98,6 +100,7 @@ function connect(port: MessagePort) {
 	let lifting = false;
 	const lifted = () => {
 		if (!lifting) return;
+		if (givenUp) keyHeld = undefined;
 		lifting = pressed = givenUp = false;
 		if (!writing()) show([]);
 	};
@@ -131,9 +134,9 @@ function connect(port: MessagePort) {
 	};
 
 	addEventListener("pointerdown", ({ pointerType }) => {
+		lifting ||= givenUp;
 		lifted();
 		pressed = true;
-		givenUp = false;
 		// A drawing may prevent the focus a press brings, and Escape must reach it. A finger's focus would close the keyboard under it.
 		if (pointerType !== "touch") window.focus();
 	}, true);
@@ -141,21 +144,25 @@ function connect(port: MessagePort) {
 	// A frame can miss a release outside it. The pointer then comes back with no button held.
 	addEventListener("pointermove", ({ buttons }) => pressed && !buttons && lift(), true);
 	// Another window or the menu a press opens can take its release.
-	for (const type of ["blur", "contextmenu"]) addEventListener(type, lift);
-	// The key given up may be let go before Escape or after it, and Escape's own release records nothing.
-	addEventListener("keyup", ({ key }) => {
-		if (pressed || givenUp && key === "Escape") return;
-		givenUp ||= key === "Escape";
+	for (const type of ["blur", "contextmenu"]) addEventListener(type, () => {
+		keyHeld = undefined;
+		lift();
+	});
+	addEventListener("keyup", ({ key, code }) => {
+		// macOS reports no release of a key while Command is held, so Command's own stands for it.
+		if (pressed || keyHeld !== undefined && keyHeld !== code && key !== "Meta") return;
+		givenUp ||= keyHeld === undefined;
 		lift();
 	}, true);
-	addEventListener("keydown", ({ key, isComposing, repeat }) => {
+	addEventListener("keydown", ({ key, code, isComposing, repeat }) => {
 		lifted();
-		if (key !== "Escape" || isComposing) {
+		if (key === "Escape" && !isComposing) {
+			givenUp ||= pressed || !!began && !writing();
+			show([]);
+		} else if (!/^(Shift|Alt|Control|Meta)/.test(key)) {
+			keyHeld = code;
 			givenUp &&= pressed || repeat;
-			return;
 		}
-		givenUp ||= pressed || !!began && !writing();
-		show([]);
 	}, true);
 	document.addEventListener("dragover", refuseLink);
 	body.addEventListener("pointerover", ({ target }) => {

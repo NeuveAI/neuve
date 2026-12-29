@@ -349,6 +349,7 @@ describeAce("A live canvas", (use, ace) => {
 			const dot = (now) => [{ path: ["dots", "a"], now }];
 			const to = (now) => [{ path: ["dots", "a", "x"], now }];
 			const floor = (now) => [{ path: ["floor"], now }, { path: ["wave"], now: 0 }];
+			const wave = (now) => [{ path: ["wave"], now }];
 			const kept = React.useRef();
 			return h("div", null,
 				h("div", {
@@ -369,7 +370,11 @@ describeAce("A live canvas", (use, ace) => {
 					onPointerUp: () => state.dots.a && change("Moved the dot to " + state.dots.a.x, to(state.dots.a.x)),
 				}, state.dots.a ? "Dot at " + state.dots.a.x : "No dot"),
 				h(Slider, { label: "Floor", value: state.floor, max: 64, onValueChange: (now) => preview(floor(now)), onValueCommit: (now) => change("Set the floor to " + now, floor(now)) }),
-				h("output", null, "Wave " + state.wave));
+				h("output", {
+					tabIndex: 0,
+					onKeyDown: ({ key }) => key === "ArrowRight" && preview(wave(state.wave + 1)),
+					onKeyUp: ({ key }) => key === "ArrowRight" && change("Raised the wave to " + state.wave, wave(state.wave)),
+				}, "Wave " + state.wave));
 		}`, "Target", { dots: {}, floor: 8, wave: 1 });
 		const { x, y } = await page.find("group", "Board");
 		const mouse = (type: string, to: number, at = y) => page.tab.send("Input.dispatchMouseEvent", { type, x: to, y: at, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1 });
@@ -479,6 +484,43 @@ describeAce("A live canvas", (use, ace) => {
 		await page.rest();
 		await page.text("Dot at 4");
 		for (const key of [escape, right]) await send("keyUp", key);
+		await page.rest();
+		await page.text("Dot at 4");
+		// A key let go after the keyboard was elsewhere records nothing.
+		await send("rawKeyDown", right);
+		await page.text("Dot at 5");
+		await page.press("textbox", "Message");
+		await page.text("Dot at 4");
+		for (const type of ["mousePressed", "mouseReleased"]) await mouse(type, x + 80);
+		await page.inside("Target", `document.querySelector("[role=group]").focus()`);
+		await page.rest();
+		await send("keyUp", right);
+		await page.rest();
+		await page.text("Dot at 4");
+
+		// Shift with an arrow is a bigger step, and either may be let go first. A Mac reports no arrow's release while Command is held.
+		const modifiers = Object.entries({ Shift: 16, Alt: 18, Control: 17, Meta: 91 }).map(([key, windowsVirtualKeyCode]) => ({ key, code: `${key}Left`, windowsVirtualKeyCode }));
+		for (const modifier of modifiers) {
+			await send("rawKeyDown", modifier);
+			await giveUp(4);
+			for (const key of [escape, modifier, right]) {
+				await send("keyUp", key);
+				await page.rest();
+				await page.text("Dot at 4");
+			}
+		}
+		await page.inside("Target", `document.querySelector("output[tabindex]").focus()`);
+		for (const [at, modifier] of modifiers.entries()) {
+			await send("rawKeyDown", right);
+			await page.text(`Wave ${at + 2}`);
+			await send("rawKeyDown", modifier);
+			await send("keyUp", modifier);
+			await page.rest();
+			await page.text(`Wave ${modifier.key === "Meta" ? at + 1 : at + 2}`);
+			await send("keyUp", right);
+			await page.rest();
+			await page.text(`Wave ${modifier.key === "Meta" ? at + 1 : at + 2}`);
+		}
 
 		const data = { items: [{ mimeType: "text/uri-list", data: new URL("/elsewhere", ace().url).href }], dragOperationsMask: 1 };
 		for (const type of ["dragEnter", "dragOver", "drop"])
