@@ -352,12 +352,14 @@ export class Page {
 	}
 
 	/**
-	 * What is wrong for a finger with each control shown `within` an element: under 44px, or something
-	 * else where a finger lands on it or at the middle of an edge of the 44px around that. A label that
-	 * presses its control is part of it. Not judged: a link in a sentence, what is inert, a container
-	 * that asks for a mouse's sizes, what its scroller can still bring into view, and what is in a shadow
-	 * root, as the emoji picker's buttons are. A control that takes no press now is judged by its size
-	 * only when the browser lets presses through it. Says so when nothing was left to judge.
+	 * What is wrong for a finger with each button, link, summary, select, switch, radio, checkbox, tab,
+	 * menu item and option shown `within` an element: under 44px, or something else where a finger lands
+	 * on it or at the middle of an edge of the 44px around that. A label that presses its control is part
+	 * of it. Judged by size alone: what its scroller can still bring into view, and a control that takes
+	 * no press now, when the browser lets presses through it. Not judged: a link in a sentence, what is
+	 * inert, and a container that asks for a mouse's sizes. Never looked at: text fields, sliders,
+	 * separators that resize, and anything in a frame, as in a live canvas, or in a shadow root, as in the
+	 * emoji picker. Says so when it found nothing wrong and nothing in view to judge.
 	 */
 	missed(within = "body"): Promise<string[]> {
 		return this.tab.evaluate(`(() => {
@@ -368,12 +370,14 @@ export class Page {
 					if ([...each.parentElement.childNodes].some((node) => node.nodeType === Node.TEXT_NODE && /\\p{L}/u.test(node.data))) return true;
 				return false;
 			};
+			// Chrome rounds how far a box scrolls, so within a pixel is as far.
+			const reaches = (room, over) => room >= 1 && over > 0 && over <= room + 1;
 			const scrolledOut = (each, { left, top, right, bottom }) => {
 				for (let inner = each; inner.parentElement && getComputedStyle(inner).position !== "fixed"; inner = inner.parentElement) {
 					const box = inner.parentElement, { overflowX, overflowY } = getComputedStyle(box), view = box.getBoundingClientRect();
-					// Scrolling never makes room for a finger in a view smaller than one. Chrome rounds the sizes but not the offsets.
-					if (/auto|scroll/.test(overflowX) && view.width >= FINGER && (left < view.left && box.scrollLeft >= 1 || right > view.right && box.scrollWidth - box.clientWidth - box.scrollLeft >= 1)) return true;
-					if (/auto|scroll/.test(overflowY) && view.height >= FINGER && (top < view.top && box.scrollTop >= 1 || bottom > view.bottom && box.scrollHeight - box.clientHeight - box.scrollTop >= 1)) return true;
+					// Scrolling never makes room for a finger in a view smaller than one.
+					if (/auto|scroll/.test(overflowX) && view.width >= FINGER && (reaches(box.scrollLeft, view.left - left) || reaches(box.scrollWidth - box.clientWidth - box.scrollLeft, right - view.right))) return true;
+					if (/auto|scroll/.test(overflowY) && view.height >= FINGER && (reaches(box.scrollTop, view.top - top) || reaches(box.scrollHeight - box.clientHeight - box.scrollTop, bottom - view.bottom))) return true;
 				}
 				return false;
 			};
@@ -385,10 +389,10 @@ export class Page {
 				const boxes = seen.map((part) => part.getBoundingClientRect());
 				const left = Math.min(...boxes.map((box) => box.left)), right = Math.max(...boxes.map((box) => box.right));
 				const top = Math.min(...boxes.map((box) => box.top)), bottom = Math.max(...boxes.map((box) => box.bottom));
+				const name = (each.ariaLabel || each.ariaLabelledByElements?.[0]?.textContent || seen.at(-1).innerText).trim().slice(0, 40) || each.localName;
+				if (right - left < FINGER || bottom - top < FINGER) return [name + " is " + Math.floor(right - left) + "×" + Math.floor(bottom - top)];
 				if (scrolledOut(each, { left, top, right, bottom })) return [];
 				judged++;
-				const name = (each.ariaLabel || each.ariaLabelledByElements?.[0]?.textContent || seen.at(-1).textContent).trim().slice(0, 40) || each.localName;
-				if (right - left < FINGER || bottom - top < FINGER) return [name + " is " + Math.floor(right - left) + "×" + Math.floor(bottom - top)];
 				// A control that takes no press now may let the point through to what is behind it.
 				if (each.matches(":disabled, [aria-disabled=true]") && getComputedStyle(each).pointerEvents === "none") return [];
 				const x = boxes[0].left + boxes[0].width / 2, y = boxes[0].top + boxes[0].height / 2, reach = FINGER / 2 - 1;
@@ -399,7 +403,7 @@ export class Page {
 					return pressed.includes(hit?.closest(controls + ", label")) ? [] : [name + " is covered at " + Math.round(atX - x) + "," + Math.round(atY - y) + " by " + (hit ? hit.closest("button, a, [data-slot]")?.ariaLabel || hit.className || hit.localName : "the window's edge")];
 				});
 			});
-			return judged ? wrong : ["Nothing to press in " + within];
+			return judged || wrong.length ? wrong : ["Nothing to press in " + within];
 		})()`);
 	}
 

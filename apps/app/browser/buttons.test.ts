@@ -13,7 +13,7 @@ const FINGER = 44;
 /** The space the chat leaves under each row. */
 const GAP = 4;
 
-const small = (...names: string[]) => names.map((name) => expect.stringMatching(new RegExp(`^${name}.* is \\d+×\\d+$`)));
+const small = (...names: string[]) => names.map((name) => expect.stringMatching(new RegExp(`^${name} is \\d+×\\d+$`)));
 /** What Ace keeps under 44px today, by name: beside the channel list, and in a window so narrow that it hides the list. */
 const SMALL = small("Channels", "Dashboard", "Dismiss", "Open account menu", "Team setup", "long", "other", "short");
 const SMALL_NARROW = small("Channels", "Dashboard", "Open account menu");
