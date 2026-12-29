@@ -369,7 +369,6 @@ export class Page {
 				return false;
 			};
 			const scrolledOut = (each, { left, top, right, bottom }) => {
-				if (right <= 0 || bottom <= 0 || left >= innerWidth || top >= innerHeight) return true;
 				for (let inner = each; inner.parentElement && getComputedStyle(inner).position !== "fixed"; inner = inner.parentElement) {
 					const box = inner.parentElement, { overflowX, overflowY } = getComputedStyle(box), view = box.getBoundingClientRect();
 					// Scrolling never makes room for a finger in a view smaller than one. Chrome rounds the sizes but not the offsets.
