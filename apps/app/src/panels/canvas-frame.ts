@@ -154,9 +154,10 @@ function connect(port: MessagePort) {
 		givenUp ||= keyHeld === undefined;
 		lift();
 	}, true);
-	addEventListener("keydown", ({ key, code, isComposing, repeat }) => {
+	addEventListener("keydown", ({ key, code, keyCode, isComposing, repeat }) => {
 		lifted();
-		if (key === "Escape" && !isComposing) {
+		// WebKit ends a composition before it reports the key that ended it, and only 229 still marks that key.
+		if (key === "Escape" && !isComposing && keyCode !== 229) {
 			givenUp ||= pressed || !!began && !writing();
 			show([]);
 		} else if (!/^(Shift|Alt|Control|Meta)/.test(key)) {

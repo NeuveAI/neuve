@@ -312,7 +312,12 @@ describeAce("A live canvas", (use, ace) => {
 		await page.key("End");
 		await page.type("Z");
 		await page.text("6, new, true, InesZ");
-		// Escape gives up the text, and what comes next counts though no key brings it, as from the emoji picker.
+		// The Escape that cancels an input method's composition leaves the text.
+		await page.tab.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 229 });
+		await page.tab.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+		await page.rest();
+		await page.text("6, new, true, InesZ");
+		// Escape alone gives up the text, and what comes next counts though no key brings it, as from the emoji picker.
 		await page.key("Escape");
 		await page.rest();
 		await page.text("6, new, true, Ines");
