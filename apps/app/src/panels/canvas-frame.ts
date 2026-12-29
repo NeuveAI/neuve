@@ -129,11 +129,15 @@ function connect(port: MessagePort) {
 		}
 	};
 
-	addEventListener("pointerdown", () => {
+	addEventListener("pointerdown", ({ pointerType }) => {
 		lifted();
 		press = "held";
+		// A drawing may prevent the focus a press brings, and Escape must reach it. A finger's focus would close the keyboard under it.
+		if (pointerType !== "touch") window.focus();
 	}, true);
-	for (const type of ["pointerup", "lostpointercapture"] as const) addEventListener(type, ({ isPrimary }) => isPrimary && lift(), true);
+	for (const type of ["pointerup", "pointercancel"] as const) addEventListener(type, ({ isPrimary }) => isPrimary && lift(), true);
+	// A frame can miss a release outside it. The pointer then comes back with no button held.
+	addEventListener("pointermove", ({ isPrimary, buttons }) => press && isPrimary && !buttons && lift(), true);
 	// Another window or the menu a press opens can take its release.
 	for (const type of ["blur", "contextmenu"]) addEventListener(type, lift);
 	addEventListener("keyup", () => press || lift(), true);

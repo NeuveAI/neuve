@@ -213,6 +213,8 @@ describeAce("A live canvas", (use, ace) => {
 			await raise();
 			await touch("touchStart", x + 60, x);
 			await first.tab.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [{ x, y: y + 200, id: 1 }] });
+			await first.rest();
+			expect(await first.count(`${size} GB`)).toBe(0);
 			await touch("touchMove", x);
 			await touch("touchEnd");
 			await first.text(`${size} GB`);
@@ -293,6 +295,21 @@ describeAce("A live canvas", (use, ace) => {
 		await page.tab.send("Input.dispatchKeyEvent", { type: "keyUp", ...right });
 		await page.press("button", "Undo");
 		await page.text("6, new, true, Ines");
+
+		// Chrome drags selected words itself after a moment, and cancels the press in place of its release.
+		const owner = await page.find("textbox", "Owner");
+		const word = owner.x - 145;
+		const mouse = (type: string, x: number, clickCount: number) => page.tab.send("Input.dispatchMouseEvent", { type, x, y: owner.y, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount });
+		for (const count of [1, 2]) for (const type of ["mousePressed", "mouseReleased"]) await mouse(type, word, count);
+		await Bun.sleep(500);
+		await mouse("mousePressed", word, 1);
+		await Bun.sleep(300);
+		for (const by of [10, 30, 60]) await mouse("mouseMoved", word + by, 0);
+		await mouse("mouseReleased", word + 60, 1);
+		await page.key("Escape");
+		await page.key("End");
+		await page.type("Z");
+		await page.text("6, new, true, InesZ");
 	}));
 
 	// Agents record every lift of what they draw, and try a second value beside the one a slider sets.
@@ -307,7 +324,10 @@ describeAce("A live canvas", (use, ace) => {
 			return h("div", null,
 				h("div", {
 					role: "group", "aria-label": "Board", style: { height: 200 },
-					onPointerDown: () => state.dots.a || change("Added a dot", dot({ x: 0 })),
+					onPointerDown: (event) => {
+						event.preventDefault();
+						if (!state.dots.a) change("Added a dot", dot({ x: 0 }));
+					},
 					onPointerMove: ({ buttons, currentTarget, nativeEvent }) => {
 						const x = Math.round((nativeEvent.offsetX - currentTarget.offsetWidth / 2) / 20);
 						if (buttons) preview(x > 5 ? dot() : to(x));
@@ -328,7 +348,8 @@ describeAce("A live canvas", (use, ace) => {
 		await page.text("No dot");
 		await mouse("mouseReleased", x + 200);
 		await page.text("Dot at 0");
-		// After Escape the hand is still down, and what it does until it lifts is not wanted.
+		// Escape gives up a drag though the keyboard was in the message box. What the hand does until it lifts is not wanted.
+		await page.press("textbox", "Message");
 		await mouse("mousePressed", x);
 		await mouse("mouseMoved", x + 20);
 		await page.text("Dot at 1");
@@ -339,6 +360,13 @@ describeAce("A live canvas", (use, ace) => {
 		await mouse("mousePressed", x);
 		await mouse("mouseMoved", x + 20);
 		await mouse("mouseReleased", x + 20);
+		await page.text("Dot at 1");
+		// The frame does not hear a release outside it, and the pointer comes back with no button held.
+		await mouse("mousePressed", x + 20);
+		await mouse("mouseMoved", x + 40);
+		await page.text("Dot at 2");
+		await mouse("mouseReleased", 1, 1);
+		await page.moveTo(x, y);
 		await page.text("Dot at 1");
 		await page.rest();
 		expect(await changes(page)).toEqual(["Moved the dot to 1", "Added a dot", "Built it"]);
