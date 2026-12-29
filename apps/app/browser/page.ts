@@ -49,6 +49,9 @@ const KEYS: Record<string, { code: string; key: string; windowsVirtualKeyCode: n
 };
 const CTRL = 2;
 
+/** What a person presses, by element and by role. The hidden copy of a control that a form keeps is not pressed. */
+const CONTROLS = ":is(button, [data-slot=button], summary, select, a[href], input:is([type=radio], [type=checkbox]), [role=button], [role=link], [role=switch], [role=radio], [role=checkbox], [role=tab], [role^=menuitem], [role=option]):not(input[aria-hidden=true])";
+
 /** How long a page must stay unchanged to count as at rest. */
 const REST_MS = 400;
 const WAIT_MS = 15_000;
@@ -346,6 +349,59 @@ export class Page {
 		await this.touch();
 		await this.tab.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y, force: 0.5 }] });
 		await this.tab.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+	}
+
+	/**
+	 * What is wrong for a finger with each control shown `within` an element: under 44px, or something
+	 * else where a finger lands on it or at the middle of an edge of the 44px around that. A label that
+	 * presses its control is part of it. Not judged: a link in a sentence, what is inert, a container
+	 * that asks for a mouse's sizes, and what is scrolled out of view. A control that takes no press now
+	 * is judged by its size only when the browser lets presses through it. Says so when nothing was
+	 * left to judge.
+	 */
+	missed(within = "body"): Promise<string[]> {
+		return this.tab.evaluate(`(() => {
+			const FINGER = 44, controls = ${JSON.stringify(CONTROLS)}, within = ${JSON.stringify(within)};
+			const shown = (each) => each.checkVisibility({ visibilityProperty: true, opacityProperty: true, contentVisibilityAuto: true });
+			const inSentence = (link) => {
+				for (let each = link; link.localName === "a" && getComputedStyle(each).display === "inline"; each = each.parentElement)
+					if ([...each.parentElement.childNodes].some((node) => node.nodeType === Node.TEXT_NODE && /\\p{L}/u.test(node.data))) return true;
+				return false;
+			};
+			const scrolledOut = (each, { left, top, right, bottom }) => {
+				if (right <= 0 || bottom <= 0 || left >= innerWidth || top >= innerHeight) return true;
+				for (let box = each.parentElement; box; box = box.parentElement) {
+					const { overflowX, overflowY } = getComputedStyle(box), view = box.getBoundingClientRect();
+					// Scrolling never brings all of a control into a view smaller than it, so that one is judged.
+					if (/auto|scroll/.test(overflowX) && right - left <= view.width && (left < view.left || right > view.right)) return true;
+					if (/auto|scroll/.test(overflowY) && bottom - top <= view.height && (top < view.top || bottom > view.bottom)) return true;
+				}
+				return false;
+			};
+			let judged = 0;
+			const wrong = [...document.querySelectorAll(":is(" + within + ") " + controls)].flatMap((each) => {
+				// A press on a select's label only moves the keyboard to it.
+				const pressed = [each, ...(each.localName === "select" ? [] : each.labels ?? [])], seen = pressed.filter(shown);
+				if (!seen.length || each.closest("[inert], [class*='--button-touch:0px']") || inSentence(each)) return [];
+				const boxes = seen.map((part) => part.getBoundingClientRect());
+				const left = Math.min(...boxes.map((box) => box.left)), right = Math.max(...boxes.map((box) => box.right));
+				const top = Math.min(...boxes.map((box) => box.top)), bottom = Math.max(...boxes.map((box) => box.bottom));
+				if (scrolledOut(each, { left, top, right, bottom })) return [];
+				judged++;
+				const name = (each.ariaLabel || each.ariaLabelledByElements?.[0]?.textContent || seen.at(-1).textContent).trim().slice(0, 40) || each.localName;
+				if (right - left < FINGER || bottom - top < FINGER) return [name + " is " + Math.round(right - left) + "×" + Math.round(bottom - top)];
+				// A control that takes no press now may let the point through to what is behind it.
+				if (each.matches(":disabled, [aria-disabled=true]") && getComputedStyle(each).pointerEvents === "none") return [];
+				const x = boxes[0].left + boxes[0].width / 2, y = boxes[0].top + boxes[0].height / 2, reach = FINGER / 2 - 1;
+				// A small control by the end of its label takes the finger further in.
+				const midX = Math.min(Math.max(x, left + FINGER / 2), right - FINGER / 2), midY = Math.min(Math.max(y, top + FINGER / 2), bottom - FINGER / 2);
+				return [[x, y], [midX - reach, midY], [midX + reach, midY], [midX, midY - reach], [midX, midY + reach]].flatMap(([atX, atY]) => {
+					const hit = document.elementFromPoint(atX, atY);
+					return pressed.includes(hit?.closest(controls + ", label")) ? [] : [name + " is covered at " + Math.round(atX - x) + "," + Math.round(atY - y) + " by " + (hit?.closest("button, a, [data-slot]")?.ariaLabel || hit?.className || hit?.localName)];
+				});
+			});
+			return judged ? wrong : ["Nothing to press in " + within];
+		})()`);
 	}
 
 	/** Moves the keyboard to an element, as Tab does. */

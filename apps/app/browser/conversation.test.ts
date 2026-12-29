@@ -674,17 +674,9 @@ describeAce("Ace's chat", (use, ace) => {
 		for (const width of [1280, 320]) {
 			await page.size(4000, width);
 			await page.rest();
-			expect(await page.tab.evaluate<string[]>(`[...document.querySelectorAll("[data-slot=scroll-view] button, [data-slot=scroll-view] summary")].flatMap((each) => {
-				if (!each.checkVisibility({ visibilityProperty: true, opacityProperty: true })) return [];
-				const { left, top, width, height } = each.getBoundingClientRect();
-				const name = each.ariaLabel || each.textContent.slice(0, 30);
-				if (width < 44 || height < 44) return [name + " is " + Math.round(width) + "×" + Math.round(height)];
-				const reach = 21, x = left + width / 2, y = top + height / 2;
-				return [[-reach, 0], [reach, 0], [0, -reach], [0, reach]].flatMap(([dx, dy]) => {
-					const hit = document.elementFromPoint(x + dx, y + dy);
-					return each.contains(hit) ? [] : [name + " is covered at " + dx + "," + dy + " by " + (hit?.ariaLabel || hit?.className)];
-				});
-			})`)).toEqual([]);
+			// What is scrolled out of view is not judged, so none of the chat may be.
+			expect(await page.tab.evaluate<boolean>("(({ scrollHeight, clientHeight }) => scrollHeight === clientHeight)(document.querySelector('[data-slot=scroll-view]'))")).toBe(true);
+			expect(await page.missed("[data-slot=scroll-view]")).toEqual([]);
 		}
 		await forget(page);
 	}));
