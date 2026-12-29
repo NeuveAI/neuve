@@ -800,13 +800,16 @@ function GroupView(props: GroupProps) {
 	let { turn, onRowEnter, onRowLeave, editable, onToolbarAction, onOpenChange } = props;
 	let state = frame(props);
 	let { uid, active, own, mine } = state;
+	// React reports no enter when what lay over a message was removed, so a move onto anything a message holds counts as one.
 	let enter = uid && onRowEnter
 		? ((e: MouseEvent<HTMLElement>) => {
 			let target = e.target;
 			let node = target instanceof Element
 				? target.closest<HTMLElement>("[data-message-id]")
 				: null;
-			onRowEnter(node?.dataset.messageId || uid);
+			// Only an enter falls back to the last message: moves also come from between messages, and React passes on those over a tooltip or popup drawn elsewhere.
+			let id = node?.dataset.messageId || (e.type === "mouseenter" ? uid : undefined);
+			if (id) onRowEnter(id);
 		})
 		: undefined;
 	let toolbar = (id: string, fit: number, sticky?: boolean) => {
@@ -836,6 +839,7 @@ function GroupView(props: GroupProps) {
 			className={cn("flex h-full", mine && "flex-row-reverse")}
 			style={{ gap: AVATAR_GAP, paddingInline: PAD }}
 			onMouseEnter={enter}
+			onMouseOver={enter}
 			onMouseLeave={onRowLeave}
 		>
 			<GroupAvatar props={props} state={state} />
@@ -988,7 +992,6 @@ function GroupTurn({ props, state, toolbar }: GroupRender & { toolbar: RowToolba
 		openGroups,
 		onToggleWorking,
 		onToggleGroup,
-		onRowEnter,
 		currentUser,
 		onReact,
 		onOpenChange,
@@ -1021,7 +1024,6 @@ function GroupTurn({ props, state, toolbar }: GroupRender & { toolbar: RowToolba
 					<div
 						data-message-id={turn.final.uid}
 						className="group/final relative"
-						onMouseEnter={onRowEnter && (() => onRowEnter(turn.final!.uid))}
 					>
 						{toolbar(turn.final.uid, content, true)}
 						<div className="flex flex-col" style={{ gap: REACTION_GAP }}>
@@ -1077,7 +1079,6 @@ function GroupRows({ props, state, toolbar }: GroupRender & { toolbar: RowToolba
 		unsent,
 		mentioned,
 		target,
-		onRowEnter,
 		currentUser,
 		onReact,
 		onOpenChange,
@@ -1139,7 +1140,6 @@ function GroupRows({ props, state, toolbar }: GroupRender & { toolbar: RowToolba
 							inlineSize: isBubble ? wide : undefined,
 							maxInlineSize: isBubble ? "100%" : undefined,
 						}}
-						onMouseEnter={onRowEnter && (() => onRowEnter(uid))}
 					>
 						{toolbar(uid, wide)}
 						<div
