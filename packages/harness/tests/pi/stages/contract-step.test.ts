@@ -1226,7 +1226,7 @@ for (const failure of ["terminal", "dead-stream"] as const) {
         expect(w.run.probes).toEqual([]);
         return;
       }
-      const result = await w.start(Date.now() + 250);
+      const result = await w.start();
       expect(result.status).toBe("failed");
       if (result.status === "failed")
         expect(result.error.detail).toMatchObject({
