@@ -23,15 +23,18 @@ import {
   PublishedPackets,
   Retention,
   mintUlid,
+  storeLocationIn as fixtureStore,
   sha256Hex,
   Blobs,
 } from "@neuve/records-core";
 import { AssessedSection } from "@neuve/records-schema";
+import * as ReviewScope from "../src/scope.ts";
 import { z } from "zod";
 import { testProof } from "../../records-core/tests/new-shape-support.ts";
 import type { AssessTestedAnswer } from "../src/readings/answers.ts";
 import { recordedLane, type RecordedEntry } from "../src/lane-rule.ts";
 import { describePacket } from "../src/packet-view.ts";
+import { ClaimStored } from "../src/readings/claims.ts";
 import { VERIFY_INPUT_CHARS } from "../src/verify.ts";
 import {
   runReview,
@@ -139,7 +142,7 @@ const answerer = (script: {
     | "drop"
     | "conflict"
     | "third-refutes"
-    | ((task: string) => "keep" | "drop" | "conflict");
+    | ((task: readonly string[]) => "keep" | "drop" | "conflict");
   readonly withoutResult?: string | undefined;
 }): Answer => {
   const turns = new Map<string, number>();
@@ -197,7 +200,7 @@ const answerer = (script: {
     )
       return submit("submit_verify", {
         decision: "keep",
-        reason: "The empty input exits on line two.",
+        reason: "The guard exits on line two for the reported input.",
       });
     if (agent.startsWith("verify.claim."))
       return submit("submit_verify", {
@@ -206,7 +209,7 @@ const answerer = (script: {
           resultsOf(
             _messages,
             typeof script.decision === "function"
-              ? script.decision(textOf(_messages))
+              ? script.decision(linesOf(_messages))
               : script.decision,
             script.withoutResult,
           ),
@@ -286,18 +289,7 @@ test("a review judges its cycle's recorded conditions by id, and proof counts on
           branch: undefined,
           actor,
           occurredAt: new Date().toISOString(),
-          stated: {
-            conditions: STATED.map((text) => ({
-              text,
-              source: "checklist" as const,
-              sourceRef: {
-                path: "plan.md",
-                section: "Done when",
-                sectionId: null,
-              },
-            })),
-            outOfScope: [],
-          },
+          stated: await pinPlans(records, cycleId, input, checklist(STATED)),
         }),
       );
       await run(Log.append([opening]));
@@ -352,11 +344,12 @@ test("a review judges its cycle's recorded conditions by id, and proof counts on
       return input.config;
     },
     answer: answerer({
-      // The model states the goal alone; its own rows would be ignored.
       frame: {
         goal: "Greet the caller by name",
         stratum: "nothing",
         sourceIds: [],
+        selected: [1, 2, 3, 4, 5],
+        outside: [],
       },
       linked: ["D1", "D2", "D3"],
       // Assess can cite an observation without putting it in the requirement's proof list.
@@ -434,7 +427,7 @@ test("a review judges its cycle's recorded conditions by id, and proof counts on
   const frame = result.log.read().find((row) => row.type === "frame.result");
   expect(frame?.["doneWhen"]).toEqual(STATED.slice(0, 5));
 
-  // Frame is asked once, for the goal: recording the conditions adds no model call.
+  // Choosing conditions must not add another model call.
   expect(callsOf(result)["frame"]).toBe(1);
 
   // Only a request made from the stored answer can show which observations reached Verify.
@@ -448,18 +441,23 @@ test("a review judges its cycle's recorded conditions by id, and proof counts on
   // Verify sees each observation once. The proposal and recorder's conclusions stay
   // with the reading and the recorded proof, outside the question it must decide.
   const reading = "The function returns the name in the greeting.";
-  expect(task).toContain(JSON.stringify({ path: "src/greet.ts", row: "D1" }));
+  expect(task).toContain("src/greet.ts\nD1 " + STATED[0]);
   expect(task).not.toContain(reading);
-  for (const [name, kind] of [
+  const checksByName = [
     ["name-test", "test-run"],
     ["name-types", "static-analysis"],
     ["name-log", "log"],
     ["name-screen", "screenshot"],
     ["name-trace", "telemetry"],
-  ] as const) {
-    expect(task).toContain(proofs[name]!);
-    expect(task).toContain(`"kind":"${kind}"`);
-    expect(task).toContain(`Check ${name}`);
+  ] as const;
+  const ordered = checksByName.toSorted(([a], [b]) =>
+    proofs[a]!.localeCompare(proofs[b]!),
+  );
+  for (const [name, kind] of ordered) {
+    expect(task).not.toContain(proofs[name]!);
+    expect(
+      task.split(kind + "\nRequirement: Check " + name + "\nArtefact:\n"),
+    ).toHaveLength(2);
     expect(task).not.toContain(`${name}: the check passed.`);
     expect(task).toContain(
       name === "name-log" || name === "name-screen"
@@ -467,21 +465,13 @@ test("a review judges its cycle's recorded conditions by id, and proof counts on
         : `${name} ok`,
     );
   }
-  const offered = [
-    "name-test",
-    "name-types",
-    "name-log",
-    "name-screen",
-    "name-trace",
-  ]
-    .map((name) => proofs[name]!)
-    .sort();
-  const positions = offered.map((id) => task.indexOf(id));
+  const offered = ordered.map(([name]) => proofs[name]!);
+  const positions = ordered.map(([name]) => task.indexOf("Check " + name));
   expect(positions).toEqual(positions.toSorted((a, b) => a - b));
-  for (const id of offered) expect(task.split(id)).toHaveLength(2);
   expect(task).not.toContain("name-log ok");
   expect(task).not.toContain("name-screen ok");
-  expect(task).not.toContain(proofs["exit-test"]!);
+  expect(task).not.toContain("Check exit-test");
+  expect(task).not.toContain("exit-test ok");
   keep("met-check.json", checks);
   const rows = await publishedRows(result);
   const row = (handle: string) => rows.find((entry) => entry["row"] === handle);
@@ -634,14 +624,12 @@ test("a met row that cites proof recorded for another condition is refused", asy
           branch: undefined,
           actor,
           occurredAt: new Date().toISOString(),
-          stated: {
-            conditions: STATED.slice(0, 2).map((text) => ({
-              text,
-              source: "checklist" as const,
-              sourceRef: null,
-            })),
-            outOfScope: [],
-          },
+          stated: await pinPlans(
+            records,
+            cycleId,
+            input,
+            checklist(STATED.slice(0, 2)),
+          ),
         }),
       );
       await run(Log.append([opening]));
@@ -682,6 +670,8 @@ test("a met row that cites proof recorded for another condition is refused", asy
         goal: "Greet the caller by name",
         stratum: "nothing",
         sourceIds: [],
+        selected: [1, 2],
+        outside: [],
       },
       linked: ["D1", "D2"],
       // The model claims the first condition met on the second condition's two records.
@@ -772,6 +762,8 @@ test("a fallback packet accounts for conditions without claiming any was met", a
         goal: "Greet the caller by name",
         stratum: "nothing",
         sourceIds: [],
+        selected: [1, 2, 3, 4, 5],
+        outside: [],
       },
       linked: ["D1"],
       rows: () => [],
@@ -1010,12 +1002,67 @@ test("a cycle that opened with no condition records what its first review inferr
 
 const BRANCH = "feature/greeting";
 
+const planSource = { stratum: "plan-or-ticket-at-base", sourceIds: ["S1"] };
+
+const checklist = (lines: readonly string[]) => ({
+  "plan.md": ["## Done when", ...lines.map((line) => "- " + line)].join("\n"),
+});
+
+/** Keep the same source that stated the lines, as a named read does at cycle opening. */
+const pinPlans = async (
+  records: Records,
+  cycleId: string,
+  at: { readonly repository: string; readonly baseOid: string },
+  plans: Record<string, string>,
+) => {
+  const run = runIn(records);
+  const files = Object.values(plans).map((text, i) => {
+    const file = join(at.repository, "..", "source-" + i + ".md");
+    writeFileSync(file, text);
+    return file;
+  });
+  const read = await run(
+    ReviewScope.readLocalScope(
+      at.repository,
+      at.baseOid,
+      files,
+      false,
+      Object.keys(plans),
+    ),
+  );
+  const payload = await run(
+    ReviewScope.keepLocalScope(
+      { location: fixtureStore(join(at.repository, "..", "store")), cycleId },
+      read,
+      () => {},
+    ),
+  );
+  await run(
+    Log.append([
+      {
+        id: mintUlid(),
+        kind: "cycle.local-scope-selected@1",
+        idempotencyKey: `cycle.local-scope:${cycleId}`,
+        actor,
+        occurredAt: new Date().toISOString(),
+        attribution: { cycleId },
+        payload,
+      },
+    ]),
+  );
+  return ReviewScope.statedScope(read);
+};
+
 /** A cycle on `BRANCH` as a read or a review request opens it: its opening and its conditions. */
 const openOnBranch = async (
   records: Records,
   cycleId: string,
-  at: { readonly baseOid: string; readonly headOid: string },
-  stated: ReadonlyArray<string>,
+  at: {
+    readonly baseOid: string;
+    readonly headOid: string;
+    readonly repository: string;
+  },
+  stated: ReadonlyArray<string> | Conditions.StatedScope,
   branch = BRANCH,
 ) => {
   const run = runIn(records);
@@ -1026,14 +1073,12 @@ const openOnBranch = async (
       branch,
       actor,
       occurredAt,
-      stated: {
-        conditions: stated.map((text) => ({
-          text,
-          source: "checklist" as const,
-          sourceRef: { path: "plan.md", section: "Done when", sectionId: null },
-        })),
-        outOfScope: [],
-      },
+      stated:
+        "conditions" in stated
+          ? stated
+          : stated.length
+            ? await pinPlans(records, cycleId, at, checklist(stated))
+            : undefined,
     }),
   );
   await run(
@@ -1060,12 +1105,13 @@ const openOnBranch = async (
 
 /**
  * A scripted model. Frame infers `inferred` as its conditions where it is asked for rows, and
- * states the goal alone where it is given them; each Frame task is kept in `frameTasks`. Map puts each file in its own group linking the
+ * selects the stated conditions otherwise. Each Frame task is kept in `frameTasks`. Map puts each file in its own group linking the
  * rows `links` names for its path, none for a file it does not name. Each file's Lane review
  * answers exactly the rows that file was given: met, citing the records, for a row whose words and
  * file a `met` entry names, no evidence otherwise.
  */
 const carryAnswerer = (script: {
+  readonly namedPlan?: boolean;
   readonly inferred?: string | ReadonlyArray<string>;
   readonly assessment?: () => Args;
   readonly frameTasks?: Array<string>;
@@ -1091,10 +1137,11 @@ const carryAnswerer = (script: {
       script.frameTasks?.push(JSON.stringify(messages));
       return submit("submit_frame", {
         goal: "Greet the caller by name",
-        stratum: "nothing",
-        sourceIds: [],
+        ...(script.namedPlan
+          ? planSource
+          : { stratum: "nothing", sourceIds: [] }),
         ...(script.inferred === undefined
-          ? {}
+          ? { selected: [1, 2], outside: [] }
           : {
               doneWhen: (typeof script.inferred === "string"
                 ? [script.inferred]
@@ -1246,6 +1293,1067 @@ const recordProof = async (
     )
   ).id;
 
+const greetingAssessment = () => ({
+  classes: [
+    { S: [1], c: "l", v: "e", F: [0], R: [0], person: null, gaps: null },
+  ],
+  factors: [{ f: "impact", t: "Greeting output changed.", cites: ["1n3"] }],
+  requirements: [
+    {
+      t: "A named caller receives a greeting.",
+      kinds: ["test-run"],
+      cites: ["1n3"],
+      testedBy: [],
+      testable: true,
+      untested: "",
+      proof: [],
+    },
+  ],
+  impact: [
+    {
+      s: 1,
+      effect: "changed",
+      t: "The exit now depends on the name.",
+      cites: ["1n2"],
+    },
+  ],
+});
+
+// A later priority can displace an early row. Only a full review shows whose proof and
+// judgment survive when a later cycle must recover that priority from the original plan.
+test("the seventh stated condition carries its own proof to Verify and publication", async () => {
+  const origin = mintUlid();
+  const cycleId = mintUlid();
+  const priority = "Keep the seventh check even if the fifth has to wait.";
+  const lines = [...STATED.slice(1), STATED[0]!];
+  let records: Records | undefined;
+  let ids: ReadonlyArray<string> = [];
+  const cites: string[] = [];
+  const result = await runReview({
+    directory: join(directory, "priority"),
+    base,
+    head,
+    message: "Update the changelog",
+    cycleId,
+    configure: async (input) => {
+      records = input.records as unknown as Records;
+      const stated = await pinPlans(records, origin, input, {
+        "plan.md": priority + "\n" + checklist(lines)["plan.md"],
+      });
+      ids = await openOnBranch(records, origin, input, stated);
+      await openOnBranch(records, cycleId, input, []);
+      for (const kind of ["test-run", "static-analysis"] as const)
+        cites.push(
+          await recordProof(
+            records,
+            input,
+            input.headOid,
+            kind,
+            ids[6]!,
+            "src/greet.ts",
+          ),
+        );
+      return input.config;
+    },
+    answer: answerer({
+      frame: {
+        goal: "Greet the caller by name",
+        stratum: "nothing",
+        sourceIds: [],
+        selected: [7, 1, 2, 3, 4],
+        outside: [6],
+      },
+      linked: ["D1", "D2", "D3", "D4", "D5"],
+      assessment: greetingAssessment,
+      rows: () => [
+        ...["D1", "D2", "D3", "D4"].map((row) => ({
+          row,
+          reading: "",
+          status: "no-evidence",
+          cites: [],
+        })),
+        {
+          row: "D5",
+          reading: "The greeting prints the name.",
+          status: "met",
+          cites,
+        },
+      ],
+    }),
+  });
+  expect(result.outcome.status).toBe("completed");
+  expect(callsOf(result)["frame"]).toBe(1);
+  const task = (agent: string) =>
+    linesOf(
+      result.sent.find((call) => call.agent.startsWith(agent))!.messages,
+    ).join("\n");
+  expect(task("frame")).toContain(priority);
+  expect(task("frame")).toContain('kind=\\"carried-scope\\"');
+  expect(task("frame")).not.toContain("plan.md");
+  expect(task("frame")).not.toContain("S1 working-file");
+  expect(task("frame")).toContain(lines[6]!);
+  expect(task("map")).toContain(lines[6]!);
+  expect(task("assess.")).not.toContain(lines[6]!);
+  expect(task("lane-review.")).toContain(`D5 ${lines[6]}`);
+  expect(task("lane-review.")).not.toContain("No conditions were selected");
+  const check = task("verify.claim.");
+  expect(check).toContain("src/greet.ts\nD5 " + lines[6]);
+  expect(check).toContain(priority);
+  // A deferred line can qualify the seventh. It is context only, never the claim or its proof.
+  const deferred = "Requested beyond the limit: " + lines[4];
+  expect(check).toContain(deferred);
+  expect(check.replace(deferred, "")).not.toContain(lines[4]!);
+  expect(check).not.toContain(ids[4]!);
+  expect(check).toContain("Outside this part: " + lines[5]);
+  expect(check.split(lines[6]!)).toHaveLength(2);
+  for (const kind of ["test-run", "static-analysis"])
+    expect(check).toContain(
+      kind + " ok at " + result.manifest.range.headOid + " for " + ids[6],
+    );
+  const packet = await runIn(records!)(PublishedPackets.readStanding(cycleId));
+  expect(describePacket(packet!).join("\n")).toContain(
+    "A named caller receives a greeting.",
+  );
+  const rows = packet?.conditions?.rows;
+  expect(rows?.map(({ conditionId }) => conditionId)).toEqual([...ids]);
+  expect(rows?.[4]?.gaps).toMatchObject([{ reason: "past-the-limit" }]);
+  expect(rows?.[5]?.gaps).toMatchObject([{ reason: "no-frame-row" }]);
+  expect(rows?.[6]?.units).toMatchObject([
+    {
+      status: "met",
+      proofIds: [...cites].sort(),
+      inspections: cites
+        .toSorted()
+        .map((proofId) => ({ proofId, status: "inspected" })),
+    },
+  ]);
+  const judged = judgedRows(result);
+  expect(judged[4]?.["why"]).toBe("past-the-limit");
+  expect(judged[5]?.["why"]).toBe("no-frame-row");
+  expect(judged[6]).toMatchObject({
+    conditionId: ids[6],
+    row: "D5",
+    overall: { status: "met" },
+  });
+  keep("priority.json", { ids, cites, rows, judged });
+}, 120_000);
+
+// A branch can keep a condition and both observations while the written assignment changes.
+test.each([
+  ["inferred", "exclusion"],
+  ["inferred", "assignment"],
+  ["stated", "exclusion"],
+  ["stated", "assignment"],
+  ["stated", "assignment across headings"],
+] as const)(
+  "the %s condition follows the latest written %s",
+  async (basis, change) => {
+    const stated = basis === "stated";
+    const exclusion = change === "exclusion";
+    const repeated = change === "assignment across headings";
+    const headings = repeated
+      ? ["Acceptance for local callers", "Acceptance for hosted callers"]
+      : ["Done when"];
+    const list = headings
+      .map((heading) => "\n## " + heading + "\n- " + STATED[0])
+      .join("");
+    const [first, next] = exclusion
+      ? ["Hosted callers.", "Local callers."]
+      : ["Local callers only.", "Hosted callers only."];
+    const cycles = [first, next, stated ? undefined : next];
+    const cites: string[] = [];
+    const checks: string[][] = [];
+    let id: unknown;
+    let range: { baseOid: string; headOid: string } | undefined;
+    for (const [i, subject] of cycles.entries()) {
+      const cycleId = mintUlid();
+      const file = !stated && i === 2 ? "renamed.md" : "plan.md";
+      const folder = repeated && i ? "/other/" : "/private/";
+      const result = await runReview({
+        directory: join(directory, basis + "-" + change),
+        session: cycleId + ".sqlite",
+        cycleId,
+        base,
+        head,
+        ...(range ? { range } : {}),
+        message: "Greet the caller by name.",
+        configure: async (input) => {
+          const records = input.records as unknown as Records;
+          const plan =
+            subject === undefined
+              ? []
+              : await pinPlans(records, cycleId, input, {
+                  [folder + file]:
+                    "# Request digest\n" +
+                    (exclusion ? "## Out of scope\n- " : "") +
+                    subject +
+                    (stated && !i ? list : ""),
+                });
+          await openOnBranch(records, cycleId, input, plan);
+          if (!cites.length)
+            for (const kind of ["test-run", "log"] as const)
+              cites.push(
+                await recordProof(
+                  records,
+                  input,
+                  input.headOid,
+                  kind,
+                  "",
+                  "src/greet.ts",
+                  STATED[0],
+                  kind === "test-run"
+                    ? "PASS local command greets Ada"
+                    : "local command printed Hi Ada",
+                ),
+              );
+          return input.config;
+        },
+        answer: answerer({
+          frame: {
+            goal: "Greet the caller by name",
+            ...(stated && subject !== undefined
+              ? planSource
+              : { stratum: "nothing", sourceIds: [] }),
+            ...(stated
+              ? { selected: [1], outside: [] }
+              : {
+                  doneWhen: [
+                    { text: STATED[0]!, candidateId: null, sectionId: null },
+                  ],
+                }),
+          },
+          linked: ["D1"],
+          assessment: greetingAssessment,
+          rows: () => [greetingRow("D1", cites)],
+          verify: (messages) => {
+            checks.push(linesOf(messages));
+            const results = resultsOf(messages);
+            return textOf(messages).includes(next)
+              ? results.map(() => ({ outcome: "unobserved", excerpt: "" }))
+              : results;
+          },
+        }),
+      });
+      expect(result.outcome.status).toBe("completed");
+      range = result.manifest.range;
+      const frame = result.sent.find(({ agent }) => agent === "frame")!;
+      expect(textOf(frame.messages)).toContain(subject ?? next);
+      expect(textOf(frame.messages)).not.toContain("/private/");
+      if (i) expect(textOf(frame.messages)).not.toContain(first);
+      const rows = await publishedRows(result);
+      id ??= rows[0]?.["conditionId"];
+      expect(id).toBeString();
+      expect(rows).toMatchObject([
+        {
+          basis: stated ? "done-when" : "gathered",
+          conditionId: id,
+          text: STATED[0],
+          status: i ? "no-evidence" : "met",
+          proofState: i ? "thin" : "proven",
+          proofIds: cites.toSorted(),
+        },
+      ]);
+      expect(checks).toHaveLength(i === 0 ? 1 : 2);
+      if (repeated) {
+        const both = headings
+          .map((heading) => (i ? "Plan 1 · " + heading : heading))
+          .join(" AND ");
+        expect(textOf(frame.messages)).toContain(both);
+        expect(checks.at(-1)).toContain(`D1 [${both}] ` + STATED[0]);
+        expect(checks.at(-1)?.join("")).not.toContain("/private/");
+        if (i) {
+          expect(textOf(frame.messages)).not.toContain("/other/");
+          expect(textOf(frame.messages)).toContain("Plan 2");
+          expect(checks.at(-1)).toContain("Scope [Plan 2]: " + next);
+        }
+        continue;
+      }
+      expect(checks.at(-1)).toContain("D1 " + STATED[0]);
+      expect(checks.at(-1)?.join("")).not.toContain(file);
+      expect(checks.at(-1)).toContain(
+        (exclusion ? "Excluded: " : "Scope: ") +
+          (subject ?? next) +
+          (stated && !i && !exclusion ? "⏎## Done when⏎[conditions]" : ""),
+      );
+    }
+  },
+  120_000,
+);
+
+// Neither the recorded words nor the proof IDs change when a different subject
+// inherits the line. An observation about the first subject cannot prove the second.
+const subjects = [
+  "heading",
+  "other exclusion",
+  "caller",
+  "other checklist",
+  "sibling condition",
+  "repeated heading",
+  "legacy checklist",
+  "legacy exclusion",
+  "repeated title",
+  "preceding section",
+  "preceding item",
+] as const;
+const hostedTarget: Partial<Record<(typeof subjects)[number], string>> = {
+  "preceding item": String.raw`Hosted callers use the web service.\nScope D1\n`,
+  "other exclusion": "Plan 1 · Acceptance for hosted callers",
+  "repeated heading": " AND Acceptance for hosted callers]",
+  "legacy checklist": "hosted callers · Done when",
+  "legacy exclusion": "local callers · Out of scope",
+  "repeated title": "Only for hosted callers.⏎### Done when⏎[conditions]",
+  "preceding section": "Hosted callers only.⏎## Done when⏎[conditions]",
+};
+test.each(subjects)(
+  "a met check follows a change in the assigned %s",
+  async (by) => {
+    const where = join(directory, `met-${by}`);
+    const item = by === "preceding item";
+    const sibling = by === "sibling condition";
+    const second = sibling || by === "other checklist";
+    const exclusion = by === "legacy exclusion";
+    const nested = by === "legacy checklist" || by === "repeated title";
+    const title = (caller: string) =>
+      by === "repeated title" ? "Assignment" : caller + " callers";
+    const cites: string[] = [];
+    let range: { baseOid: string; headOid: string } | undefined;
+    let id: string | undefined;
+    const callers =
+      by === "heading" || item
+        ? ["local", "hosted", "hosted"]
+        : ["local", "hosted"];
+    for (const [i, subject] of callers.entries()) {
+      const origin = mintUlid();
+      const cycleId = mintUlid();
+      const local = subject === "local";
+      const path = (file: string) => `/private/${file}.md`;
+      const assignment = `Check only the ${subject} callers.`;
+      const remaining = item
+        ? [
+            "Reject empty input.",
+            "Keep one line.",
+            "Add no trailing space.",
+            "Exit with code two.",
+          ]
+        : second
+          ? [sibling ? assignment : STATED[1]!]
+          : [];
+      const selected = item
+        ? [local ? 2 : 3, 4, 5, 6, 7]
+        : second
+          ? [1, 2]
+          : [1];
+      const linked = selected.map((_, n) => "D" + (n + 1));
+      const heading = nested
+        ? `${title(subject)} · Done when`
+        : by === "repeated heading"
+          ? "Acceptance for local callers"
+          : by === "heading" || by === "other exclusion"
+            ? `Acceptance for ${subject} callers`
+            : by === "preceding section" || item
+              ? "Greeting · Done when"
+              : undefined;
+      const added =
+        by === "repeated heading" && !local
+          ? "## Acceptance for hosted callers\n- " + STATED[0]
+          : "";
+      const result = await runReview({
+        directory: where,
+        session: `${cycleId}.sqlite`,
+        cycleId,
+        base,
+        head,
+        ...(range ? { range } : {}),
+        message: "Greet the caller specified by the plan.",
+        configure: async (input) => {
+          const records = input.records as unknown as Records;
+          const named = i === 2 && by === "heading" ? "renamed" : "plan";
+          const plans = {
+            [path(named)]: `## ${heading ?? "Done when"}\n- ${STATED[0]}`,
+          };
+          if (added) plans[path(named)] += "\n" + added;
+          // Only the list moves. The two descriptions and the recorded words stay fixed.
+          if (nested || exclusion) {
+            const list = exclusion
+              ? "### Out of scope\n- Changing the greeting."
+              : "### Done when\n- " + STATED[0];
+            const owner = exclusion ? (local ? "hosted" : "local") : subject;
+            const part = (caller: string) =>
+              `## ${title(caller)}\nOnly for ${caller} callers.` +
+              (caller === owner
+                ? "\n" + list
+                : by === "repeated title"
+                  ? "\n### Done when"
+                  : "");
+            plans[path(named)] = [
+              ...(exclusion ? [plans[path(named)]] : []),
+              part("local"),
+              part("hosted"),
+            ].join("\n");
+          }
+          // A sibling checklist can be assigned by position without any repeated heading.
+          if (by === "preceding section") {
+            const list = "## Done when\n- " + STATED[0];
+            const service = "## Web service\nHosted callers only.";
+            plans[path(named)] = [
+              "# Greeting",
+              "Only the client immediately above the checklist is in this release.",
+              "## Command line\nLocal callers only.",
+              ...(local ? [list, service] : [service, list]),
+            ].join("\n");
+          }
+          // The two callers are beyond the limit. Moving D1 leaves their relative order intact.
+          if (item) {
+            const service = "Hosted callers use the web service.";
+            const lines = [
+              "Local callers use the command line.",
+              ...(local ? [STATED[0]!, service] : [service, STATED[0]!]),
+              ...remaining,
+            ];
+            plans[path(named)] =
+              "# Greeting\nPrint the name only for the caller listed immediately before that condition.\n" +
+              checklist(lines)["plan.md"];
+          }
+          if (by === "other exclusion")
+            plans[path("notes")] =
+              `## ${local ? "Hosted" : "Local"} callers\n### Out of scope\n- Change the help page.`;
+          // A separate assignment can have the same basename as the checklist.
+          if (by === "caller") plans["/other/plan.md"] = assignment;
+          // Either another item or another checklist's heading can be the only assignment.
+          if (sibling) plans[path(named)] += "\n- " + assignment;
+          else if (second) {
+            plans[path(named)] =
+              "Use the caller specified by [the assignment](assignment.md).\n" +
+              plans[path(named)];
+            plans[path("assignment")] =
+              `# ${assignment}\n## Done when\n- ${STATED[1]}`;
+          }
+          const stated = await pinPlans(records, origin, input, plans);
+          // Earlier scope reads recorded just the checklist heading on each line.
+          if (by === "legacy checklist")
+            stated.conditions[0]!.sourceRef!.section = "Done when";
+          if (exclusion)
+            stated.outOfScope[0]!.sourceRef!.section = "Out of scope";
+          const ids = await openOnBranch(records, origin, input, stated);
+          const current = ids[selected[0]! - 1];
+          await openOnBranch(records, cycleId, input, []);
+          id ??= current;
+          expect(current).toBe(id);
+          if (!cites.length)
+            for (const kind of ["test-run", "log"] as const)
+              cites.push(
+                await recordProof(
+                  records,
+                  input,
+                  input.headOid,
+                  kind,
+                  current!,
+                  "src/greet.ts",
+                  undefined,
+                  kind === "test-run"
+                    ? "PASS local command greets Ada"
+                    : "local command printed Hi Ada",
+                ),
+              );
+          return input.config;
+        },
+        answer: answerer({
+          frame: {
+            goal: "Name the caller",
+            stratum: "nothing",
+            sourceIds: [],
+            selected,
+            outside: [],
+          },
+          linked,
+          assessment: greetingAssessment,
+          rows: () =>
+            linked.map((row) =>
+              greetingRow(row, row === "D1" ? cites : undefined),
+            ),
+          verify: (messages) => {
+            const results = resultsOf(messages);
+            // The other file's exclusion must not change the subject of D1.
+            const target = hostedTarget[by] ?? "hosted";
+            return textOf(messages).includes(target)
+              ? results.map(() => ({ excerpt: "", outcome: "unobserved" }))
+              : results;
+          },
+        }),
+      });
+      expect(result.outcome.status).toBe("completed");
+      range = result.manifest.range;
+      expect(await publishedRows(result)).toMatchObject([
+        {
+          conditionId: id,
+          text: STATED[0],
+          status: local ? "met" : "no-evidence",
+          proofState: local ? "proven" : "thin",
+          proofIds: cites.toSorted(),
+          inspections: cites
+            .toSorted()
+            .map((proofId) => ({ proofId, status: "inspected" })),
+        },
+        ...remaining.map((text) => ({ text, status: "no-evidence" })),
+      ]);
+      const sent = (name: string) =>
+        result.sent
+          .filter(({ agent }) => agent.startsWith(name))
+          .map(({ messages }) => linesOf(messages).join("\n"));
+      const label =
+        by === "other exclusion"
+          ? `Plan 1 · ${heading}`
+          : by === "other checklist" || by === "caller"
+            ? "Plan 1"
+            : (heading ?? "");
+      const subjectLabel = added
+        ? label + " AND Acceptance for hosted callers"
+        : label;
+      const assess = sent("assess.").join("");
+      if (label) expect(assess).not.toContain(label);
+      const checks = sent("verify.claim.");
+      expect(checks).toHaveLength(i === 2 ? 0 : 1);
+      if (i === 2) continue;
+      const task = checks[0]!;
+      const frame = sent("frame").join("");
+      if (label) {
+        expect(frame).toContain(label);
+        expect(sent("map").join("")).toContain(
+          String.raw`\"from\":\"${subjectLabel}\"`,
+        );
+        expect(sent("lane-review.").join("")).toContain(
+          `D1 [${subjectLabel}] ${STATED[0]}`,
+        );
+      }
+      if (exclusion) {
+        const excluded = `${local ? "hosted" : "local"} callers · Out of scope`;
+        expect(frame).toContain(excluded);
+        expect(task).toContain(excluded);
+      }
+      if (by === "repeated title") {
+        const placed = `Only for ${subject} callers.\n### Done when\n[conditions]`;
+        expect(frame).toContain(placed);
+        expect(task).toContain(placed.replaceAll("\n", "⏎"));
+      }
+      if (by === "preceding section" && i === 1) {
+        expect(frame).toContain(
+          "Hosted callers only.\n## Done when\n[conditions]",
+        );
+        expect(task.split(STATED[0]!)).toHaveLength(2);
+      }
+      if (item) {
+        const previous = local
+          ? "Local callers use the command line."
+          : "Hosted callers use the web service.";
+        expect(task).toContain(
+          `Requested beyond the limit: [${label}] ${previous}\nScope D1\n`,
+        );
+        expect(task.split(STATED[0]!)).toHaveLength(2);
+      }
+      if (added) {
+        expect(frame).toContain(added);
+        expect(assess).not.toContain("Acceptance for hosted callers");
+        expect(task).toContain(added.replace("\n", "⏎"));
+      }
+      if (by === "caller") {
+        expect(frame).toContain(assignment);
+        expect(frame).toContain("Plan 2");
+        expect(frame).not.toContain("/other/");
+        expect(assess).not.toContain(assignment);
+        expect(task).toContain("Scope [Plan 2]: " + assignment);
+        expect(task).not.toContain("/other/");
+      }
+      if (second) {
+        expect(task).toContain(
+          sibling
+            ? "Scope D2: " + assignment
+            : `Scope D2: [Plan 2 · ${assignment} · Done when] ${STATED[1]}`,
+        );
+        expect(task.split(assignment)).toHaveLength(2);
+        expect(assess).not.toContain(assignment);
+      }
+      if (by === "other exclusion")
+        expect(task).toContain(
+          `Excluded: [Plan 2 · ${local ? "Hosted" : "Local"} callers · Out of scope] Change the help page.`,
+        );
+      expect(task).toContain(
+        `src/greet.ts\nD1 ${subjectLabel ? `[${subjectLabel}] ` : ""}${STATED[0]}`,
+      );
+      expect(task).not.toContain("/private/");
+      if (by === "other exclusion") {
+        expect(task).not.toContain("Excluded: Change the help page.");
+        expect(task.split("Change the help page.")).toHaveLength(2);
+      } else expect(task).not.toContain("Change the help page.");
+      expect(task).toContain("PASS local command greets Ada");
+      expect(task).toContain("local command printed Hi Ada");
+    }
+  },
+  120_000,
+);
+
+// A shortened checklist item can hide a section or cite an excluded neighbour.
+// Check the section delivered to the reader against a plan opened through the scope reader.
+test("a named plan keeps the published section of long lines and their exact prefixes", async () => {
+  const where = join(directory, "named");
+  const cycleId = mintUlid();
+  const prefix = "Greet ".padEnd(400, "a");
+  const plan = (local: string, hosted: string) =>
+    [
+      "## Done when",
+      "### Local callers",
+      ...[local, ...STATED.slice(2, 6)].map((text) => `- ${text}`),
+      `- ${prefix} except in guest mode.`,
+      "### Hosted callers",
+      "#### Acceptance for hosted work",
+      `- ${hosted}`,
+    ].join("\n");
+  const answer = answerer({
+    frame: {
+      goal: "Greet the caller by name",
+      stratum: "plan-or-ticket-at-base",
+      sourceIds: ["S1"],
+      selected: [1, 2, 3, 4, 7],
+      outside: [6],
+    },
+    linked: ["D1", "D2", "D3", "D4", "D5"],
+    assessment: greetingAssessment,
+    rows: () =>
+      ["D1", "D2", "D3", "D4", "D5"].map((row) => ({
+        row,
+        reading: "",
+        status: "no-evidence",
+        cites: [],
+      })),
+  });
+  let ids: readonly string[] = [];
+  const result = await runReview({
+    directory: where,
+    base: { ...base, "plan.md": plan(prefix, STATED[1]!) },
+    head,
+    cycleId,
+    message: "Greet the caller by name per plan.md",
+    configure: async (input) => {
+      const records = input.records as unknown as Records;
+      const stated = await pinPlans(records, cycleId, input, {
+        "plan.md": plan(STATED[1]!, prefix),
+      });
+      ids = await openOnBranch(records, cycleId, input, stated);
+      return input.config;
+    },
+    answer,
+  });
+  const rows = await publishedRows(result);
+  // A correct link alone does not tell the reader which callers have to satisfy the line.
+  const lane = result.sent.find(({ agent }) =>
+    agent.startsWith("lane-review."),
+  )!;
+  expect(textOf(lane.messages)).toContain(
+    `D1 [Done when · Local callers] ${STATED[1]}`,
+  );
+  expect(
+    rows.filter((row) => ["D1", "D3", "D5"].includes(String(row["row"]))),
+  ).toMatchObject([
+    { conditionId: ids[0], text: STATED[1], sectionId: "S1.2" },
+    { conditionId: ids[2], text: LONG, sectionId: "S1.2" },
+    { conditionId: ids[6], text: prefix, sectionId: "S1.3" },
+  ]);
+
+  // A later review sees the Git copy mentioned in the commit. It assigns two lines
+  // to opposite sections, while the other cited requirement still matches.
+  const next = mintUlid();
+  const carried = await runReview({
+    directory: where,
+    session: "carried.sqlite",
+    cycleId: next,
+    base,
+    head,
+    range: result.manifest.range,
+    message: "Greet the caller by name per plan.md",
+    configure: async (input) => {
+      await openOnBranch(input.records as unknown as Records, next, input, []);
+      return input.config;
+    },
+    answer,
+  });
+  const held = await publishedRows(carried);
+  expect(
+    held.filter((row) => ["D1", "D3", "D5"].includes(String(row["row"]))),
+  ).toMatchObject([
+    { conditionId: ids[0], text: STATED[1], sectionId: null },
+    { conditionId: ids[2], text: LONG, sectionId: "S1.2" },
+    { conditionId: ids[6], text: prefix, sectionId: null },
+  ]);
+}, 120_000);
+
+// The five rows limit what is scored. An objection to a requested change still needs
+// the original request, even when it comes from another reading without a row.
+test("local and incoming defects use the stated request, including unselected lines", async () => {
+  const where = join(directory, "defect-request");
+  const rejected = "Empty names now terminate the program.";
+  const trailing = "The greeting ends with a space.";
+  const guest = "Greet empty names as guests.";
+  const review = async (
+    required: string,
+    range?: { baseOid: string; headOid: string },
+    swapped = false,
+    files?: readonly [string, string],
+  ) => {
+    const cycleId = mintUlid();
+    const fallback = answerer({
+      frame: {
+        goal: "Greet the local caller by name",
+        stratum: "nothing",
+        sourceIds: [],
+        selected: files
+          ? files.map((_, i) => i + 1)
+          : [1, 3, 4, 5, swapped ? 6 : 7],
+        outside: files ? [] : [swapped ? 2 : 6],
+      },
+      linked: ["D1"],
+      rows: () => [],
+    });
+    return runReview({
+      directory: where,
+      session: `${cycleId}.sqlite`,
+      cycleId,
+      ...(range ? { range } : {}),
+      base: { ...base, "src/caller.ts": "export const caller = 'A';\n" },
+      head: {
+        "src/caller.ts": "export const caller = '';\n",
+        "src/greet.ts": head["src/greet.ts"].replace("${name}", "${name} "),
+      },
+      readingMaxFiles: 1,
+      message: "Greet the caller by name",
+      configure: async (input) => {
+        const from = (file: string, section = "Done when") => ({
+          path: `/private/${file}.md`,
+          section,
+          sectionId: null,
+        });
+        await openOnBranch(
+          input.records as unknown as Records,
+          cycleId,
+          input,
+          files
+            ? {
+                conditions: files.map((file, i) => ({
+                  text: i === 0 ? required : guest,
+                  source: "checklist",
+                  sourceRef: from(file),
+                })),
+                outOfScope: [
+                  {
+                    text: "Changing the help page.",
+                    sourceRef: from(files[1], "Out of scope"),
+                  },
+                ],
+              }
+            : {
+                conditions: STATED.map((text, i) => ({
+                  text: i === 1 ? required : i === 5 ? guest : text,
+                  source: "checklist",
+                  sourceRef:
+                    i === 1 || i === 5
+                      ? {
+                          path: "plan.md",
+                          section: `Acceptance for ${(i === 1) !== swapped ? "local" : "hosted"}`,
+                          sectionId: null,
+                        }
+                      : null,
+                })),
+                outOfScope: [
+                  { text: "Changing the help page.", sourceRef: null },
+                ],
+              },
+        );
+        return input.config;
+      },
+      answer: (agent, messages, hunks) => {
+        const text = textOf(messages);
+        const submit = (name: string, args: Args) =>
+          toolTurn([{ name, id: agent, args }]);
+        if (agent.startsWith("lane-review.")) {
+          const local = text.includes("process.exit(2)");
+          return submit("submit_review", {
+            files: [
+              {
+                f: 1,
+                checked: "Read the greeting.",
+                rows: [
+                  {
+                    row: "D1",
+                    status: local ? "not-met" : "no-evidence",
+                    reading: local ? rejected : "",
+                    cites: local ? ["1n2"] : [],
+                  },
+                ],
+              },
+            ],
+            sections: local
+              ? { a: [], r: [1], u: [] }
+              : { a: [1], r: [], u: [] },
+            comments: local
+              ? [
+                  {
+                    s: 1,
+                    side: "new",
+                    start: 2,
+                    end: 2,
+                    kind: "defect",
+                    effect: null,
+                    t: rejected,
+                    cites: ["1n2"],
+                    fails: "No greeting for the empty name.",
+                    row: "D1",
+                    evidenceAnchors: [],
+                  },
+                ]
+              : [],
+            crossBatchClaims: local
+              ? []
+              : [
+                  {
+                    path: "src/greet.ts",
+                    side: "new",
+                    startLine: 3,
+                    endLine: 3,
+                    kind: "defect",
+                    text: trailing,
+                    fails: "The output contains an extra space.",
+                    evidenceAnchors: [],
+                  },
+                ],
+            unsure: [],
+            notAsked: [],
+          });
+        }
+        if (agent.startsWith("verify.claim.")) {
+          const requested =
+            text.includes(rejected) &&
+            text.includes(`[Acceptance for local] ${STATED[1]}`);
+          return submit("submit_verify", {
+            decision: requested ? "drop" : "keep",
+            reason: requested
+              ? "The plan requires this exit."
+              : "The source shows the failure.",
+          });
+        }
+        return fallback(agent, messages, hunks);
+      },
+    });
+  };
+  const checks = (result: Awaited<ReturnType<typeof review>>) =>
+    result.sent
+      .filter(({ agent }) => agent.startsWith("verify.claim."))
+      .map(({ messages }) => textOf(messages));
+  const comments = (result: Awaited<ReturnType<typeof review>>) =>
+    result.publicationHistory.flatMap(({ event }) =>
+      event.kind === "comment.recorded@3" ? [event.payload.body] : [],
+    );
+  const first = await review(STATED[1]!);
+  expect(first.outcome.status).toBe("completed");
+  expect(checks(first)).toHaveLength(2);
+  for (const task of checks(first)) {
+    expect(task).toContain(
+      `Requested beyond the limit: [Acceptance for local] ${STATED[1]}`,
+    );
+    expect(task).toContain(
+      `Outside this part: [Acceptance for hosted] ${guest}`,
+    );
+    expect(task).toContain("Excluded: Changing the help page.");
+    expect(task.split(STATED[0]!)).toHaveLength(2);
+    if (task.includes(rejected)) {
+      expect(task).toContain(`D1 ${STATED[0]}`);
+      expect(task).toContain("Scope D1\\nRequested beyond the limit:");
+      expect(task.indexOf(STATED[0]!)).toBeLessThan(
+        task.indexOf("process.exit(2)"),
+      );
+    }
+  }
+  expect(comments(first).some((body) => body.includes(rejected))).toBe(false);
+  expect(comments(first).some((body) => body.includes(trailing))).toBe(true);
+  const repeated = await review(STATED[1]!, first.manifest.range);
+  expect(repeated.outcome.status).toBe("completed");
+  expect(checks(repeated)).toEqual([]);
+  const stages = (result: typeof first) =>
+    result.log
+      .read()
+      .filter(
+        (row) =>
+          row.type === "stage" &&
+          String(row["agent"]).startsWith("verify.claim."),
+      );
+  expect(stages(repeated).map((row) => row["status"])).toEqual([
+    "reused",
+    "reused",
+  ]);
+  const keys = (result: typeof first) =>
+    stages(result)
+      .map((row) => String(row["key"]))
+      .sort();
+  expect(keys(repeated)).toEqual(keys(first));
+  // Swapping just the headings changes which of the same words apply to this change.
+  const swapped = await review(STATED[1]!, first.manifest.range, true);
+  expect(swapped.outcome.status).toBe("completed");
+  expect(checks(swapped)).toHaveLength(2);
+  for (const task of checks(swapped)) {
+    expect(task).toContain(
+      `Outside this part: [Acceptance for hosted] ${STATED[1]}`,
+    );
+    expect(task).toContain(`Requested D5: [Acceptance for local] ${guest}`);
+  }
+  for (const key of keys(swapped)) expect(keys(first)).not.toContain(key);
+  expect(comments(swapped).some((body) => body.includes(rejected))).toBe(true);
+  const changed = await review(
+    "Anonymous callers receive a greeting.",
+    first.manifest.range,
+  );
+  expect(changed.outcome.status).toBe("completed");
+  expect(checks(changed)).toHaveLength(2);
+  for (const key of keys(changed)) expect(keys(first)).not.toContain(key);
+  expect(comments(changed).some((body) => body.includes(rejected))).toBe(true);
+  // Renaming both plans must preserve the evidence, the source links and the checked claims.
+  const split = await review(STATED[1]!, first.manifest.range, false, [
+    "local",
+    "hosted",
+  ]);
+  expect(split.outcome.status).toBe("completed");
+  const sent = (name: string) =>
+    split.sent
+      .filter(({ agent }) => agent.startsWith(name))
+      .map(({ messages }) => textOf(messages));
+  const map = sent("map")[0]!;
+  expect(map).toContain(
+    "-export const caller = 'A';\\n+export const caller = '';",
+  );
+  expect(map).toContain("+  if (name === '') process.exit(2);");
+  expect(map).toContain("Plan 1");
+  expect(map).toContain("Plan 2");
+  expect(map.indexOf("Plan 1")).toBeLessThan(map.indexOf("Plan 2"));
+  expect(sent("assess.")).toEqual([]);
+  expect(sent("lane-review.")).toHaveLength(2);
+  for (const task of sent("lane-review.")) {
+    expect(task).toContain(`D1 [Plan 1] ${STATED[1]}`);
+    expect(task).toContain(`D2 [Plan 2] ${guest}`);
+  }
+  expect(checks(split)).toHaveLength(2);
+  for (const task of checks(split)) {
+    expect(task).toContain(
+      task.includes(rejected)
+        ? `D1 [Plan 1] ${STATED[1]}`
+        : `Requested D1: [Plan 1] ${STATED[1]}`,
+    );
+    expect(task).toContain(`Requested D2: [Plan 2] ${guest}`);
+    expect(task).toContain("Excluded: [Plan 2] Changing the help page.");
+  }
+  expect(textOf(split.sent.flatMap(({ messages }) => messages))).not.toMatch(
+    /\/private\/|(?:local|hosted)\.md/,
+  );
+  const renamed = await review(STATED[1]!, first.manifest.range, false, [
+    "hosted",
+    "local",
+  ]);
+  expect(checks(renamed)).toEqual([]);
+  expect(keys(renamed)).toEqual(keys(split));
+  expect(comments(renamed)).toEqual(comments(split));
+  keep(
+    "defect-request.json",
+    [first, repeated, swapped, changed].map((result) => ({
+      checks: checks(result),
+      comments: comments(result),
+      stages: stages(result),
+    })),
+  );
+}, 120_000);
+
+// Neither an exclusion nor an invalid answer justifies a guessed assignment. The published
+// gaps must tell them apart, while the independent readings still inspect the changed code.
+for (const outside of [true, false])
+  test(`stated conditions stay unjudged when ${outside ? "all apply elsewhere" : "selection fails"}`, async () => {
+    const cycleId = mintUlid();
+    const defect = "The new exit guard rejects every non-empty name.";
+    let records: Records | undefined;
+    const result = await runReview({
+      directory: join(directory, outside ? "other-part" : "bad-selection"),
+      base,
+      head: { "src/greet.ts": head["src/greet.ts"].replace("===", "!==") },
+      cycleId,
+      message: "Greet the caller by name",
+      configure: async (input) => {
+        records = input.records as unknown as Records;
+        await openOnBranch(records, cycleId, input, STATED.slice(5));
+        return input.config;
+      },
+      answer: answerer({
+        frame: {
+          goal: "Greet the caller by name",
+          stratum: "nothing",
+          sourceIds: [],
+          selected: outside ? [] : [2, 2],
+          outside: outside ? [1, 2] : [],
+        },
+        linked: [],
+        rows: () => [],
+        assessment: greetingAssessment,
+        defect: {
+          s: 1,
+          side: "new",
+          start: 2,
+          end: 2,
+          kind: "defect",
+          effect: null,
+          t: defect,
+          cites: ["1n2"],
+          fails: "Valid callers get no greeting.",
+          row: null,
+          evidenceAnchors: [],
+        },
+      }),
+    });
+    expect(result.outcome.status).toBe("completed");
+    const check = result.sent.find(({ agent }) =>
+      agent.startsWith("verify.claim."),
+    );
+    expect(textOf(check!.messages)).toContain(
+      `${outside ? "Outside this part" : "Assignment unresolved"}: ${STATED[5]}`,
+    );
+    const packet = await runIn(records!)(
+      PublishedPackets.readStanding(cycleId),
+    );
+    expect(
+      packet?.conditions?.rows.map((row) => [
+        row.units,
+        row.gaps.map((gap) => gap.reason),
+      ]),
+    ).toEqual([
+      [[], ["no-frame-row"]],
+      [[], ["no-frame-row"]],
+    ]);
+    const reason = outside ? "outside this part" : "could not select";
+    expect(packet?.gaps.map((gap) => gap.payload.detail).join("\n")).toContain(
+      reason,
+    );
+    const report = describePacket(packet!).join("\n");
+    expect(report).toContain(reason);
+    const lane = result.sent.find(({ agent }) =>
+      agent.startsWith("lane-review."),
+    );
+    expect(textOf(lane!.messages)).toContain(
+      "No conditions were selected for this reading.",
+    );
+    expect(report).toContain("A named caller receives a greeting.");
+    const comments = result.publicationHistory.flatMap(({ event }) =>
+      event.kind === "comment.recorded@3" ? [event.payload] : [],
+    );
+    keep(outside ? "excluded.json" : "invalid.json", {
+      gaps: packet?.gaps,
+      rows: packet?.conditions?.rows,
+      calls: callsOf(result),
+      comments,
+    });
+    expect(comments.some(({ body }) => body.includes(defect))).toBe(true);
+  }, 120_000);
+
 // A whole review must keep each file's checkpoint requirements through the stored readings.
 // Neither a checker's keep nor its drop can settle a claim resting on unseen media.
 // Reading back the checkpoint catches a separate route to solid coverage in the packet.
@@ -1288,12 +2396,13 @@ test.each(["keep", "drop"] as const)(
       answer: answerer({
         frame: {
           goal: "Greet the caller by name",
-          stratum: "nothing",
-          sourceIds: [],
+          ...planSource,
+          selected: [1, 2, 3, 4, 5],
+          outside: [],
         },
         linked,
         decision: (task) =>
-          task.includes(conditions[0]!) ? "conflict" : decision,
+          task.includes(`D1 ${conditions[0]}`) ? "conflict" : decision,
         assessment: () => ({
           classes: [
             {
@@ -1451,6 +2560,7 @@ test("after a fix with no read, the plan's conditions stay in force under the sa
       return input.config;
     },
     answer: carryAnswerer({
+      namedPlan: true,
       links: { [GREET]: ["D1", "D2"] },
       met: [{ text: L1, path: GREET, cites: () => before.slice(0, 2) }],
     }),
@@ -1557,7 +2667,7 @@ test("after a fix with no read, the plan's conditions stay in force under the sa
   });
   expect(third.outcome.status).toBe("completed");
   // Nothing inferred: the cycle's opening is its only conditions event, and Frame was given the
-  // plan's two lines and asked for the goal alone.
+  // plan's two lines.
   expect(
     (await recordedEvents(records!, cycles[2])).map(({ event }) =>
       event.kind === "cycle.conditions-recorded@1"
@@ -1653,6 +2763,7 @@ test("after a fix with no read, the plan's conditions stay in force under the sa
       return input.config;
     },
     answer: carryAnswerer({
+      namedPlan: true,
       links: { "NOTES.md": ["D1", "D2"] },
       met: [{ text: L1, path: GREET, cites: () => after }],
     }),
@@ -1720,10 +2831,9 @@ for (const fixed of [true, false])
     const answer = answerer({
       frame: {
         goal: "Name the caller",
-        stratum: "nothing",
-        sourceIds: [],
+        ...(fixed ? planSource : { stratum: "nothing", sourceIds: [] }),
         ...(fixed
-          ? {}
+          ? { selected: [1], outside: [] }
           : { doneWhen: [{ text, candidateId: null, sectionId: null }] }),
       },
       linked: ["D1"],
@@ -1778,10 +2888,26 @@ for (const fixed of [true, false])
         active = await infer(first, text);
         const other = await infer(second, "Blank names are refused.");
         await openOnBranch(records, cycleId, input, fixed ? [text] : []);
-        const prove = (kind: "test-run" | "log" | "telemetry", id: string) =>
-          recordProof(records!, input, input.headOid, kind, id, "src/greet.ts");
-        pair.push(await prove("test-run", active), await prove("log", active));
-        retired = await prove("telemetry", other);
+        const prove = (
+          kind: "test-run" | "log" | "telemetry",
+          id: string,
+          observation: string,
+        ) =>
+          recordProof(
+            records!,
+            input,
+            input.headOid,
+            kind,
+            id,
+            "src/greet.ts",
+            undefined,
+            observation,
+          );
+        pair.push(
+          await prove("test-run", active, "PASS greeting for ada@example.org"),
+          await prove("log", active, "Printed Hi ada@example.org"),
+        );
+        retired = await prove("telemetry", other, "Blank name refused.");
         return input.config;
       },
       answer: (agent, messages, hunks) => {
@@ -1802,8 +2928,26 @@ for (const fixed of [true, false])
       agent.startsWith("verify.claim."),
     );
     expect(checked).toHaveLength(1);
-    for (const id of pair) expect(textOf(checked[0]!.messages)).toContain(id);
-    expect(textOf(checked[0]!.messages)).not.toContain(retired);
+    const task = linesOf(checked[0]!.messages).join("\n");
+    const ids = pair.toSorted();
+    const bodies = ids.map((id) =>
+      id === pair[0]
+        ? "test-run\nArtefact:\nPASS greeting for <email>\n"
+        : "log\nArtefact:\nPrinted Hi <email>\n",
+    );
+    expect(task).toContain(bodies.join(""));
+    expect(task).not.toContain("ada@example.org");
+    expect(task).not.toContain("Blank name refused.");
+    const checks = await result.lookup("harness.verify-claim");
+    expect(checks).toHaveLength(1);
+    const inspections = ids.map((proofId) => ({
+      proofId,
+      status: "inspected",
+    }));
+    expect(await result.read(checks[0]!.key, ClaimStored)).toMatchObject({
+      inspections,
+      observed: ids,
+    });
     const packet = await runIn(records!)(
       PublishedPackets.readStanding(cycleId, {
         repository: join(where, "repo"),
@@ -1817,7 +2961,12 @@ for (const fixed of [true, false])
     ]);
     expect(section.lane?.applied).toBe("human-suggested");
     expect(packet.conditions?.rows).toMatchObject([
-      { conditionId: active, units: [{ status: "met", proofState: "proven" }] },
+      {
+        conditionId: active,
+        units: [
+          { status: "met", proofState: "proven", proofIds: ids, inspections },
+        ],
+      },
     ]);
     expect(packet.conditions?.unmatched).toEqual([
       { proofId: retired, reason: "names-no-condition-in-force" },
@@ -1843,7 +2992,12 @@ test("Assess respects condition IDs and test exemptions, and Verify receives eve
   const cited: string[][] = [];
   let records: Records | undefined;
   const answer = answerer({
-    frame: { goal: "Name the caller", stratum: "nothing", sourceIds: [] },
+    frame: {
+      goal: "Name the caller",
+      ...planSource,
+      selected: [1, 2, 3, 4],
+      outside: [],
+    },
     linked: stated.map((_, i) => `D${i + 1}`),
     assessment: () => ({
       classes: [
@@ -2096,7 +3250,12 @@ const exactConditions = async (
       return input.config;
     },
     answer: answerer({
-      frame: { goal: "Name the caller", stratum: "nothing", sourceIds: [] },
+      frame: {
+        goal: "Name the caller",
+        ...planSource,
+        selected: stated.slice(0, 5).map((_, i) => i + 1),
+        outside: [],
+      },
       linked,
       decision: options.decision ?? "keep",
       withoutResult: options.withoutResult,
@@ -2165,6 +3324,7 @@ const exactConditions = async (
     checks,
     rows,
     unit,
+    packet,
     gapDetails,
     cited,
     result,
@@ -2243,7 +3403,12 @@ test("one Lane review verifies a source defect and a met condition together", as
       return input.config;
     },
     answer: answerer({
-      frame: { goal: "Name the caller", stratum: "nothing", sourceIds: [] },
+      frame: {
+        goal: "Name the caller",
+        ...planSource,
+        selected: [1, 2],
+        outside: [],
+      },
       linked: ["D1", "D2"],
       assessment: () => ({
         classes: [
@@ -2422,7 +3587,7 @@ test.each([
 // set, even two good results cannot speak for a third candidate left out of Verify.
 test("a condition with no matching requirement cannot credit an unoffered record", async () => {
   const text = "The greeting names Ada.";
-  const { rows, cited, checks, gapDetails } = await exactConditions(
+  const { rows, cited, checks, gapDetails, packet } = await exactConditions(
     "unoffered-telemetry",
     [text, "A separate condition."],
     {
@@ -2434,9 +3599,18 @@ test("a condition with no matching requirement cannot credit an unoffered record
   );
   expect(checks).toBe(1);
   expect(rows[0]!.gaps).toMatchObject([{ reason: "unconfirmed" }]);
-  expect(gapDetails).toContain(
-    `The check could not confirm the condition "${text}", so it reads no evidence. Some linked records have no inspection result.`,
+  const detail = `The check could not confirm the condition "${text}", so it reads no evidence. Some linked records have no inspection result.`;
+  expect(gapDetails).toContain(detail);
+  // Grouping the events under the condition must keep the actual reason visible once.
+  const lines = describePacket(packet);
+  const at = lines.findIndex((line) =>
+    line.startsWith(
+      "    The claim check did not confirm the claim. Affected units:",
+    ),
   );
+  expect(at).toBeGreaterThan(-1);
+  expect(lines[at + 1]).toBe("          " + detail);
+  expect(lines.join("\n").split(detail)).toHaveLength(2);
   expect(rows[0]!.units[0]).toMatchObject({
     status: "no-evidence",
     proofState: "thin",
@@ -2674,7 +3848,8 @@ test.each(["keep", "drop"] as const)(
         // The last condition's third matching observation is absent from Lane's citations.
         unnamed: { 8: stated[3]! },
         telemetryAt: 8,
-        decision: (task) => (task.includes(stated[1]!) ? "conflict" : decision),
+        decision: (task) =>
+          task.includes(`D2 ${stated[1]}`) ? "conflict" : decision,
       },
     );
     const kept = decision === "keep";
@@ -2974,7 +4149,12 @@ const sharedClass = async (
       return input.config;
     },
     answer: answerer({
-      frame: { goal: "Name the caller", stratum: "nothing", sourceIds: [] },
+      frame: {
+        goal: "Name the caller",
+        ...planSource,
+        selected: [1],
+        outside: [],
+      },
       linked: ["D1"],
       files: 2,
       assessment: () => ({
@@ -3170,7 +4350,12 @@ test.each([
         return input.config;
       },
       answer: answerer({
-        frame: { goal: "Name the caller", stratum: "nothing", sourceIds: [] },
+        frame: {
+          goal: "Name the caller",
+          ...planSource,
+          selected: [1],
+          outside: [],
+        },
         linked: ["D1"],
         files: 2,
         verify: (messages) => {
@@ -3394,7 +4579,12 @@ const twoFiles = async (
   const script = (first: boolean) =>
     answerer({
       decision: disputed(first) ? "conflict" : "keep",
-      frame: { goal: "Name the caller", stratum: "nothing", sourceIds: [] },
+      frame: {
+        goal: "Name the caller",
+        ...planSource,
+        selected: stated.map((_, i) => i + 1),
+        outside: [],
+      },
       linked: stated.map((_, i) => `D${i + 1}`),
       files,
       assessment: () =>
@@ -4248,6 +5438,7 @@ test("on a branch of several files, a fix to one keeps its condition in force an
       return input.config;
     },
     answer: carryAnswerer({
+      namedPlan: true,
       links: { "src/a.ts": ["D1"], "src/b.ts": ["D2"] },
       met: [
         { text: L1, path: "src/a.ts", cites: () => proofs.slice(0, 2) },

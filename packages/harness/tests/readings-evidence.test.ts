@@ -3169,6 +3169,7 @@ const metCheck = (
   cites: string[],
   excerpts: ReadonlyArray<Effect.Success<ReturnType<typeof metEvidence>>>,
   condition = "Count all items.",
+  from?: string,
 ) => {
   const met = metClaim(
     "count.ts",
@@ -3182,6 +3183,7 @@ const metCheck = (
     section: "count",
     met,
     condition,
+    ...(from ? { from } : {}),
     excerpts,
     turnLimit: 1,
   });
@@ -3210,19 +3212,176 @@ const metResult = (
     }),
   );
 
+// A carried request may change only the caller named in the opening or the exclusions.
+// Both checks must see the actual words. Evidence alone cannot restore the missing subject.
+test("Verify keeps the recorded subject separate from the observed result", () => {
+  const condition = "An empty name is rejected.";
+  const from = "plan.md";
+  const sourceRef = { path: from, section: "Done when", sectionId: null };
+  const path = "src/greet.ts";
+  const met = metClaim(
+    path,
+    { row: "D1", status: "met", cites: ["log"] },
+    { rowProofs: [{ row: "D1", state: "thin", proofIds: ["log"] }] },
+  );
+  const check = (
+    kind: "met" | "defect",
+    lead?: string | Map<string, string>,
+    exclusion = "",
+    section = "Out of scope",
+    source: "request-digest" | "checklist" = "request-digest",
+    omitted = { conditions: 0, outOfScope: 0 },
+  ) => {
+    const input = {
+      key: met.key,
+      section: "greet",
+      turnLimit: 1,
+      introductions:
+        lead instanceof Map
+          ? lead
+          : new Map(lead === undefined ? [] : [[from, lead]]),
+      request: {
+        branchCycle: 1,
+        writtenAt: "cycle-open" as const,
+        conditions: [
+          {
+            text: condition,
+            conditionId: "c1",
+            source,
+            sourceRef,
+            applicableKinds: [],
+            carriedFrom: null,
+          },
+        ],
+        outOfScope: exclusion
+          ? [
+              {
+                itemId: "x",
+                text: exclusion,
+                sourceRef: { ...sourceRef, section },
+              },
+            ]
+          : [],
+        omitted,
+      },
+    };
+    return kind === "met"
+      ? claimVerifyStep({
+          ...input,
+          met,
+          condition,
+          excerpts: [
+            {
+              heading: "log\nArtefact:\n",
+              text: "local exit 2\n",
+              inspection: { proofId: "log", status: "inspected" },
+            },
+          ],
+        })
+      : claimVerifyStep({
+          ...input,
+          comment: {
+            path,
+            side: "new",
+            startLine: 2,
+            endLine: 2,
+            text: "Hosted callers cannot sign in.",
+            fails: "No guest greeting.",
+          },
+          reading: { text: "2: if (!name) exit(2)" },
+        });
+  };
+  const local = "Reject empty names for local callers only.";
+  const hosted = "Reject empty names for hosted callers only.";
+  const excluded = "Changes to the hosted caller.";
+  const supplied = (assignment: string) =>
+    new Map([
+      [from, ""],
+      ["assignment.md", assignment],
+    ]);
+  for (const kind of ["met", "defect"] as const) {
+    const assigned = check(kind, supplied(local));
+    expect(assigned.spec.task).toContain("Scope [Plan 2]: " + local);
+    expect(keyOf(assigned)).not.toBe(keyOf(check(kind, supplied(hosted))));
+    const step = check(kind, local);
+    expect(step.spec.task).toContain("Scope: " + local);
+    expect(keyOf(step)).toBe(keyOf(check(kind, local)));
+    expect(keyOf(step)).not.toBe(keyOf(check(kind, hosted)));
+    const limited = check(kind, local, excluded);
+    expect(limited.spec.task).toContain("Excluded: " + excluded);
+    expect(keyOf(limited)).not.toBe(
+      keyOf(check(kind, local, "Changes to the local caller.")),
+    );
+    expect(
+      check(kind, local, excluded, "Mobile · Out of scope").spec.task,
+    ).toContain("Excluded: [Mobile · Out of scope] " + excluded);
+  }
+  expect(check("met", local).spec.task).toContain(
+    path +
+      "\nD1 " +
+      condition +
+      "\nlog\nArtefact:\nlocal exit 2\nScope: " +
+      local,
+  );
+  expect(() => check("met")).toThrow("originating request digest");
+  // A later read can state a checklist without retaining its plan. A held plan
+  // with just a list has no extra words, but the subject is still known.
+  expect(() => check("met", undefined, "", undefined, "checklist")).toThrow(
+    "originating plan",
+  );
+  expect(check("met", "", "", undefined, "checklist").spec.task).toContain(
+    "D1 " + condition,
+  );
+  expect(() =>
+    check("met", hosted, excluded.repeat(VERIFY_INPUT_CHARS / 10)),
+  ).toThrow("full scope did not fit");
+  expect(() => check("met", hosted.repeat(VERIFY_INPUT_CHARS / 10))).toThrow(
+    "full scope did not fit",
+  );
+  expect(() =>
+    check("met", supplied(hosted.repeat(VERIFY_INPUT_CHARS / 10))),
+  ).toThrow("full scope did not fit");
+  // An item left out of the recorded list could limit the subject just as an exclusion can.
+  for (const omitted of [
+    { conditions: 1, outOfScope: 0 },
+    { conditions: 0, outOfScope: 1 },
+  ])
+    expect(() =>
+      check("met", local, "", "Out of scope", "checklist", omitted),
+    ).toThrow(
+      "The recorded request omitted one or more conditions or exclusions.",
+    );
+  const source = check("defect").spec.task;
+  expect(source).toContain("2: if (!name) exit(2)");
+  expect(source).toContain("[Some request clauses omitted.]");
+});
+
 // A claimed result can occur in an assertion, in a different artefact, or past a cut.
 // Only the matching complete body can contribute proof, even when marked as supporting it.
 test("a met check credits exact results in the corresponding inspected artefact only", () => {
   const ids = ["test", "log"];
   const results = ["PASS counts all items", "returned 2"];
-  const step = metCheck(
-    ids,
-    ids.map((proofId, i) => ({
-      heading: "Recorder says returned 3\n",
-      text: `run\n${results[i]}\n`,
-      inspection: { proofId, status: "inspected" as const },
-    })),
-  );
+  const withCitations = (proofs: string[]) =>
+    metCheck(
+      proofs,
+      proofs.map((proofId, i) => ({
+        heading: "Recorder says returned 3\n",
+        text: `run\n${results[i]}\n`,
+        inspection: { proofId, status: "inspected" as const },
+      })),
+    );
+  const step = withCitations(ids);
+  // Identical displayed bodies with new bindings cannot reuse the former proof IDs.
+  const swapped = withCitations(ids.toReversed());
+  expect(swapped.spec.task).toBe(step.spec.task);
+  expect(keyOf(swapped)).not.toBe(keyOf(step));
+  expect(
+    metResult(
+      swapped,
+      false,
+      results.map((excerpt) => ({ excerpt, outcome: "supports" })),
+    ).observed,
+  ).toEqual(ids.toReversed());
   const checked = (...excerpts: string[]) =>
     metResult(
       step,
@@ -3424,6 +3583,17 @@ test("a met check bounds each artefact and shows where it was cut", () => {
   expect(oversized.spec.task.match(/\[context truncated\]/g)).toHaveLength(2);
   expect(oversized.spec.task).not.toContain("ok\n");
   expect(metResult(oversized).inspections).toEqual(metResult(step).inspections);
+  // The subject and the condition share the same limit. Neither can be cut and credited.
+  const cut = metCheck(
+    cites,
+    excerpts.map((e) => ({ ...e, text: "ok\n" })),
+    "Count all items.",
+    "x".repeat(VERIFY_INPUT_CHARS),
+  );
+  expect(cut.spec.task.length).toBeLessThanOrEqual(VERIFY_INPUT_CHARS);
+  expect(cut.spec.task).toContain("[evidence truncated]");
+  expect(cut.spec.task).not.toContain("ok\n");
+  expect(metResult(cut).inspections).toEqual(metResult(step).inspections);
 });
 
 // A model can keep a recorder's claim even when none of the underlying bytes reached it.
@@ -3460,7 +3630,13 @@ test("Verify sees masked outcomes without the recorder's answer and discloses un
     "image/png",
   );
   const records = [
-    await proof("test", "Counted 3 for example@company.com", "test-run"),
+    {
+      ...(await proof("test", "Counted 3 for example@company.com", "test-run")),
+      requirement: {
+        text: "Count for example@company.com\nnext",
+        scopeItem: null,
+      },
+    },
     screen,
     await proof("video", "private pixels", "video", "video/mp4"),
     pruned,
@@ -3495,7 +3671,9 @@ test("Verify sees masked outcomes without the recorder's answer and discloses un
   expect(step.spec.task.length).toBeLessThanOrEqual(VERIFY_INPUT_CHARS);
   expect(step.spec.task).not.toContain("Count is three.");
   expect(step.spec.task.split("Count all items.")).toHaveLength(2);
-  expect(step.spec.task).toContain("Counted 3 for <email>");
+  expect(step.spec.task).toContain(
+    "test-run\nRequirement: Count for <email>⏎next\nArtefact:\nCounted 3 for <email>",
+  );
   expect(step.spec.task).toContain("sk-<masked>\n[context truncated]");
   expect(step.spec.task).not.toContain("example@company.com");
   expect(step.spec.task).not.toContain("private pixels");
@@ -3626,10 +3804,22 @@ test("equal reading evidence shares step keys across runs, and changed evidence 
   );
   expect(keyOf(mixedAssess)).not.toBe(PARENT.assess);
   expect(keyOf(mixedReview)).not.toBe(PARENT.review);
+  // The empty-list wording is inside a content-addressed block. Restore its tag and text together.
+  const priorTask = mixedReview.spec.task.replace(
+    dataBlock("done-when", {}, "No conditions were selected for this reading."),
+    dataBlock("done-when", {}, "None were given."),
+  );
+  const priorReview = {
+    ...mixedReview,
+    spec: { ...mixedReview.spec, task: priorTask },
+    inputs: { ...mixedReview.inputs, task: sha256Hex(priorTask) },
+  };
+  expect(mixedReview.inputs.task).toBe(sha256Hex(mixedReview.spec.task));
+  expect(keyOf(mixedReview)).not.toBe(keyOf(priorReview));
   // Restoring the parent's prompt, budget and stored inputs recovers the pins.
   for (const [step, parent, back] of [
     [mixedAssess, PARENT.assess, { opVersion: 6, turnLimit: 2, answer: 6 }],
-    [mixedReview, PARENT.review, { opVersion: 5, turnLimit: 3, answer: 4 }],
+    [priorReview, PARENT.review, { opVersion: 5, turnLimit: 3, answer: 4 }],
   ] as const)
     expect(
       keyOf({

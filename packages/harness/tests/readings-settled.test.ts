@@ -217,6 +217,7 @@ const build = (options: {
   readonly frame?: GuidedFrame;
   /** The proof record IDs a cite may name; p1 and p2 when absent. */
   readonly proofs?: ReadonlySet<string>;
+  readonly scopeNotes?: ReadonlyMap<string, string> | undefined;
   readonly proofListingGap?: Parameters<
     typeof settledBatches
   >[0]["proofListingGap"];
@@ -246,6 +247,7 @@ const build = (options: {
       sections: decided.sections,
       collected,
       conditionIds: options.conditionIds,
+      scopeNotes: options.scopeNotes,
       proofListingGap: options.proofListingGap,
       attached: options.attached,
       proofs: options.proofs ?? new Set(["p1", "p2"]),
@@ -504,7 +506,7 @@ test("a settled batch of a mixed range passes every check the publisher makes an
     sectionKeys: [count.key],
     verdict: "request-changes",
     disposition: "request-changes",
-    message: "This request for changes rests on 1 confirmed defect.",
+    message: "This request for changes rests on 1 confirmed defect report.",
     proof: [],
     comments: [
       {
@@ -567,14 +569,14 @@ test("a settled batch of a mixed range passes every check the publisher makes an
       review: {
         source: "agent",
         verdict: "request-changes",
-        message: "This request for changes rests on 1 confirmed defect.",
+        message: "This request for changes rests on 1 confirmed defect report.",
         uncited: false,
         withheld: false,
         gaps: [],
       },
       suggestion: {
         verdict: "request-changes",
-        message: "This request for changes rests on 1 confirmed defect.",
+        message: "This request for changes rests on 1 confirmed defect report.",
       },
       proof: expect.any(String),
       notes: [],
@@ -1303,6 +1305,11 @@ test("a test file's request for changes on three confirmed Lane review defects i
       "human-required",
       "request-changes",
     ]);
+    // Three reports on the same line can describe one defect.
+    const message =
+      "This request for changes rests on 3 confirmed defect reports.";
+    expect(unit.message).toBe(message);
+    expect(unit.guided.review?.message).toBe(message);
     // The batch's units needing a person include it.
     const batchOf = out.batches.find((b) => b.units.includes(unit))!;
     expect(
@@ -1632,7 +1639,7 @@ test("the review message and the suggestion of a decided human-required unit; re
   const parse = out.batches[0]!.units.find((u) =>
     u.sectionKeys.includes(count.key),
   )!;
-  const message = `Checked: ${CHECKED}. This request for changes rests on 1 confirmed defect.`;
+  const message = `Checked: ${CHECKED}. This request for changes rests on 1 confirmed defect report.`;
   expect(parse.guided.review).toEqual({
     source: "agent",
     verdict: "request-changes",
@@ -1648,7 +1655,7 @@ test("the review message and the suggestion of a decided human-required unit; re
   expect(parse.guided.notes).toEqual([]);
   // The disposition's note is unchanged.
   expect(parse.message).toBe(
-    "This request for changes rests on 1 confirmed defect.",
+    "This request for changes rests on 1 confirmed defect report.",
   );
   // A unit of two decided sections also says each one's own verdict and message, in file order; no
   // section is undecided, so no section note.
@@ -1753,7 +1760,7 @@ test("a file in two Map groups: each unit shows only its own group's done-when r
 
 const UNSURE_REASON =
   "Could not inspect SharedWork.run (2n14-20, f3) at 0o7 or p1 to verify concurrent subscription [s2].";
-const REQUEST_MESSAGE = `Checked: ${CHECKED}. This request for changes rests on 1 confirmed defect.`;
+const REQUEST_MESSAGE = `Checked: ${CHECKED}. This request for changes rests on 1 confirmed defect report.`;
 
 /** helper unsure (undecided) beside count, decided: one human-required unit of src/parse.ts. */
 const mixedCollected = (countApproves: boolean) =>
@@ -2333,8 +2340,10 @@ test.each([
 const conditionGaps = (
   collected: ReadonlyMap<string, CollectedSection>,
   pluralPath = drop.path,
+  scopeNotes?: ReadonlyMap<string, string>,
 ) => {
   const batch = build({
+    scopeNotes,
     groups: [group("m1", [count.path], linked.doneWhen)],
     frame: FRAME,
     collected,
@@ -2461,6 +2470,26 @@ test.each(["unconfirmed", "not-reached", "no stored claim"] as const)(
     ]);
   },
 );
+
+// A missing subject is a limit on this check. It says nothing about the linked observations.
+test("only the unconfirmed claim carries its scope gap", () => {
+  const collected = checkedRows("unconfirmed");
+  const id = collected.get(count.key)!.claims[0]!.id;
+  const note = "The originating request digest was unavailable.";
+  const notes = new Map([[id, note]]);
+  const { gaps, row } = conditionGaps(collected, drop.path, notes);
+  expect(gaps).toEqual([
+    countGap(
+      "unconfirmed",
+      'The check could not confirm the condition "Count returns the number of parsed items.", so it reads no evidence. ' +
+        note,
+    ),
+  ]);
+  expect(row.proofIds).toEqual(["p1", "p2"]);
+  expect(conditionGaps(checkedRows("refuted"), drop.path, notes).gaps).toEqual([
+    refutedGap,
+  ]);
+});
 
 test("an unserved condition takes precedence over an unconfirmed met", () => {
   const collected = checkedRows("unconfirmed", { served: false });

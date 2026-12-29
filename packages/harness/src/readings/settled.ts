@@ -1610,6 +1610,8 @@ export interface SettledInput {
   readonly proofs: ReadonlySet<string>;
   /** Currency by file when Records folds different copies of the same requirement. */
   readonly proofRecords?: ReadonlyMap<string, ReadonlyMap<string, RowProof>>;
+  /** Why a proposed met claim could not be checked against the full request. */
+  readonly scopeNotes?: ReadonlyMap<string, string> | undefined;
   readonly proofListingGap?: RunGap | undefined;
   /**
    * The readings' plan was dropped, so no reading was made and the run's gap says why
@@ -1703,6 +1705,9 @@ export const summaryOf = (text: string) => {
 
 const plural = (count: number, one: string, many = `${one}s`) =>
   `${count} ${count === 1 ? one : many}`;
+
+const requestMessage = (reports: number) =>
+  `This request for changes rests on ${plural(reports, "confirmed defect report")}.`;
 
 const count = (values: ReadonlyArray<string>) => {
   const out: Record<string, number> = {};
@@ -2114,7 +2119,7 @@ const guidedOf = (input: {
   readonly proofs: ReadonlySet<string>;
   /** Each hunk's owned rows across the review (`heldRowsOf`): where a line cite narrows to. */
   readonly held?: ReadonlyMap<string, ReadonlyArray<HunkRange>> | undefined;
-  /** The disposition's note for a request for changes: how many confirmed defects it rests on. */
+  /** The disposition note counts the confirmed defect reports supporting the request. */
   readonly restsOn: string;
   /** Whether a comment the unit shows carries evidence. */
   readonly citedComment: boolean;
@@ -2387,10 +2392,7 @@ const guidedOf = (input: {
     return /^checked\b/i.test(text) ? text : `Checked: ${text}`;
   };
   const restsOnLine = (entries: ReadonlyArray<SectionEntry>) =>
-    `This request for changes rests on ${plural(
-      new Set(entries.flatMap((entry) => entry.restsOn)).size,
-      "confirmed defect",
-    )}.`;
+    requestMessage(new Set(entries.flatMap((entry) => entry.restsOn)).size);
   const proofOf = (entries: ReadonlyArray<SectionEntry>) =>
     requirementsProof(
       unitRequirements(
@@ -3235,7 +3237,7 @@ export const settledBatches = (input: SettledInput): SettledOutput => {
           );
       }
       withheld.push(...held);
-      const restsOnNote = `This request for changes rests on ${plural(rests.length, "confirmed defect")}.`;
+      const restsOnNote = requestMessage(rests.length);
       const unserved = new Set<string>();
       const uncovered = new Map<string, keyof typeof CONDITION_GAP>();
       const attachedAnywhere = new Set(
@@ -3299,12 +3301,18 @@ export const settledBatches = (input: SettledInput): SettledOutput => {
         disclosed.add(id);
         const [prefix, ending] = CONDITION_GAP[reason];
         const { inspections, proofIds } = row;
-        const suffix =
-          reason === "unconfirmed" &&
-          inspections?.length &&
-          proofIds?.some((id) => !inspections.some((i) => i.proofId === id))
-            ? `${ending} Some linked records have no inspection result.`
-            : ending;
+        let suffix: string = ending;
+        if (reason === "unconfirmed") {
+          const note = row.rejections
+            ?.map((r) => input.scopeNotes?.get(r.claimId))
+            .find(Boolean);
+          if (note) suffix += " " + note;
+          if (
+            inspections?.length &&
+            proofIds?.some((id) => !inspections.some((i) => i.proofId === id))
+          )
+            suffix += " Some linked records have no inspection result.";
+        }
         const text = clipText(row.text, 2_000 - prefix.length - suffix.length);
         gaps.push({
           key: `review-gap:${unitTag(unit)}:${id}`,

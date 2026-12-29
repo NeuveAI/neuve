@@ -353,6 +353,7 @@ const conditionUnit = (id: string, names?: Names) => {
 const conditionLines = (
   conditions: PublishedPackets.PublishedConditions,
   names?: Names,
+  details?: ReadonlyMap<string, string>,
 ) => [
   "",
   conditions.rows.length === 0 &&
@@ -372,10 +373,14 @@ const conditionLines = (
     ...(row.proofIds.length === 0
       ? []
       : [`    Proof for inspection: ${row.proofIds.map(line).join(", ")}`]),
-    ...row.gaps.map(
-      ({ reason, unitIds }) =>
-        `    ${conditionReason[reason]}${unitIds.length === 0 ? "" : ` Affected units: ${unitIds.map((id) => conditionUnit(id, names)).join(", ")}`}`,
-    ),
+    ...row.gaps.flatMap(({ reason, unitIds, eventIds }) => [
+      `    ${conditionReason[reason]}${unitIds.length === 0 ? "" : ` Affected units: ${unitIds.map((id) => conditionUnit(id, names)).join(", ")}`}`,
+      ...(reason === "unconfirmed" && details
+        ? [...new Set(eventIds.map((id) => details.get(id)))].flatMap(
+            (detail) => (detail ? block(detail) : []),
+          )
+        : []),
+    ]),
     ...row.units.flatMap((unit) => [
       `    ${conditionUnit(unit.unitId, names)}: ${unit.status === "not-met" ? "failed" : unit.status === "no-evidence" ? "unverified" : "met"}`,
       ...(unit.proofState
@@ -757,6 +762,11 @@ const describeV2 = (packet: ReadPacketV2) => {
   const c = packet.counts;
   const added = packet.added;
   const listings = PublishedPackets.proofListingsByRun(packet.gaps);
+  const details = new Map(
+    packet.gaps
+      .filter((gap) => gap.payload.kind === "review-gap")
+      .map((gap) => [gap.id, gap.payload.detail]),
+  );
   const units = packet.batches.flatMap((batch) => batch.units);
   // Each change's quoted title by its key, the first a key is found under, for "same pattern as".
   const sectionTitles = new Map<string, string>();
@@ -821,7 +831,22 @@ const describeV2 = (packet: ReadPacketV2) => {
       : [
           `  ${packet.unmatched.length} earlier unit(s) no unit of this review holds a change of`,
         ]),
-    ...(packet.conditions ? conditionLines(packet.conditions, names) : []),
+    ...(packet.conditions
+      ? conditionLines(packet.conditions, names, details)
+      : []),
+    ...(units.some(
+      (unit) =>
+        unit.assessment?.kind === "assessment.recorded@4" &&
+        unit.sections.some(
+          (section) =>
+            (section.origin?.assess ?? "model") === "model" &&
+            section.assess?.easeOfValidation.requirements.length,
+        ),
+    )
+      ? [
+          "Independent assessments derive checks from the change and listed evidence. The assessor does not see the request separately.",
+        ]
+      : []),
     ...packet.batches.flatMap((batch) =>
       batchLines(
         batch,

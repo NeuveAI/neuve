@@ -12,7 +12,9 @@
 
 Run `neuve review <base>..<head>` from any checkout. To join a branch's open cycle automatically, end the range at its unique local tip. If branches share the tip, use `--branch` to choose the one you mean to review. In a stack, use the branch below as the base and the branch you mean to review as the head.
 
-Use `neuve review <base>..<head> --branch <name>` to choose a local branch that ends at the head, or one that contains it if no local branch ends there. Neuve refuses any other name. If you omit the flag at a shared tip, Neuve reviews the checkout's branch when it ends there and none of the other branches at the tip has an open cycle. Otherwise Neuve asks you to choose.
+Use `neuve review <base>..<head> --branch <name>` to choose a local branch that ends at the head, or one that contains it if no local branch ends there. Neuve refuses any other name.
+
+At a shared tip, the checked-out branch can rejoin its own review or use its open read. Without either, another branch’s open read can require you to choose. If none of the branches at the tip is checked out, Neuve rejoins a single review already bound to the range. With zero or several, choose one with `neuve review <base>..<head> --branch <name>`.
 
 The review opens its own cycle if its branch has no open cycle, or if the head has no local tip and you omit the flag.
 

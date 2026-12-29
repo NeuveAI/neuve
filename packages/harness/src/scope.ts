@@ -1,3 +1,4 @@
+import type { FrameLine } from "./scope-text.ts";
 import {
   constants,
   mkdirSync,
@@ -33,12 +34,9 @@ import {
   type CycleOpenedV2,
   type Range,
 } from "@neuve/records-schema";
-import {
-  doneWhenItems,
-  isRequestDigest,
-  outOfScopeItems,
-} from "./checklist.ts";
+import { type ChecklistItem, checklistOf, suppliedList } from "./checklist.ts";
 import { git, resolveCommit } from "./git.ts";
+import { maskText } from "./masking.ts";
 import {
   commitTexts,
   type CommitText,
@@ -71,6 +69,7 @@ import {
   readScopeBytes,
   scopeFolder,
   ScopeNotKept,
+  selectedLocalScope,
 } from "./scope-storage.ts";
 
 import {
@@ -383,6 +382,9 @@ export const AGENT_GUIDE = {
   reader: "agents-md-root-v1",
   path: "AGENTS.md",
 } as const;
+const guideOrigin = `agent guide (${AGENT_GUIDE.reader})`;
+const guideLink = `linked from ${AGENT_GUIDE.path}`;
+const commitMention = (oid: string) => `named in commit ${oid.slice(0, 12)}`;
 
 /** A tool result as text and as JSON where the server gave one or the text parses. */
 export const responseOf = (outcome: {
@@ -677,7 +679,12 @@ const namedScope = (
     (read.kind === "missing" ||
       (blob !== undefined && Buffer.compare(read.bytes, blob) === 0))
   )
-    return { kind: "repository-document" as const, path, blob: entry.oid };
+    return {
+      kind: "repository-document" as const,
+      path,
+      blob: entry.oid,
+      ...(blob && { sha256: sha256Hex(blob) }),
+    };
   if (read.kind === "missing")
     return {
       kind: "gap" as const,
@@ -802,14 +809,15 @@ export const statedScope = (read: LocalScopeRead): Conditions.StatedScope => {
       section: heading,
       sectionId: null,
     });
-    const kind = isRequestDigest(text) ? "request-digest" : "checklist";
-    for (const item of doneWhenItems(text))
+    const list = checklistOf(text);
+    const kind = list.digest ? "request-digest" : "checklist";
+    for (const item of list.conditions)
       conditions.push({
         text: item.text,
         source: kind,
         sourceRef: ref(item.heading),
       });
-    for (const item of outOfScopeItems(text))
+    for (const item of list.outOfScope)
       outOfScope.push({ text: item.text, sourceRef: ref(item.heading) });
   }
   return { conditions, outOfScope };
@@ -842,6 +850,7 @@ export const keepLocalScope = (
             kind: "gap" as const,
             path: pin.path,
             namedAs: pin.namedAs,
+            sha256: pin.sha256,
             reason: "The file was read but its copy could not be kept.",
           });
         }),
@@ -1043,7 +1052,7 @@ const localScopeSources = (
       if (text !== undefined) named.set(pin.path, text);
     }
     if (guide !== undefined) {
-      find(guide.path, `agent guide (${AGENT_GUIDE.reader})`);
+      find(guide.path, guideOrigin);
       const text = gitDocumentText(guide, contents.get(guide.oid)).text;
       if (text !== undefined && text !== named.get(guide.path))
         links(guide.path, text);
@@ -1084,14 +1093,143 @@ const localScopeSources = (
     } satisfies LocalScope;
   });
 
-const selectedLocalScope = (cycleId: string) =>
-  Effect.map(
-    Log.history({ kind: "cycle.local-scope-selected@1", cycleId, limit: 1 }),
-    ([entry]) =>
-      entry?.event.kind === "cycle.local-scope-selected@1"
-        ? entry.event.payload
-        : undefined,
-  );
+/**
+ * The original selection identifies the conditions. The latest assignment qualifies them.
+ * A missing part of either selection is a gap, even if the request has no stated conditions.
+ */
+export const conditionIntroductions = (
+  repository: string,
+  location: StoreLocation,
+  held: Conditions.InForce,
+) =>
+  Effect.gen(function* () {
+    const empty = {
+      introductions: new Map<string, string>(),
+      origins: [],
+      request: held,
+    };
+    const conditions = [...held.conditions];
+    const outOfScope = [...held.outOfScope];
+    const introductions = new Map<string, string>();
+    const origins: FrameLine[] = [];
+    const assignedIn = held.assignedIn ?? held.statedIn;
+    const unpinned = held.writtenAt === "later-read";
+    if (!assignedIn || (unpinned && assignedIn === held.statedIn)) return empty;
+    const statedIn = held.writtenAt === "cycle-open" ? held.statedIn : null;
+    const unavailable = { ...empty, missingPlan: true };
+    const files: Array<{ cycleId: string; pin: LocalPin }> = [];
+    const cycles =
+      statedIn && statedIn !== assignedIn
+        ? [statedIn, assignedIn]
+        : [assignedIn];
+    for (const cycleId of cycles) {
+      const pins = yield* selectedLocalScope(cycleId);
+      if (!pins) return empty;
+      if (pins.omitted) return unavailable;
+      for (const pin of pins.sources) files.push({ cycleId, pin });
+    }
+    const blobs = yield* readBlobs(repository, [
+      ...new Set(
+        files.flatMap(({ pin }) =>
+          pin.kind === "repository-document" ? [pin.blob] : [],
+        ),
+      ),
+    ]).pipe(Effect.orElseSucceed(() => new Map<string, Uint8Array>()));
+    for (const { cycleId, pin } of files) {
+      if (pin.kind === "gap") return unavailable;
+      const { text } =
+        pin.kind === "working-file"
+          ? heldLocalText({ location, cycleId }, pin.sourceId, pin.sha256)
+          : gitBlobText(pin.blob, blobs.get(pin.blob));
+      if (text === undefined) return unavailable;
+      // Earlier readers recorded only the checklist heading. Only a unique line in
+      // its original file can supply the missing headings without guessing.
+      const pinned = <T extends FrameLine>(
+        rows: T[],
+        items: ChecklistItem[],
+      ) => {
+        for (const [i, row] of rows.entries()) {
+          const ref = row.sourceRef;
+          if (ref?.path !== pin.path || ref.sectionId !== null) continue;
+          const matches = items.filter((item) => item.text === row.text);
+          const item = matches.length === 1 ? matches[0] : undefined;
+          if (
+            item &&
+            ref.section === item.checklist &&
+            ref.section !== item.heading
+          )
+            rows[i] = { ...row, sourceRef: { ...ref, section: item.heading } };
+        }
+        return rows.filter((row) => row.sourceRef?.path === pin.path);
+      };
+      const {
+        conditions: items,
+        outOfScope: exclusions,
+        digest,
+      } = checklistOf(text);
+      const stated = cycleId === statedIn ? pinned(conditions, items) : [];
+      // Records keeps repeated wording once. Each occurrence may name a different subject.
+      if (cycleId === statedIn)
+        for (const item of items)
+          origins.push({
+            text: item.text,
+            sourceRef: {
+              path: pin.path,
+              section: item.heading,
+              sectionId: null,
+            },
+          });
+      if (cycleId !== assignedIn) {
+        // Keep the condition's source available without carrying a superseded assignment.
+        if (stated.length || items.length) introductions.set(pin.path, "");
+        continue;
+      }
+      const lists = {
+        conditions: stated,
+        outOfScope: pinned(outOfScope, exclusions),
+      };
+      if (
+        items.length !== lists.conditions.length ||
+        exclusions.length !== lists.outOfScope.length
+      ) {
+        introductions.set(pin.path, maskText(text.trim()));
+        continue;
+      }
+      const rows = [...lists.conditions, ...lists.outOfScope];
+      const lines = text.split("\n");
+      const sections = sectionsOf("S1", text);
+      let hasContext = false;
+      const context = sections.flatMap(({ startLine, endLine, title }, i) => {
+        const part = lines.slice(startLine - 1, endLine);
+        // Surrounding prose can assign a list by its position alone.
+        const label = suppliedList(part.join("\n"), lists);
+        if (label) return [part[0]!, `[${label}]`];
+        // A mixed section links each qualification to the item it describes.
+        if (
+          i === 0 &&
+          title &&
+          (digest ||
+            (rows.length > 0 &&
+              rows.every((row) =>
+                row.sourceRef?.section?.startsWith(title + " · "),
+              )))
+        )
+          part.shift();
+        if (part.some((line) => line.trim())) hasContext = true;
+        return part;
+      });
+      introductions.set(
+        pin.path,
+        hasContext ? maskText(context.join("\n").trim()) : "",
+      );
+    }
+    return {
+      introductions,
+      origins,
+      request: { ...held, conditions, outOfScope },
+      ...(unpinned && { missingPlan: true }),
+    };
+  });
 
 const fetchCycleLocalScope = (
   repository: string,
@@ -1265,7 +1403,7 @@ const documentSources = (options: {
       if (part !== "range") {
         const guide = atBase.get(AGENT_GUIDE.path);
         if (guide !== undefined) {
-          wanted.set(guide.path, `agent guide (${AGENT_GUIDE.reader})`);
+          wanted.set(guide.path, guideOrigin);
           const bytes = (yield* readBlobs(repository, [guide.oid])).get(
             guide.oid,
           );
@@ -1281,7 +1419,7 @@ const documentSources = (options: {
                 );
           for (const path of links)
             if ((atBase.has(path) || atHead.has(path)) && !wanted.has(path))
-              wanted.set(path, `linked from ${guide.path}`);
+              wanted.set(path, guideLink);
         } else
           gap(
             `The repository has no ${AGENT_GUIDE.path} at the base, so its own conventions weren't read as scope.`,
@@ -1293,8 +1431,7 @@ const documentSources = (options: {
           `${commit.subject}\n${commit.body}`,
           available,
         ))
-          if (!wanted.has(path))
-            wanted.set(path, `named in commit ${commit.oid.slice(0, 12)}`);
+          if (!wanted.has(path)) wanted.set(path, commitMention(commit.oid));
       const entryOf = (path: string) =>
         part === "range"
           ? (atHead.get(path) ?? atBase.get(path))
@@ -1407,6 +1544,33 @@ const strataOf = (
     ),
   );
   return { strongest: present[0] ?? "nothing", present };
+};
+
+/** For a stated Frame only, list documents discovered through the guide or a commit
+ * as context unless the recorded request names them. Keep unfamiliar origins intact. */
+export const statedFrameScope = (
+  snapshot: ScopeSnapshot,
+  stated: Conditions.StatedScope,
+): ScopeSnapshot => {
+  const paths = new Set(
+    [...stated.conditions, ...stated.outOfScope].map(
+      (row) => row.sourceRef?.path,
+    ),
+  );
+  const incidental = new Set([guideOrigin, guideLink]);
+  for (const source of snapshot.sources)
+    if (source.kind === "commit-text")
+      for (const oid of source.ref.commits ?? [])
+        incidental.add(commitMention(oid));
+  const sources = snapshot.sources.map((source) =>
+    source.kind === "repository-document" &&
+    source.ref.path !== undefined &&
+    !paths.has(source.ref.path) &&
+    incidental.has(source.ref.found)
+      ? { ...source, contextOnly: true as const }
+      : source,
+  );
+  return { ...snapshot, sources, strata: strataOf(sources) };
 };
 
 const fetchSources = (ctx: Omit<SnapshotContext, "range">, input: ScopeInput) =>

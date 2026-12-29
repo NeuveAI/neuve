@@ -31,7 +31,7 @@ import { DEFAULT_READING_BOUNDS } from "./reading-groups.ts";
 import { READING_RECIPE_SCOPE_AND_TESTS } from "./readings/plan.ts";
 
 /** A new fixed review shape gets a new run key, including for an unfinished older request. */
-export const PIPELINE_VERSION = 14;
+export const PIPELINE_VERSION = 15;
 
 /**
  * Development settings for stub stages, recorded in the configuration and printed on its receipt.

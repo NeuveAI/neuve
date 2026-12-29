@@ -266,7 +266,6 @@ export const frontTask = (
             ctx,
             input.precompute,
             view,
-            await run.candidates(view, runtime.signal),
             await services.run(cycleConditions(ctx), runtime.signal),
           ),
           runtime.signal,
@@ -284,7 +283,7 @@ export const frontTask = (
       settleConditions(ctx, value, view.snapshot),
       runtime.signal,
     );
-    return { setup, view, record, key: record.key, value };
+    return { setup, record, key: record.key, value };
   };
   const manifestOf = async (
     input: FrontInput,
@@ -348,11 +347,7 @@ export const frontTask = (
     const settled = await records(runtime, context);
     const held = settled.stages.find((r) => r.agent === "map" && done(r));
     const map =
-      held ??
-      (await fallbackRecord(
-        mapStep(ctx, frame.view, frame, manifest),
-        runtime,
-      ));
+      held ?? (await fallbackRecord(mapStep(ctx, frame, manifest), runtime));
     if (map.key === undefined) throw new Error("Map did not store an output");
     const facts = await run.facts(input.precompute, runtime.signal);
     const additions =
@@ -390,7 +385,12 @@ export const frontTask = (
       scopeKey: frame.setup.scopeKey,
       strongestStratum: facts.strongestStratum,
       frameStratum: frame.value.stratum,
-      disclosures: frame.setup.disclosures,
+      disclosures: [
+        ...frame.setup.disclosures,
+        ...(frame.value.doneWhen.length === 0 || frame.value.outside?.length
+          ? frame.value.gaps.map((detail) => ({ kind: "frame", detail }))
+          : []),
+      ],
     };
   };
   const waitFor = async (

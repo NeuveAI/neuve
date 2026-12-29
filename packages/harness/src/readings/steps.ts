@@ -41,11 +41,7 @@ import {
   type ReadingIndex,
 } from "./answers.ts";
 import type { ReadingOutcome } from "./decide.ts";
-import {
-  agreementFor,
-  servesRow,
-  testableRequirement,
-} from "../proof-state.ts";
+import { servesRow, testableRequirement } from "../proof-state.ts";
 import {
   READING_RECIPE,
   READING_RECIPE_SCOPE_AND_TESTS,
@@ -418,8 +414,6 @@ export const assessStep = (p: {
         const original = given?.requirements[i];
         if (!original) continue;
         if (original.t !== r.t) r.wordingDigest = sha256Hex(original.t);
-        if (agreementFor(original, r.proof) === null)
-          r.agreementUnverified = true;
       }
       return stored;
     },

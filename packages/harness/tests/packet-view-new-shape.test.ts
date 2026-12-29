@@ -691,6 +691,29 @@ const readWith = async (
   return { fixture, second: read.second, first: read.first };
 };
 
+// An assessor's uncertainty about an expected result does not mean the request left it open.
+test("a packet attributes independent checks once across affected units", async () => {
+  const { second } = await readWith({ spans: true });
+  const units = second.batches.flatMap((batch) => batch.units);
+  expect(
+    units.filter((unit) =>
+      unit.sections.some(
+        (section) => section.assess?.easeOfValidation.requirements.length,
+      ),
+    ),
+  ).toHaveLength(2);
+  const scope =
+    "Independent assessments derive checks from the change and listed evidence. The assessor does not see the request separately.";
+  const lines = describePacket(second);
+  expect(lines.filter((line) => line === scope)).toHaveLength(1);
+  expect(lines.indexOf(scope)).toBeLessThan(
+    lines.findIndex((line) => line.startsWith("batch ")),
+  );
+  for (const section of units.flatMap((unit) => unit.sections))
+    Object.assign(section, { origin: { assess: "rule", review: "model" } });
+  expect(describePacket(second)).not.toContain(scope);
+});
+
 // Records folds disagreement across copies of a requirement. The change that displays the
 // checkpoint can still have solid coverage in its original assessment.
 test("a conflicting checkpoint shows its own coverage alongside the original assessment", async () => {

@@ -14,13 +14,13 @@ import { fakeRuntime, route } from "./pi/stages/contract-fixture.ts";
 import { world } from "./pi/stages/fixture.ts";
 import { reviewRepository } from "./fixtures/review-repository.ts";
 
-// Pipeline 13 froze a different Verify tool for met claims. Restoring those
-// tasks with the current declarations would misread a saved review.
-for (const point of ["capabilities", "continuation", "pipeline"] as const) {
-  const title =
-    point === "pipeline"
-      ? "a pipeline 13 job stops before runtime setup or task restore"
-      : `Claude runtime lost at ${point} holds at run start`;
+// Pipeline 13 froze a different Verify tool for met claims. Pipeline 14 still
+// accepts a Frame goal without a selection of stated conditions.
+for (const point of ["capabilities", "continuation", 13, 14] as const) {
+  const older = typeof point === "number";
+  const title = older
+    ? `a pipeline ${point} job stops before runtime setup or task restore`
+    : `Claude runtime lost at ${point} holds at run start`;
   test(title, async () => {
     const run = await world(`contract-start-${point}`);
     const repository = run.ctx.repository;
@@ -69,7 +69,7 @@ for (const point of ["capabilities", "continuation", "pipeline"] as const) {
               runKey: run.ctx.runKey,
               generation: 0,
               pipeline: {
-                version: point === "pipeline" ? 13 : PIPELINE_VERSION,
+                version: older ? point : PIPELINE_VERSION,
                 config: defaultConfig(undefined, route),
               },
             },
@@ -91,7 +91,7 @@ for (const point of ["capabilities", "continuation", "pipeline"] as const) {
         ),
       );
       const error = Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined;
-      if (point === "pipeline") {
+      if (older) {
         expect(error).toMatchObject({
           _tag: "UnsupportedReviewPipeline",
           retryable: false,

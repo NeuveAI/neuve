@@ -23,9 +23,7 @@ import {
 } from "../../pipeline.ts";
 import { snapshotByKey } from "../../scope.ts";
 import type { ToolSpec } from "../../toolkit.ts";
-import { ChangeMap } from "../../review-map.ts";
-import { candidateObligations, commitsByPath } from "../../scope-text.ts";
-import { lookupContext } from "../../pipeline.ts";
+import { commitsByPath } from "../../scope-text.ts";
 import { type AgentStepInput } from "./agent-step.ts";
 import { RunSetupDoc, type AgentKind } from "./docs.ts";
 import type { StageServices } from "./services.ts";
@@ -36,7 +34,7 @@ import { Frame } from "../../frame.ts";
 import { MapManifest } from "../../review-map.ts";
 import { erased } from "./agent.ts";
 import { stageOfKind, type ResolvedAgent } from "./tools.ts";
-import { readingStep } from "./reading-task.ts";
+import { readConditionContext, readingStep } from "./reading-task.ts";
 import { briefingAgent } from "./briefing-task.ts";
 
 /**
@@ -204,11 +202,6 @@ export interface StageRun {
     },
     signal: AbortSignal | undefined,
   ) => Promise<RangeView>;
-  /** Candidate done-when conditions extracted from the scope snapshot. */
-  readonly candidates: (
-    view: RangeView,
-    signal: AbortSignal | undefined,
-  ) => Promise<ChangeMap["candidates"]>;
   /** An agent as a step task with `input` would prepare it, built afresh (Front's preflight). */
   readonly preview: (
     input: AgentStepInput,
@@ -244,7 +237,6 @@ export const stageRun = (
   const run = services.run;
   const facts = cached<string, PrecomputeOutput>();
   const views = cached<string, RangeView>();
-  const candidates = cached<RangeView, ChangeMap["candidates"]>();
   const prepared = cached<number, ResolvedAgent>();
   const vents = new Map<AgentStage, ToolSpec<unknown>>();
 
@@ -313,11 +305,6 @@ export const stageRun = (
       };
     });
 
-  const candidatesOf: StageRun["candidates"] = (view, signal) =>
-    candidates(view, () =>
-      run(candidateObligations(lookupContext(ctx, view)), signal),
-    );
-
   const ventOf = (stage: AgentStage) => {
     const held = vents.get(stage);
     if (held !== undefined) return held;
@@ -333,6 +320,10 @@ export const stageRun = (
   ): Promise<ResolvedAgent> => {
     const vent = ventOf(stageOfKind(input.kind));
     const signal = context.abortSignal;
+    const view = async () => {
+      const setup = await setupOf(reader, context);
+      return viewOf({ precompute: setup.precompute, setup }, signal);
+    };
     switch (input.kind) {
       case "scope-change": {
         const { change } = readData(KindParams["scope-change"], input.params);
@@ -356,13 +347,20 @@ export const stageRun = (
           { precompute: setup.precompute, setup },
           signal,
         );
+        const recorded = await run(cycleConditions(ctx), signal);
+        const pinned =
+          recorded.writtenAt === "cycle-open" ||
+          recorded.writtenAt === "later-read"
+            ? await readConditionContext(ctx, run, signal, recorded)
+            : undefined;
         const step = await run(
           frameStep(
             ctx,
             setup.precompute,
             view,
-            await candidatesOf(view, signal),
-            await run(cycleConditions(ctx), signal),
+            { ...recorded, ...pinned?.request },
+            pinned?.introductions,
+            pinned?.origins,
           ),
           signal,
         );
@@ -370,19 +368,19 @@ export const stageRun = (
       }
       case "map": {
         const params = readData(KindParams.map, input.params);
-        const setup = await setupOf(reader, context);
-        const view = await viewOf(
-          { precompute: setup.precompute, setup },
-          signal,
-        );
+        const frame = await read(params.frame, Frame, signal);
+        const manifest = await read(params.manifest, MapManifest, signal);
+        // Only a successful selection from a stated list records the outside positions.
+        const selected =
+          frame.outside !== undefined && frame.doneWhen.length > 0;
         const step = mapStep(
           ctx,
-          view,
-          { key: params.frame, value: await read(params.frame, Frame, signal) },
-          {
-            key: params.manifest,
-            value: await read(params.manifest, MapManifest, signal),
-          },
+          { key: params.frame, value: frame },
+          { key: params.manifest, value: manifest },
+          selected && manifest.entries.length > 1 && !manifest.rolledUp.length
+            ? (await view()).hunks
+            : undefined,
+          selected ? await readConditionContext(ctx, run, signal) : undefined,
         );
         return {
           step: erased({
@@ -396,11 +394,6 @@ export const stageRun = (
       case "lane-review":
       case "verify-met":
       case "verify-claim": {
-        // Lane review's tools and cited claim evidence use the pinned trees on demand.
-        const view = async () => {
-          const setup = await setupOf(reader, context);
-          return viewOf({ precompute: setup.precompute, setup }, signal);
-        };
         return {
           step: await readingStep(
             ctx,
@@ -442,7 +435,6 @@ export const stageRun = (
     facts: factsOf,
     setup: setupOf,
     view: viewOf,
-    candidates: candidatesOf,
     preview: prepareStep,
     prepare: (taskId, input, reader, context) =>
       prepared(taskId, () => prepareStep(input, reader, context)),
