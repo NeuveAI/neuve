@@ -45,11 +45,11 @@ export function changePanel(panel: Panel | undefined, by: string, id: string, re
 }
 
 const parameters = Type.Object({
-	id: Type.Optional(Type.String({ description: "Canvas id returned on creation." })),
+	id: Type.Optional(Type.String({ description: "Canvas id." })),
 	version: Type.Optional(Type.String({ description: "Version of the interface you edited." })),
 	title: Type.Optional(Type.String({ description: "Short tab name." })),
-	source: Type.Optional(Type.String({ description: "Plain JS module, no JSX or imports. `export default ({ React, atom, useAtom, Button, Input, Segmented, Slider, Switch }) => function Canvas({ state, change, preview }) { const h = React.createElement; const size = now => [{ path: ['size'], now }]; return h(Slider, { label: 'Cache size', 'data-part': 'cache size', value: state.size, max: 64, format: v => v + ' GB', onValueChange: v => preview(size(v)), onValueCommit: v => change('Set the cache size to ' + v + ' GB', size(v)) }) }`. Example state: {\"size\":16}. Use Ace controls. Name Slider with `label`, text buttons by their text, and other controls with `aria-label`. Segmented takes `value`, `onValueChange` and `options: [{ value, label }]` with string values. Input takes `value`, previews in `onValueChange` and records the shown value in `onBlur`. Switch takes `checked` and `onCheckedChange`. Secondary buttons use `variant: 'outline'`. Keep shared values in JSON `state`. Make private atoms in the exported function outside the component and read them with `useAtom`. A local `preview(ops)` lasts until the press or key ends (until blur for text fields) or Escape. Call `change(text, ops)` once at edit end. In past tense, say what changed and give the new value. Omit `now` to remove a value. Replace arrays whole. Key editable records by id. Make drawings operable by mouse and keyboard. Give each pointer target a unique plain `data-part`. Skip headings. Use only names, values and units in sentence case at full opacity. Fit 350-1200px wide. Ace supplies the outer padding. Style inline with `var()` for both themes. Use `--foreground` for text, `--muted` and `--card` for surfaces, and `--border` for dividers. Reserve `--warning` (amber) and `--destructive` (red) for status marks. For data series use `--agent-3` (teal), `--agent-4` (blue), `--agent-5` (violet) or `--agent-6` (magenta)." })),
-	state: Type.Optional(Type.Unsafe<Panel["state"]>({ type: "object", description: "Initial values." })),
+	source: Type.Optional(Type.String({ description: "JS module. No JSX or imports. `export default ({ React, atom, useAtom, Button, Input, Segmented, Slider, Switch }) => function Canvas({ state, change, preview }) { const h = React.createElement; const size = now => [{ path: ['size'], now }]; return h(Slider, { label: 'Cache size', 'data-part': 'cache size', value: state.size, max: 64, format: v => v + ' GB', onValueChange: v => preview(size(v)), onValueCommit: v => change('Set the cache size to ' + v + ' GB', size(v)) }) }`. Example state: {\"size\":16}. Use Ace controls. Name Slider with `label`, text buttons by their text, and other controls with `aria-label`. Segmented takes `value`, `onValueChange` and `options: [{ value, label }]` with string values. Input takes `value`. Preview in `onValueChange`. Record the shown value in `onBlur`. Switch takes `checked` and `onCheckedChange`. Secondary buttons use `variant: 'outline'`. Keep shared inputs in JSON `state`. Compute results while drawing. React lacks `useState` and `useReducer`. Make private atoms in the export and read them with `useAtom` in the component. `preview(ops)` shows only here, until the press or key ends. End text previews with `change` or `preview([])`. Call `change(text, ops)` once at edit end. Use past tense and include the new value. Omit `now` to remove a value. Replace arrays whole. Key editable records by id. Store numeric order in reorderable records. Make drawings work by mouse and keyboard. Give pointer targets unique plain `data-part` names. Skip headings. Use names, values and units only, in sentence case at full opacity. Fit 350-1200px. Ace adds outer padding. Use inline `var()` in both themes. Text uses `--foreground`, surfaces `--muted` or `--card`, dividers `--border`. Reserve `--warning` (amber) and `--destructive` (red) for status. Series use `--agent-3` (teal), `--agent-4` (blue), `--agent-5` (violet), `--agent-6` (magenta)." })),
+	state: Type.Optional(Type.Unsafe<Panel["state"]>({ type: "object" })),
 	change: Type.Optional(Type.Object({
 		text: Type.String({ description: "Describe the edit in past tense, with the new value." }),
 		ops: Type.Optional(Type.Array(Type.Object({
@@ -57,7 +57,7 @@ const parameters = Type.Object({
 			now: Type.Optional(Type.Unsafe<JSONType>({ description: "The new value." })),
 		}, { additionalProperties: false }), { description: "State edits, in order." })),
 		part: Type.Optional(Type.String({ description: "A displayed data-part to point at." })),
-	}, { additionalProperties: false, description: "Only recorded edits show under your name." })),
+	}, { additionalProperties: false, description: "Recorded edits show under your name." })),
 }, { additionalProperties: false });
 
 /** What an agent is told of a canvas. `seen` is what it now knows of the interface; a value change, which shows it none, names no version. */
@@ -79,7 +79,7 @@ export function canvasTool(point: (author: string, panel: string, part: string) 
 		name: "neuve-panels",
 		tools: [defineTool({
 			name: CANVAS_TOOL,
-			description: "Build a live canvas beside this chat to see or try a behaviour or explore an interface with shared values. Not for code questions or project changes. Create with title, source and state. Read with id alone. Set values with id and change.ops. To replace the interface, read it, then send id, version, edited source and change.text. Use its title and put model assumptions in your reply.",
+			description: "Use a live canvas over prose or HTML to see or try a behaviour or explore an interface. People and agents edit shared values beside the chat. Not for code questions or project changes. Create with title, source and state. Read by id. Edit with id, change.text and change.ops. Replace with id, version from a read, source and change.text. In your reply, use the canvas's title and state the model assumptions.",
 			parameters,
 			async execute({ id, version, title, source, state, change }, api, context) {
 				const chat = api.conversationId;

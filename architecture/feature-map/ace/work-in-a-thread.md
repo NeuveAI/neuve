@@ -32,7 +32,7 @@ A person writes in a thread and an agent works in the chat's work lane, on the m
 - When your browser receives confirmation, the composer clears the sent message even if you left the channel and came back. Newer words stay in place. Press **Up** in the empty composer to recall the message. Check the mode before sending again. Recall can switch between Chat and Neuve. It never switches into or out of Plan.
 - The channel's Diff shows the agent's changes. On a host using worktrees, `git worktree list` shows the lane.
 - While a chat waits, its channel's row in the sidebar carries a mark labelled "Needs you: the agent is waiting for your answer". It lifts when the person answers.
-- A preview stays in your window until the press or key ends, or until you leave the text field. Escape gives it up. A recorded change shows for everyone who has the canvas open. What a person undid stays away when the agent changes the canvas again.
+- You can try a value privately before sharing it and press Escape to give it up. A recorded change shows for everyone who has the canvas open. What a person undid stays away when the agent changes the canvas again.
 - After a channel is archived, each lane's branch is still there. Once it is unarchived, running a chat again brings its lane back with its uncommitted work.
 
 ## Gotchas
