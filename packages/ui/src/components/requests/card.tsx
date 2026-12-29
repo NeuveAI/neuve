@@ -23,6 +23,10 @@ export const CARD = {
 	bodyPadY: 14,
 	footPadY: 10,
 	button: 28,
+	buttonGap: 8,
+	buttonPadX: 8,
+	/** Room for rounding and an outline's shadow, so that what is counted to fit does. */
+	slack: 4,
 	detailsLine: 18,
 	detailsGap: 4,
 } as const;
@@ -37,9 +41,14 @@ export function cardWidth(available: number) {
 	return Math.min(available, MAX_WIDTH);
 }
 
-/** The height of a footer holding one row of buttons, with its divider. */
-export function cardFooterHeight() {
-	return CARD.border + CARD.footPadY * 2 + controlHeight(CARD.button);
+/** The width a card in the timeline has inside its padding. */
+export function cardInner(available: number) {
+	return cardWidth(available) - CARD.border * 2 - CARD.padX * 2;
+}
+
+/** The height of a footer that holds `content` px, with its divider. */
+export function cardFooterHeight(content: number) {
+	return CARD.border + CARD.footPadY * 2 + content;
 }
 
 /** The height of the line that says "Details". */
@@ -52,6 +61,29 @@ const font = (size: number, weight = 400) => `${weight} ${size}px ${SANS}`;
 /** The width of `text` on one line. */
 export function textWidth(text: string, size: number, weight?: number) {
 	return measureNaturalWidth(prepareWithSegments(text, font(size, weight)));
+}
+
+/**
+ * Buttons in order, in as many rows as keep each whole at `inner` px, with the widest row's width
+ * and the height `ButtonRows` takes. One wider than that has a row of its own and truncates its label.
+ */
+export function buttonRows<T extends { label: string }>(buttons: T[], inner: number) {
+	let rows: T[][] = [];
+	let used = 0;
+	let width = 0;
+	for (let button of buttons) {
+		let own = Math.max(controlHeight(0), textWidth(button.label, 12, 500) + CARD.buttonPadX * 2 + CARD.slack);
+		let row = rows.at(-1);
+		if (row && used + CARD.buttonGap + own <= inner) {
+			row.push(button);
+			used += CARD.buttonGap + own;
+		} else {
+			rows.push([button]);
+			used = own;
+		}
+		width = Math.max(width, used);
+	}
+	return { rows, width, height: rows.length * controlHeight(CARD.button) + Math.max(0, rows.length - 1) * CARD.buttonGap };
 }
 
 /** The height `WrappedText` takes in lines of `line` px. */
@@ -179,6 +211,36 @@ export function RequestDetails(
 			</summary>
 			<div style={{ marginBlockStart: CARD.detailsGap }}>{children}</div>
 		</details>
+	);
+}
+
+/** The rows `buttonRows` counted, at the end of a card's footer. */
+export function ButtonRows({ children }: { children: ReactNode[][] }) {
+	return (
+		<div className="ml-auto flex min-w-0 flex-col" style={{ gap: CARD.buttonGap }}>
+			{children.map((row, index) => (
+				<div key={index} className="flex min-w-0 items-center justify-end *:max-w-full *:min-w-0 *:truncate" style={{ gap: CARD.buttonGap }}>
+					{row}
+				</div>
+			))}
+		</div>
+	);
+}
+
+/** The footer of a card a person answers: `words` beside its buttons while they fit there on one line, else on rows of their own above them. */
+export function RequestAnswerFooter({ words, error, children }: { words?: string; error?: boolean; children: ReactNode }) {
+	return (
+		<RequestCardFooter className="flex-wrap items-center gap-x-3 gap-y-2">
+			{words && (
+				<p
+					role={error ? "alert" : undefined}
+					className={cn("min-w-0 text-xs [overflow-wrap:anywhere]", error ? "text-destructive" : "text-muted-foreground")}
+				>
+					{words}
+				</p>
+			)}
+			<div className="ml-auto flex flex-wrap justify-end gap-2">{children}</div>
+		</RequestCardFooter>
 	);
 }
 

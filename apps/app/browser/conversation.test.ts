@@ -205,7 +205,7 @@ const told = (page: Page) => page.tab.evaluate<string[]>("__told");
 const buttonsOn = (page: Page) =>
 	page.tab.evaluate<string[]>(`[...document.querySelectorAll("[data-message-toolbar]")].map((bar) => { const { textContent } = bar.closest("[data-message-id]"); return textContent.match(/ Task \\d/)?.[0] ?? textContent; })`);
 
-/** Each card whose state is cut short, that runs past its edge, or that needs another height than the one counted for it. */
+/** Each card whose state is cut short, that runs past its edge, whose footer squeezes its words beside its buttons, or that needs another height than the one counted for it. */
 const misdrawn = (page: Page) =>
 	page.tab.evaluate<string[]>(`[...document.querySelectorAll("[data-card]")].flatMap((each) => {
 		const { card, counted } = each.dataset;
@@ -218,6 +218,14 @@ const misdrawn = (page: Page) =>
 			if (/^\\d+ units? need/.test(count.textContent) && count.scrollWidth > count.clientWidth) wrong.push(card + ", cuts " + count.textContent);
 		const section = each.querySelector("section");
 		if (section.scrollWidth > section.clientWidth) wrong.push(card + ", runs past its edge");
+		const edge = section.getBoundingClientRect(), said = each.querySelector("footer > p"), words = said?.getBoundingClientRect();
+		for (const button of each.querySelectorAll("footer :is(a, button)")) {
+			const { left, right, top, bottom } = button.getBoundingClientRect();
+			if (left < edge.left + 8 || right > edge.right - 8) wrong.push(card + ", pushes out " + button.textContent);
+			// Words that need more than one line have the footer's whole width.
+			if (words && words.top < bottom && words.bottom > top && words.height > 1.5 * parseFloat(getComputedStyle(said).lineHeight)) wrong.push(card + ", squeezes its words beside " + button.textContent);
+		}
+		if (counted === undefined) return wrong;
 		for (const part of each.querySelectorAll("section, footer, p")) part.style.blockSize = "auto";
 		const { height } = each.getBoundingClientRect();
 		return Math.abs(height - counted) < 1 ? wrong : [...wrong, card + ", needs " + height + " and has " + counted];
@@ -429,11 +437,14 @@ describeAce("Ace's chat", (use, ace) => {
 		await forget(page);
 	})());
 
-	test("each card in each state is as tall as counted and shows its whole state, at a phone's width and at the widest", use(async (page) => {
+	test("each card in each state is as tall as counted and shows its whole state, its footer's words and its buttons, at a phone's width and at the widest", use(async (page) => {
 		for (const pointer of ["mouse", "finger"]) {
 			if (pointer === "finger") await page.touch();
 			await drawAlone(page, "cards.tsx");
 			await page.wait("the cards", () => page.tab.evaluate<boolean>("!!document.querySelector('[data-card]')"));
+			// A question's last part has the most buttons.
+			await page.tab.evaluate("for (const last of document.querySelectorAll('[role=tab]:last-child')) last.click()");
+			await page.rest();
 			expect([pointer, ...(await misdrawn(page))]).toEqual([pointer]);
 			// The page's own size, as the browser's setting also reaches every tab behind this one.
 			await page.tab.evaluate("void (document.documentElement.style.fontSize = '20px')");

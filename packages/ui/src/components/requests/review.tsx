@@ -7,12 +7,11 @@ import { buttonVariants } from "../../lib/button-variants";
 import { cn } from "../../lib/utils";
 import { Spinner } from "../../ui/spinner";
 import { Button } from "../../ui/button";
-import { controlHeight } from "../../lib/control-height";
 
 import { NeuveMark } from "../neuve-mark/neuve-mark";
 import { needPerson } from "../session-details/session-details";
 
-import { CARD, CARD_HEAD, cardWidth, RequestCard, RequestCardBody, RequestCardFooter, RequestCardHead, StatePill, textHeight, textWidth, WrappedText } from "./card";
+import { buttonRows, ButtonRows, CARD, CARD_HEAD, cardFooterHeight, cardInner, cardWidth, RequestCard, RequestCardBody, RequestCardFooter, RequestCardHead, StatePill, textHeight, textWidth, WrappedText } from "./card";
 
 type Review = Extract<ReviewCardView, { kind: "review" }>;
 
@@ -45,11 +44,6 @@ const LANE_BAR = 6;
 const LANE_GAP = 8;
 const LANE_ROW_GAP = 4;
 const FOOT_GAP = 8;
-const BUTTON_PAD_X = 8;
-const BUTTON_GAP = 8;
-const BUTTON_ROW_GAP = 8;
-// Room per button for rounding and the outline's shadow.
-const BUTTON_SLACK = 4;
 // Room left over so a slightly wider rendering truncates the status instead of wrapping it.
 const SLACK = 16;
 const CELL_GAP = 12;
@@ -165,29 +159,12 @@ function footer(
 	busy?: boolean,
 ): Footer | undefined {
 	if (!actions.length && !status) return;
-	// Buttons fill rows in order and start a new row when the next one would not fit, so none is
-	// ever cut off; a button wider than the card on its own truncates its label.
-	let rows: Action[][] = [];
-	let used = 0;
-	let widest = 0;
-	for (let action of actions) {
-		let width = Math.max(controlHeight(0), textWidth(action.label, 12, 500) + BUTTON_PAD_X * 2 + BUTTON_SLACK);
-		let row = rows.at(-1);
-		if (row && used + BUTTON_GAP + width <= inner) {
-			row.push(action);
-			used += BUTTON_GAP + width;
-		} else {
-			rows.push([action]);
-			used = width;
-		}
-		widest = Math.max(widest, used);
-	}
+	let { rows, width: widest, height: buttons } = buttonRows(actions, inner);
 	let spinner = busy ? SPINNER : 0;
 	let text = status ? textWidth(status, 12) + spinner : 0;
 	// Actions alone sit in rows; a status alone wraps; both share a row only when they fit in one.
 	let inline = !status || (rows.length === 1 && text + FOOT_GAP + widest + SLACK <= inner);
 	let statusHeight = status && !inline ? textHeight(status, 12, LINE, inner - spinner) : LINE;
-	let buttons = rows.length * controlHeight(CARD.button) + Math.max(0, rows.length - 1) * BUTTON_ROW_GAP;
 	let body = !rows.length
 		? statusHeight
 		: inline
@@ -199,7 +176,7 @@ function footer(
 		rows,
 		inline,
 		statusHeight,
-		height: CARD.border + CARD.footPadY * 2 + body,
+		height: cardFooterHeight(body),
 	};
 }
 
@@ -215,7 +192,7 @@ function stagesItem(
 /** The card's content and exact height at a given content width. */
 export function reviewCardPlan(view: ReviewCardView, available: number): Plan {
 	let width = cardWidth(available);
-	let inner = width - CARD.border * 2 - CARD.padX * 2;
+	let inner = cardInner(available);
 	let text = (value: string, strong = false): Item => ({
 		kind: "text",
 		text: value,
@@ -363,7 +340,7 @@ export function reviewCardPlan(view: ReviewCardView, available: number): Plan {
 		}
 	}
 
-	let beside = textWidth(TITLE, 14, 500) + CARD.pillGap + textWidth(plan.state?.label ?? "", 12, 500) + CARD.pillPadX * 2 + BUTTON_SLACK;
+	let beside = textWidth(TITLE, 14, 500) + CARD.pillGap + textWidth(plan.state?.label ?? "", 12, 500) + CARD.pillPadX * 2 + CARD.slack;
 	let stateBelow = !!plan.state && beside > inner - CARD.icon - CARD.iconGap;
 	let height = CARD_HEAD + (stateBelow ? CARD.pill : 0);
 	if (plan.items.length) {
@@ -547,7 +524,7 @@ function ActionControl({ action, actions }: { action: Action; actions: ReviewAct
 		if (path === null) {
 			return (
 				<span
-					className="inline-flex h-7 min-w-0 items-center truncate px-2 text-xs text-muted-foreground touch:h-touch"
+					className="inline-flex h-7 items-center px-2 text-xs text-muted-foreground touch:h-touch"
 					title="This review link isn't a review route"
 				>
 					{action.label}
@@ -563,7 +540,7 @@ function ActionControl({ action, actions }: { action: Action; actions: ReviewAct
 					event.preventDefault();
 					actions.open(path);
 				}}
-				className={cn(buttonVariants({ variant }), "min-w-0 max-w-full truncate")}
+				className={buttonVariants({ variant })}
 			>
 				{action.label}
 			</a>
@@ -573,7 +550,6 @@ function ActionControl({ action, actions }: { action: Action; actions: ReviewAct
 	return (
 		<Button
 			variant={variant}
-			className="min-w-0 max-w-full truncate"
 			unavailable={allowed ? null : NOT_ALLOWED}
 			disabled={asking}
 			focusableWhenDisabled
@@ -606,19 +582,13 @@ function FooterView({ footer }: { footer: Footer }) {
 		</p>
 	);
 	let buttons = footer.rows.length > 0 && (
-		<div className={cn("flex min-w-0 flex-col", footer.inline ? "shrink-0" : "self-stretch")} style={{ gap: BUTTON_ROW_GAP }}>
-			{footer.rows.map((row, index) => (
-				<div key={index} className="flex min-w-0 items-center justify-end" style={{ gap: BUTTON_GAP }}>
-					{row.map((action) => (
-						<ActionControl key={action.label} action={action} actions={actions} />
-					))}
-				</div>
-			))}
-		</div>
+		<ButtonRows>
+			{footer.rows.map((row) => row.map((action) => <ActionControl key={action.label} action={action} actions={actions} />))}
+		</ButtonRows>
 	);
 	return (
 		<RequestCardFooter
-			className={footer.inline ? "items-center justify-between" : "flex-col items-start"}
+			className={footer.inline ? "items-center" : "flex-col items-start"}
 			style={{ blockSize: footer.height, gap: FOOT_GAP }}
 		>
 			{status}

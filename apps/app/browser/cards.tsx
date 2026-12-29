@@ -1,3 +1,4 @@
+import type { ComponentProps } from "react";
 import { createRoot } from "react-dom/client";
 
 // The cards alone, as the whole library is slow to bundle.
@@ -6,6 +7,11 @@ import { canvasCard } from "../../../packages/ui/src/components/blocks/canvas";
 import { SANS } from "../../../packages/ui/src/components/blocks/constants";
 import { planCard } from "../../../packages/ui/src/components/blocks/plan";
 import { reviewCard } from "../../../packages/ui/src/components/blocks/review";
+import { QuestionView } from "../../../packages/ui/src/components/requests/question";
+import { Button } from "../../../packages/ui/src/ui/button";
+import { ApprovalCard } from "../src/approval";
+import { approvalView } from "../src/approval-card";
+import { fixture, KINDS } from "../src/approval.fixtures";
 import type { BuildCardView, PlanCardView, ReviewCardView } from "../../../packages/ui/src/types";
 
 const TITLE = "Redraw the conversation, its cards and the work log in the new design, without losing a control";
@@ -85,12 +91,61 @@ const CARDS = Object.entries({
 	canvas: [["made", canvasCard({ canvas: "c", title: TITLE, meta: "Neuve · Thu 2:16 PM" })] as const],
 }).flatMap(([kind, cards]) => cards.map(([name, block]) => ({ name: `${kind}, ${name}`, block })));
 
+const NOT_STORED = "The channel could not store the answer";
+const AGENT = "Implementer · timeline/use-chat-keys.ts";
+const question = (count: number, patch: Partial<ComponentProps<typeof QuestionView>["form"]>) => (
+	<QuestionView
+		id={`${count} ${JSON.stringify(patch)}`}
+		count={1}
+		requester={AGENT}
+		form={{
+			definition: {
+				questions: Array.from({ length: count }, (_, index) => ({
+					id: `${index}`,
+					header: "Where the exports go",
+					question: "Which folder should the exports be written to?",
+					multiple: false,
+					options: [{ id: "own", label: "A folder of their own", description: "Shared by every channel" }],
+				})),
+			},
+			disabled: false,
+			submitting: false,
+			actions: <Button variant="ghost">Skip</Button>,
+			choose: () => {},
+			submit: () => {},
+			...patch,
+		}}
+	/>
+);
+const approval = (patch: Partial<ComponentProps<typeof ApprovalCard>>) => (
+	<ApprovalCard view={approvalView(fixture(KINDS[0]!))} mayAnswer owner="someone@example.com" requester={AGENT} answer={() => {}} {...patch} />
+);
+/** The cards over the message box, which take the height they need. */
+const ASKED = Object.entries({
+	"question, one of several": question(3, {}),
+	"question, refused": question(3, { error: NOT_STORED, retry: () => {} }),
+	"question, refused over a path": question(3, { error: `Could not read ${PATH}` }),
+	"question, only one": question(1, { error: NOT_STORED }),
+	"question, on its way": question(3, { submitting: true, disabled: true }),
+	"question, someone else's": question(3, { status: "Only the channel owner can answer here", disabled: true }),
+	"approval": approval({}),
+	"approval, refused": approval({ error: "This request closed when its turn ended." }),
+	"approval, refused over a path": approval({ error: `Could not read ${PATH}` }),
+	"approval, on its way": approval({ sending: "allow" }),
+	"approval, someone else's": approval({ mayAnswer: false }),
+});
+
 const element = document.createElement("main");
 element.style.cssText = "position: fixed; inset: 0; overflow: auto; display: flex; flex-wrap: wrap; align-items: flex-start; gap: 16px; padding: 16px";
 document.body.replaceChildren(element);
-/** Every state of the chat's cards, in place of Ace, at a phone's widths and at the widest, each with the height counted for it. */
-const draw = () => createRoot(element).render([240, 300, 310, 600].flatMap((width) => CARDS.map(({ name, block }) => (
-	<div key={`${name} ${width}`} data-card={`${name}, at ${width}`} data-counted={block.measure(width).height}>{block.render(width)}</div>
-))));
+/** Every state of the chat's cards, in place of Ace, at a phone's widths and at the widest, each with the height counted for it, then those over the message box. */
+const draw = () => createRoot(element).render([
+	...[240, 300, 310, 600].flatMap((width) => CARDS.map(({ name, block }) => (
+		<div key={`${name} ${width}`} data-card={`${name}, at ${width}`} data-counted={block.measure(width).height}>{block.render(width)}</div>
+	))),
+	...[276, 600].flatMap((width) => ASKED.map(([name, card]) => (
+		<div key={`${name} ${width}`} data-card={`${name}, at ${width}`} style={{ inlineSize: width }}>{card}</div>
+	))),
+]);
 // Heights are counted from the font's own letters.
 void Promise.all([400, 500].map((weight) => document.fonts.load(`${weight} 12px ${SANS}`))).then(draw);

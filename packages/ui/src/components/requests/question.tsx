@@ -11,7 +11,7 @@ import { useLocalAtom } from "../../hooks/use-local-atom";
 import { Button } from "../../ui/button";
 import { cn } from "../../lib/utils";
 
-import { RequestCard, RequestCardBody, RequestCardFooter, RequestCardHead } from "./card";
+import { RequestAnswerFooter, RequestCard, RequestCardBody, RequestCardHead } from "./card";
 
 import { OPTION } from "./question-input";
 import { isAnswered } from "./question-state";
@@ -233,52 +233,46 @@ function QuestionFooter(
 	let tabs = questions.length > 1;
 	let last = index === questions.length - 1;
 	return (
-		<RequestCardFooter className="items-center justify-between gap-3">
-			<p
-				role={error || validation ? "alert" : undefined}
-				className={cn("min-w-0 text-xs [overflow-wrap:anywhere]", error || validation ? "text-destructive" : "text-muted-foreground")}
-			>
-				{error || validation || status
-					|| (tabs ? `Question ${index + 1} of ${questions.length}` : "")}
-			</p>
-			<div className="flex shrink-0 gap-2">
-				{form.actions}
-				{error && retry && (
+		<RequestAnswerFooter
+			error={!!(error || validation)}
+			words={error || validation || status || (tabs ? `Question ${index + 1} of ${questions.length}` : undefined)}
+		>
+			{form.actions}
+			{error && retry && (
+				<Button
+					variant="outline"
+					onClick={retry}
+				>
+					Retry
+				</Button>
+			)}
+			{tabs && index > 0 && (
+				<Button
+					variant="outline"
+					disabled={submitting}
+					onClick={() => select(index - 1)}
+				>
+					Previous
+				</Button>
+			)}
+			{tabs && !last
+				? (
 					<Button
-						variant="outline"
-						onClick={retry}
-					>
-						Retry
-					</Button>
-				)}
-				{tabs && index > 0 && (
-					<Button
-						variant="outline"
 						disabled={submitting}
-						onClick={() => select(index - 1)}
+						onClick={() => select(index + 1)}
 					>
-						Previous
+						Next
+					</Button>
+				)
+				: (
+					<Button
+						disabled={disabled}
+						onClick={() => void submit()}
+					>
+						{submitting ? "Submitting…" : (tabs ? "Submit answers" : "Submit answer")}
 					</Button>
 				)}
-				{tabs && !last
-					? (
-						<Button
-							disabled={submitting}
-							onClick={() => select(index + 1)}
-						>
-							Next
-						</Button>
-					)
-					: (
-						<Button
-							disabled={disabled}
-							onClick={() => void submit()}
-						>
-							{submitting ? "Submitting…" : (tabs ? "Submit answers" : "Submit answer")}
-						</Button>
-					)}
-			</div>
-		</RequestCardFooter>
+		</RequestAnswerFooter>
 	);
 }
 

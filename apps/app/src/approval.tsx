@@ -1,4 +1,4 @@
-import { Button, Code, Diff, patchFile, RequestCard, RequestCardBody, RequestCardFooter, RequestCardHead, RequestDetails } from "@ace/ui";
+import { Button, Code, Diff, patchFile, RequestAnswerFooter, RequestCard, RequestCardBody, RequestCardFooter, RequestCardHead, RequestDetails } from "@ace/ui";
 import { IconHand } from "@ace/ui/icons";
 import { useLocalAtom } from "@ace/ui/local-atom";
 
@@ -100,28 +100,25 @@ export function ApprovalCard({ view, mayAnswer, owner, sending, error, answer, r
 				</RequestCardFooter>
 			)}
 			{mayAnswer && (
-				<RequestCardFooter className="items-center justify-between gap-3">
-					<p role={error ? "alert" : undefined} className="min-w-0 text-xs text-destructive [overflow-wrap:anywhere]">{error}</p>
-					<div className="flex shrink-0 gap-2">
+				<RequestAnswerFooter words={error} error>
+					<Button
+						variant="outline"
+						disabled={!!sending}
+						focusableWhenDisabled
+						onClick={() => answer("deny")}
+					>
+						{sending === "deny" ? "Denying…" : "Deny"}
+					</Button>
+					{!view.unreadable && (
 						<Button
-							variant="outline"
 							disabled={!!sending}
 							focusableWhenDisabled
-							onClick={() => answer("deny")}
+							onClick={() => answer("allow")}
 						>
-							{sending === "deny" ? "Denying…" : "Deny"}
+							{sending === "allow" ? "Allowing…" : "Allow"}
 						</Button>
-						{!view.unreadable && (
-							<Button
-								disabled={!!sending}
-								focusableWhenDisabled
-								onClick={() => answer("allow")}
-							>
-								{sending === "allow" ? "Allowing…" : "Allow"}
-							</Button>
-						)}
-					</div>
-				</RequestCardFooter>
+					)}
+				</RequestAnswerFooter>
 			)}
 		</RequestCard>
 	);

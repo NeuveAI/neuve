@@ -234,7 +234,8 @@ test("a plan that cannot start says why on its card", () => {
 // height before drawing it, so the wrapped line must be counted, and only on the card that wraps.
 test("only the reason a plan has not started wraps on a narrow card", () => {
 	const reason = card(build({ state: { kind: "unavailable", reason: "shared" }, agents: [] }));
-	const grown = (view: typeof reason) => buildCardHeight(view, 240) - buildCardHeight(view, 440);
+	// Too narrow for the words, and wide enough for the card's buttons beside each other.
+	const grown = (view: typeof reason) => buildCardHeight(view, 300) - buildCardHeight(view, 560);
 	expect(grown(reason)).toBeGreaterThan(0);
 	expect(grown({ ...reason, wrap: false })).toBe(0);
 	expect(grown(card(build({ state: { kind: "paused", reason: "shared" } })))).toBe(0);

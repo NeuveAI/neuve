@@ -1,5 +1,7 @@
 // Why: a card that says an agent waits on the person must take them to that agent's question,
 // which only that agent's view on the work log holds; the agents' conversation holds none.
+import "../../../packages/ui/tests/canvas";
+
 import { expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { pageGlobals } from "./page-globals";
