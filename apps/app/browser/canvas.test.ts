@@ -353,7 +353,7 @@ describeAce("A live canvas", (use, ace) => {
 			const kept = React.useRef();
 			return h("div", null,
 				h("div", {
-					role: "group", "aria-label": "Board", tabIndex: 0, style: { height: 200 },
+					role: "group", "aria-label": "Board", tabIndex: 0, style: { height: 200, touchAction: "none" },
 					onKeyDown: ({ key }) => {
 						const by = { ArrowRight: 1, ArrowLeft: -1 }[key];
 						if (by) preview(to(kept.current = state.dots.a.x + by));
@@ -409,7 +409,19 @@ describeAce("A live canvas", (use, ace) => {
 		await mouse("mouseReleased", 1, 1);
 		await page.moveTo(x, y);
 		await page.text("Dot at 1");
+		// A second finger does not bring back the drag Escape gave up under the first.
+		const touch = (type: string, ...to: number[]) => page.tab.send("Input.dispatchTouchEvent", { type, touchPoints: to.map((x, id) => ({ x, y: y + id * 60, id })) });
+		await touch("touchStart", x + 20);
+		for (const to of [x + 40, x + 60]) await touch("touchMove", to);
+		await page.text("Dot at 3");
+		await page.key("Escape");
+		await page.text("Dot at 1");
+		await touch("touchStart", x + 60, x);
+		await touch("touchMove", x + 80, x);
 		await page.rest();
+		await touch("touchEnd");
+		await page.rest();
+		await page.text("Dot at 1");
 		expect(await changes(page)).toEqual(["Moved the dot to 1", "Added a dot", "Built it"]);
 		// Brought back to where it began, it leaves what somebody else did meanwhile. Undo and Redo stand for them.
 		const step = (name: string) => page.tab.evaluate(`document.querySelector("section[aria-label=Target] button[aria-label=${name}]").click()`);

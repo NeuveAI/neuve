@@ -134,7 +134,7 @@ function connect(port: MessagePort) {
 	};
 
 	addEventListener("pointerdown", ({ pointerType }) => {
-		lifting ||= givenUp;
+		lifting ||= givenUp && !pressed;
 		lifted();
 		pressed = true;
 		// A drawing may prevent the focus a press brings, and Escape must reach it. A finger's focus would close the keyboard under it.
