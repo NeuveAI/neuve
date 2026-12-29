@@ -306,8 +306,11 @@ describeAce("Ace's chat", (use, ace) => {
 		}
 		await page.focus("button", "More");
 		await page.key("ArrowLeft");
-		await press(await page.find("StaticText", " Task 3"));
-		expect(await buttonsOn(page)).toEqual([" Task 3"]);
+		// The first press also takes the keyboard off "More"; the second has only the press to go by.
+		for (const task of [" Task 3", " Task 4"]) {
+			await press(await page.find("StaticText", task));
+			expect(await buttonsOn(page)).toEqual([task]);
+		}
 		await forget(page);
 	})());
 
