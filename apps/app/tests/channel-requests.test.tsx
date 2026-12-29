@@ -18,6 +18,9 @@ Object.assign(globalThis, {
 	IS_REACT_ACT_ENVIRONMENT: true,
 });
 pageGlobals(window);
+/** What the page brought into view, in order. */
+const revealed: string[] = [];
+Object.assign(window.Element.prototype, { scrollIntoView(this: Element) { revealed.push(this.textContent ?? ""); } });
 
 type Watcher = { event(event: object): void; closed?(reason: string): void };
 type Asked = { op: string; channelApprovals?: boolean; chat?: number; requestId?: string; decision?: string };
@@ -160,6 +163,47 @@ test("a refusal that isn't about the list asks again, and never closes the tab",
 	expect(sent("approval-answer")).toHaveLength(0);
 });
 
+// Why: once asking again by itself has failed, nothing but a person or a new connection brings the list back, and the
+// chat has a button for it only when the chat failed too. The button must not leave the keyboard nowhere when it goes.
+test.each([
+	["never came", false],
+	["stopped coming", true],
+])("a list that %s can be asked for again from its tab, once per press", async (_, came) => {
+	const refuse = ({ op, channelApprovals }: Asked) => {
+		if (channelApprovals) throw new Error("Neuve is pausing or shutting down");
+		return op === "info" ? { chats: [{ id: 1 }] } : undefined;
+	};
+	if (!came) answer = refuse;
+	await show();
+	if (came) {
+		await says(list(1, [request("a", open)]));
+		await says(live);
+		answer = refuse;
+		await act(async () => lists().at(-1)!.watcher.closed!("The channel closed"));
+	}
+	await until(() => button("Try again"));
+	expect(document.querySelector("[role=alert]")!.textContent).toBe("Neuve is pausing or shutting downTry again");
+	const asks = () => asked.filter((each) => each.channelApprovals).length;
+	const before = asks();
+	button("Try again").focus();
+	await press("Try again");
+	await until(() => asks() > before);
+	expect([asks() - before, document.activeElement]).toEqual([1, button("Try again")]);
+
+	const taken = Promise.withResolvers<void>();
+	answer = ({ op, channelApprovals }) => channelApprovals ? taken.promise : op === "info" ? { chats: [{ id: 1 }] } : undefined;
+	await press("Try again");
+	await press("Trying again…");
+	expect(asks() - before).toBe(2);
+	await act(async () => taken.resolve());
+	await says(list(1, [request("a", open)]));
+	await says(live);
+	expect(document.querySelector("[role=alert]")).toBeNull();
+	expect(document.activeElement!.textContent).toBe("All 1");
+	await choose("Allow");
+	expect(sent("approval-answer")).toHaveLength(1);
+});
+
 // Why: a channel's watch ends before its listing says the host is gone or the channel is moving. Dropping the list at
 // either leaves a tab with nothing in it, and an open request in a list that stays must not take an answer nobody gets.
 test.each([
@@ -285,6 +329,17 @@ test("each filter lists what it counts", async () => {
 	}
 });
 
+// Why: in a narrow tab the filters reach past its edge, and WebKit leaves the one that takes the
+// keyboard cut off there.
+test("the filter that takes the keyboard is brought into view", async () => {
+	await show();
+	await says(list(1, [request("a", denied)]));
+	await says(live);
+	revealed.length = 0;
+	await act(async () => document.querySelectorAll<HTMLElement>("[role=radio]")[3]!.focus());
+	expect(revealed).toEqual(["Not answered 0"]);
+});
+
 // Why: every change sends a chat's whole list as new objects. Drawing each row again would cost a
 // channel with many requests that much at every answer.
 test("one answer draws one row, however many requests the channel has", async () => {
@@ -326,6 +381,19 @@ test("only an allowed step that went wrong by itself reads Failed", async () => 
 	const refused = await opened({}, denied);
 	expect(refused).toContain("Show in chat");
 	expect(refused).not.toMatch(/Failed|Output/);
+});
+
+// Why: the list marks each of these steps as failed, but none failed by itself, and the chat says so. Its result
+// alone tells them apart.
+test.each([
+	["a restart cut short", { interrupted: true }, "Stopped"],
+	["another agent's message cut short", { handoff: true }, "Stopped"],
+	["another agent's message kept from starting", { handoff: true, unrun: true }, "Not run"],
+	["the channel refused to start", { unrun: true }, "Not run"],
+])("an allowed step %s reads as it does in the chat", async (_, result, words) => {
+	await opened(result);
+	expect(document.querySelector("section section h3")!.textContent).toBe(words);
+	expect(document.body.textContent).not.toContain("Failed");
 });
 
 // Why: a request can outlive its step. It must still be listed and open, with no way to a step that isn't there.

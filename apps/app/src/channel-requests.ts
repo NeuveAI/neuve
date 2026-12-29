@@ -19,9 +19,10 @@ export type RequestGroup = { key: string; chat: ChatId; message?: RequestMessage
 
 /**
  * One channel's groups by chat once its list is complete; false where the host can't send one.
- * `lost` is why the list is no longer followed, once asking again has failed too.
+ * `lost` is why the list is no longer followed, once asking again has failed too, and `asking`
+ * whether it is being asked for since.
  */
-type List = { chats?: Record<ChatId, RequestGroup[]> | false; lost?: string };
+type List = { chats?: Record<ChatId, RequestGroup[]> | false; lost?: string; asking?: boolean };
 
 const store = createStore();
 const lists = atom<Record<string, List>>({});
@@ -65,13 +66,13 @@ export function groupRequests({ chat, requests, history }: RequestsEvent, before
 
 const again = new Map<string, () => void>();
 
-/** Asks for a channel's list once more, for a person who tries its chat again after both had failed. */
+/** Asks for a channel's list once more, for a person who tries it or its chat again after it had failed. */
 export function retryRequests(channel: string) {
 	again.get(channel)?.();
 }
 
 /** Why the channel takes no request now; undefined while it does. */
-function away(channel: Listing): string | undefined {
+export function away(channel: Listing): string | undefined {
 	return channel.state === "offline" ? `${channel.host} is offline` : transition(channel);
 }
 
@@ -97,12 +98,13 @@ export function useChannelRequests(listing: Listing) {
 			const current = () => version === watch;
 			started = Date.now();
 			down = false;
+			if (store.get(lists)[channel]?.lost) set(channel, { asking: true });
 			const ended = (reason: string) => {
 				if (!current() || host.status !== "open") return;
 				if (Date.now() - started > STABLE) recoveries = 0;
 				if (recoveries++ < RECOVERIES) return start();
 				down = true;
-				set(channel, { lost: reason });
+				set(channel, { lost: reason, asking: false });
 			};
 			let replay: Record<ChatId, RequestsEvent> | undefined = {};
 			host.channel(channel, { op: "watch", channelApprovals: true }, {
@@ -118,6 +120,7 @@ export function useChannelRequests(listing: Listing) {
 								Object.values(replay).map((event) => [event.chat, groupRequests(event, list[event.chat])]),
 							),
 							lost: undefined,
+							asking: false,
 						});
 						replay = undefined;
 					}
@@ -178,8 +181,8 @@ export function useRequestChats(channel: string): string {
 	);
 }
 
-/** Why the channel's list isn't followed and no answer can be sent now; undefined while both work. */
-export function useRequestsAway(channel: Listing): string | undefined {
-	const lost = useAtomValueRawSync(useMemo(() => atom((get) => get(lists)[channel.id]?.lost), [channel.id]), { store });
-	return away(channel) ?? lost;
+/** Why the channel's list isn't followed though the channel can be reached, and whether it is being asked for since. */
+export function useRequestsLost(channel: string): Pick<List, "lost" | "asking"> {
+	const list = useAtomValueRawSync(useMemo(() => atom((get) => get(lists)[channel]), [channel]), { store });
+	return { lost: list?.lost, asking: list?.asking };
 }

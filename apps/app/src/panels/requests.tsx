@@ -1,6 +1,6 @@
 import { memo, type ReactNode, type Ref, useCallback, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
 
-import { type ApprovalRequest, type HistoryPage, isAgent } from "@ace/channel/protocol";
+import { type ApprovalRequest, type Event, type HistoryPage, isAgent } from "@ace/channel/protocol";
 import type { Listing } from "@ace/host/protocol";
 import { Button, Code, Segmented } from "@ace/ui";
 import { IconBolt, IconChevronRightMicro, IconLock, IconPencil, IconTerminal } from "@ace/ui/icons";
@@ -11,11 +11,11 @@ import { AGENT_ALIAS } from "../agent-mention";
 import { Approval, ApprovalBody, CODE } from "../approval";
 import { answerOf, approvalView, type Name, subject, unstarted } from "../approval-card";
 import { agentAuthor, agentAuthors, agentName } from "../build-card";
-import { type RequestGroup, type RequestMessage, type RequestRow, type RequestStep, useRequestGroups, useRequestsAway } from "../channel-requests";
+import { away as awayFrom, type RequestGroup, type RequestMessage, type RequestRow, type RequestStep, retryRequests, useRequestGroups, useRequestsLost } from "../channel-requests";
 import { type ShownStep, useDetail } from "../details";
 import { host } from "../host";
 import { unnamed } from "../hosted";
-import { authorName, sources } from "../timeline";
+import { authorName, sources, statusOf } from "../timeline";
 import { Note } from "./note";
 
 type State = ApprovalRequest["state"];
@@ -46,13 +46,21 @@ function line(request: ApprovalRequest): { text: string; named: boolean; code: b
 	return { text, named: asked.kind === "command", code: true };
 }
 
-type Result = { text: string; error: boolean; stopped?: boolean };
+type Result = Extract<Event, { kind: "result" }>;
+
+/** How a step ended, in the words its row in the chat has; none where its request's own answer says that nothing ran. */
+function ending(result: Result, refused: boolean): string | undefined {
+	const unrun = result.unrun || (refused && result.error);
+	const status = statusOf({ result, unrun }, false);
+	if (unrun) return status === "stopped" || !refused ? "Not run" : undefined;
+	return status === "stopped" ? "Stopped" : status === "error" ? "Failed" : "Output";
+}
 
 /**
- * What the step printed, read from the channel when its row opens. Only its result says whether it was stopped. The error
- * of a step that never began is a note to the agent, so it isn't shown.
+ * What the step printed, read from the channel when its row opens. Only its result says how it ended. `refused` is
+ * whether its request kept it from starting; the error it has then is a note to the agent, so it isn't shown.
  */
-function Output({ channel, chat, step, unrun }: { channel: string; chat: number; step: RequestStep; unrun: boolean }) {
+function Output({ channel, chat, step, refused }: { channel: string; chat: number; step: RequestStep; refused: boolean }) {
 	const [result, setResult] = useLocalAtom<Result | undefined>(() => undefined);
 	const [error, setError] = useLocalAtom<string | undefined>(() => undefined);
 	useLayoutEffect(() => {
@@ -68,14 +76,12 @@ function Output({ channel, chat, step, unrun }: { channel: string; chat: number;
 		return () => void (shown = false);
 	}, [channel, chat, step.result, step.call]);
 	if (error) return <p role="alert" className="text-xs text-destructive">{error}</p>;
-	if (!result || (unrun && result.error) || (!result.text && !result.stopped && !step.failed)) return null;
-	const failed = step.failed && !result.stopped;
+	const ended = result && ending(result, refused);
+	if (!result || !ended || (ended === "Output" && !result.text)) return null;
 	return (
 		<section className="flex min-w-0 flex-col gap-1 text-xs">
-			<h3 className={failed ? "font-medium text-destructive" : "font-medium"}>
-				{result.stopped ? "Stopped" : failed ? "Failed" : "Output"}
-			</h3>
-			{result.text && (
+			<h3 className={ended === "Failed" ? "font-medium text-destructive" : "font-medium"}>{ended}</h3>
+			{result.text && !(refused && result.error) && (
 				<div tabIndex={0} role="region" aria-label="Output" className="max-h-80 overflow-y-auto rounded-md">
 					<Code className={CODE} source={result.text} />
 				</div>
@@ -168,7 +174,7 @@ function Settled({ channel, chat, row: { request, step }, name, shown, children,
 			{open && <Opened request={request} named={named} name={name} />}
 			{open && (step?.result !== undefined || children) && (
 				<div className="flex flex-col items-start gap-2.5 pr-3 pb-3 pl-9 *:max-w-full">
-					{step?.result !== undefined && <Output key={step.result} channel={channel} chat={chat} step={step} unrun={unstarted(request)} />}
+					{step?.result !== undefined && <Output key={step.result} channel={channel} chat={chat} step={step} refused={unstarted(request)} />}
 					{children}
 				</div>
 			)}
@@ -221,7 +227,9 @@ const Group = memo(function Group({ group: { chat, message, rows }, filter, auth
 /** Every permission request in the channel, under the message that led to it. */
 export function Requests({ channel, channels, user }: { channel: Listing; channels: Listing[]; user: string }) {
 	const groups = useRequestGroups(channel.id);
-	const away = useRequestsAway(channel);
+	const gone = awayFrom(channel);
+	const { lost, asking } = useRequestsLost(channel.id);
+	const away = gone ?? lost;
 	const people = useSyncExternalStore(host.subscribe, () => host.people);
 	const shared = useDetail(channel.id, "shared");
 	const show = useDetail(channel.id, "step");
@@ -256,12 +264,47 @@ export function Requests({ channel, channels, user }: { channel: Listing; channe
 	useLayoutEffect(() => {
 		if (atEnd.current && view.current) view.current.scrollTop = view.current.scrollHeight;
 	}, [groups, filter]);
-	if (!groups) return <Note>{away}</Note>;
+	// Try again goes once the list is back, and the filters take the keyboard it had.
+	const tab = useRef<HTMLElement>(null);
+	const retried = useRef(false);
+	useLayoutEffect(() => {
+		if (lost !== undefined) return;
+		if (retried.current && document.activeElement === document.body) {
+			tab.current?.querySelector<HTMLElement>("[role=radio][aria-checked=true]")?.focus();
+		}
+		retried.current = false;
+	}, [lost]);
+	const retry = !gone && lost !== undefined && (
+		<Button
+			variant="outline"
+			className="shrink-0"
+			disabled={asking}
+			focusableWhenDisabled
+			onClick={() => {
+				retried.current = true;
+				retryRequests(channel.id);
+			}}
+		>
+			{asking ? "Trying again…" : "Try again"}
+		</Button>
+	);
+	if (!groups) {
+		return (
+			<Note>
+				{retry ? <div role="alert" className="grid justify-items-center gap-3 text-foreground"><p className="[overflow-wrap:anywhere]">{lost}</p>{retry}</div> : away}
+			</Note>
+		);
+	}
 	return (
-		<section className="flex h-full min-h-0 flex-col bg-background">
-			<div className="shrink-0 overflow-x-auto border-b border-border px-4 py-2 whitespace-nowrap">
+		<section ref={tab} className="flex h-full min-h-0 flex-col bg-background">
+			<div
+				className="shrink-0 overflow-x-auto scroll-px-4 border-b border-border px-4 py-2 whitespace-nowrap"
+				// WebKit leaves a filter that takes the keyboard where it is when only part of it is out of view.
+				onFocus={({ target }) => target.scrollIntoView({ block: "nearest", inline: "nearest" })}
+			>
 				<Segmented
 					aria-label="Permission requests"
+					className="tabular-nums"
 					value={filter}
 					options={options}
 					onValueChange={(value) => {
@@ -270,6 +313,12 @@ export function Requests({ channel, channels, user }: { channel: Listing; channe
 					}}
 				/>
 			</div>
+			{retry && (
+				<div role="alert" className="flex shrink-0 items-center justify-between gap-3 border-b border-border px-4 py-2 text-xs">
+					<p className="min-w-0 [overflow-wrap:anywhere]">{lost}</p>
+					{retry}
+				</div>
+			)}
 			{groups.length === 0 ? <Note>No permission requests yet</Note> : (
 				<div
 					ref={view}

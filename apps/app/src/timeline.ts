@@ -187,7 +187,10 @@ function ownWork({ name, args }: Tool): { name: string; summary?: string; paths?
 }
 
 /** How a call stands. One a person, a restart or a handoff cut short was stopped, unless it was refused first, and one with no result left nothing to tell. */
-export function statusOf({ result, unrun }: Tool, busy: boolean): Event.Message.Content.Tool["status"] {
+export function statusOf(
+	{ result, unrun }: { result?: Pick<NonNullable<Tool["result"]>, "error" | "stopped" | "interrupted" | "handoff">; unrun?: boolean },
+	busy: boolean,
+): Event.Message.Content.Tool["status"] {
 	if (!result) return busy ? "start" : "unknown";
 	if (result.handoff || !unrun && (result.stopped || result.interrupted)) return "stopped";
 	return result.error ? "error" : "success";

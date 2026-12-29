@@ -21,7 +21,7 @@ Object.assign(globalThis, {
 	matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
 });
 Object.assign(window, { matchMedia: globalThis.matchMedia });
-Object.assign(window.document, { fonts: { check: () => true, ready: Promise.resolve(), addEventListener() {}, removeEventListener() {} } });
+Object.assign(window.document, { fonts: Object.assign(new Set(), { check: () => true, ready: Promise.resolve(), addEventListener() {}, removeEventListener() {} }) });
 pageGlobals(window);
 Object.assign(globalThis, { customElements: window.customElements, IS_REACT_ACT_ENVIRONMENT: true });
 

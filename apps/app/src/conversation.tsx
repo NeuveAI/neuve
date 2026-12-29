@@ -124,11 +124,11 @@ export const Conversation = memo(function Conversation(
 	useEffect(() => {
 		if (target && live && before !== undefined && target.entry < before) more();
 	}, [target, live, before]);
-	// The step stays outlined until the person's next press or key, which still does what it does.
+	// The step stays outlined until the person's next press, key or scroll, which still does what it does.
 	useEffect(() => {
 		if (!target) return;
 		const listening = new AbortController();
-		for (const type of ["pointerdown", "keydown"]) {
+		for (const type of ["pointerdown", "keydown", "wheel"]) {
 			addEventListener(type, () => publish(channel.id, { target: null }), { capture: true, signal: listening.signal });
 		}
 		return () => listening.abort();
