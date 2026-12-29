@@ -60,6 +60,7 @@ import {
   laneReviewIssues,
   laneReviewRepair,
 } from "../src/readings/answers.ts";
+import { reviewClaims } from "../src/readings/claims.ts";
 import {
   planSpec,
   scopeAndTestsFields,
@@ -310,8 +311,8 @@ test("every setting admits comprehensive readings while historical answers and p
       [
         assess,
         {
-          opVersion: 13,
-          answer: 6,
+          opVersion: 17,
+          answer: 8,
           system: assessSystem,
           schema: AssessAnswer,
         },
@@ -319,7 +320,7 @@ test("every setting admits comprehensive readings while historical answers and p
       [
         review,
         {
-          opVersion: 28,
+          opVersion: 34,
           answer: 6,
           system: laneReviewSystem,
           schema: LaneReviewAnswer,
@@ -822,7 +823,6 @@ const testedAnswer = (
         untested,
         ...(testedBy === null ? {} : { testedBy: [...testedBy] }),
         proof: [],
-        agree: true,
       },
     ],
     impact: [],
@@ -1062,6 +1062,118 @@ test("the lane rule and the decision code never read testedBy, the not-asked lis
   expect(recordedLane(withTested, [])).toEqual(recordedLane(entry, []));
 });
 
+// Assess sees the index alone. Its new contract cannot claim a result, while a stored answer
+// keeps both historical values, including an explicit disagreement.
+test("only stored Assess answers can carry an agreement judgement", () => {
+  for (const tested of [false, true]) {
+    const form = tested ? AssessTestedAnswer : AssessAnswer;
+    const answer = testedAnswer(tested ? [] : null);
+    const { index } = assessReading(tested);
+    const agreement = (raw: unknown) =>
+      assessExpand(raw, index)[0]?.judgement.easeOfValidation.requirements[0]
+        ?.agree;
+    expect(agreement(form.parse(answer))).toBeNull();
+    for (const agree of [false, true]) {
+      const old = {
+        ...answer,
+        requirements: [{ ...answer.requirements[0], agree }],
+      };
+      expect(form.safeParse(old).success).toBe(false);
+      expect(agreement(old)).toBe(agree);
+    }
+  }
+});
+
+// The same requirement can label opposite results. Readers can identify records for inspection
+// without knowing the result, and a stale or unrelated record cannot stand in for the current one.
+test("the readers get a proof index and only the cited current pair for this row goes to Verify", () => {
+  const path = "src/parse.ts";
+  const count = plan.sections.find(
+    (s) => s.path === path && s.name === "count",
+  )!;
+  const log = {
+    id: "fresh",
+    kind: "log",
+    requirement: "Count parsed items.",
+    scopeItem: "count",
+    currency: { [path]: "current" },
+  } as const;
+  const proofs = [
+    log,
+    { ...log, id: "run", kind: "test-run" as const },
+    { ...log, id: "old", currency: { [path]: "stale: file changed" } },
+    { ...log, id: "other", scopeItem: "other" },
+  ];
+  const rows = new Map([
+    [path, [{ ...ROWS.get(path)![0]!, conditionId: "count" }]],
+  ]);
+  for (const scopeAndTests of [false, true]) {
+    const input = { ...sources, only: [count.key], proofs, scopeAndTests };
+    const assess = assessStep({
+      stage: "verify",
+      reading: renderReading(plan, src.id, { ...input, for: "assess" }),
+      scopeAndTests,
+    });
+    const reading = renderReading(plan, src.id, {
+      ...input,
+      for: "lane-review",
+      rows,
+    });
+    const review = laneReviewStep({
+      stage: "verify",
+      reading,
+      scopeAndTests,
+      goal: GOAL,
+      tools: [],
+      keys: { frame: "frame", manifest: "manifest" },
+    });
+    for (const { spec } of [assess, review]) {
+      expect(spec.task).toContain("fresh log: Count parsed items.");
+      expect(spec.task).toContain("stale: file changed");
+      expect(spec.system).toMatch(/proof records.+index/i);
+      expect(spec.system).toMatch(/never infer.+result/i);
+    }
+    // Guided keeps this reading alongside the later result, even if the claim succeeds.
+    expect(review.spec.system).not.toContain("unverified");
+    expect(assess.spec.task).not.toContain("D1");
+    expect(review.spec.task).toContain(
+      "fresh log: Count parsed items. (recorded for row D1)",
+    );
+    expect(review.spec.task).not.toContain(
+      "other log: Count parsed items. (recorded for row D1)",
+    );
+    const claims = (id: string) => {
+      const row = {
+        row: "D1",
+        status: "met",
+        reading: "Check that the count equals the parsed length.",
+        cites: ["1n12", "run", id],
+      };
+      const answer = {
+        files: [{ f: 1, checked: "Read count.", rows: [row] }],
+        sections: { a: [1], r: [], u: [] },
+        comments: [],
+        unsure: [],
+        ...(scopeAndTests ? { notAsked: [], crossBatchClaims: [] } : {}),
+      };
+      const [section] = laneReviewExpand(answer, reading.index);
+      return reviewClaims(path, section!.judgement);
+    };
+    expect(claims("fresh")).toMatchObject([
+      {
+        path,
+        proofIds: ["fresh", "run"],
+        answer: {
+          row: "D1",
+          cites: ["src/parse.ts:new:12-12", "run", "fresh"],
+        },
+      },
+    ]);
+    expect(claims("old")).toEqual([]);
+    expect(claims("other")).toEqual([]);
+  }
+});
+
 // Neither prompt names the lane, the lane rule, or what an answer changes.
 
 const FORBIDDEN =
@@ -1122,12 +1234,12 @@ test("on, neither prompt nor reading shows the lane, the lane rule, or that an a
     on.assess.opVersion,
     on.assess.inputs["answer"],
     on.assess.inputs["recipe"],
-  ]).toEqual([14, 7, READING_RECIPE_SCOPE_AND_TESTS]);
+  ]).toEqual([18, 9, READING_RECIPE_SCOPE_AND_TESTS]);
   expect([
     on.review.opVersion,
     on.review.inputs["answer"],
     on.review.inputs["recipe"],
-  ]).toEqual([29, 8, READING_RECIPE_SCOPE_AND_TESTS]);
+  ]).toEqual([35, 8, READING_RECIPE_SCOPE_AND_TESTS]);
   expect(keyOf(on.assess)).not.toBe(keyOf(assessOf(src.id)));
   expect(keyOf(on.review)).not.toBe(keyOf(reviewOf(src.id)));
 });

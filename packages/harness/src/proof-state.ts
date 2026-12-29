@@ -22,6 +22,7 @@ export interface RequirementProof {
   readonly proof: ReadonlyArray<string>;
   readonly unavailableProof?: ReadonlyArray<string> | undefined;
   readonly agree: boolean | null;
+  readonly disagreement?: ReadonlyArray<string>;
   readonly testable: boolean;
   /** Why no test can check it; empty when one can. */
   readonly untested: string;
@@ -64,6 +65,7 @@ const checkRequirement = (
   const testable = testableRequirement(requirement);
   return Checkpoints.proofState({
     records: named.map((proof) => ({
+      eventId: proof.id,
       kind: proof.kind,
       currency: Proofs.currencyFromDescription(proof.currency),
       conditionId: proof.conditionId,
@@ -72,6 +74,7 @@ const checkRequirement = (
     applicable: {
       kinds: requirement.kinds,
       agree: requirement.agree,
+      disagreement: requirement.disagreement,
       testable,
       untested: Checkpoints.exemptionOf(requirement),
     },
@@ -184,6 +187,7 @@ export interface RowBasis {
     readonly unavailableProof?: ReadonlyArray<string>;
     /** Older readings retained only the kinds and IDs. */
     readonly agree?: boolean | null | undefined;
+    readonly disagreement?: ReadonlyArray<string>;
     readonly testable?: boolean | undefined;
     /** A checkpoint on another file. Whether any copy requires a test. */
     readonly sharedTestable?: boolean | undefined;
@@ -230,17 +234,32 @@ export const PROOF_WEAKEST = [
 /** A disagreement about a larger set cannot be assigned to just the records that remain.
  * Exact checks settle before placement. Only a narrower row can still have its own check. */
 export const agreementFor = (
-  requirement: Pick<RowBasis["requirements"][number], "proof" | "agree">,
+  requirement: Pick<
+    RowBasis["requirements"][number],
+    "proof" | "agree" | "disagreement"
+  >,
   kept: ReadonlyArray<string>,
   confirmed?: ReadonlyArray<string>,
 ) => {
-  if (requirement.agree === undefined || requirement.agree) return true;
-  const reduced = requirement.proof.some(
+  if (requirement.agree === undefined || requirement.agree)
+    return requirement.agree;
+  const reduced = (requirement.disagreement ?? requirement.proof).some(
     (id) => id.trim() !== "" && !kept.includes(id),
   );
   if (!reduced) return requirement.agree;
   return confirmed && sameProof(kept, confirmed) ? true : null;
 };
+
+const conditionCheck = (
+  proof: ReadonlyArray<string>,
+  agree: false | null,
+): RequirementProof => ({
+  proof,
+  kinds: [],
+  agree,
+  testable: true,
+  untested: "",
+});
 
 /** A later observation may replace a stale candidate, never a record an assessment still relies on. */
 const rowChecks = (
@@ -261,7 +280,8 @@ const rowChecks = (
       kinds: r.kinds,
       proof,
       unavailableProof: r.unavailableProof,
-      agree: agreementFor(r, proof, confirmed),
+      agree: agreementFor(r, proof, confirmed) ?? null,
+      ...(r.disagreement && { disagreement: r.disagreement }),
       testable: r.testable ?? true,
       untested: r.untested ?? "",
     };
@@ -272,13 +292,9 @@ const rowChecks = (
     checks.length === 0 ||
     row.requirements.some((r) => r.sharedTestable && r.testable === false)
   )
-    checks.push({
-      proof: current.length > 0 ? current : [...served.keys()],
-      kinds: [],
-      agree: true,
-      testable: true,
-      untested: "",
-    });
+    checks.push(
+      conditionCheck(current.length > 0 ? current : [...served.keys()], null),
+    );
   // Every requirement stands on its own proof. A separate local claim need not
   // cite another file's agreeing records for a different assertion when its own
   // check already requires the same kinds and test. Never combine the sets.
@@ -340,22 +356,85 @@ const support = (
 };
 
 /** A keep can establish only the complete set of observations that was checked. */
-export const sameProof = (
+const sameProof = (
   proof: ReadonlyArray<string>,
   checked: ReadonlyArray<string>,
 ) =>
   proof.length === checked.length && proof.every((id) => checked.includes(id));
+
+export interface RowSupport {
+  readonly condition: Pick<RowBasis, "text" | "conditionId">;
+  /** A file without a placed requirement can still dispute a shared checkpoint. */
+  readonly hasRequirement: boolean;
+  readonly checks: ReadonlyArray<RequirementProof>;
+  readonly records: ReadonlyMap<string, RowProof>;
+}
+
+interface Observation {
+  readonly proofIds: ReadonlyArray<string>;
+  readonly credited: ReadonlyArray<string>;
+  readonly unavailable: ReadonlyArray<string>;
+  readonly agree: boolean | null;
+}
+
+/** Agreement needs the entire set. A contradiction can be established by a subset. */
+export const withObservation = <R extends RequirementProof>(
+  requirement: R,
+  observation?: Observation,
+) => {
+  if (requirement.agree === false || observation?.agree == null)
+    return requirement;
+  const { agree, credited } = observation;
+  if (sameProof(requirement.proof, credited)) return { ...requirement, agree };
+  if (!agree && credited.every((id) => requirement.proof.includes(id)))
+    return { ...requirement, agree, disagreement: credited };
+  return requirement;
+};
 
 export const rowProofState = (
   row: RowBasis,
   proofs: ReadonlyMap<string, RowProof>,
   cited?: ReadonlyArray<string>,
   listingTruncated = false,
-  confirmed?: ReadonlyArray<string>,
+  observation?: Observation,
   unavailable?: ReadonlySet<string>,
 ) => {
+  const confirmed =
+    observation?.agree && sameProof(observation.proofIds, observation.credited)
+      ? observation.credited
+      : undefined;
   const { checks, claims, served } = rowChecks(row, proofs, cited, confirmed);
-  const { weakest: reason } = support(checks, served, unavailable);
+  const required: RowSupport = {
+    checks: claims,
+    records: proofs,
+    condition: { text: row.text, conditionId: row.conditionId },
+    hasRequirement: row.requirements.length > 0,
+  };
+  // A contradiction can concern more records than any one assessment. Judge it
+  // alongside those requirements, preserving their own missing and stale records.
+  let resolved = checks;
+  if (observation?.agree === false) {
+    const { credited } = observation;
+    if (
+      credited.every(
+        (id) => cited?.includes(id) && served.get(id)?.currency === "current",
+      )
+    )
+      resolved = [...checks, conditionCheck(credited, false)];
+  } else if (
+    checks.length > row.requirements.length &&
+    observation?.agree &&
+    sufficient(required, observation)
+  ) {
+    resolved = checks.map((r, i) =>
+      i < row.requirements.length ? r : { ...r, agree: true },
+    );
+  }
+  const { weakest: reason } = support(
+    resolved,
+    served,
+    unavailable ?? (observation && new Set(observation.unavailable)),
+  );
   // Verify reads every observation Lane cited, including ones an assessment did not rely on.
   const proofIds = [
     ...new Set([
@@ -372,26 +451,30 @@ export const rowProofState = (
       reason.citedOnly ? "cited" : listingTruncated,
     ),
     available: served.size > 0,
-    ...(cited === undefined
-      ? {}
-      : {
-          support: {
-            checks: claims,
-            records: proofs,
-            condition: { text: row.text, conditionId: row.conditionId },
-          },
-        }),
+    ...(cited === undefined ? {} : { support: required }),
   };
 };
 
-/** Whether Verify saw enough current kinds for every check. */
+/** A requirement needs its full set. Otherwise Verify must be offered every
+ * current candidate, but only the observed kinds can establish agreement. */
 export const sufficient = (
-  checks: ReadonlyArray<RequirementProof>,
-  proofs: ReadonlyMap<string, NamedProof>,
-  ids: ReadonlyArray<string>,
+  { checks, records, hasRequirement }: RowSupport,
+  { proofIds, credited, unavailable }: Omit<Observation, "agree">,
 ) =>
-  support(checks, new Map([...proofs].filter(([id]) => ids.includes(id))))
-    .eligible;
+  sameProof(
+    proofIds,
+    hasRequirement ? credited : [...credited, ...unavailable],
+  ) &&
+  checks.every(
+    (check) =>
+      (hasRequirement
+        ? check.proof.every((id) => credited.includes(id))
+        : sameProof(check.proof, proofIds)) &&
+      checkRequirement(
+        { ...check, agree: true },
+        recordsOf(check, records, new Set(unavailable)),
+      ).state === "proven",
+  );
 
 /** A repair turn names only facts in the reading, never an Assess answer or proof state. */
 export const metProblem = (
@@ -422,6 +505,6 @@ export const metProblem = (
     (reason.state === "missing" ||
       (reason.state === "thin" && reason.why === "one-kind"))
   )
-    return `${criterion.row} is met only on two or more kinds of proof, current for this file, that agree; it cites ${reason.state === "missing" ? "none" : `only ${reason.kinds[0]}`}. Mark it no-evidence, or not-met only if a defect comment tied to this row shows the failure`;
-  return `${criterion.row} needs current, agreeing proof of every applicable kind, including a test run where the behaviour can be tested. Mark it no-evidence unless its cited proof establishes it`;
+    return `${criterion.row} needs two or more kinds of proof current for this file to check; it cites ${reason.state === "missing" ? "none" : `only ${reason.kinds[0]}`}. Mark it no-evidence, or not-met only if a defect comment tied to this row shows the failure`;
+  return `${criterion.row} needs citations of every applicable kind current for this file, including a test run where the behaviour can be tested. Cite these for Verify or mark it no-evidence`;
 };

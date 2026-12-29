@@ -1068,9 +1068,14 @@ const JudgedRequirement = z.looseObject({
   /** Linked records whose contents were unavailable for this requirement when assessed. */
   unavailableProof: z.array(z.string()).optional(),
   kinds: z.array(ProofKind),
+  /** Keep the Boolean on the wire. An unverified result writes false. */
   agree: z.boolean(),
-  /** A recorded disagreement concerned a larger set. The retained records have no decision yet. */
+  /** Without unverifiedHere, a disagreement on a larger set affects every copy. */
   agreementUnverified: z.literal(true).optional(),
+  /** Only this section's observation is unknown. */
+  unverifiedHere: z.literal(true).optional(),
+  /** Only when the checked disagreement covered fewer records than the requirement names. */
+  disagreement: z.array(z.string()).optional(),
   testable: z.boolean(),
   anchors: z.array(
     z.looseObject({

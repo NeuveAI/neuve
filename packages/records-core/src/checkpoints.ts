@@ -69,6 +69,7 @@ export type SourceStatus = "current" | "changed" | "unchecked" | "unknown";
 export interface StateInput {
   /** The records the requirement names that Records holds, each with its currency for the unit. */
   readonly records: ReadonlyArray<{
+    readonly eventId?: string;
     readonly kind: ProofKind;
     readonly currency: RecordCurrency;
     readonly conditionId?: string | undefined;
@@ -79,6 +80,7 @@ export interface StateInput {
   readonly applicable: {
     readonly kinds: ReadonlyArray<ProofKind>;
     readonly agree: boolean | null;
+    readonly disagreement?: ReadonlyArray<string> | undefined;
     /**
      * Whether a test can check the behaviour; when it can't, `untested` is the agent's
      * reason, when it is known.
@@ -114,8 +116,15 @@ export const proofState = (input: StateInput): StateReason => {
       records: staleRecords,
       sources: staleSources,
     };
-  if (input.applicable.agree === false)
-    return { state: "conflicting", kinds: kindsOf(input.records) };
+  if (input.applicable.agree === false) {
+    const { disagreement } = input.applicable;
+    const records = disagreement
+      ? input.records.filter(
+          (r) => r.eventId && disagreement.includes(r.eventId),
+        )
+      : input.records;
+    return { state: "conflicting", kinds: kindsOf(records) };
+  }
   // Keep the original groups even if every observation for a condition is unavailable.
   const groups = new Map<string | undefined, StateInput["records"][number][]>();
   for (const record of input.records) {
@@ -507,6 +516,7 @@ const checkpointsOf = (
             record.held
               ? [
                   {
+                    eventId: record.eventId,
                     kind: record.kind!,
                     currency: record.currency!,
                     unavailable: r.unavailableProof?.includes(record.eventId),
@@ -618,16 +628,29 @@ type Requirement = Pick<
   | "requirement"
   | "clippedConditionId"
   | "agreementUnverified"
+  | "unverifiedHere"
   | "testable"
   | "untested"
 > & {
   readonly agree: boolean | null;
+  readonly disagreement?: ReadonlyArray<string> | undefined;
   readonly cites: ReadonlyArray<string>;
   readonly kinds: ReadonlyArray<ProofKind>;
   readonly proof: ReadonlyArray<string>;
   readonly unavailableProof?: ReadonlyArray<string> | undefined;
   readonly anchors: ReadonlyArray<AnchorLines>;
 };
+
+/** Older readers require a Boolean. A section with no observation must never
+ * assert agreement or erase another section's observation. */
+export const storedAgreement = (agree: boolean | null) =>
+  agree === null
+    ? ({
+        agree: false,
+        agreementUnverified: true,
+        unverifiedHere: true,
+      } as const)
+    : { agree };
 
 /** A section as the placement reads it: its requirements and owned ranges, for line order. */
 export interface PlacedSection<R extends Requirement = JudgedRequirement> {
@@ -711,16 +734,17 @@ const byLines = (a: AnchorLines, b: AnchorLines) =>
  * on the first section that holds it in the order units are listed in (path, then the new side's
  * start line; a tie keeps the earlier). Sections without a checkpoint batch are placed together:
  * earlier Assess classes could span batches. A unit's requirements keep the order
- * of their first appearance in its sections. Copies of one requirement are folded strictest first:
- * it agrees only when every copy agrees, is testable when any copy is, and its reason no test
- * applies is the first copy's that gives one. Inspection limits apply only on their own file.
+ * of their first appearance in its sections. Only the placing file can confirm agreement.
+ * A disagreement or a need for a test on any copy still applies. Each section keeps the
+ * records behind its own dispute. The first reason given for not testing supplies the
+ * explanation. Inspection limits apply only on their own file.
  */
 export const placeRequirements = <R extends Requirement>(
   units: ReadonlyArray<ReadonlyArray<PlacedSection<R>>>,
 ) => requirementPlacement(units).checkpoints;
 
 /** Untied requirements share testability even on a unit without the checkpoint.
- * Each unit keeps its own observations. Line anchors apply only on their own sections. */
+ * Sections on the same file share inspection limits. Line anchors apply only on their own sections. */
 export const requirementPlacement = <R extends Requirement>(
   units: ReadonlyArray<ReadonlyArray<PlacedSection<R>>>,
 ) => {
@@ -743,35 +767,42 @@ export const requirementPlacement = <R extends Requirement>(
   );
   const tied = new Set<string>();
   type Occurrence = (typeof occurrences)[number][number];
+  type Agreement = { dispute: R | undefined; unverified: boolean };
   const observations = new Map<
     string,
-    { agree: boolean | null; unavailable: Set<string> }
+    Agreement & { unavailable: Set<string> }
   >();
   const onFile = (o: Occurrence) =>
     JSON.stringify([o.id, lineOrder(o.section).path]);
-  const agreement = (was: boolean | null | undefined, agree: boolean | null) =>
-    was === false || agree === false ? false : was === null ? null : agree;
+  const agreement = ({ requirement: r }: Occurrence) =>
+    r.agreementUnverified || r.unverifiedHere ? null : r.agree;
+  const disputeOf = (o: Occurrence) =>
+    agreement(o) === false ? o.requirement : undefined;
   const folded = new Map<
     string,
-    { agree: boolean | null; testable: boolean; untested: string | undefined }
+    Agreement & { testable: boolean; untested: string | undefined }
   >();
   for (const o of occurrences.flat()) {
     if (o.requirement.anchors.length > 0) tied.add(o.id);
-    const agree = o.requirement.agreementUnverified
-      ? null
-      : o.requirement.agree;
+    const dispute = disputeOf(o);
     const key = onFile(o);
     const file = observations.get(key) ?? {
-      agree: true,
+      dispute: undefined,
+      unverified: false,
       unavailable: new Set<string>(),
     };
-    file.agree = agreement(file.agree, agree);
+    file.dispute ??= dispute;
+    file.unverified ||= agreement(o) === null;
     for (const id of o.requirement.unavailableProof ?? [])
       file.unavailable.add(id);
     observations.set(key, file);
     const was = folded.get(o.id);
     folded.set(o.id, {
-      agree: agreement(was?.agree, agree),
+      dispute: was?.dispute ?? dispute,
+      unverified: !!(
+        was?.unverified ||
+        (o.requirement.agreementUnverified && !o.requirement.unverifiedHere)
+      ),
       testable: (was?.testable ?? false) || o.requirement.testable,
       untested: was?.untested || o.requirement.untested || undefined,
     });
@@ -796,21 +827,31 @@ export const requirementPlacement = <R extends Requirement>(
     const owner = home.get(o.id);
     return owner !== undefined && owner.path !== lineOrder(o.section).path;
   };
-  const withObservations = (o: Occurrence) => {
-    const { agree, unavailable } = observations.get(onFile(o))!;
+  const withObservations = (
+    o: Occurrence,
+    shared?: Agreement,
+  ): {
+    [K in keyof R]: R[K] | (K extends "agree" ? boolean | null : never);
+  } => {
+    const file = observations.get(onFile(o))!;
+    const dispute = disputeOf(o) ?? file.dispute ?? shared?.dispute;
     return {
       ...o.requirement,
-      ...(unavailable.size
-        ? { unavailableProof: [...unavailable].sort() }
+      ...(file.unavailable.size
+        ? { unavailableProof: [...file.unavailable].sort() }
         : {}),
-      agree,
+      ...(dispute?.disagreement && { disagreement: dispute.disagreement }),
+      agree: dispute
+        ? false
+        : file.unverified || shared?.unverified
+          ? null
+          : agreement(o),
     };
   };
   const withFold = (o: Occurrence) => {
     const fold = folded.get(o.id)!;
     return {
-      ...withObservations(o),
-      agree: fold.agree,
+      ...withObservations(o, fold),
       testable: fold.testable,
       ...(fold.untested === undefined ? {} : { untested: fold.untested }),
     };
@@ -912,6 +953,7 @@ export const sectionCheckpoints = (options: {
           applicable: {
             kinds: r.kinds,
             agree: r.agree,
+            disagreement: r.disagreement,
             testable: r.testable,
             untested: unit.conditionByProof
               ? exemptionOf(r)

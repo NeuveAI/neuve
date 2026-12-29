@@ -324,7 +324,6 @@ test("a repaired Assess answer checks a long requirement against its original co
         kinds: ["log"],
         cites: ["p1"],
         proof: ["p1"],
-        agree: true,
         testable: true,
         untested: "",
       },
@@ -347,9 +346,9 @@ test("a repaired Assess answer checks a long requirement against its original co
   ]);
 });
 
-// Only losing an actual proof ID can invalidate a negative. The stored answer must retain
-// that distinction after repair, even though its proof list now contains only listed IDs.
-test("Assess repair keeps a disagreement scoped to the original proof set", () => {
+// Earlier Assess answers could dispute the original set or carry a record of repair.
+// Neither form can turn a disagreement about a larger set into a dispute about the pair.
+test("an earlier Assess disagreement stays scoped to the original proof set", () => {
   const base = build();
   const t = "The parser counts items.";
   const pair = ["p1", "p2"];
@@ -372,14 +371,14 @@ test("Assess repair keeps a disagreement scoped to the original proof set", () =
     agree: false,
   };
   const lost = { ...check, proof: [...pair, "unknown"] };
-  const answer: AssessAnswer = {
+  const answer = {
     classes: [
       {
         S: [1],
         c: "l",
         v: "e",
         F: [],
-        R: [0, 1, 2, 3],
+        R: [0, 1, 2, 3, 4],
         person: null,
         gaps: null,
       },
@@ -391,13 +390,15 @@ test("Assess repair keeps a disagreement scoped to the original proof set", () =
       { ...lost, agree: true },
       { ...check, proof: [...pair, " ", "p2"] },
       { ...check, cites: ["unknown"] },
+      { ...check, agreementUnverified: true },
     ],
   };
-  const repaired = assess.spec.repair!(answer);
-  const stored = AssessStored.parse(
-    assess.compose({ ...result("submitted", repaired), repairedFrom: answer }),
-  );
-  expect(stored.answer.requirements[0]).toMatchObject({
+  const stored = AssessStored.parse({
+    ...assess.compose(result("backstop")),
+    answer,
+    unanswered: [],
+  });
+  expect(stored.answer.requirements[4]).toMatchObject({
     agree: false,
     agreementUnverified: true,
     proof: pair,
@@ -406,7 +407,10 @@ test("Assess repair keeps a disagreement scoped to the original proof set", () =
   if (!first?.outcome.judged) throw new Error("Missing first assessment");
   expect(
     first.outcome.judgement.easeOfValidation.requirements.map((r) => r.agree),
-  ).toEqual([null, true, false, false]);
+  ).toEqual([null, true, false, false, null]);
+  expect(
+    first.outcome.judgement.easeOfValidation.requirements[0]!.proof,
+  ).toEqual(pair);
 });
 
 // A failed reading must end as "not judged", never as an approval.

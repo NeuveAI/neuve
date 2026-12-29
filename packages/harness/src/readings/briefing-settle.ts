@@ -337,7 +337,7 @@ export const obligationsOf = (
 
 const STATE_WORDS = [
   ["proven", "proven"],
-  ["thin", "thinly proven"],
+  ["thin", "thin"],
   ["out-of-date", "out of date"],
   ["conflicting", "conflicting"],
   ["missing", "without proof"],

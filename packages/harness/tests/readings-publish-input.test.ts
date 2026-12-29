@@ -464,7 +464,6 @@ const review = async (name: string, options: Options = {}) => {
               testable: true,
               untested: "",
               proof: [],
-              agree: true,
             },
           ]
         : [],

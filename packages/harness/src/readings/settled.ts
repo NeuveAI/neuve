@@ -23,8 +23,8 @@ import {
   PROOF_WEAKEST,
   requirementsForRow,
   rowProofState,
-  sameProof,
   sufficient,
+  withObservation,
   type NamedProof,
   type RowBasis,
   type RowProof,
@@ -45,6 +45,7 @@ import {
   claimKey,
   commentKey,
   metClaim,
+  unavailableAttachments,
 } from "./claims.ts";
 import {
   decideSection,
@@ -684,6 +685,8 @@ export interface CollectedSection {
   readonly claims: ReadonlyArray<
     Claim & {
       readonly met?: true;
+      readonly conflict?: true;
+      readonly observed?: ReadonlyArray<string>;
       readonly inspections?: ReadonlyArray<ProofInspection>;
     }
   >;
@@ -1171,30 +1174,41 @@ const metChecks = (
       const { key, proofIds } = metClaim(path, answer, judgement);
       const checked = claims.find((claim) => claim.id === key);
       const credited = (checked?.inspections ?? []).flatMap((result) =>
-        inspected(result) && proofIds.includes(result.proofId)
+        inspected(result) &&
+        proofIds.includes(result.proofId) &&
+        (checked?.observed === undefined ||
+          checked.observed.includes(result.proofId))
           ? [result.proofId]
           : [],
       );
+      const observations = {
+        proofIds,
+        credited,
+        unavailable: unavailableAttachments(checked?.inspections ?? []),
+      };
       const support = judgement.rowProofs?.find(
         (check) => check.row === answer.row,
       )?.support;
-      const confirmed =
-        checked?.verify === "confirmed" &&
-        sameProof(proofIds, credited) &&
-        support &&
-        sufficient(support.checks, support.records, credited)
-          ? proofIds
-          : undefined;
+      const agree =
+        checked?.verify === "refuted" &&
+        checked.conflict &&
+        new Set(credited).size >= 2 &&
+        credited.every((id) => support?.records.get(id)?.currency === "current")
+          ? false
+          : checked?.verify === "confirmed" &&
+              support &&
+              sufficient(support, observations)
+            ? true
+            : null;
       return [
         [
           answer.row,
           {
             answer,
             key,
-            proofIds,
             checked,
-            credited,
-            confirmed,
+            ...observations,
+            agree,
             condition: support?.condition,
           },
         ] as const,
@@ -1202,8 +1216,7 @@ const metChecks = (
     }),
   );
 
-/** A checked condition can establish an assessment only for the same assertion and the
- * same complete set of observations. Preserve recorded answers, including earlier booleans. */
+/** Each reading keeps only its own observations. Placement combines the requirements. */
 const observedAssessment = (path: string, held: CollectedSection) => {
   if (!held.assess.judged || !held.review.judged) return held.assess;
   const checks = [
@@ -1213,14 +1226,11 @@ const observedAssessment = (path: string, held: CollectedSection) => {
   const { easeOfValidation } = judgement;
   const requirements = easeOfValidation.requirements.map((r) => {
     if (r.agree !== null) return r;
-    const match = checks.some(
-      ({ condition, confirmed }) =>
-        confirmed &&
-        condition &&
-        Checkpoints.namesCondition(r, condition) &&
-        sameProof(r.proof, confirmed),
+    const match = checks.find(
+      ({ condition, agree }) =>
+        agree !== null && condition && Checkpoints.namesCondition(r, condition),
     );
-    return match ? { ...r, agree: true } : r;
+    return withObservation(r, match);
   });
   return {
     judged: true as const,
@@ -2068,6 +2078,11 @@ const rowsWithDefectsOf = (collected: SettledInput["collected"]) => {
   return rows;
 };
 
+type CheckpointRequirement = Pick<
+  StoredRequirement,
+  "requirement" | "clippedConditionId" | "proof" | "kinds" | "proofState"
+>;
+
 /**
  * One unit's Guided stop, by code from what the readings stored. Rows: the Frame's
  * done-when rows the Lane review was given for the unit's file, on the strongest basis present,
@@ -2087,7 +2102,7 @@ const guidedOf = (input: {
   readonly unit: SectionUnit;
   readonly generated: boolean;
   readonly rows: ReadonlyArray<GuidedFrame["doneWhen"][number]>;
-  readonly checkpoints: ReadonlyArray<StoredRequirement>;
+  readonly checkpoints: ReadonlyArray<CheckpointRequirement>;
   readonly requirements: RowBasis["requirements"];
   readonly records: ReadonlyMap<string, RowProof> | undefined;
   readonly stratum: string;
@@ -2152,7 +2167,7 @@ const guidedOf = (input: {
         if (
           requirements.length === 0 &&
           check.state !== "proven" &&
-          met?.confirmed === undefined
+          met?.agree == null
         )
           return check;
         return rowProofState(
@@ -2160,7 +2175,7 @@ const guidedOf = (input: {
           records,
           met?.answer.cites,
           input.listing === "truncated",
-          met?.confirmed,
+          met,
           unavailable,
         );
       });
@@ -2169,9 +2184,8 @@ const guidedOf = (input: {
         rowProofs,
         rows: judgement.rows.map((answer) => {
           if (answer.status === "met") {
-            const { key, proofIds, checked, credited } = checks.get(
-              answer.row,
-            )!;
+            const observations = checks.get(answer.row)!;
+            const { key, proofIds, checked, credited, agree } = observations;
             let reason = checked?.verify ?? "unconfirmed";
             const proof = rowProofs?.find((proof) => proof.row === answer.row);
             if (checked?.inspections) {
@@ -2184,7 +2198,9 @@ const guidedOf = (input: {
               const support = proof?.support;
               if (
                 !support ||
-                !sufficient(support.checks, support.records, credited)
+                (checked.conflict
+                  ? agree !== false || proof?.state !== "conflicting"
+                  : !sufficient(support, observations))
               )
                 reason = "unconfirmed";
             }
@@ -2193,7 +2209,14 @@ const guidedOf = (input: {
             if (reason === "confirmed") return answer;
             const claims =
               rejected.get(answer.row) ?? new Map<string, RejectedClaim>();
-            claims.set(`${key}:${reason}`, { claimId: key, reason, proofIds });
+            claims.set(`${key}:${reason}`, {
+              claimId: key,
+              reason,
+              proofIds:
+                reason === "refuted" && checked?.inspections
+                  ? credited
+                  : proofIds,
+            });
             rejected.set(answer.row, claims);
             const verify = reason === "not-reached" ? "unconfirmed" : reason;
             if (verify === "refuted" || !input.uncovered.has(answer.row))
@@ -2688,7 +2711,7 @@ export const settledBatches = (input: SettledInput): SettledOutput => {
     string,
     RowBasis["requirements"][number][]
   >();
-  const sectionRequirements = new Map<string, StoredRequirement[]>();
+  const sectionRequirements = new Map<string, CheckpointRequirement[]>();
   const reports = new Map(
     assessed.map(({ entry, path }, i) => {
       const assess = entry.assess!;
@@ -3274,7 +3297,14 @@ export const settledBatches = (input: SettledInput): SettledOutput => {
         const id = row.conditionId ?? sha256Hex(row.text).slice(0, 16);
         if (disclosed.has(id)) continue;
         disclosed.add(id);
-        const [prefix, suffix] = CONDITION_GAP[reason];
+        const [prefix, ending] = CONDITION_GAP[reason];
+        const { inspections, proofIds } = row;
+        const suffix =
+          reason === "unconfirmed" &&
+          inspections?.length &&
+          proofIds?.some((id) => !inspections.some((i) => i.proofId === id))
+            ? `${ending} Some linked records have no inspection result.`
+            : ending;
         const text = clipText(row.text, 2_000 - prefix.length - suffix.length);
         gaps.push({
           key: `review-gap:${unitTag(unit)}:${id}`,

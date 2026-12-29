@@ -146,6 +146,32 @@ test("one class across units: each unit holds the requirement once with its own 
   expect(c!.checkpoints).toEqual([]);
 });
 
+// Only the owning file can establish agreement. A historical disagreement still applies
+// regardless of section order, including for an unanchored requirement placed once.
+test("agreement comes from the placing section without borrowing it from a copy", () => {
+  const a = lines("src/a.ts", 1, 3);
+  const b = lines("src/b.ts", 1, 3);
+  for (const anchors of [[a], []]) {
+    const placed = (own: boolean | null, other: boolean | null) =>
+      Checkpoints.placeRequirements([
+        [
+          section("b", b, [
+            requirement(TEXTS[0]!, [], Checkpoints.storedAgreement(other)),
+          ]),
+        ],
+        [
+          section("a", a, [
+            requirement(TEXTS[0]!, anchors, Checkpoints.storedAgreement(own)),
+          ]),
+        ],
+      ]).map((unit) => unit.map(({ requirement }) => requirement.agree));
+    expect(placed(true, null)).toEqual([[], [true]]);
+    expect(placed(null, true)).toEqual([[], [null]]);
+    expect(placed(true, false)).toEqual([[], [false]]);
+    expect(placed(false, true)).toEqual([[], [false]]);
+  }
+});
+
 test("a requirement no section ties to a line is one checkpoint, on the unit holding the class's first section by path then line, tied to no line", async () => {
   const text = TEXTS[2]!;
   const [x, y, z] = await read([
@@ -377,6 +403,31 @@ test.each(["a", "b"])(
     ]);
   },
 );
+
+// A stored unverified agreement applied to the entire shared requirement. A new
+// reading that has no observation of its own does not undo the placing file's check.
+test("only the older unverified marker withholds agreement across copies", () => {
+  const copy = (path: string, facts: Partial<Requirement>) => [
+    section(path, lines(path, 1, 2), [requirement(TEXTS[0]!, [], facts)]),
+  ];
+  const owner = copy("a", { agree: true });
+  const marked = copy("b", { agree: false, agreementUnverified: true });
+  const local = copy("b", {
+    agree: false,
+    agreementUnverified: true,
+    unverifiedHere: true,
+  });
+  const agreement = (...units: Array<Section[]>) =>
+    Checkpoints.placeRequirements(units).flat()[0]!.requirement.agree;
+  expect(agreement(owner, marked)).toBeNull();
+  expect(agreement(marked, owner)).toBeNull();
+  expect(agreement(owner, copy("b", { agree: true }))).toBe(true);
+  expect(agreement(owner, local)).toBe(true);
+  expect(agreement(local, owner)).toBe(true);
+  expect(agreement(local)).toBeNull();
+  expect(agreement(owner, local, copy("c", { agree: false }))).toBe(false);
+  expect(agreement(owner, marked, copy("c", { agree: false }))).toBe(false);
+});
 
 test("within one unit, a checkpoint sits under the first section that ties it to lines", async () => {
   const text = TEXTS[3]!;

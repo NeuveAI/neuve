@@ -779,7 +779,6 @@ export const PARSER_ASSESS: AssessAnswer = {
       testable: true,
       untested: "",
       proof: ["p1"],
-      agree: true,
     },
     {
       t: "Errors keep their message.",
@@ -788,7 +787,6 @@ export const PARSER_ASSESS: AssessAnswer = {
       testable: false,
       untested: "No error path is reachable.",
       proof: [],
-      agree: false,
     },
   ],
   impact: [

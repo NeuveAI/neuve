@@ -85,7 +85,6 @@ test("a repaired Assess answer keeps each over-long text clipped at a word, with
           testable: true,
           untested: "",
           proof: [],
-          agree: true,
         },
       ],
       impact: [{ s: 1, effect: "changed", t: long(40), cites: [] }],

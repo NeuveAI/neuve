@@ -9,8 +9,10 @@ import type { RangeView } from "../pipeline.ts";
 import type { AgentStep } from "../pi/stages/agent.ts";
 import { supportsInspection } from "../proof-state.ts";
 import {
+  VERIFY_EXCERPT_CHARS,
   VERIFY_INPUT_CHARS,
   VerifySubmission,
+  VerifyMetSubmission,
   verifyMetSystem,
   verifySystem,
 } from "../verify.ts";
@@ -124,6 +126,11 @@ export const ClaimStored = VerifySubmission.extend({
   source: z.enum(["agent", "final-generation", "backstop"]),
   /** Contents supplied for an answered met check. Older checks have no inspection details. */
   inspections: z.array(ProofInspection).optional(),
+  /** Two inspected observations disagree. A dropped claim alone does not establish this. */
+  conflict: z.literal(true).optional(),
+  /** IDs whose inspected text contains the submitted result. No artefact text is copied. */
+  observed: z.array(z.string()).optional(),
+  characters: z.int().nonnegative().optional(),
 });
 export type ClaimStored = z.infer<typeof ClaimStored>;
 
@@ -156,7 +163,7 @@ type Excerpt = {
   readonly inspection?: ProofInspection;
 };
 
-/** Divide the space left by the claim and headings evenly among the cited excerpts. */
+/** Share space evenly for source context. Only whole observations can establish a met claim. */
 const verificationTask = (
   body: string,
   excerpts: ReadonlyArray<Excerpt>,
@@ -186,10 +193,30 @@ const verificationTask = (
     Math.min(Math.floor(room / 2), textRoom - excerpts.length * marker.length),
     "\n[evidence truncated]\n",
   );
-  const perExcerpt = Math.floor((textRoom - section.length) / excerpts.length);
-  const rendered = excerpts.map(({ heading, text, inspection }) => {
-    // A met check needs the whole condition to inspect an observation against it.
-    const limit = inspection && section !== body ? 0 : perExcerpt;
+  const remaining = textRoom - section.length;
+  const share = Math.floor(remaining / excerpts.length);
+  const met = excerpts[0]?.inspection !== undefined;
+  // A cut condition cannot be checked. Otherwise reserve a quote and cut marker per record.
+  const prefix = met
+    ? Math.min(share, VERIFY_EXCERPT_CHARS + marker.length)
+    : share;
+  const parts = excerpts.map((excerpt) => ({
+    ...excerpt,
+    limit: met && section !== body ? 0 : Math.min(prefix, excerpt.text.length),
+  }));
+  if (met && section === body) {
+    let spare = remaining - parts.reduce((sum, part) => sum + part.limit, 0);
+    for (const part of parts.toSorted(
+      (a, b) => a.text.length - b.text.length,
+    )) {
+      if (part.inspection?.status !== "inspected") continue;
+      const cost = part.text.length - part.limit;
+      if (cost > spare) break;
+      part.limit = part.text.length;
+      spare -= cost;
+    }
+  }
+  const rendered = parts.map(({ heading, text, inspection, limit }) => {
     if (inspection)
       inspections.push(
         inspection.status === "inspected" && text.length > limit
@@ -249,15 +276,13 @@ export const claimTask = (
 
 type MetExcerpt = Excerpt & { readonly inspection: ProofInspection };
 
-/** The recorder's assertion is separate from the masked artefact text Verify can inspect. */
+/** Give Verify the masked observation and any distinct requirement, without the recorder's conclusion. */
 export const metEvidence = (
   id: string,
   records: ReadonlyArray<
-    Pick<
-      Proofs.ProofRecordView,
-      "id" | "kind" | "requirement" | "claim" | "artefact"
-    >
+    Pick<Proofs.ProofRecordView, "id" | "kind" | "requirement" | "artefact">
   >,
+  condition: string,
 ) =>
   Effect.gen(function* () {
     const proof = records.find((proof) => proof.id === id);
@@ -265,8 +290,10 @@ export const metEvidence = (
       JSON.stringify({
         id,
         kind: proof?.kind,
-        requirement: proof && maskText(proof.requirement.text),
-        recorderClaim: proof && maskText(proof.claim),
+        requirement:
+          proof && proof.requirement.text !== condition
+            ? maskText(proof.requirement.text)
+            : undefined,
       }) + "\nArtefact:\n";
     const excerpt = (
       status: ProofInspection["status"],
@@ -309,6 +336,16 @@ export const metEvidence = (
       : excerpt("inspected", maskText(text));
   });
 
+/** These records can be linked even when Verify cannot be shown their contents. */
+export const unavailableAttachments = (
+  inspections: ReadonlyArray<ProofInspection>,
+) =>
+  inspections.flatMap(({ proofId, status }) =>
+    status === "pruned" || status === "unsupported" || status === "truncated"
+      ? [proofId]
+      : [],
+  );
+
 interface MetEvidence {
   readonly met: ReturnType<typeof metClaim>;
   readonly condition: string;
@@ -318,13 +355,7 @@ interface MetEvidence {
 const metClaimTask = ({ met, condition, excerpts }: MetEvidence) =>
   verificationTask(
     [
-      "Claim: the cited proof records observed what the done-when condition asks.",
-      JSON.stringify({
-        path: met.path,
-        row: met.answer.row,
-        reading: met.answer.reading,
-        cites: met.answer.cites,
-      }),
+      JSON.stringify({ path: met.path, row: met.answer.row }),
       `Done-when condition: ${oneLine(condition)}`,
       "",
     ].join("\n"),
@@ -353,7 +384,7 @@ export const claimVerifyStep = (
     readonly section: string;
     readonly turnLimit: number;
   } & ClaimEvidence,
-): AgentStep<VerifySubmission, ClaimStored> => {
+): AgentStep<VerifySubmission | VerifyMetSubmission, ClaimStored> => {
   const { task, inspections } =
     "met" in p
       ? metClaimTask(p)
@@ -367,11 +398,11 @@ export const claimVerifyStep = (
           ),
           inspections: undefined,
         };
-  const fallback = (): VerifySubmission => ({
-    decision: "drop",
-    reason: "The claim was not checked.",
-  });
-  return withOffered({
+  const fallback = (): VerifySubmission | VerifyMetSubmission =>
+    inspections === undefined
+      ? { decision: "drop", reason: "The claim was not checked." }
+      : { results: [] };
+  return withOffered<VerifySubmission | VerifyMetSubmission, ClaimStored>({
     spec: {
       stage: "verify",
       agent: `verify.claim.${p.key.slice(0, 12)}`,
@@ -382,13 +413,17 @@ export const claimVerifyStep = (
       task,
       tools: [],
       submit: {
-        description: "Decide whether the cited evidence supports this claim.",
-        schema: VerifySubmission,
+        description:
+          inspections === undefined
+            ? "Decide whether the cited evidence supports this claim."
+            : "Report what each artefact independently shows about this condition.",
+        schema:
+          inspections === undefined ? VerifySubmission : VerifyMetSubmission,
       },
       backstop: fallback,
     },
     op: "harness.verify-claim",
-    opVersion: 2,
+    opVersion: inspections === undefined ? 2 : 3,
     inputs: {
       claim: p.key,
       section: p.section,
@@ -404,14 +439,52 @@ export const claimVerifyStep = (
           : r.status === "final-generation"
             ? "final-generation"
             : "backstop";
+      const output = r.output ?? fallback();
+      const base = { claim: p.key, section: p.section, source } as const;
+      if (!("met" in p) && "reason" in output) return { ...base, ...output };
+      if (
+        !("met" in p) ||
+        !("results" in output) ||
+        !inspections ||
+        source === "backstop" ||
+        !r.output
+      )
+        return {
+          ...base,
+          decision: "drop",
+          reason: "The claim was not checked.",
+        };
+      // A missing slot makes the order ambiguous. Match only in the complete masked body
+      // offered for that position, never the heading, another artefact or the recorder's claim.
+      const observed =
+        output.results.length !== inspections.length
+          ? []
+          : inspections.flatMap(({ proofId, status }, i) => {
+              const { excerpt, outcome } = output.results[i]!;
+              const text = excerpt.trim();
+              return outcome !== "unobserved" &&
+                status === "inspected" &&
+                text &&
+                p.excerpts[i]!.text.includes(text)
+                ? [{ proofId, outcome }]
+                : [];
+            });
+      const supports = observed.some((r) => r.outcome === "supports");
+      const refutes = observed.some((r) => r.outcome === "refutes");
       return {
-        ...(r.output ?? fallback()),
-        claim: p.key,
-        section: p.section,
-        source,
-        ...(inspections && r.output && source !== "backstop"
-          ? { inspections }
-          : {}),
+        ...base,
+        decision:
+          supports &&
+          !refutes &&
+          observed.length + unavailableAttachments(inspections).length ===
+            inspections.length
+            ? "keep"
+            : "drop",
+        reason: "Check of the cited observations.",
+        ...(supports && refutes ? { conflict: true as const } : {}),
+        inspections,
+        observed: observed.map((r) => r.proofId),
+        characters: JSON.stringify(output).length,
       };
     },
     schema: ClaimStored,

@@ -17,7 +17,7 @@ import {
   parseToolInput,
   submitShape,
 } from "../src/pi/stages/tools.ts";
-import { claimVerifyStep } from "../src/readings/claims.ts";
+import { claimVerifyStep, metClaim } from "../src/readings/claims.ts";
 import { planReadings } from "../src/readings/plan.ts";
 import { renderReading } from "../src/readings/reading.ts";
 import { assessStep, laneReviewStep } from "../src/readings/steps.ts";
@@ -95,6 +95,24 @@ const specs: ReadonlyArray<readonly [string, AgentSpec<unknown>]> = [
       tools: [],
       keys: { frame: "frame-a", manifest: "manifest-a" },
       scopeAndTests: true,
+    }).spec as AgentSpec<unknown>,
+  ],
+  // A met check returns an excerpt per offered observation. Source claims keep their own form.
+  [
+    "met check",
+    claimVerifyStep({
+      key: "b".repeat(64),
+      section: plan.groups[0]!.keys[0]!,
+      met: metClaim(
+        "src/a.ts",
+        { row: "D1", status: "met", cites: ["run", "log"] },
+        {
+          rowProofs: [{ row: "D1", state: "thin", proofIds: ["run", "log"] }],
+        },
+      ),
+      condition: "Count all items.",
+      excerpts: [],
+      turnLimit: 2,
     }).spec as AgentSpec<unknown>,
   ],
 ];
@@ -195,6 +213,10 @@ test("every reading kind's submit schema is inside the provider's strict subset,
     expect([...removed].filter((key) => !DESCRIBED.has(key))).toEqual([]);
     for (const form of [toolForm(spec), finalForm(spec)]) {
       expect({ kind, outside: outside(form) }).toEqual({ kind, outside: [] });
+      // Each route asks for the observations, with no global vote.
+      if (kind === "met check") expect(form["required"]).toEqual(["results"]);
+      if (kind === "claim check")
+        expect(form["required"]).toEqual(["decision", "reason"]);
       expect(form["type"]).toBe("object");
       expect(form["anyOf"]).toBeUndefined();
       expect(depthOf(form)).toBeLessThanOrEqual(5);
@@ -207,7 +229,7 @@ test("every reading kind's submit schema is inside the provider's strict subset,
 });
 
 test("a value in the strict form, nulls where a field is absent, reads back and passes the schema", () => {
-  const [assess, review, claim, , scoped] = specs.map(([, spec]) => spec);
+  const [assess, review, claim, , scoped, met] = specs.map(([, spec]) => spec);
   const anchor = { path: "src/a.ts", side: "old", startLine: 2, endLine: 3 };
   const values: ReadonlyArray<readonly [AgentSpec<unknown>, unknown]> = [
     [
@@ -276,6 +298,15 @@ test("a value in the strict form, nulls where a field is absent, reads back and 
       },
     ],
     [claim!, { decision: "keep", reason: "The cited lines show it." }],
+    [
+      met!,
+      {
+        results: [
+          { excerpt: "", outcome: "unobserved" },
+          { excerpt: "PASS counts all items", outcome: "supports" },
+        ],
+      },
+    ],
     [
       scoped!,
       {

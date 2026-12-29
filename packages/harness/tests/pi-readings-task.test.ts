@@ -295,7 +295,6 @@ const world = async (name: string, policy: Policy, wire?: Wire) => {
               testable: true,
               untested: "",
               proof: [],
-              agree: false,
             }))
           : [];
       return reply("submit_assess", {

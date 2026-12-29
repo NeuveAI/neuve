@@ -14,6 +14,7 @@ import * as TestClock from "effect/testing/TestClock";
 import type { FileSystem } from "effect/FileSystem";
 import type { SqlClient } from "effect/sql/SqlClient";
 import {
+  Admin,
   Conditions,
   Computations,
   Identity,
@@ -25,13 +26,16 @@ import {
   sha256Hex,
   Blobs,
 } from "@neuve/records-core";
+import { AssessedSection } from "@neuve/records-schema";
 import { z } from "zod";
 import { testProof } from "../../records-core/tests/new-shape-support.ts";
+import type { AssessTestedAnswer } from "../src/readings/answers.ts";
 import { recordedLane, type RecordedEntry } from "../src/lane-rule.ts";
 import { describePacket } from "../src/packet-view.ts";
 import { VERIFY_INPUT_CHARS } from "../src/verify.ts";
 import {
   runReview,
+  linesOf,
   textOf,
   toolTurn,
   type Answer,
@@ -82,15 +86,61 @@ const runIn =
     Effect.runPromise(effect.pipe(Effect.provide(records)));
 const actor = Identity.UNRESOLVED_ACTOR;
 
+// The stored Boolean is readable by earlier builds. The markers make its
+// meaning local and keep it distinct from a recorded disagreement.
+const unverifiedHere = {
+  agree: false,
+  agreementUnverified: true,
+  unverifiedHere: true,
+} as const;
+
 /** The scripted model: Frame as given, a Map linking the given rows, and the given row answers. */
 type Args = Parameters<typeof toolTurn>[0][number]["args"];
+// The scripted observations are one line each, in the order Verify receives them.
+const resultsOf = (
+  messages: Parameters<Answer>[1],
+  decision: "keep" | "drop" | "conflict" | "third-refutes" = "keep",
+  withoutResult?: string,
+) =>
+  linesOf(messages)
+    .flatMap((line, i, lines) => {
+      if (line !== "Artefact:") return [];
+      const result = lines[i + 1]!;
+      return [
+        result.startsWith("Unavailable.") ||
+        lines[i + 2] === "[context truncated]"
+          ? ""
+          : result,
+      ];
+    })
+    .map((excerpt, i) => ({
+      excerpt,
+      outcome:
+        !excerpt || excerpt === withoutResult
+          ? "unobserved"
+          : decision === "drop" ||
+              (decision === "conflict" && i === 1) ||
+              (decision === "third-refutes" && i === 2)
+            ? "refutes"
+            : "supports",
+    }));
 const answerer = (script: {
   readonly frame: Args;
   readonly linked: ReadonlyArray<string>;
   readonly rows: (file: number) => Array<Args>;
   readonly files?: number;
   readonly assessment?: () => Args;
-  readonly decision?: "keep" | "drop";
+  readonly defect?: Args;
+  readonly verify?: (
+    messages: Parameters<Answer>[1],
+  ) => ReturnType<typeof resultsOf>;
+  readonly decision?:
+    | "keep"
+    | "drop"
+    | "conflict"
+    | "third-refutes"
+    | ((task: string) => "keep" | "drop" | "conflict");
+  readonly withoutResult?: string | undefined;
 }): Answer => {
   const turns = new Map<string, number>();
   return (agent, _messages, hunks) => {
@@ -128,20 +178,38 @@ const answerer = (script: {
           checked: "Read the changed function.",
           rows: script.rows(i),
         })),
-        sections: {
-          a: Array.from({ length: script.files ?? 1 }, (_, i) => i + 1),
-          r: [],
-          u: [],
-        },
-        comments: [],
+        sections: script.defect
+          ? { a: [], r: [1], u: [] }
+          : {
+              a: Array.from({ length: script.files ?? 1 }, (_, i) => i + 1),
+              r: [],
+              u: [],
+            },
+        comments: script.defect ? [script.defect] : [],
         unsure: [],
         notAsked: [],
         crossBatchClaims: [],
       });
+    if (
+      agent.startsWith("verify.claim.") &&
+      script.defect &&
+      !textOf(_messages).includes("Artefact:")
+    )
+      return submit("submit_verify", {
+        decision: "keep",
+        reason: "The empty input exits on line two.",
+      });
     if (agent.startsWith("verify.claim."))
       return submit("submit_verify", {
-        decision: script.decision ?? "keep",
-        reason: "The records show the greeting check.",
+        results:
+          script.verify?.(_messages) ??
+          resultsOf(
+            _messages,
+            typeof script.decision === "function"
+              ? script.decision(textOf(_messages))
+              : script.decision,
+            script.withoutResult,
+          ),
       });
     if (agent.startsWith("brief.") || agent.startsWith("digest."))
       return fauxAssistantMessage("No briefing.");
@@ -312,7 +380,6 @@ test("a review judges its cycle's recorded conditions by id, and proof counts on
             testable: true,
             untested: "",
             proof: [],
-            agree: true,
           },
         ],
         impact: [
@@ -378,7 +445,11 @@ test("a review judges its cycle's recorded conditions by id, and proof counts on
   const task = checks[0]!.messages.find(({ role }) => role === "user")?.content;
   if (typeof task !== "string") throw new Error("Missing claim text");
   expect(task).toContain(STATED[0]!);
-  expect(task).toContain("The function returns the name in the greeting.");
+  // Verify sees each observation once. The proposal and recorder's conclusions stay
+  // with the reading and the recorded proof, outside the question it must decide.
+  const reading = "The function returns the name in the greeting.";
+  expect(task).toContain(JSON.stringify({ path: "src/greet.ts", row: "D1" }));
+  expect(task).not.toContain(reading);
   for (const [name, kind] of [
     ["name-test", "test-run"],
     ["name-types", "static-analysis"],
@@ -389,42 +460,40 @@ test("a review judges its cycle's recorded conditions by id, and proof counts on
     expect(task).toContain(proofs[name]!);
     expect(task).toContain(`"kind":"${kind}"`);
     expect(task).toContain(`Check ${name}`);
-    expect(task).toContain(`${name}: the check passed.`);
+    expect(task).not.toContain(`${name}: the check passed.`);
     expect(task).toContain(
       name === "name-log" || name === "name-screen"
         ? "Unavailable."
         : `${name} ok`,
     );
   }
-  expect(task).toContain(
-    JSON.stringify([
-      proofs["name-test"],
-      proofs["name-types"],
-      proofs["name-log"],
-      proofs["name-screen"],
-      proofs["name-trace"],
-    ]),
-  );
+  const offered = [
+    "name-test",
+    "name-types",
+    "name-log",
+    "name-screen",
+    "name-trace",
+  ]
+    .map((name) => proofs[name]!)
+    .sort();
+  const positions = offered.map((id) => task.indexOf(id));
+  expect(positions).toEqual(positions.toSorted((a, b) => a - b));
+  for (const id of offered) expect(task.split(id)).toHaveLength(2);
   expect(task).not.toContain("name-log ok");
   expect(task).not.toContain("name-screen ok");
   expect(task).not.toContain(proofs["exit-test"]!);
   keep("met-check.json", checks);
   const rows = await publishedRows(result);
   const row = (handle: string) => rows.find((entry) => entry["row"] === handle);
-  // Verify confirms the records that name this condition.
   expect(row("D1")).toMatchObject({
     status: "met",
     proofState: "proven",
     conditionId: ids[0],
-    proofIds: [
-      proofs["name-test"],
-      proofs["name-types"],
-      proofs["name-log"],
-      proofs["name-screen"],
-      proofs["name-trace"],
-    ].sort(),
+    reading: { text: reading },
+    proofIds: offered,
   });
   // Only the two complete observations supplied support. Keep the rest linked.
+  expect(row("D1")?.["proofNote"]).toMatch(/a test run and a static check\.$/);
   expect(row("D1")?.["proofNote"]).not.toMatch(/logs|screenshot|telemetry/);
   // One kind names the condition, and no review has attached it to any file yet: it is judged on
   // the file showing the row, so the record that names it shows, as Thin.
@@ -456,6 +525,8 @@ test("a review judges its cycle's recorded conditions by id, and proof counts on
     {
       status: "met",
       proofState: "proven",
+      proofNote: row("D1")?.["proofNote"],
+      proofIds: offered,
       inspections: expect.arrayContaining([
         { proofId: proofs["name-test"], status: "inspected" },
         { proofId: proofs["name-types"], status: "inspected" },
@@ -1100,8 +1171,7 @@ const carryAnswerer = (script: {
     }
     if (agent.startsWith("verify.claim."))
       return submit("submit_verify", {
-        decision: "keep",
-        reason: "The records show the greeting check.",
+        results: resultsOf(messages),
       });
     if (agent.startsWith("brief.") || agent.startsWith("digest."))
       return fauxAssistantMessage("No briefing.");
@@ -1151,8 +1221,9 @@ const recordProof = async (
   headOid: string,
   kind: "test-run" | "static-analysis" | "log" | "screenshot" | "telemetry",
   scopeItem: string,
-  path: string,
+  path: string | string[],
   unnamed?: string,
+  observation?: string,
 ) =>
   (
     await runIn(records)(
@@ -1167,9 +1238,9 @@ const recordProof = async (
           claim: `${kind} at ${headOid.slice(0, 8)}: the check passed.`,
           requirement: unnamed ?? "Greeting prints the name",
           ...(unnamed === undefined ? { scopeItem } : {}),
-          text: `${kind} ok at ${headOid} for ${scopeItem}`,
+          text: observation ?? `${kind} ok at ${headOid} for ${scopeItem}`,
           ...(kind === "screenshot" ? { mediaType: "image/png" } : {}),
-          ownedPaths: [path],
+          ownedPaths: typeof path === "string" ? [path] : path,
         },
       }),
     )
@@ -1221,7 +1292,8 @@ test.each(["keep", "drop"] as const)(
           sourceIds: [],
         },
         linked,
-        decision,
+        decision: (task) =>
+          task.includes(conditions[0]!) ? "conflict" : decision,
         assessment: () => ({
           classes: [
             {
@@ -1246,7 +1318,6 @@ test.each(["keep", "drop"] as const)(
             testable: true,
             untested: "",
             proof: i === 2 ? [] : recordsByRow[i]!,
-            agree: i !== 0,
           })),
           impact: [],
         }),
@@ -1319,7 +1390,7 @@ test.each(["keep", "drop"] as const)(
     const checks = result.sent.filter(({ agent }) =>
       agent.startsWith("verify.claim."),
     );
-    expect(checks).toHaveLength(1);
+    expect(checks).toHaveLength(2);
     expect(JSON.stringify(checks)).not.toContain("screenshot ok at");
   },
   120_000,
@@ -1632,8 +1703,8 @@ test("after a fix with no read, the plan's conditions stay in force under the sa
   });
 }, 480_000);
 
-// A retired ID can change Assess's agreement before later filtering removes it. A provisional
-// list, however, can still regain an earlier condition when Frame reads the same words again.
+// A fallback can hide a rejected assessment behind a verified row. Both a fixed list and
+// a provisional list that Frame restores must yield a stored assessment of the active pair.
 for (const fixed of [true, false])
   test(`Assess respects a ${fixed ? "fixed" : "provisional"} condition list`, async () => {
     const first = mintUlid();
@@ -1671,8 +1742,7 @@ for (const fixed of [true, false])
             testable: true,
             untested: "",
             proof: offered,
-            agree: !offered.includes(retired),
-          },
+          } satisfies AssessTestedAnswer["requirements"][number],
         ],
       }),
       rows: () => [
@@ -1725,6 +1795,9 @@ for (const fixed of [true, false])
     });
     expect(result.outcome.status).toBe("completed");
     expect(offered).toEqual(pair);
+    expect(
+      result.sent.filter(({ agent }) => agent.startsWith("assess.")),
+    ).toHaveLength(1);
     const checked = result.sent.filter(({ agent }) =>
       agent.startsWith("verify.claim."),
     );
@@ -1736,10 +1809,17 @@ for (const fixed of [true, false])
         repository: join(where, "repo"),
       }),
     );
-    expect(packet?.conditions?.rows).toMatchObject([
+    if (packet?.kind !== "packet.published@2")
+      throw new Error("Missing published review");
+    const section = packet.batches[0]!.units[0]!.sections[0]!;
+    expect(section.assess?.easeOfValidation.requirements).toMatchObject([
+      { requirement: text, proof: pair, agree: true, proofState: "proven" },
+    ]);
+    expect(section.lane?.applied).toBe("human-suggested");
+    expect(packet.conditions?.rows).toMatchObject([
       { conditionId: active, units: [{ status: "met", proofState: "proven" }] },
     ]);
-    expect(packet?.conditions?.unmatched).toEqual([
+    expect(packet.conditions?.unmatched).toEqual([
       { proofId: retired, reason: "names-no-condition-in-force" },
     ]);
     expect(
@@ -1787,7 +1867,6 @@ test("Assess respects condition IDs and test exemptions, and Verify receives eve
         testable: i !== 3,
         untested: i === 3 ? " " : "",
         proof: cited[i]!.slice(0, 2),
-        agree: true,
       })),
     }),
     rows: () =>
@@ -1866,8 +1945,7 @@ test("Assess respects condition IDs and test exemptions, and Verify receives eve
             name: "submit_verify",
             id: mintUlid(),
             args: {
-              decision: "drop",
-              reason: "The third observation contradicts the others.",
+              results: resultsOf(messages, "drop"),
             },
           },
         ]);
@@ -1894,7 +1972,7 @@ test("Assess respects condition IDs and test exemptions, and Verify receives eve
   expect(unit.checkpoints.map((c) => c.proof)).toEqual([
     "missing",
     "missing",
-    "proven",
+    "thin",
     "thin",
   ]);
   expect(
@@ -1934,12 +2012,15 @@ const exactConditions = async (
     untested?: string[];
     unnamed?: Record<number, string>;
     citations?: number[][];
+    observations?: [string, string, string?];
+    decision?: Parameters<typeof answerer>[0]["decision"];
+    noEvidence?: boolean;
+    declaredTest?: boolean;
+    withoutResult?: string | undefined;
     telemetryAt?: number;
+    third?: "required" | "optional" | "unsupported";
     olderProofs?: number;
     pruneLog?: boolean;
-    noEvidence?: boolean;
-    disagree?: boolean;
-    decision?: "keep" | "drop";
   } = {},
 ) => {
   const {
@@ -1953,12 +2034,20 @@ const exactConditions = async (
     : (["test-run", "log"] as const);
   const cycleId = mintUlid();
   const where = join(directory, name);
+  // A declared test exercises low/easy routing without a missing-caller gap.
+  const path = options.declaredTest ? "tests/greet.test.ts" : "src/greet.ts";
   const cited: string[][] = [];
   let records: Records | undefined;
   const result = await runReview({
     directory: where,
-    base,
-    head,
+    base: options.declaredTest
+      ? {
+          [path]: base["src/greet.ts"],
+          "package.json": JSON.stringify({ scripts: { test: "bun test" } }),
+          "bun.lock": '{ "lockfileVersion": 1 }\n',
+        }
+      : base,
+    head: { [path]: head["src/greet.ts"] },
     cycleId,
     message: "Greet the caller by name",
     configure: async (input) => {
@@ -1986,12 +2075,17 @@ const exactConditions = async (
             records!,
             input,
             input.headOid,
-            options.telemetryAt === cited.length * 2 + index
-              ? "telemetry"
-              : kinds[index],
+            options.third === "unsupported" && cited.length === 1 && index === 0
+              ? "screenshot"
+              : options.telemetryAt === cited.length * 2 + index
+                ? "telemetry"
+                : kinds[index],
             id,
-            "src/greet.ts",
+            path,
             options.unnamed?.[cited.length * 2 + index],
+            options.third && cited.length === 1 && index === 0
+              ? (options.observations?.[2] ?? "Tracing enabled")
+              : options.observations?.[index],
           );
         if (options.pruneLog) {
           const log = await prove(1);
@@ -2005,6 +2099,7 @@ const exactConditions = async (
       frame: { goal: "Name the caller", stratum: "nothing", sourceIds: [] },
       linked,
       decision: options.decision ?? "keep",
+      withoutResult: options.withoutResult,
       assessment: () => ({
         classes: [
           {
@@ -2021,7 +2116,8 @@ const exactConditions = async (
         impact: [],
         requirements: requirements.map((t, i) => ({
           t,
-          kinds: [...kinds],
+          kinds:
+            options.third === "required" ? [...kinds, "telemetry"] : [...kinds],
           cites: ["1n1"],
           testedBy: [],
           testable: untested === undefined,
@@ -2029,12 +2125,18 @@ const exactConditions = async (
           proof:
             options.citations?.[i]?.map((n) => cited.flat()[n]!) ??
             (backed.includes(t) ? cited[stated.indexOf(t)]! : []),
-          agree: !options.disagree,
         })),
       }),
       rows: () =>
         linked.map((row, i) =>
-          greetingRow(row, options.noEvidence ? undefined : cited[i]!),
+          greetingRow(
+            row,
+            options.noEvidence
+              ? undefined
+              : options.third
+                ? [...cited[i]!, cited[1]![0]!]
+                : cited[i]!,
+          ),
         ),
     }),
   });
@@ -2049,11 +2151,13 @@ const exactConditions = async (
   const checks = result.sent.filter(({ agent }) =>
     agent.startsWith("verify.claim."),
   ).length;
+  const gapDetails = packet.batches[0]!.gaps.map((gap) => gap.payload.detail);
   keep(`${name}.json`, {
     checks,
     cited,
     rows,
     unit,
+    gapDetails,
     digest: packet.batches[0]!.digest,
     judged: judgedRows(result),
   });
@@ -2061,6 +2165,7 @@ const exactConditions = async (
     checks,
     rows,
     unit,
+    gapDetails,
     cited,
     result,
     records: records!,
@@ -2101,13 +2206,450 @@ test.each([Proofs.LIST_MAX, Proofs.LIST_MAX + 1])(
       proofState: "thin",
       proofIds: cited[0]!.toSorted(),
     });
-    expect(digest?.verification).toContain("1 thinly proven");
+    expect(digest?.verification).toContain("1 thin.");
   },
   120_000,
 );
 
-// A negative about a larger set cannot settle the surviving pair. Only a complete check of
-// that exact assertion can establish it, never a drop, one row of a compound or a partial keep.
+// Both checks share a stage, but the first answer schema frozen for an agent
+// kind must never prevent the other claim from reaching Verify in this run.
+test("one Lane review verifies a source defect and a met condition together", async () => {
+  const cycleId = mintUlid();
+  const proof: string[] = [];
+  const result = await runReview({
+    directory: join(directory, "mixed-checks"),
+    base,
+    head,
+    cycleId,
+    message:
+      "Greet the caller by name and return an empty greeting for an empty name.",
+    configure: async (input) => {
+      const records = input.records as unknown as Records;
+      const [id] = await openOnBranch(records, cycleId, input, [
+        STATED[0]!,
+        "An empty name returns an empty greeting.",
+      ]);
+      for (const kind of ["test-run", "log"] as const)
+        proof.push(
+          await recordProof(
+            records,
+            input,
+            input.headOid,
+            kind,
+            id!,
+            "src/greet.ts",
+          ),
+        );
+      return input.config;
+    },
+    answer: answerer({
+      frame: { goal: "Name the caller", stratum: "nothing", sourceIds: [] },
+      linked: ["D1", "D2"],
+      assessment: () => ({
+        classes: [
+          { S: [1], c: "l", v: "e", F: [], R: [0], person: null, gaps: null },
+        ],
+        factors: [],
+        impact: [],
+        requirements: [
+          {
+            t: STATED[0]!,
+            kinds: ["test-run", "log"],
+            cites: ["1n3"],
+            testedBy: [],
+            testable: true,
+            untested: "",
+            proof,
+          },
+        ],
+      }),
+      rows: () => [
+        {
+          row: "D1",
+          status: "met",
+          reading: "The greeting uses the name.",
+          cites: proof,
+        },
+        {
+          row: "D2",
+          status: "not-met",
+          reading: "An empty name exits.",
+          cites: ["1n2"],
+        },
+      ],
+      defect: {
+        s: 1,
+        side: "new",
+        start: 2,
+        end: 2,
+        kind: "defect",
+        effect: null,
+        t: "An empty name exits the caller instead of returning a greeting.",
+        fails: "An empty name calls process.exit(2).",
+        row: "D2",
+        cites: ["1n2"],
+        evidenceAnchors: [],
+      },
+    }),
+  });
+  const calls = result.sent.filter(({ agent }) =>
+    agent.startsWith("verify.claim."),
+  );
+  const stages = result.publicationHistory.flatMap(({ event }) =>
+    event.kind === "stage.completed@1" &&
+    event.payload.agent.startsWith("verify.claim.")
+      ? [{ stage: event.payload.stage, key: event.refs?.[0]?.ref }]
+      : [],
+  );
+  const held = await result.lookup("harness.verify-claim");
+  const rows = await publishedRows(result);
+  const findings = result.publicationHistory.flatMap(({ event }) =>
+    event.kind === "comment.recorded@3" ? [event.payload] : [],
+  );
+  const dispositions = result.publicationHistory.flatMap(({ event }) =>
+    event.kind === "disposition.recorded@2" ? [event.payload] : [],
+  );
+  keep("mixed-checks.json", {
+    calls,
+    stages,
+    held,
+    rows,
+    findings,
+    dispositions,
+  });
+  expect(result.outcome.status).toBe("completed");
+  expect(calls).toHaveLength(2);
+  expect(stages.map(({ stage }) => stage)).toEqual(["verify", "verify"]);
+  expect(new Set(stages.map(({ key }) => key))).toEqual(
+    new Set(held.map(({ key }) => "computation:" + key)),
+  );
+  expect(held).toHaveLength(2);
+  expect(findings).toMatchObject([
+    {
+      finding: { kind: "defect" },
+      anchor: { path: "src/greet.ts", startLine: 2 },
+    },
+  ]);
+  expect(dispositions).toMatchObject([{ verdict: "request-changes" }]);
+  expect(rows).toMatchObject([
+    { row: "D1", status: "met", proofState: "proven", proofIds: proof },
+    { row: "D2", status: "not-met" },
+  ]);
+}, 120_000);
+
+// The same listing can mean agreement, disagreement or an unknown outcome. One supported
+// observed result remains insufficient whether it supports or refutes the condition.
+test.each([
+  ["agree", "keep", "Printed Hi Ada", true, "proven"],
+  ["disagree", "conflict", "Printed Hi Bob", false, "conflicting"],
+  ["inconclusive", "drop", "Printed Hi", null, "thin"],
+  ["input-only", "keep", null, null, "thin"],
+  ["input-only drop", "drop", null, null, "thin"],
+  ["unsupported conflict", "conflict", null, null, "thin"],
+  ["no proposal", "keep", "Printed Hi Ada", null, "thin"],
+] as const)(
+  "the published agreement comes from the inspected observations (%s)",
+  async (name, decision, result, agree, state) => {
+    const stated = ["The greeting names the caller."];
+    const log = result ?? "Run greet with Ada";
+    const inspected = name !== "no proposal";
+    const {
+      checks,
+      unit,
+      rows,
+      cited,
+      gapDetails,
+      result: run,
+    } = await exactConditions(`agreement-${name}`, stated, {
+      declaredTest: true,
+      backed: stated,
+      linked: ["D1"],
+      observations: ["PASS greeting names the caller", log],
+      decision,
+      noEvidence: !inspected,
+      withoutResult: result === null ? log : undefined,
+    });
+    expect(checks).toBe(inspected ? 1 : 0);
+    for (const request of run.sent.filter((s) =>
+      s.agent.startsWith("verify.claim."),
+    )) {
+      expect(textOf(request.messages)).toContain(
+        "PASS greeting names the caller",
+      );
+      expect(textOf(request.messages)).toContain(log);
+    }
+    expect(
+      unit.sections[0]!.assess!.easeOfValidation.requirements,
+    ).toMatchObject([
+      {
+        ...(agree === null ? unverifiedHere : { agree }),
+        coverage: agree ? "solid" : "shallow",
+        proofState: state,
+      },
+    ]);
+    expect(unit.sections[0]!.lane).toMatchObject({
+      judged: agree ? "static-automation" : "agentic",
+      applied: agree ? "static-automation" : "agentic",
+    });
+    expect(unit.checkpoints).toMatchObject([{ proof: state }]);
+    expect(rows[0]!.units).toMatchObject([
+      { proofState: state, status: agree ? "met" : "no-evidence" },
+    ]);
+    if (agree === null)
+      expect(unit.checkpoints[0]!.note).toContain("unverified");
+    if (result === null)
+      expect(gapDetails).toContain(
+        `The check could not confirm the condition "${stated[0]}", so it reads no evidence.`,
+      );
+    if (inspected && !agree)
+      expect(rows[0]!.units).toMatchObject([
+        {
+          inspections: [{ status: "inspected" }, { status: "inspected" }],
+          rejections: [
+            {
+              reason: result === null ? "unconfirmed" : "refuted",
+              proofIds: [...cited[0]!].sort(),
+            },
+          ],
+          proofNote: unit.checkpoints[0]!.note,
+        },
+      ]);
+  },
+  120_000,
+);
+
+// An unoffered current record could disagree. Without an assessment naming the
+// set, even two good results cannot speak for a third candidate left out of Verify.
+test("a condition with no matching requirement cannot credit an unoffered record", async () => {
+  const text = "The greeting names Ada.";
+  const { rows, cited, checks, gapDetails } = await exactConditions(
+    "unoffered-telemetry",
+    [text, "A separate condition."],
+    {
+      requirements: [],
+      linked: ["D1"],
+      unnamed: { 2: text },
+      telemetryAt: 2,
+    },
+  );
+  expect(checks).toBe(1);
+  expect(rows[0]!.gaps).toMatchObject([{ reason: "unconfirmed" }]);
+  expect(gapDetails).toContain(
+    `The check could not confirm the condition "${text}", so it reads no evidence. Some linked records have no inspection result.`,
+  );
+  expect(rows[0]!.units[0]).toMatchObject({
+    status: "no-evidence",
+    proofState: "thin",
+    proofIds: [...cited[0]!, cited[1]![0]!].sort(),
+    inspections: cited[0]!.map((proofId) => ({ proofId, status: "inspected" })),
+    rejections: [{ reason: "unconfirmed", proofIds: [...cited[0]!].sort() }],
+  });
+}, 120_000);
+
+// A refuted condition does not refute an attachment that Verify could not read.
+test("only the two observed failures are attributed to a refuted claim", async () => {
+  const text = "The greeting names Ada.";
+  const { rows, cited, checks } = await exactConditions(
+    "refuted-unsupported",
+    [text, "A separate condition."],
+    {
+      requirements: [],
+      linked: ["D1"],
+      unnamed: { 2: text },
+      third: "unsupported",
+      observations: [
+        "FAIL greet(Ada) returned Hi Bob",
+        "greet(Ada) returned Hi Bob",
+      ],
+      decision: "drop",
+    },
+  );
+  expect(checks).toBe(1);
+  const pair = [...cited[0]!].sort();
+  const screenshot = cited[1]![0]!;
+  expect(rows[0]!.units[0]).toMatchObject({
+    status: "no-evidence",
+    proofState: "thin",
+    proofIds: [...pair, screenshot].sort(),
+    inspections: [
+      ...cited[0]!.map((proofId) => ({ proofId, status: "inspected" })),
+      { proofId: screenshot, status: "unsupported" },
+    ],
+    rejections: [{ reason: "refuted", proofIds: pair }],
+  });
+}, 120_000);
+
+// Cutting the same third record cannot establish a required kind or erase two
+// complete results when no requirement depends on that record.
+test.each(["required", "optional"] as const)(
+  "a truncated %s attachment stays linked without supplying an outcome",
+  async (third) => {
+    const text = "The greeting names Ada.";
+    const required = third === "required";
+    const { rows, unit, cited, checks, gapDetails } = await exactConditions(
+      `truncated-${third}`,
+      [text, "A separate condition."],
+      {
+        requirements: required ? [text] : [],
+        linked: ["D1"],
+        citations: [[0, 1, 2]],
+        unnamed: { 2: text },
+        telemetryAt: 2,
+        third,
+        observations: [
+          "PASS greet(Ada) returned Hi Ada",
+          "greet(Ada) returned Hi Ada",
+          "greet(Ada) returned Hi Ada".padEnd(VERIFY_INPUT_CHARS, "."),
+        ],
+      },
+    );
+    expect(checks).toBe(1);
+    const trace = cited[1]![0]!;
+    const proofIds = [...cited[0]!, trace].sort();
+    const row = rows[0]!.units[0]!;
+    expect(row).toMatchObject({
+      status: required ? "no-evidence" : "met",
+      proofState: required ? "thin" : "proven",
+      proofIds,
+      inspections: [
+        ...cited[0]!.map((proofId) => ({ proofId, status: "inspected" })),
+        { proofId: trace, status: "truncated" },
+      ],
+      rejections: required ? [{ reason: "unconfirmed", proofIds }] : [],
+    });
+    if (required) {
+      expect(gapDetails).toContain(
+        `The check could not confirm the condition "${text}", so it reads no evidence.`,
+      );
+      expect(unit.checkpoints).toMatchObject([
+        { proof: "thin", note: row.proofNote },
+      ]);
+      expect(
+        unit.sections[0]!.assess!.easeOfValidation.requirements,
+      ).toMatchObject([
+        { ...unverifiedHere, coverage: "shallow", unavailableProof: [trace] },
+      ]);
+    } else {
+      expect(row.proofNote).toContain("a test run and logs");
+      expect(row.proofNote).not.toContain("telemetry");
+    }
+  },
+  120_000,
+);
+
+// The claim covers all three observations. Its contradiction must not disappear
+// or be assigned to an assessment that names only the two supporting records.
+test.each(["narrow", "inferred", "full"] as const)(
+  "a third observation refutes the condition independently of the %s assessment",
+  async (scope) => {
+    const text = "The greeting names Ada.";
+    const full = scope === "full";
+    const { rows, unit, cited, checks } = await exactConditions(
+      `extra-conflict-${scope}`,
+      [text, "A separate condition."],
+      {
+        requirements: [
+          scope === "inferred" ? "The given name appears in the output." : text,
+        ],
+        linked: ["D1"],
+        citations: [full ? [0, 1, 2] : [0, 1]],
+        unnamed: { 2: text },
+        telemetryAt: 2,
+        third: "optional",
+        observations: [
+          "PASS greet(Ada) returned Hi Ada",
+          "greet(Ada) returned Hi Ada",
+          "greet(Ada) returned Hi Bob",
+        ],
+        decision: "third-refutes",
+      },
+    );
+    expect(checks).toBe(1);
+    const all = [...cited[0]!, cited[1]![0]!].sort();
+    const row = rows[0]!.units[0]!;
+    expect(row).toMatchObject({
+      status: "no-evidence",
+      proofState: "conflicting",
+      proofIds: all,
+      inspections: all.map((proofId) => ({ proofId, status: "inspected" })),
+      rejections: [{ reason: "refuted", proofIds: all }],
+    });
+    expect(row.proofNote).toContain("telemetry");
+    const state = full ? "conflicting" : "thin";
+    expect(unit.checkpoints).toMatchObject([{ proof: state }]);
+    expect(
+      unit.sections[0]!.assess!.easeOfValidation.requirements,
+    ).toMatchObject([
+      {
+        ...(full ? { agree: false } : unverifiedHere),
+        proof: full ? all : cited[0],
+        proofState: state,
+      },
+    ]);
+  },
+  120_000,
+);
+
+// A pair of outcomes can contradict each other even when the remaining record has
+// no outcome. Keep every link and inspection without blaming that record for the conflict.
+test.each(["required", "optional"] as const)(
+  "a conflicting pair keeps its attribution with a third %s record",
+  async (third) => {
+    const text = "The greeting names Ada.";
+    const { rows, unit, cited } = await exactConditions(
+      `conflict-${third}`,
+      [text, "A separate condition."],
+      {
+        requirements: [text],
+        linked: ["D1"],
+        citations: [[0, 1, 2]],
+        unnamed: { 2: text },
+        telemetryAt: 2,
+        third,
+        observations: [
+          "PASS greet(Ada) returned Hi Ada",
+          "greet(Ada) returned Hi Bob",
+        ],
+        decision: "conflict",
+        withoutResult: "Tracing enabled",
+      },
+    );
+    const pair = [...cited[0]!].sort();
+    const all = [...pair, cited[1]![0]!].sort();
+    const row = rows[0]!.units[0]!;
+    expect(row).toMatchObject({
+      status: "no-evidence",
+      proofState: "conflicting",
+      proofIds: all,
+      rejections: [{ reason: "refuted", proofIds: pair }],
+    });
+    expect(
+      row.inspections?.map((inspection) => inspection.proofId).sort(),
+    ).toEqual(all);
+    expect(unit.checkpoints).toMatchObject([
+      { proof: "conflicting", note: row.proofNote },
+    ]);
+    expect(row.proofNote).toContain("a test run and logs");
+    expect(row.proofNote).not.toContain("telemetry");
+    expect(
+      unit.checkpoints[0]!.records.map((record) => record.eventId).sort(),
+    ).toEqual(all);
+    expect(
+      unit.sections[0]!.assess!.easeOfValidation.requirements,
+    ).toMatchObject([
+      {
+        agree: false,
+        proofState: "conflicting",
+        proof: all,
+        disagreement: pair,
+      },
+    ]);
+  },
+  120_000,
+);
+
+// Removing another condition’s record leaves only the exact pair to check. A direct
+// disagreement can refute that row, but a check of one part cannot settle a larger set.
 test.each(["keep", "drop"] as const)(
   "a reduced proof set needs its own check (%s)",
   async (decision) => {
@@ -2132,32 +2674,29 @@ test.each(["keep", "drop"] as const)(
         // The last condition's third matching observation is absent from Lane's citations.
         unnamed: { 8: stated[3]! },
         telemetryAt: 8,
-        disagree: true,
-        decision,
+        decision: (task) => (task.includes(stated[1]!) ? "conflict" : decision),
       },
     );
     const kept = decision === "keep";
-    expect(checks).toBe(3);
+    expect(checks).toBe(4);
     expect(
       unit.sections[0]!.assess!.easeOfValidation.requirements,
     ).toMatchObject([
       {
-        agree: kept,
-        ...(!kept ? { agreementUnverified: true } : {}),
+        ...(kept ? { agree: true } : unverifiedHere),
         proof: cited[0],
       },
       { agree: false, proof: cited[1] },
-      { agree: false, proof: [...cited[2]!, ...cited[3]!] },
+      { ...unverifiedHere, proof: [...cited[2]!, ...cited[3]!] },
       {
-        agree: false,
-        agreementUnverified: true,
+        ...unverifiedHere,
         proof: [...cited[3]!, cited[4]![0]],
       },
     ]);
     expect(unit.checkpoints.map((c) => c.proof)).toEqual([
       kept ? "proven" : "thin",
       "conflicting",
-      "conflicting",
+      "thin",
       "thin",
     ]);
     for (const i of [0, 2]) {
@@ -2211,23 +2750,30 @@ test("a compound checkpoint needs converging proof for every condition it cites"
       citations,
     },
   );
-  const expected: Array<"thin" | "proven"> = ["thin", "thin", "proven", "thin"];
+  // Even the complete pairs were never inspected together for this inferred assertion.
+  const expected: Array<"thin"> = ["thin", "thin", "thin", "thin"];
   const stored = unit.sections[0]!.assess!.easeOfValidation.requirements;
   expect(stored.map((r) => r.proofState)).toEqual(expected);
   expect(stored.map((r) => r.coverage)).toEqual([
     "shallow",
     "shallow",
-    "solid",
+    "shallow",
     "shallow",
   ]);
   expect(unit.checkpoints.map((c) => c.proof)).toEqual(expected);
+  expect(unit.checkpoints.map((c) => c.note.includes("unverified"))).toEqual([
+    false,
+    false,
+    true,
+    false,
+  ]);
   expect(
     unit.checkpoints.map((c) => c.records.map((r) => r.eventId).sort()),
   ).toEqual(
     citations.map((positions) => positions.map((n) => cited.flat()[n]!).sort()),
   );
   expect(digest?.verification).toBe(
-    "4 checkpoints across this batch's units: 1 proven and 3 thinly proven.",
+    "4 checkpoints across this batch's units: 4 thin.",
   );
   expect(rows.slice(0, 2).map((row) => row.units[0]?.proofState)).toEqual([
     "thin",
@@ -2312,7 +2858,7 @@ test("clipped requirements keep their original conditions and never match by the
     [short, "missing"],
     [short, "missing"],
     [short, "missing"],
-    [short, "proven"],
+    [short, "thin"],
   ]);
   expect(unit.checkpoints[3]!.records.map((r) => r.eventId).sort()).toEqual(
     cited[5]!.toSorted(),
@@ -2323,7 +2869,7 @@ test("clipped requirements keep their original conditions and never match by the
     gaps: [{ reason: "past-the-limit", unitIds: [] }],
   });
   expect(digest?.verification).toBe(
-    "4 checkpoints across this batch's units: 1 proven and 3 without proof.",
+    "4 checkpoints across this batch's units: 1 thin and 3 without proof.",
   );
   expect(
     unit.checkpoints.map((c) => "section" in c && c.clippedConditionId),
@@ -2374,14 +2920,21 @@ const two = {
   },
 };
 // Class membership alone cannot make one file responsible for the other file's observations.
-test("a shared Assess class places each file’s requirements with its checkpoints", async () => {
+const sharedClass = async (
+  match: "exact" | "inferred",
+  binding: "shared" | "line",
+) => {
+  const shared = binding === "shared";
+  const exact = match === "exact";
+  const condition = "Both messages name the caller.";
   const cycleId = mintUlid();
-  const where = join(directory, "shared-checkpoints");
+  const name = `shared-checkpoints-${match}-${binding}`;
+  const where = join(directory, name);
   const byFile: string[][] = [];
   let records: Records | undefined;
   const requirements = [
     "Show greeting telemetry.",
-    "Log the farewell.",
+    exact ? condition : "Log the farewell.",
     "Verify the output once.",
   ];
   const result = await runReview({
@@ -2392,9 +2945,7 @@ test("a shared Assess class places each file’s requirements with its checkpoin
     readingMaxFiles: 2,
     configure: async (input) => {
       records = input.records as unknown as Records;
-      const [id] = await openOnBranch(records, cycleId, input, [
-        "Both messages name the caller.",
-      ]);
+      const [id] = await openOnBranch(records, cycleId, input, [condition]);
       for (const path of ["src/a.ts", "src/b.ts"])
         byFile.push([
           await recordProof(
@@ -2404,6 +2955,8 @@ test("a shared Assess class places each file’s requirements with its checkpoin
             "test-run",
             id!,
             path,
+            undefined,
+            "PASS both messages name the caller",
           ),
           await recordProof(
             records,
@@ -2412,6 +2965,10 @@ test("a shared Assess class places each file’s requirements with its checkpoin
             path === "src/a.ts" ? "static-analysis" : "log",
             id!,
             path,
+            undefined,
+            path === "src/a.ts"
+              ? "No diagnostics"
+              : "part(Ada) returned Bye Ada",
           ),
         ]);
       return input.config;
@@ -2438,12 +2995,11 @@ test("a shared Assess class places each file’s requirements with its checkpoin
           t,
           kinds: i === 0 ? ["telemetry"] : i === 1 ? ["log"] : [],
           // A proof citation has no line. Records gives that requirement a single home.
-          cites: i === 2 ? [byFile[0]![0]!] : [`${i + 1}n1`],
+          cites: i === 2 ? [shared ? byFile[0]![0]! : "1n1"] : [`${i + 1}n1`],
           testedBy: [],
           testable: true,
           untested: "",
           proof: byFile[i === 2 ? 0 : i]!,
-          agree: true,
         })),
       }),
       rows: (i) => [
@@ -2463,11 +3019,24 @@ test("a shared Assess class places each file’s requirements with its checkpoin
   if (packet?.kind !== "packet.published@2")
     throw new Error("Missing published review");
   const units = packet.batches.flatMap((batch) => batch.units);
-  keep("shared-checkpoints.json", {
+  const checks = result.sent.filter(({ agent }) =>
+    agent.startsWith("verify.claim."),
+  );
+  expect(checks).toHaveLength(shared ? 0 : 1);
+  const task = checks.map((c) => textOf(c.messages)).join("");
+  if (!shared) {
+    expect(task).toContain(condition);
+    expect(task).toContain("Greeting prints the name");
+    expect(task).not.toContain("Log the farewell.");
+  }
+  keep(`${name}.json`, {
+    task,
     byFile,
     units,
     rows: packet.conditions?.rows,
   });
+  const confirmed = exact && !shared;
+  const proofIds = [...new Set(shared ? byFile.flat() : byFile[1])].sort();
   expect(judgedRows(result)[0]!["units"]).toMatchObject([
     {
       path: "src/a.ts",
@@ -2477,28 +3046,299 @@ test("a shared Assess class places each file’s requirements with its checkpoin
     },
     {
       path: "src/b.ts",
-      status: "met",
-      proofState: "proven",
-      proofIds: [...byFile[1]!].sort(),
+      status: confirmed ? "met" : "no-evidence",
+      proofState: confirmed ? "proven" : "thin",
+      proofIds,
     },
   ]);
+  const row = units[1]!.content.guided?.rows?.[0];
+  expect(row?.inspections ?? []).toEqual(
+    shared ? [] : proofIds.map((proofId) => ({ proofId, status: "inspected" })),
+  );
+  expect(row?.rejections ?? []).toMatchObject(
+    shared || exact ? [] : [{ reason: "unconfirmed", proofIds }],
+  );
   for (const [i, unit] of units.entries()) {
     expect(unit.checkpoints).toMatchObject([
-      { requirement: requirements[i], proof: i === 0 ? "thin" : "proven" },
+      {
+        requirement: requirements[i],
+        proof: confirmed && i === 1 ? "proven" : "thin",
+      },
       ...(i === 0
-        ? [{ requirement: requirements[2], proof: "proven", anchors: [] }]
+        ? [
+            {
+              requirement: requirements[2],
+              proof: "thin",
+              anchors: shared ? [] : [{ path: "src/a.ts" }],
+            },
+          ]
         : []),
     ]);
     expect(unit.content.guided?.proof).toContain(requirements[i]!);
     expect(unit.content.guided?.proof).not.toContain(requirements[1 - i]!);
-    // Both assessments cite the first pair for the unanchored requirement. Only B cites its log.
+    // Only shared obligations add A's static check to B's approval.
     if (unit.disposition?.kind !== "disposition.recorded@2")
       throw new Error("Missing agent decision");
     expect(new Set(unit.disposition.payload.proof)).toEqual(
-      new Set(i === 0 ? byFile[0] : byFile.flat()),
+      new Set(i === 0 ? byFile[0] : proofIds),
     );
   }
-}, 120_000);
+};
+
+// An unchecked shared assertion also applies to B. Tie it to A's line and B
+// can verify its own pair. That check still cannot settle a different assertion.
+test.each([
+  ["exact", "shared"],
+  ["inferred", "shared"],
+  ["exact", "line"],
+  ["inferred", "line"],
+] as const)(
+  "a shared Assess class places each file’s requirements with its checkpoints (%s, %s)",
+  sharedClass,
+  120_000,
+);
+
+// Only a section with a line anchor can earn static automation here. A dispute
+// on either file reaches every owner, even if the disputing file owns no checkpoint.
+// Where both disagree, the records that establish each dispute can differ.
+test.each([
+  ["owner", "one", "neither"],
+  ["copy", "one", "neither"],
+  ["both", "one", "neither"],
+  ["both", "one", "copy"],
+  ["both", "two", "neither"],
+  ["both", "two", "owner"],
+  ["both", "two", "copy"],
+  ["both", "two", "distinct pairs"],
+  ["both", "two", "pair and full set"],
+] as const)(
+  "shared requirement with evidence from %s, %s file anchors and %s disputing",
+  async (offered, anchors, dispute) => {
+    const cycleId = mintUlid();
+    const where = join(
+      directory,
+      `shared-anchor-${offered}-${anchors}-${dispute}`,
+    );
+    const text = "The greeting names the caller.";
+    const a = "tests/greet.test.ts";
+    const b = "tests/part.test.ts";
+    const disputed = dispute !== "neither";
+    const both =
+      dispute === "distinct pairs" || dispute === "pair and full set";
+    const disputes = (path: string) =>
+      both || dispute === (path === a ? "owner" : "copy");
+    const log =
+      dispute === "distinct pairs"
+        ? "greet(Ada) returned Hi Bob"
+        : `greet.test.ts returned Hi ${disputes(a) ? "Bob" : "Ada"}, part.test.ts returned Bye ${dispute === "copy" ? "Bob" : "Ada"} for Ada`;
+    const telemetry = "part(Ada) returned Bye Bob";
+    const observations: [Parameters<typeof recordProof>[3], string][] = [
+      ["test-run", "PASS each greeting names the caller"],
+      ["log", log],
+    ];
+    if (both) observations.push(["telemetry", telemetry]);
+    let records: Records | undefined;
+    const ids: string[] = [];
+    const result = await runReview({
+      directory: where,
+      cycleId,
+      message: "Greet and part by name",
+      readingMaxFiles: 2,
+      base: {
+        [a]: two.base["src/a.ts"],
+        [b]: two.base["src/b.ts"],
+        "package.json": JSON.stringify({ scripts: { test: "bun test" } }),
+        "bun.lock": '{ "lockfileVersion": 1 }\n',
+      },
+      head: { [a]: two.head["src/a.ts"], [b]: two.head["src/b.ts"] },
+      configure: async (input) => {
+        records = input.records as unknown as Records;
+        const [id] = await openOnBranch(records, cycleId, input, [text]);
+        for (const [kind, observation] of observations)
+          ids.push(
+            await recordProof(
+              records,
+              input,
+              input.headOid,
+              kind,
+              id!,
+              offered === "both" ? [a, b] : a,
+              undefined,
+              observation,
+            ),
+          );
+        return input.config;
+      },
+      answer: answerer({
+        frame: { goal: "Name the caller", stratum: "nothing", sourceIds: [] },
+        linked: ["D1"],
+        files: 2,
+        verify: (messages) => {
+          const task = textOf(messages);
+          const path = [a, b].find((path) => task.includes(path));
+          if (!path) throw new Error("Missing file in Verify task");
+          if (!both)
+            return resultsOf(messages, disputes(path) ? "conflict" : "keep");
+          return path === a
+            ? resultsOf(messages, "conflict", telemetry)
+            : resultsOf(
+                messages,
+                "third-refutes",
+                dispute === "distinct pairs" ? log : undefined,
+              );
+        },
+        assessment: () => ({
+          classes: [
+            {
+              S: [1, 2],
+              c: "l",
+              v: "e",
+              F: [],
+              R: [0],
+              person: null,
+              gaps: null,
+            },
+          ],
+          factors: [],
+          impact: [],
+          requirements: [
+            {
+              t: text,
+              kinds: ["test-run", "log"],
+              cites: anchors === "two" ? ["1n1", "2n1"] : ["1n1"],
+              testedBy: [],
+              testable: true,
+              untested: "",
+              proof: ids,
+            },
+          ],
+        }),
+        rows: (i) => {
+          const met =
+            offered === "both" || offered === (i === 0 ? "owner" : "copy");
+          return [
+            {
+              row: "D1",
+              reading: "The function uses the supplied name.",
+              status: met ? "met" : "no-evidence",
+              cites: met ? ids : [`${i + 1}n1`],
+            },
+          ];
+        },
+      }),
+    });
+    expect(result.outcome.status).toBe("completed");
+    const packet = await runIn(records!)(
+      PublishedPackets.readStanding(cycleId, {
+        repository: join(where, "repo"),
+      }),
+    );
+    if (packet?.kind !== "packet.published@2")
+      throw new Error("Missing published review");
+    const [owner, copy] = packet.batches[0]!.units;
+    if (anchors === "two" || disputed) {
+      const state = disputed ? "conflicting" : "proven";
+      const proofIds = [...ids].sort();
+      const lane = disputed ? "agentic" : "static-automation";
+      expect(packet.batches[0]!.units).toHaveLength(2);
+      for (const [i, unit] of packet.batches[0]!.units.entries()) {
+        const path = i === 0 ? a : b;
+        expect(unit.checkpoints).toMatchObject(
+          anchors === "one" && path === b
+            ? []
+            : [{ proof: state, anchors: [{ path }] }],
+        );
+        expect(unit.content.guided?.rows).toMatchObject([
+          {
+            proofState: state,
+            status: disputed ? "no-evidence" : "met",
+            inspections: proofIds.map((proofId) => ({
+              proofId,
+              status: "inspected",
+            })),
+          },
+        ]);
+        const reason = disputes(path) ? "refuted" : "unconfirmed";
+        const pair =
+          both && (i === 0 || dispute === "distinct pairs")
+            ? [ids[0]!, ids[i + 1]!].sort()
+            : undefined;
+        const credited = pair ?? proofIds;
+        const row = unit.content.guided?.rows?.[0];
+        expect(row?.rejections ?? []).toMatchObject(
+          disputed ? [{ reason, proofIds: credited }] : [],
+        );
+        const { requirements } = unit.sections[0]!.assess!.easeOfValidation;
+        expect(requirements).toMatchObject([
+          {
+            proof: proofIds,
+            agree: !disputes(path),
+            proofState: state,
+            coverage: disputed ? "shallow" : "solid",
+          },
+        ]);
+        expect(requirements[0]!.anchoredElsewhere).toBe(
+          anchors === "one" && path === b ? true : undefined,
+        );
+        if (both) {
+          expect(requirements[0]!.disagreement).toEqual(pair);
+          const note = unit.checkpoints[0]!.note;
+          expect(note).toContain("a test run");
+          expect(note.includes("logs")).toBe(credited.includes(ids[1]!));
+          expect(note.includes("telemetry")).toBe(credited.includes(ids[2]!));
+          expect(requirements[0]!.proofNote).toBe(note);
+          expect(row?.proofNote).toBe(note);
+          const shown = packet.conditions!.rows[0]!.units.find(
+            (u) => u.unitId === unit.unitId,
+          );
+          expect(shown?.proofNote).toBe(note);
+        }
+        expect(unit.sections[0]!.lane).toMatchObject({
+          judged: lane,
+          applied: lane,
+        });
+        expect(unit.judgement).toMatchObject({
+          lane,
+          needs: disputed ? "a-disposition" : "no-disposition",
+        });
+      }
+      expect(packet.batches[0]!.digest?.verification).toContain(`1 ${state}`);
+      return;
+    }
+    const confirmed = offered !== "copy";
+    const state = confirmed ? "proven" : "thin";
+    expect(owner!.checkpoints).toMatchObject([
+      { proof: state, anchors: [{ path: a }] },
+    ]);
+    expect(owner!.content.guided?.rows).toMatchObject([{ proofState: state }]);
+    expect(owner!.sections[0]!.lane?.applied).toBe(
+      confirmed ? "static-automation" : "agentic",
+    );
+    const checked = offered !== "owner";
+    expect(copy!.checkpoints).toEqual([]);
+    expect(
+      copy!.sections[0]!.assess!.easeOfValidation.requirements,
+    ).toMatchObject([
+      {
+        ...(checked ? { agree: true } : unverifiedHere),
+        proof: ids,
+        proofState: checked ? "proven" : "thin",
+        coverage: checked ? "solid" : "shallow",
+        anchoredElsewhere: true,
+        anchors: [],
+      },
+    ]);
+    expect(copy!.sections[0]!.lane?.applied).toBe("agentic");
+    expect(copy!.judgement.needs).toBe("a-disposition");
+    const row = copy!.content.guided?.rows?.[0];
+    expect(row?.status).toBe(checked ? "met" : "no-evidence");
+    expect(row?.inspections ?? []).toEqual(
+      checked ? ids.map((proofId) => ({ proofId, status: "inspected" })) : [],
+    );
+    expect(packet.batches[0]!.digest?.verification).toContain(`1 ${state}`);
+  },
+  120_000,
+);
 
 /** Two files name the same records. Documents can close on proof alone. */
 const twoFiles = async (
@@ -2516,7 +3356,8 @@ const twoFiles = async (
     shared?: {
       name: string;
       separate?: boolean;
-      assessment: (ids: string[], first: boolean) => Args;
+      requirements?: { t: string; cites: string[]; kinds: string[] }[];
+      assessment: (pairs: string[][], first: boolean) => Args;
     };
   } = {},
 ) => {
@@ -2533,24 +3374,31 @@ const twoFiles = async (
   const b = documents ? "src/b.md" : "src/b.ts";
   const first = firstBatch ?? (exemptB ? b : a);
   const published = Promise.withResolvers<void>();
+  const lanes = new Set<boolean>();
   const text = "Both messages name the caller.";
   let records: Records | undefined;
   const ids: string[] = [];
   let other: string | undefined;
   const reduceFirst = state === "reduced" || state === "confirmed";
   const reduceSecond = state === "unverified" || state === "confirmed";
+  const pairs = [ids];
   const files = shared && !shared.separate ? 2 : 1;
   const stated =
-    reduceFirst || reduceSecond
+    shared?.requirements?.map((r) => r.t) ??
+    (reduceFirst || reduceSecond
       ? [text, "Both messages end in punctuation."]
-      : [text];
+      : [text]);
+  const conflict = state === "conflicting" || state === "reduced";
+  const disputed = (isFirst: boolean) => conflict && (files === 2 || !isFirst);
+  const returned = (path: string) => (disputed(path === first) ? "Bob" : "Ada");
   const script = (first: boolean) =>
     answerer({
+      decision: disputed(first) ? "conflict" : "keep",
       frame: { goal: "Name the caller", stratum: "nothing", sourceIds: [] },
       linked: stated.map((_, i) => `D${i + 1}`),
       files,
       assessment: () =>
-        shared?.assessment(ids, first) ?? {
+        shared?.assessment(pairs, first) ?? {
           classes: [
             { S: [1], c: "l", v: "e", F: [], R: [0], person: null, gaps: null },
           ],
@@ -2568,20 +3416,30 @@ const twoFiles = async (
               proof: (first ? reduceFirst : reduceSecond)
                 ? [...ids, other!]
                 : ids,
-              agree:
-                state === "thin" ||
-                state === "agreed" ||
-                (first && !reduceFirst),
             },
           ],
         },
-      rows: () => [
-        greetingRow(
-          "D1",
-          !first && other && state !== "confirmed" ? undefined : ids,
-        ),
-        ...(other ? [greetingRow("D2")] : []),
-      ],
+      rows: (file) =>
+        shared?.requirements
+          ? shared.requirements.map((r, i) => {
+              const unchecked =
+                file === 1 &&
+                shared.name === "untied unchecked" &&
+                !r.cites.length;
+              return greetingRow(
+                `D${i + 1}`,
+                unchecked || r.kinds.includes("telemetry")
+                  ? undefined
+                  : pairs[i],
+              );
+            })
+          : [
+              greetingRow(
+                "D1",
+                !first && state === "unverified" ? undefined : ids,
+              ),
+              ...(other ? [greetingRow("D2")] : []),
+            ],
     });
   const agree = script(true);
   const dispute = script(false);
@@ -2605,8 +3463,9 @@ const twoFiles = async (
     readingMaxFiles: files,
     configure: async (input) => {
       records = input.records as unknown as Records;
-      const [id, second] = await openOnBranch(records, cycleId, input, stated);
-      if (second)
+      const conditions = await openOnBranch(records, cycleId, input, stated);
+      const [id, second] = conditions;
+      if (!shared && second)
         other = await recordProof(
           records,
           input,
@@ -2615,13 +3474,32 @@ const twoFiles = async (
           second,
           b,
         );
-      for (const kind of [
-        state === "thin" ? "static-analysis" : "test-run",
-        "log",
-      ] as const)
-        ids.push(
-          await recordProof(records, input, input.headOid, kind, id!, a),
-        );
+      for (const [i, condition] of (shared ? conditions : [id!]).entries()) {
+        const pair = (pairs[i] ??= []);
+        for (const kind of [
+          state === "thin" ? "static-analysis" : "test-run",
+          "log",
+        ] as const) {
+          const outcome =
+            kind === "log"
+              ? `greet(Ada) returned Hi ${returned(a)}, part(Ada) returned Bye ${returned(b)}`
+              : kind === "test-run"
+                ? "PASS both messages name Ada"
+                : "No diagnostics for either message";
+          pair.push(
+            await recordProof(
+              records,
+              input,
+              input.headOid,
+              kind,
+              condition,
+              [a, b],
+              undefined,
+              outcome,
+            ),
+          );
+        }
+      }
       if (exemptB === "uncited-test")
         await recordProof(
           records,
@@ -2653,16 +3531,22 @@ const twoFiles = async (
             },
           },
         ]);
+      // The assignment comes before any other file shown as context.
+      const assigned = linesOf(messages).find((line) =>
+        line.startsWith("path: "),
+      );
       const readsFirst =
-        textOf(messages).match(/path: (src\/[ab]\.(?:ts|md))/)?.[1] === first;
-      if (firstBatch && agent.startsWith("lane-review.") && !readsFirst)
-        await published.promise;
-      const reading =
-        agent.startsWith("assess.") || agent.startsWith("lane-review.");
-      return (reading && !readsFirst ? dispute : agree)(agent, messages, hunks);
+        assigned === `path: ${first}` ||
+        (agent.startsWith("verify.claim.") && textOf(messages).includes(first));
+      if (firstBatch && agent.startsWith("lane-review.")) {
+        lanes.add(readsFirst);
+        if (!readsFirst) await published.promise;
+      }
+      return (!readsFirst ? dispute : agree)(agent, messages, hunks);
     },
   });
   expect(result.outcome.status).toBe("completed");
+  if (firstBatch) expect(lanes).toEqual(new Set([true, false]));
   const packet = await runIn(records!)(
     PublishedPackets.readStanding(cycleId, {
       repository: join(where, "repo"),
@@ -2679,13 +3563,13 @@ const twoFiles = async (
   };
 };
 
-// A reading can finish its claim check before another disputes the same requirement or
-// loses another condition's record, leaving agreement on the retained pair unverified.
-// The final judgment must use the folded requirement and retain the actual inspection.
+// A dispute reaches the shared checkpoint. A copy with no check of its own
+// cannot veto the owner's observation or borrow the owner's confirmation.
 test.each(["conflicting", "thin", "unverified"] as const)(
   "the settled row rechecks an unanchored requirement that two readings make %s",
   async (reason) => {
-    const state = reason === "unverified" ? "thin" : reason;
+    const uncheckedCopy = reason === "unverified";
+    const state = uncheckedCopy ? "proven" : reason;
     const { records, result, packet, ids } = await twoFiles(reason);
     const units = packet.batches.flatMap((batch) => batch.units);
     const [a, b] = units;
@@ -2697,28 +3581,62 @@ test.each(["conflicting", "thin", "unverified"] as const)(
     });
     expect(a!.checkpoints).toMatchObject([{ proof: state, anchors: [] }]);
     expect(b!.checkpoints).toEqual([]);
-    if (reason === "unverified") {
+    if (uncheckedCopy) {
       const [other] = b!.sections[0]!.assess!.easeOfValidation.requirements;
-      expect(other).toMatchObject({ proof: ids, agreementUnverified: true });
-      expect(packet.batches[0]!.digest?.verification).toContain(
-        "1 thinly proven",
+      expect(other).toMatchObject({
+        proof: ids,
+        ...unverifiedHere,
+        proofState: "thin",
+      });
+      // Resolve the original event, then read the same judgements through
+      // the rebuilt projection. Losing one entry would drop its checkpoints.
+      const event = b!.assessment;
+      if (event?.kind !== "assessment.recorded@4")
+        throw new Error("Missing section assessment");
+      const stored = await result.read(
+        event.refs[0].ref.slice("computation:".length),
+        z.looseObject({ sections: z.array(AssessedSection) }),
       );
+      const saved = stored.sections[0]!.assess!.easeOfValidation.requirements;
+      expect(saved).toEqual([other!]);
+      expect(saved[0]!.agree).toBe(false);
+      const replay = await runIn(records)(Admin.rebuild);
+      expect(replay.afterCombined).toBe(replay.beforeCombined);
+      const projected = await runIn(records)(
+        PublishedPackets.latestJudgements([b!.unitId]),
+      );
+      expect(projected.get(b!.unitId)).toEqual(stored.sections);
+      expect(packet.batches[0]!.digest?.verification).toContain("1 proven.");
     }
     expect(row).toMatchObject({
-      status: "no-evidence",
+      status: uncheckedCopy ? "met" : "no-evidence",
       proofState: state,
       proofNote: a!.checkpoints[0]!.note,
       proofIds: [...ids].sort(),
-      rejections: [{ reason: "unconfirmed", proofIds: [...ids].sort() }],
     });
+    expect(row?.rejections ?? []).toMatchObject(
+      uncheckedCopy
+        ? []
+        : [{ reason: "unconfirmed", proofIds: [...ids].sort() }],
+    );
     expect(row?.inspections).toEqual(
       [...ids].sort().map((proofId) => ({ proofId, status: "inspected" })),
     );
     expect(judgedRows(result)[0]!["units"]).toMatchObject([
-      { path: "src/a.ts", status: "no-evidence", proofState: state },
-      { path: "src/b.ts", status: "no-evidence", proofState: state },
+      {
+        path: "src/a.ts",
+        status: uncheckedCopy ? "met" : "no-evidence",
+        proofState: state,
+      },
+      {
+        path: "src/b.ts",
+        status: "no-evidence",
+        proofState: uncheckedCopy ? "thin" : state,
+      },
     ]);
-    expect(await attachedEvents(records)).toEqual([]);
+    expect(
+      (await attachedEvents(records)).map((event) => event.payload.path),
+    ).toEqual(uncheckedCopy ? ["src/a.ts"] : []);
   },
   120_000,
 );
@@ -2762,7 +3680,7 @@ test.each(["reduced", "unverified", "thin", "confirmed"] as const)(
     });
     const units = packet.batches[0]!.units;
     const [a, b] = units;
-    const proven = reason === "confirmed";
+    const proven = reason === "confirmed" || reason === "unverified";
     const state = proven
       ? "proven"
       : reason === "reduced"
@@ -2779,26 +3697,38 @@ test.each(["reduced", "unverified", "thin", "confirmed"] as const)(
       proofState: state,
       status: proven ? "met" : "no-evidence",
     });
-    for (const unit of units) {
+    for (const [i, unit] of units.entries()) {
+      // The first file was checked. The second may have offered no observation.
+      const checked = i === 0 || reason === "confirmed" || reason === "reduced";
+      const solid = checked && proven;
+      const row = unit.content.guided?.rows?.[0];
+      expect(row?.inspections ?? []).toEqual(
+        checked ? ids.map((proofId) => ({ proofId, status: "inspected" })) : [],
+      );
       expect(unit.judgement).toMatchObject(
-        proven
+        solid
           ? { lane: "static-automation", needs: "no-disposition" }
           : { lane: "agentic", needs: "a-disposition" },
       );
       expect(unit.disposition?.kind).toBe(
-        proven ? undefined : "disposition.recorded@2",
+        solid ? undefined : "disposition.recorded@2",
       );
       expect(unit.content.guided?.proof).toContain(
-        `2 proof record(s) (${proven ? "solid" : "shallow"})`,
+        `2 proof record(s) (${solid ? "solid" : "shallow"})`,
       );
+      expect(
+        unit.sections[0]!.assess!.easeOfValidation.requirements,
+      ).toMatchObject([
+        {
+          proof: ids,
+          ...(checked
+            ? { agree: i === 0 || reason === "confirmed" }
+            : unverifiedHere),
+          proofState: checked ? state : "thin",
+          coverage: solid ? "solid" : "shallow",
+        },
+      ]);
     }
-    const [owner] = a!.sections[0]!.assess!.easeOfValidation.requirements;
-    expect(owner).toMatchObject({
-      proof: ids,
-      agree: true,
-      proofState: state,
-      coverage: proven ? "solid" : "shallow",
-    });
   },
   120_000,
 );
@@ -2819,35 +3749,42 @@ const replayedSections = (result: Awaited<ReturnType<typeof runReview>>) => {
 // The same class is recorded on both sections. A's line alone cannot close B, nor
 // can B's missing telemetry block A. Both still owe a requirement without a line.
 // The high-and-hard gap rule needs the original citations even on the other section.
-test.each(["one line", "mixed", "untied", "high and hard"] as const)(
+test.each([
+  "one line",
+  "mixed",
+  "untied",
+  "untied unchecked",
+  "high and hard",
+] as const)(
   "a shared class keeps static automation local and replays its lane (%s)",
   async (name) => {
     const high = name === "high and hard";
+    const requirements = [
+      { t: "Check the greeting.", cites: ["1n3"], kinds: ["log"] },
+    ];
+    if (name === "mixed")
+      requirements.push({
+        t: "Check the farewell.",
+        cites: ["2n3"],
+        kinds: ["telemetry"],
+      });
+    if (name === "mixed" || name === "untied" || name === "untied unchecked")
+      requirements.push({
+        t: "Check both messages.",
+        cites: [],
+        kinds: ["log"],
+      });
     const { packet, result } = await twoFiles("agreed", {
       documents: true,
       shared: {
         name,
-        assessment: (ids) => {
+        requirements,
+        assessment: (pairs) => {
           const gap = {
             axis: "complexity",
             kind: "callers",
             t: "Callers were not shown.",
           };
-          const requirements = [
-            { t: "Check the greeting.", cites: ["1n3"], kinds: ["log"] },
-          ];
-          if (name === "mixed")
-            requirements.push({
-              t: "Check the farewell.",
-              cites: ["2n3"],
-              kinds: ["telemetry"],
-            });
-          if (name === "mixed" || name === "untied")
-            requirements.push({
-              t: "Check both messages.",
-              cites: [ids[0]!],
-              kinds: ["log"],
-            });
           return {
             classes: [
               {
@@ -2864,10 +3801,10 @@ test.each(["one line", "mixed", "untied", "high and hard"] as const)(
               ? [{ f: "impact", t: "Both examples change.", cites: ["2n3"] }]
               : [],
             impact: [],
-            requirements: requirements.map((r) => ({
+            requirements: requirements.map((r, i) => ({
               ...r,
-              proof: ids,
-              agree: true,
+              cites: r.cites.length ? r.cites : [pairs[i]![0]!],
+              proof: pairs[i]!,
               testedBy: [],
               testable: true,
               untested: "",
@@ -2895,8 +3832,38 @@ test.each(["one line", "mixed", "untied", "high and hard"] as const)(
     ).toMatchObject({
       requirement: "Check the greeting.",
       coverage: "solid",
+      agree: true,
+      anchoredElsewhere: true,
       anchors: [],
     });
+    if (name === "untied" || name === "untied unchecked") {
+      const confirmed = name === "untied";
+      const [a, b] = units;
+      const own = a!.sections[0]!.assess!.easeOfValidation.requirements[1]!;
+      const copy = b!.sections[0]!.assess!.easeOfValidation.requirements[1]!;
+      expect(own).toMatchObject({
+        agree: true,
+        coverage: "solid",
+        anchors: [],
+      });
+      expect(copy).toMatchObject({
+        proof: own.proof,
+        ...(confirmed ? { agree: true } : unverifiedHere),
+        coverage: confirmed ? "solid" : "shallow",
+        anchors: [],
+      });
+      expect(copy.anchoredElsewhere).toBeUndefined();
+      for (const [i, unit] of units.entries()) {
+        const checked = i === 0 || confirmed;
+        const row = unit.content.guided?.rows?.[1];
+        expect(row?.status).toBe(checked ? "met" : "no-evidence");
+        expect(row?.inspections ?? []).toEqual(
+          checked
+            ? own.proof.map((proofId) => ({ proofId, status: "inspected" }))
+            : [],
+        );
+      }
+    }
   },
   120_000,
 );
@@ -2904,50 +3871,63 @@ test.each(["one line", "mixed", "untied", "high and hard"] as const)(
 // One checkpoint cannot hide a local requirement from the other file's claim check.
 // A second, anchored requirement can pass independently without clearing that constraint.
 test.each([
-  ["dispute", false, "conflicting", 0],
+  ["dispute", false, "conflicting", 2],
   ["required kind", false, "thin", 0],
   ["shared exemption", false, "proven", 2],
   ["explicit test", false, "proven", 2],
   ["optional test", false, "proven", 2],
-  ["dispute by record ID", true, "conflicting", 1],
+  ["dispute by record ID", true, "conflicting", 2],
   ["required kind beside anchor", true, "thin", 0],
   ["one exemption beside anchor", true, "thin", 1],
+  ["independent anchor", true, "thin", 2],
 ] as const)(
   "Guided checks the shared requirement on each file (%s)",
   async (reason, separate, state, checks) => {
     const name = `guided-${reason}`;
+    const independent = reason === "independent anchor";
+    const inferred = reason === "dispute by record ID";
     const explicit = reason === "explicit test";
     const noTest =
-      reason === "shared exemption" || reason === "one exemption beside anchor";
+      independent ||
+      reason === "shared exemption" ||
+      reason === "one exemption beside anchor";
     const waiver = explicit || noTest || reason === "optional test";
     const why =
       reason === "optional test"
         ? "Needs direct observation!"
         : "Needs direct observation.";
-    const { packet, result, ids } = await twoFiles(noTest ? "thin" : "agreed", {
+    const shared = {
+      t: inferred ? "Check both greetings." : "Both messages name the caller.",
+      cites: [],
+      kinds: explicit
+        ? ["log", "test-run"]
+        : state === "thin" && !waiver
+          ? ["telemetry"]
+          : ["log"],
+    };
+    const anchor = { t: "Check the farewell.", cites: ["1n3"], kinds: ["log"] };
+    const input = noTest
+      ? "thin"
+      : state === "conflicting"
+        ? "conflicting"
+        : "agreed";
+    const { packet, result, ids } = await twoFiles(input, {
       documents: true,
       shared: {
         name,
         separate,
-        assessment: (proof, first) => {
+        ...(independent && { requirements: [shared, anchor] }),
+        assessment: (pairs, first) => {
+          const proof = pairs[0]!;
           const anchored = separate && !first;
           const exempt = waiver && (!separate || !first);
           const requirement = {
-            t:
-              reason === "dispute by record ID"
-                ? "Check both greetings."
-                : "Both messages name the caller.",
-            kinds: explicit
-              ? ["log", "test-run"]
-              : state === "thin" && !waiver
-                ? ["telemetry"]
-                : ["log"],
+            ...shared,
             cites: [proof[0]!],
             proof,
             testedBy: [],
             testable: !exempt,
             untested: exempt ? why : "",
-            agree: state !== "conflicting" || (separate && first),
           };
           return {
             classes: [
@@ -2969,10 +3949,8 @@ test.each([
                 ? [
                     {
                       ...requirement,
-                      t: "Check the farewell.",
-                      cites: ["1n3"],
-                      kinds: ["log"],
-                      agree: true,
+                      ...anchor,
+                      proof: independent ? pairs[1]! : proof,
                     },
                   ]
                 : []),
@@ -2986,18 +3964,58 @@ test.each([
       agent.startsWith("verify.claim."),
     );
     keep(`${name}.json`, { units, ids, digest, calls: callsOf(result) });
+    // A dispute about D1 cannot settle a separate inferred requirement.
+    const owner = inferred ? "thin" : state;
     expect(units[0]!.checkpoints).toMatchObject([
-      { proof: state, anchors: [] },
+      { proof: owner, anchors: [] },
     ]);
-    expect(units[1]!.checkpoints.map((c) => c.proof)).toEqual(
-      separate ? ["proven"] : [],
+    const b = units[1]!;
+    expect(b.checkpoints.map((c) => c.proof)).toEqual(
+      separate ? [independent ? "proven" : "thin"] : [],
     );
-    for (const unit of units)
-      expect(unit.content.guided?.rows?.[0]).toMatchObject({
-        status: state === "proven" ? "met" : "no-evidence",
-        proofState: state,
+    if (separate) {
+      const local = b.sections[0]!.assess!.easeOfValidation.requirements[1]!;
+      expect(local).toMatchObject({
+        requirement: anchor.t,
+        ...(independent ? { agree: true } : unverifiedHere),
+        anchors: [{ path: "src/b.md" }],
+      });
+      if (independent) {
+        expect(local.proof).not.toEqual(ids);
+        expect(b.content.guided?.rows?.[1]).toMatchObject({
+          status: "met",
+          proofState: "proven",
+          proofIds: local.proof,
+          inspections: local.proof.map((proofId) => ({
+            proofId,
+            status: "inspected",
+          })),
+        });
+      } else expect(local.proof).toEqual(ids);
+    }
+    for (const [i, unit] of units.entries()) {
+      const proofState = i === 0 ? owner : state;
+      const row = unit.content.guided?.rows?.[0];
+      expect(row).toMatchObject({
+        status: proofState === "proven" ? "met" : "no-evidence",
+        proofState,
         proofIds: [...ids].sort(),
       });
+      const checked = state !== "thin" || (waiver && i === 1);
+      expect(row?.inspections ?? []).toEqual(
+        checked ? ids.map((proofId) => ({ proofId, status: "inspected" })) : [],
+      );
+      expect(row?.rejections?.map((r) => r.reason) ?? []).toEqual(
+        proofState === "conflicting"
+          ? ["refuted"]
+          : checked && proofState === "thin"
+            ? ["unconfirmed"]
+            : [],
+      );
+      expect(unit.judgement.lane).toBe(
+        proofState === "proven" ? "static-automation" : "agentic",
+      );
+    }
     // Both files owe a test if either reading requires it. Passing B's own
     // anchored check cannot close B on a local exemption.
     if (waiver) {
@@ -3008,6 +4026,7 @@ test.each([
       expect(section.assess!.easeOfValidation.requirements[0]).toMatchObject({
         cites: [ids[0]!],
         proof: ids,
+        agree: true,
         testable: false,
         untested: why,
         proofState: state,
@@ -3019,7 +4038,12 @@ test.each([
         );
         expect(b.disposition?.payload).toMatchObject({
           verdict: "approve",
-          proof: [...ids].sort(),
+          proof: [
+            ...ids,
+            ...(independent
+              ? section.assess!.easeOfValidation.requirements[1]!.proof
+              : []),
+          ].sort(),
           note: b.content.guided?.proof,
         });
       } else if (!noTest) {
@@ -3066,8 +4090,8 @@ test.each(["without-test", "uncited-test"] as const)(
     });
     expect(a!.checkpoints).toMatchObject([{ proof: "thin", anchors: [] }]);
     expect(b!.checkpoints).toEqual([]);
-    // A listed test can help this file's row, but the assessment and claim
-    // named only the static check and log.
+    // The assessment names the static check and log. The note distinguishes
+    // an uncited test from a file with none recorded.
     const note =
       exemptB === "without-test"
         ? "No current test run is recorded, and a test can check it."
@@ -3077,15 +4101,19 @@ test.each(["without-test", "uncited-test"] as const)(
       b!.sections[0]!.assess!.easeOfValidation.requirements[0],
     ).toMatchObject({
       proof: ids,
+      agree: true,
       proofState: "thin",
       coverage: "shallow",
       proofNote: note,
     });
-    const proofState = exemptB === "without-test" ? "thin" : "proven";
+    // The uncited test is available, but the inspected observations alone cannot pass.
+    const proofState = "thin";
+    expect(row?.proofIds).toEqual(expect.arrayContaining(ids));
+    expect(row?.proofIds).toHaveLength(exemptB === "uncited-test" ? 3 : 2);
     if (exemptB === "uncited-test") {
-      expect(row?.proofNote).toContain("a test run");
+      expect(row?.proofNote).toContain("unverified");
       expect(row?.proofNote).not.toContain("No test can check it");
-    }
+    } else expect(row?.proofNote).toBe(note);
     expect(row).toMatchObject({
       status: "no-evidence",
       proofState,
@@ -3287,7 +4315,6 @@ test("on a branch of several files, a fix to one keeps its condition in force an
           testable: true,
           untested: "",
           proof: proofs.slice(i * 2, i * 2 + 2),
-          agree: true,
         })),
       }),
       met: [

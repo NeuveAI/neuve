@@ -1695,6 +1695,8 @@ export const readingsPort = (
             readonly verify: Claim["verify"];
             readonly verifyKey: string | null;
             readonly inspections: ClaimStored["inspections"];
+            readonly conflict: boolean;
+            readonly observed: ClaimStored["observed"];
           }
         >();
         for (const claim of result.claims) {
@@ -1715,6 +1717,8 @@ export const readingsPort = (
                       : undefined,
                   ),
             verifyKey: claim.verifyKey,
+            conflict: stored?.claim === claim.key && stored.conflict === true,
+            observed: stored?.claim === claim.key ? stored.observed : undefined,
             inspections:
               stored?.claim === claim.key && claim.reached !== false
                 ? stored.inspections
@@ -1741,6 +1745,10 @@ export const readingsPort = (
                 ? {}
                 : { inspections: check.inspections }),
               ...("answer" in claim ? { met: true as const } : {}),
+              ...(check.conflict ? { conflict: true as const } : {}),
+              ...(check.observed === undefined
+                ? {}
+                : { observed: check.observed }),
             });
           }
         }
@@ -1785,12 +1793,13 @@ export const readingsPort = (
             characters:
               stored === undefined
                 ? null
-                : "characters" in stored
-                  ? stored.characters
-                  : JSON.stringify({
+                : "decision" in stored
+                  ? (stored.characters ??
+                    JSON.stringify({
                       decision: stored.decision,
                       reason: stored.reason,
-                    }).length,
+                    }).length)
+                  : stored.characters,
             source: stored?.source ?? null,
             run: runOf(record.status),
             key: record.key ?? null,

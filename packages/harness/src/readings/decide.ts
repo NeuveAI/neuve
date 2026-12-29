@@ -1,4 +1,4 @@
-import type { Checkpoints } from "@neuve/records-core";
+import { Checkpoints } from "@neuve/records-core";
 import type {
   CheckpointState,
   JudgementLineage,
@@ -155,8 +155,10 @@ export interface StoredRequirement {
   readonly proof: ReadonlyArray<string>;
   readonly unavailableProof?: ReadonlyArray<string>;
   readonly kinds: AssessJudgement["easeOfValidation"]["requirements"][number]["kinds"];
-  readonly agree: boolean | null;
+  readonly agree: boolean;
   readonly agreementUnverified?: true;
+  readonly unverifiedHere?: true;
+  readonly disagreement?: ReadonlyArray<string>;
   readonly testable: boolean;
   readonly untested: string;
   readonly proofState: CheckpointState;
@@ -405,10 +407,8 @@ const storedAssess = (
             ? { unavailableProof: proof.unavailableProof }
             : {}),
           kinds: r.kinds,
-          // Only a negative about a larger set is unverified. Keep its original Boolean on disk.
-          ...(r.agree === null
-            ? { agree: false, agreementUnverified: true as const }
-            : { agree: r.agree }),
+          ...Checkpoints.storedAgreement(r.agree),
+          ...(r.disagreement && { disagreement: r.disagreement }),
           testable: testableRequirement(r),
           untested: r.untested,
           proofState: proof.proofState,

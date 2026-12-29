@@ -94,14 +94,14 @@ const stageKeys = (
 
 const GOLDEN = {
   anthropic: {
-    run: "d9ff25efaa3d8ee17aadff833e6dcf2996118dd1a256320bd259959c4fcb651a",
+    run: "dc7f139469242c12a35e447d0c3debc323224e2f0560d41b94cce408c6ddfe87",
     frame: "577ef7270610c9207ebbb4d427f6c95d5c9429a4dec3a2cf356c9997d9e134ec",
     map: "01b3a02fde601d3ad328d5d33803c1d8c8b521e2428d1dbbe6a4567d5ddfc7c8",
 
     verify: "298fdba36009b73e50a81181a84546c6797109279075d83189059e84c76c81db",
   },
   openai: {
-    run: "1f5ac2f6296d668cafd7f0d5bf4a9e77ae95ede9f32d80d794ef59026536a408",
+    run: "c1eac3d33127cdf8603f622dffa185cf21531aa4728ff5836759dbd86cdc623c",
     frame: "34802747340ad98076cffce5984002ceae44891ed106eb305d66b53a0045d408",
     map: "62fb0c4f5ffe8cb0e661baffa9bedb2dc20e6ca6789a98151977f5ee5211bfdb",
 
