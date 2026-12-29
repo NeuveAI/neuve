@@ -10,7 +10,7 @@ import { Channel, type Options } from "../src/channel";
 import { EventSchema } from "../src/frame";
 import { parseRequest } from "../src/parse";
 import { ChatModesDoc } from "../src/plan-mode";
-import type { ChannelInfo, ChatMode, Event, Plan, Request, RunEnd } from "../src/protocol";
+import type { ChannelInfo, ChannelPermissions, ChatMode, Event, Plan, Request, RunEnd } from "../src/protocol";
 import { faux, Fixture, isolateClaudeConfig, MODEL, OWNER, scratch, scratchEnv, until, type Watch } from "./helpers";
 
 // Both composers send through this parser before admission.
@@ -599,13 +599,21 @@ test.each([OWNER, "teammate"])("%s can keep, but cannot switch, a busy chat's mo
 // Why: A model can still call a registered tool omitted from the planning prompt.
 test("the plan tool guard refuses writes in the planning chat and its child", async () => {
 	const fixture = await Fixture.create();
+	const command = "exit 0";
+	const permissions: ChannelPermissions = { mode: "default", allow: [], ask: [], deny: [] };
 	const attempts = (prefix: string) => fauxAssistantMessage([
 		fauxToolCall("live_canvas", { title: "Queue", source: "export default () => () => null" }, { id: `${prefix}-live_canvas` }),
-		fauxToolCall("bash", { command: "exit 0" }, { id: `${prefix}-bash` }),
+		fauxToolCall("bash", { command }, { id: `${prefix}-bash` }),
 		fauxToolCall("write", { path: "unexpected.txt", content: "unexpected" }, { id: `${prefix}-write` }),
 		fauxToolCall("edit", { path: "README.md", edits: [{ oldText: "hello", newText: "unexpected" }] }, { id: `${prefix}-edit` }),
 	], { stopReason: "toolUse" });
+	const blocked = (tool: string) =>
+		`<harness>\n[error] Tool call blocked: Plan mode is read-only. The ${tool} tool is unavailable in plan mode.\n</harness>`;
 	try {
+		await fixture.request({
+			op: "permissions", author: OWNER, permissions: { ...permissions, ask: [command] },
+			previous: { permissions, shared: false, isolated: false },
+		});
 		fixture.script(
 			fauxAssistantMessage(fauxToolCall("subagent", { task: "Read the repo" }), { stopReason: "toolUse" }),
 			fauxAssistantMessage("Child ready"), fauxAssistantMessage("Parent ready"),
@@ -627,18 +635,26 @@ test("the plan tool guard refuses writes in the planning chat and its child", as
 					expect(offered).not.toContain("bash");
 					expect(offered).toContain("read");
 					return attempts(prefix);
-				}, fauxAssistantMessage("All changes refused"));
+				}, ({ messages }) => {
+					const bash = messages.find(message => message.role === "toolResult" && message.toolCallId === `${prefix}-bash`);
+					expect(bash).toMatchObject({ isError: true, content: [{ type: "text", text: blocked("bash") }] });
+					return fauxAssistantMessage("All changes refused");
+				});
 				const { submission } = await fixture.request<{ submission: number }>({
-					op: "ask", chat, author: OWNER, text: "Plan the changes",
+					op: "ask", chat, author: OWNER, text: "Plan the changes", attended: true,
 					...(chat === ROOT_CONVERSATION_ID ? { mode: "plan" } : {}),
 				});
 				expect(await fixture.request({ op: "wait", submission })).toBe("done");
-				for (const tool of ["bash", "write", "edit", "live_canvas"]) {
+				const tools = ["bash", "write", "edit", "live_canvas"];
+				for (const tool of tools) {
 					expect(await watch.until("result", e => e.call === `${prefix}-${tool}`)).toMatchObject({
-						error: true, text: `Plan mode is read-only. The ${tool} tool is unavailable in plan mode.`,
+						error: true, unrun: true, text: blocked(tool),
 					});
 				}
+				expect(fixture.log.filter(line => line.event === "plan.tool.refused" && line.fields?.chat === chat)
+					.map(line => line.fields?.tool).sort()).toEqual(tools.sort());
 			}
+			expect(fixture.log.filter(line => line.event === "command.permission")).toEqual([]);
 		} finally {
 			await Promise.all([rootWatch.stop(), childWatch.stop()]);
 		}
@@ -676,9 +692,11 @@ test("pi recovery refuses a replay-safe lane call inside execute", async () => {
 		await fixture.restart();
 		const watch = await fixture.watch();
 		try {
-			expect(await watch.until("result", e => e.call === "lane-replay")).toMatchObject({
+			const result = await watch.until("result", e => e.call === "lane-replay");
+			expect(result).toMatchObject({
 				error: true, text: "Plan mode is read-only. The lane tool is unavailable in plan mode.",
 			});
+			expect(result).not.toHaveProperty("unrun");
 			expect(await watch.until("reply", e => e.text === "Recovered without a lane")).toMatchObject({ mode: "plan" });
 			expect(fixture.log.filter(line => line.event === "plan.tool.refused").map(line => line.fields?.tool)).toEqual(["lane"]);
 		} finally {

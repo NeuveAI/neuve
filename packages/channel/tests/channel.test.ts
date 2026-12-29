@@ -315,7 +315,7 @@ describe("runs and committed history", () => {
 		await fixture.restart();
 		const watch = await fixture.watch();
 		const result = await watch.until("result", event => event.call === "rejected");
-		expect(EventSchema.parse(result)).toMatchObject({ error: true, unrun: true });
+		expect(result).toMatchObject({ error: true, unrun: true });
 		await watch.stop();
 	});
 

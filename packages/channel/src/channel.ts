@@ -4,7 +4,7 @@ import { watchTurnRecovery } from "./turn-recovery";
 import { ReviewCardsDoc } from "./review-cards";
 import { type ApprovalAdmission, ApprovalRequestsDoc, Approvals, requirePerson, watchApprovals } from "./approvals";
 import { copyJson, type Context } from "@earendil-works/chord";
-import { type ChannelExtension, install, observe, chatUsage, usageReceipt, type UsageReceipt } from "./extensions";
+import { type ChannelExtension, install, observe, chatUsage, toolRefusal, usageReceipt, type UsageReceipt } from "./extensions";
 import { admitted, claim, digest } from "./requests";
 import { conversationPages, pages } from "./pages";
 import {
@@ -34,6 +34,7 @@ import {
 	type EntryRecord,
 	GenerationTask,
 	Harness,
+	hook,
 	type HarnessOptions,
 	InboxDoc,
 	type InboxState,
@@ -47,6 +48,7 @@ import {
 	type SubmissionRecord,
 	type Tx,
 	ToolResultEntry,
+	ToolTask,
 	UsageDoc,
 	watchEvents,
 } from "@earendil-works/pi-durable";
@@ -349,6 +351,14 @@ export class Channel {
 			return !!conversation && !conversation.owner && !channel.#builds.agent(chat);
 		}, context);
 		const registry = createRegistry();
+		const reason = toolRefusal(planning, !!options.planFileAccess, log,
+			(chat, scope) => channel.#builds.paused(chat, scope));
+		registry.install({ name: "ace-tool-guard", hooks: [hook(ToolTask, {
+			async beforeTool({ name }, { conversationId }, scope) {
+				const block = await reason(name, conversationId, scope);
+				if (block) return { block };
+			},
+		})] });
 		const { plugins } = options;
 		const environmentFor: HarnessOptions["env"] = async ({ cwd, conversationId }, context) => {
 			const folder = cwd || options.project;
@@ -440,8 +450,7 @@ export class Channel {
 		const { agents, query, clearInheritedQuery } = buildTools(() => channel.#builds);
 		registry.install(agents);
 		if (options.build?.query) registry.install(query);
-		const installGuarded = install(registry, options.extension, planning, !!options.planFileAccess, log,
-			(chat, scope) => channel.#builds.paused(chat, scope));
+		const installGuarded = install(registry, options.extension, reason);
 		const nativeSearch = (model: ModelRef | undefined) => {
 			if (!model) return;
 			if (options.ownTools?.(model.provider)) return "codex";
