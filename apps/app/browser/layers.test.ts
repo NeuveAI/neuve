@@ -124,7 +124,7 @@ describeAce("Ace's layers", (use, ace) => {
 	}));
 
 	// A dialog removed from under the pointer sends no leave, without which React reports no enter for the message below.
-	test("a message shows its buttons once Escape closes a dialog over it, and keeps them beside its text", use(async (page) => {
+	test("a message shows its buttons once Escape closes a dialog over it, and keeps them under a reaction's tooltip", use(async (page) => {
 		// Tall enough to show the channel from its first message.
 		await page.size(2 * HEIGHT);
 		await page.press("button", "Channel other");
@@ -142,14 +142,21 @@ describeAce("Ace's layers", (use, ace) => {
 			await page.moveTo(x, y);
 			await page.key("Escape");
 			await page.gone("dialog");
-			await page.rest();
 			await page.moveTo(x + 3, y + 1);
 			await page.rest();
 			expect(await shown(text)).toEqual([true]);
-			await page.moveTo(x + 500, y);
-			await page.rest();
-			expect(await shown(text)).toEqual([true]);
 		}
+		// On a tooltip, which is drawn outside the group, and beside it, the group's last message must not take the buttons.
+		await page.hover("StaticText", "Picture");
+		await page.press("button", "Add reaction");
+		await page.press("button", "😀");
+		await page.gone("button", "Dark skin tone");
+		await page.hover("button", "😀 1");
+		const tooltip = await page.find("tooltip");
+		for (let y = tooltip.bottom; y > tooltip.y; y -= 4) await page.moveTo(tooltip.x, y);
+		await page.moveTo(tooltip.x - 40, tooltip.y);
+		await page.rest();
+		expect(await shown("Picture")).toEqual([true]);
 	}));
 
 	test("a second right-click leaves the keyboard with the open menu", use(async (page) => {

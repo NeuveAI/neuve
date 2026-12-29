@@ -800,16 +800,16 @@ function GroupView(props: GroupProps) {
 	let { turn, onRowEnter, onRowLeave, editable, onToolbarAction, onOpenChange } = props;
 	let state = frame(props);
 	let { uid, active, own, mine } = state;
-	// React misses an enter when what lay over the message was removed, so this hears every move onto something in the group.
+	// React reports no enter when what lay over a message was removed, so a move onto anything a message holds counts as one.
 	let enter = uid && onRowEnter
 		? ((e: MouseEvent<HTMLElement>) => {
 			let target = e.target;
 			let node = target instanceof Element
 				? target.closest<HTMLElement>("[data-message-id]")
 				: null;
-			// Between two messages, the last one entered keeps its toolbar.
-			if (!node && e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget)) return;
-			onRowEnter(node?.dataset.messageId || uid);
+			// Only an enter falls back to the last message: moves also come from between messages, and React passes on those over a tooltip or popup drawn elsewhere.
+			let id = node?.dataset.messageId || (e.type === "mouseenter" ? uid : undefined);
+			if (id) onRowEnter(id);
 		})
 		: undefined;
 	let toolbar = (id: string, fit: number, sticky?: boolean) => {
@@ -838,6 +838,7 @@ function GroupView(props: GroupProps) {
 			data-hover-message-id={uid}
 			className={cn("flex h-full", mine && "flex-row-reverse")}
 			style={{ gap: AVATAR_GAP, paddingInline: PAD }}
+			onMouseEnter={enter}
 			onMouseOver={enter}
 			onMouseLeave={onRowLeave}
 		>
