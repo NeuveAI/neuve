@@ -14,19 +14,11 @@ import { ToolbarButton } from "@ui-sdk/react/toolbar";
 import * as fuzzysort from "fuzzysort";
 import { type ReactElement, useMemo, useRef } from "react";
 
-import { IconCheck, IconCheckMicro, IconChevronDown, IconChevronDownMicro, IconX } from "../../icons";
+import { IconCheck, IconChevronDownMicro, IconX } from "../../icons";
 import { cn } from "../../lib/utils";
 import { Button } from "../../ui/button";
 import { Input } from "../../ui/input";
-import {
-	DropdownMenu,
-	DropdownMenuContent,
-	DropdownMenuGroup,
-	DropdownMenuItem,
-	DropdownMenuLabel,
-	DropdownMenuTrigger,
-	menuLayer,
-} from "../../ui/dropdown-menu";
+import { CHEVRON, ChoiceItem, ChoiceMenu, menuLayer } from "../../ui/dropdown-menu";
 import { keptOnLeave, motion } from "../../ui/popup";
 
 /** A selectable model (e.g. Opus, Sonnet). */
@@ -56,7 +48,7 @@ function text(model: Model) {
 	return [model.name, model.id, model.vendor].filter(Boolean).join(" ");
 }
 
-const TRIGGER = { composer: "h-6 px-2", line: "h-6 px-1 text-xs" };
+const TRIGGER = { composer: "", line: "h-6 px-1 text-xs" };
 
 /** The one model and effort picker: the composer's, and an agent's line's. */
 export function ModelPicker(
@@ -78,38 +70,31 @@ export function ModelPicker(
 		<span className={cn("flex min-w-0 items-center gap-0.5", className)}>
 			<ModelMenu models={models} selected={selected} onChange={onModelChange} onDone={onDone} wrap={wrap} trigger={trigger} />
 			{level && onEffortChange && (
-				<DropdownMenu>
-					<DropdownMenuTrigger
-						render={wrap(
-							<Button
-								variant="ghost"
-								size="sm"
-								aria-label={`Reasoning effort: ${level.name}`}
-								className={cn("shrink-0 text-muted-foreground", trigger)}
-							/>,
-						)}
-					>
-						<span className="truncate">{level.name}</span>
-						<IconChevronDownMicro className="size-3 transition-transform duration-150 motion-reduce:transition-none group-data-open/button:scale-y-[-1]" />
-					</DropdownMenuTrigger>
-					<DropdownMenuContent align="start" sideOffset={6} className="min-w-36">
-						<DropdownMenuGroup>
-							<DropdownMenuLabel>Reasoning effort</DropdownMenuLabel>
-							{efforts?.map(entry => (
-								<DropdownMenuItem
-									key={entry.id}
-									onClick={() => {
-										onEffortChange(entry.id);
-										onDone?.();
-									}}
-								>
-									<span className="min-w-0 flex-1 truncate">{entry.name}</span>
-									{entry.id === effort && <IconCheckMicro className="size-3" />}
-								</DropdownMenuItem>
-							))}
-						</DropdownMenuGroup>
-					</DropdownMenuContent>
-				</DropdownMenu>
+				<ChoiceMenu
+					className="min-w-36"
+					label="Reasoning effort"
+					value={effort}
+					onChoose={(next) => {
+						onEffortChange(next);
+						onDone?.();
+					}}
+					trigger={wrap(
+						<Button
+							variant="ghost"
+							aria-label={`Reasoning effort: ${level.name}`}
+							className={cn("shrink-0 text-muted-foreground", trigger)}
+						>
+							<span className="truncate">{level.name}</span>
+							<IconChevronDownMicro className={CHEVRON} />
+						</Button>,
+					)}
+				>
+					{efforts?.map(entry => (
+						<ChoiceItem key={entry.id} value={entry.id}>
+							<span className="min-w-0 flex-1 truncate">{entry.name}</span>
+						</ChoiceItem>
+					))}
+				</ChoiceMenu>
 			)}
 		</span>
 	);
@@ -143,7 +128,7 @@ function ModelMenu(
 		let next = picked.current;
 		picked.current = undefined;
 		if (!next) return;
-		onChange(next);
+		if (next !== selected?.id) onChange(next);
 		onDone?.();
 	}
 
@@ -158,6 +143,8 @@ function ModelMenu(
 				if (keptOnLeave(details)) return;
 				tapped.current = details.source === "touch";
 				if (next) commit();
+				// The library says nothing of a press on the row that is already chosen.
+				else if (details.reason === "item-press") picked.current ??= selected?.id;
 			}}
 			onOpenChangeComplete={next => next || commit()}
 			onValueChange={(next, { reason }) => {
@@ -169,16 +156,16 @@ function ModelMenu(
 		>
 			<SelectTrigger
 				ref={leaveScreen}
+				aria-label={selected && `Model: ${selected.name}`}
 				render={wrap(
 					<Button
 						variant="ghost"
-						size="sm"
 						className={cn("-ml-0.5 min-w-0 shrink text-muted-foreground", trigger)}
 					/>,
 				)}
 			>
 				<span className="truncate max-inline-[13rem]">{selected?.name}</span>
-				<IconChevronDown className="pointer-events-none size-3.5 text-muted-foreground" />
+				<IconChevronDownMicro className={CHEVRON} />
 			</SelectTrigger>
 			<SelectContent
 				container={menuLayer()}

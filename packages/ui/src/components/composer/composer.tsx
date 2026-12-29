@@ -5,10 +5,7 @@ import { animate, m as motion, useMotionValue, useReducedMotion, useTransform } 
 import { refuseLink } from "../../lib/refuse-link";
 import { cn } from "../../lib/utils";
 
-import { ComposerActions } from "./composer-actions";
-import { ComposerSubmit } from "./composer-submit";
 import { IconArrowDownToLineMicro } from "../../icons";
-import "./composer.css";
 
 type DivProps = ComponentPropsWithRef<"div">;
 
@@ -36,28 +33,6 @@ function Attachments({ className, children, open = false, ref }: AttachmentsProp
 	);
 }
 
-/** Left-aligned toolbar section. */
-function Start({ className, ref, ...props }: DivProps) {
-	return (
-		<div
-			ref={ref}
-			className={cn("flex items-center", className)}
-			{...props}
-		/>
-	);
-}
-
-/** Right-aligned toolbar section. */
-function End({ className, ref, ...props }: DivProps) {
-	return (
-		<div
-			ref={ref}
-			className={cn("flex items-center gap-1", className)}
-			{...props}
-		/>
-	);
-}
-
 /** Main input area between the header and footer rows. */
 function Input({ className, ref, ...props }: DivProps) {
 	return (
@@ -70,13 +45,13 @@ function Input({ className, ref, ...props }: DivProps) {
 	);
 }
 
-/** Bottom footer row for actions, model selector, and send. */
+/** Bottom row for actions, model selector, and send, which wraps where the box is too narrow for one. */
 function Footer({ className, ref, ...props }: DivProps) {
 	return (
 		<div
 			ref={ref}
 			className={cn(
-				"composer:footer flex items-center justify-between gap-2 px-1.5 pb-1.5",
+				"composer:footer flex flex-wrap items-center gap-0.5 px-2 pt-1 pb-2",
 				className,
 			)}
 			{...props}
@@ -89,34 +64,20 @@ type HeaderProps = DivProps & {
 	open?: boolean;
 };
 
-const HEADER_HEIGHT = 35;
-
-/** Top bar below attachments for file count, mode badge, and metadata. */
+/** The row above the input, as tall as what it holds. */
 function Header({ className, ref, open = true, children, ...props }: HeaderProps) {
 	return (
 		<div
 			ref={ref}
-			className="composer:header relative overflow-hidden bg-muted/50 transition-[height] duration-100 ease-out contain-strict motion-reduce:transition-none"
-			style={{ height: open ? HEADER_HEIGHT : 0 }}
+			className={cn(
+				"composer:header grid transition-[grid-template-rows] duration-100 ease-out motion-reduce:transition-none",
+				open ? "grid-rows-[1fr]" : "grid-rows-[0fr]",
+			)}
 			inert={open ? undefined : true}
 			{...props}
 		>
-			<div
-				aria-hidden
-				className={cn(
-					"pointer-events-none absolute inset-x-0 bottom-0 z-10 h-px bg-border transition-opacity duration-[45ms] ease-out motion-reduce:transition-none",
-					open ? "opacity-100" : "opacity-0",
-				)}
-			/>
-			<div
-				className={cn(
-					"flex items-center justify-between px-1.5 py-1 transition-opacity duration-75 contain-content",
-					open ? "opacity-100" : "opacity-0",
-					className,
-				)}
-				style={{ minHeight: HEADER_HEIGHT }}
-			>
-				{children}
+			<div className="min-h-0 overflow-hidden">
+				<div className={cn("px-2 pt-1.5", className)}>{children}</div>
 			</div>
 		</div>
 	);
@@ -171,7 +132,7 @@ function Body({ className, picker, onFiles, children, ...props }: BodyProps) {
 			<FileInputDropzone
 				ref={body}
 				className={cn(
-					"composer:body peer relative z-10 min-w-0 overflow-clip rounded-xl bg-background shadow-composer [grid-area:composer]",
+					"composer:body peer relative z-10 min-w-0 overflow-clip rounded-xl border border-edge bg-card transition-colors duration-300 [grid-area:composer]",
 					className,
 				)}
 				{...props}
@@ -261,7 +222,7 @@ function Root({ className, ref, ...props }: DivProps) {
 		<div
 			ref={ref}
 			className={cn(
-				"composer:root [--button-touch:0px] grid [grid-template-areas:'composer'] contain-layout contain-style",
+				"composer:root grid [grid-template-areas:'composer'] contain-layout contain-style",
 				className,
 			)}
 			{...props}
@@ -271,25 +232,17 @@ function Root({ className, ref, ...props }: DivProps) {
 
 /** Chat message composer with header, input area, and toolbar. */
 export const Composer: typeof Root & {
-	Actions: typeof ComposerActions;
 	Attachments: typeof Attachments;
 	Body: typeof Body;
 	Glow: typeof Glow;
 	Header: typeof Header;
 	Input: typeof Input;
 	Footer: typeof Footer;
-	Start: typeof Start;
-	End: typeof End;
-	Submit: typeof ComposerSubmit;
 } = Object.assign(Root, {
-	Actions: ComposerActions,
 	Attachments,
 	Body,
 	Glow,
 	Header,
 	Input,
 	Footer,
-	Start,
-	End,
-	Submit: ComposerSubmit,
 });

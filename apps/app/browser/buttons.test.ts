@@ -202,6 +202,9 @@ describeAce("Ace's buttons", (use, ace) => {
 		await page.find("tooltip", REASON);
 		await page.key("Escape");
 		await page.gone("tooltip", REASON);
+		// The page makes room for fingers before one lands on the button.
+		await page.touch();
+		await page.rest();
 		await page.tap(await page.find("button", REVIEW));
 		await page.find("tooltip", REASON);
 		expect(await sent()).toBe(0);
@@ -216,8 +219,11 @@ describeAce("Ace's buttons", (use, ace) => {
 			await page.tab.send("Page.reload");
 			await page.find("button", REVIEW);
 			await page.rest();
-			if (how === "tap") await page.tap(await page.find("button", REVIEW));
-			else await tabToReview(page);
+			if (how === "tap") {
+				await page.touch();
+				await page.rest();
+				await page.tap(await page.find("button", REVIEW));
+			} else await tabToReview(page);
 			await page.find("tooltip", REASON);
 			await page.rest();
 			await page.find("tooltip", REASON);

@@ -48,13 +48,14 @@ const AGENT_MODE = {
 	id: "ace",
 	name: AGENT_ALIAS.label,
 	placeholder: "Ask the agent",
+	color: "var(--accent)",
 	mention: AGENT_ALIAS.name,
 	mentionAliases: ["ace"],
 };
 const MODES = [
 	{ id: "chat", name: "Chat", placeholder: "Mention @neuve to ask the agent" },
 	// No mention marks Plan: its messages are for the agent because of their mode.
-	{ id: "plan", name: "Plan", placeholder: "Plan with the agent", color: "var(--agent-plan)" },
+	{ id: "plan", name: "Plan", placeholder: "Say what to plan", color: "var(--agent-plan)" },
 	AGENT_MODE,
 ];
 // A teammate the owner hasn't let invoke sees no @neuve; the stored mode brings it back with access.

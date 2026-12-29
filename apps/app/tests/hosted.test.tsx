@@ -287,7 +287,7 @@ async function close() {
 	document.body.replaceChildren();
 }
 const button = (name: string) =>
-	[...document.querySelectorAll<HTMLElement>("button, a, [role=menuitem]")].find((element) =>
+	[...document.querySelectorAll<HTMLElement>("button, a, [role=menuitem], [role=menuitemradio]")].find((element) =>
 		element.getAttribute("aria-label") === name || element.textContent?.trim() === name
 	);
 

@@ -71,7 +71,7 @@ const GROUPS: Item[][] = [
 		{ label: "Strikethrough", action: "strike", icon: StrikeIcon, keys: "Shift-s" },
 	],
 	[
-		{ label: "Link", action: "link", icon: LinkIcon },
+		{ label: "Link", action: "link", icon: LinkIcon, keys: "k" },
 	],
 	[
 		{ label: "Ordered list", action: "ordered", icon: OrderedIcon, keys: "Alt-7" },
@@ -101,16 +101,14 @@ function ToolbarButton(
 				render={
 					<ToolbarButtonPrimitive
 						aria-label={label}
+						aria-pressed={active}
 						aria-keyshortcuts={keys && `${MAC ? "Meta" : "Control"}+${keys.replaceAll("-", "+")}`}
 						render={
 							<Button
 								variant="ghost"
 								size="icon-sm"
 								disabled={disabled}
-								className={cn(
-									"text-muted-foreground",
-									active && "bg-primary/15 text-foreground hover:bg-primary/25",
-								)}
+								className="text-muted-foreground aria-pressed:bg-(--nv-raised-2)"
 							/>
 						}
 						onMouseDown={(e) => {
@@ -127,7 +125,7 @@ function ToolbarButton(
 			</TooltipTrigger>
 			<TooltipContent>
 				{label}
-				{keys && <kbd data-slot="kbd" className="font-sans opacity-60">{shortcut(keys)}</kbd>}
+				{keys && <kbd data-slot="kbd" className="font-sans">{shortcut(keys)}</kbd>}
 			</TooltipContent>
 		</Tooltip>
 	);

@@ -106,9 +106,10 @@ describeAce("Ace's layers", (use, ace) => {
 
 	// The picker goes with its message's buttons, which must not keep other messages from showing theirs.
 	test("scrolling away an open reaction picker leaves other messages their buttons", use(async (page) => {
+		// Tall enough for the picker to open upwards, so the message below is sure to be outside it.
+		await page.size(2 * HEIGHT);
 		await page.press("button", "Channel long");
 		const message = await page.find("StaticText", " Question 200");
-		// The picker opens upwards, so only the message below is sure to be outside it.
 		const below = await page.find("StaticText", "Answer 200");
 		await page.moveTo(message.x, message.y);
 		await page.press("button", "Add reaction");
@@ -497,6 +498,42 @@ describeAce("Ace's layers", (use, ace) => {
 		expect(await page.tab.evaluate<string>("document.activeElement.value")).toBe("https://example.com");
 	}));
 
+	// Without the keyboard back in the text, what a person types next goes nowhere. An Enter that ends a composed word has key code 229.
+	test("the link form gives the keyboard to the text however it closes, and only an Enter of its own applies it", use(async (page) => {
+		const open = async () => {
+			await page.press("button", "Link");
+			await page.focuses("textbox", "Link");
+		};
+		// The editor reads where the press put the caret a moment later.
+		await page.press("textbox", "Message");
+		await page.rest();
+		for (const leave of [() => page.key("Escape"), () => page.press("button", "Cancel")]) {
+			await page.tab.evaluate("document.activeElement.blur()");
+			await open();
+			expect(await page.all("button", "Remove")).toHaveLength(0);
+			await leave();
+			await page.focuses("textbox", "Message");
+		}
+		await open();
+		await page.type("https://example.com");
+		await page.focus("textbox", "Text");
+		await page.type("docs");
+		await page.tab.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 229 });
+		await page.rest();
+		await page.focuses("textbox", "Text");
+		await page.type("\r");
+		await page.focuses("textbox", "Message");
+		await page.find("link", "docs");
+		await open();
+		await page.press("button", "Remove");
+		await page.focuses("textbox", "Message");
+		await page.gone("link", "docs");
+		// The channel keeps its draft, and the tests after this one write their own.
+		await page.key("End");
+		for (const _ of "docs") await page.key("Backspace");
+		await page.gone("StaticText", "docs");
+	}));
+
 	test("a dialog opened from the command palette gives focus back to where the palette was opened", use(async (page) => {
 		for (const command of ["Settings", "Clone from URL"]) {
 			await page.focus("button", "New tab");
@@ -751,16 +788,13 @@ describeAce("Ace's layers", (use, ace) => {
 
 	// A pick held back until the menu next opens would change the model when a person only looks.
 	test("a letter typed on the closed model picker picks at once and keeps the keyboard there", use(async (page) => {
-		/** Waits until the keyboard is on the picker's button and it names this model. The search field has no text of its own. */
-		const shows = (model: string) => page.wait(`focus on the picker at ${model}`, () => page.tab.evaluate<boolean>(`document.activeElement.textContent === "${model}"`));
+		const shows = (model: string) => page.focuses("combobox", `Model: ${model}`);
 		await page.press("link", "Dashboard");
 		await page.rest();
-		await page.tab.evaluate(`[...document.querySelectorAll("button[role=combobox]")].find((each) => each.checkVisibility({ visibilityProperty: true, contentVisibilityAuto: true })).focus()`);
-		await shows("Automatic");
+		await page.focus("combobox", "Model: Automatic");
 		for (const type of ["rawKeyDown", "keyUp"]) await page.tab.send("Input.dispatchKeyEvent", { type, key: "m", code: "KeyM", windowsVirtualKeyCode: 77 });
 		await shows("model-1");
-		const { x, y } = await page.find("combobox");
-		await page.pressAt(x, y);
+		await page.press("combobox", "Model: model-1");
 		await page.focuses("combobox", "Search models");
 		await page.rest();
 		await page.key("Escape");
@@ -771,6 +805,32 @@ describeAce("Ace's layers", (use, ace) => {
 		await page.key("a");
 		await shows("Automatic");
 		await page.rest();
+	}));
+
+	// A choice menu that stayed open, or kept the keyboard, would take the first words of the message; the checked row says which mode it goes in.
+	test("the mode menu checks the chosen mode, and a choice there or of the same model closes the list and gives the keyboard to the text", use(async (page) => {
+		const checked = () => page.tab.evaluate<string[]>(`[...document.querySelectorAll("[role=menuitemradio][aria-checked=true]")].map((each) => each.textContent)`);
+		const choose = async (now: string, next: string, keys: ("ArrowUp" | "ArrowDown")[]) => {
+			await page.focus("button", now);
+			await page.key("Space");
+			await page.find("menuitemradio", now);
+			expect(await checked()).toEqual([now]);
+			await page.key("Home");
+			for (const key of keys) await page.key(key);
+			await page.focuses("menuitemradio", next);
+			await page.key("Enter");
+			await page.gone("menuitemradio", next);
+			await page.focuses("textbox", "Message");
+			await page.find("button", next);
+		};
+		await choose("Neuve", "Plan", ["ArrowDown"]);
+		// The library says nothing of a press on the row that is already chosen, here and in the list of models.
+		await choose("Plan", "Plan", ["ArrowDown"]);
+		await choose("Plan", "Neuve", ["ArrowDown", "ArrowDown"]);
+		await page.press("combobox", "Model: coder");
+		await page.press("option", "coder");
+		await page.gone("listbox");
+		await page.focuses("textbox", "Message");
 	}));
 
 	// The list is a layer that never takes focus, so Escape reaches it from the message box.
@@ -894,7 +954,7 @@ describeAce("Ace's layers", (use, ace) => {
 		await page.find("tab", "other");
 		await page.size(HEIGHT, 640);
 		await page.rest();
-		const { x, y } = await page.find("button", "Emoji");
+		const { x, y } = await page.find("button", "Bold");
 		const cut = () => page.tab.evaluate<number>(`(() => {
 			const bar = document.elementFromPoint(${x}, ${y}).closest("[data-axis=x]");
 			return bar.querySelector("[aria-label=Emoji]").getBoundingClientRect().right - bar.getBoundingClientRect().right;

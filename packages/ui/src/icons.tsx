@@ -86,7 +86,6 @@ import {
 	RotateCw,
 	Rows2,
 	Search,
-	Send,
 	Server,
 	Settings2,
 	Sparkles,
@@ -220,7 +219,6 @@ export const IconChevronDownMicro = micro(ChevronDown);
 export const IconChevronRightMicro = micro(ChevronRight);
 export const IconCodeBlockMicro = micro(SquareCode);
 export const IconCodeMicro = micro(Code);
-export const IconConsoleMicro = micro(SquareTerminal);
 export const IconEmojiMicro = micro(FaceGrinning);
 export const IconItalicMicro = micro(Italic);
 export const IconLinkMicro = micro(Link);
@@ -229,7 +227,6 @@ export const IconMessageMicro = micro(MessageCircle);
 export const IconMicMicro = micro(Mic);
 export const IconOrderedListMicro = micro(ListOrdered);
 export const IconQuoteMicro = micro(TextQuote);
-export const IconSendMicro = micro(Send);
 export const IconSparkleMicro = micro(Sparkles);
 export const IconStopFilledMicro = (props: IconProps) => (
 	<Square size={20} strokeWidth={2.4} fill="currentColor" {...props} />

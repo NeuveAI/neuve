@@ -1,4 +1,4 @@
-import { type ComponentProps, useMemo } from "react";
+import { type ComponentProps, type ReactElement, type ReactNode, useMemo, useRef } from "react";
 import { bindPersistentLayer } from "@ui-sdk/core";
 import {
 	createMenuController,
@@ -7,10 +7,14 @@ import {
 	MenuGroup as DropdownMenuGroup,
 	MenuGroupLabel,
 	MenuItem,
+	MenuItemIndicator,
+	MenuRadioGroup,
+	MenuRadioItem,
 	MenuSeparator,
 	MenuTrigger as DropdownMenuTrigger,
 } from "@ui-sdk/react/menu";
 
+import { IconCheckMicro } from "../icons";
 import { cn } from "../lib/utils";
 import { keptOnLeave, motion } from "./popup";
 
@@ -97,6 +101,10 @@ function DropdownMenuLabel({
 	);
 }
 
+/** What every row of a menu that can be chosen looks like. */
+const ROW =
+	"group/dropdown-menu-item relative flex min-h-7 touch:min-h-touch cursor-default items-center gap-2 rounded-sm px-2 py-1 text-xs/relaxed outline-hidden select-none hover:bg-muted hover:text-foreground focus:bg-muted focus:text-foreground data-disabled:pointer-events-none data-disabled:text-muted-foreground! [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5";
+
 /**
  * Interactive menu item. Supports destructive variant for dangerous actions. `onClick` runs however the
  * item is chosen, a press dragged from the trigger included, and the menu doesn't wait for a promise it returns.
@@ -118,11 +126,58 @@ function DropdownMenuItem({
 			data-variant={props.disabled ? "default" : variant}
 			onSelect={(event) => void onClick?.(event)}
 			className={cn(
-				"group/dropdown-menu-item relative flex min-h-7 touch:min-h-touch cursor-default items-center gap-2 rounded-sm px-2 py-1 text-xs/relaxed outline-hidden select-none hover:bg-muted hover:text-foreground focus:bg-muted focus:text-foreground data-inset:pl-7.5 data-[variant=destructive]:text-destructive data-[variant=destructive]:focus:bg-destructive/10 data-[variant=destructive]:focus:text-destructive dark:data-[variant=destructive]:focus:bg-destructive/20 data-disabled:pointer-events-none data-disabled:text-muted-foreground! [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5 data-[variant=destructive]:*:[svg]:text-destructive",
+				ROW,
+				"data-inset:pl-7.5 data-[variant=destructive]:text-destructive data-[variant=destructive]:focus:bg-destructive/10 data-[variant=destructive]:focus:text-destructive dark:data-[variant=destructive]:focus:bg-destructive/20 data-[variant=destructive]:*:[svg]:text-destructive",
 				className,
 			)}
 			{...props}
 		/>
+	);
+}
+
+/** The chevron of a button that opens a menu, turned while the menu is open. */
+const CHEVRON = "size-3 transition-transform duration-150 motion-reduce:transition-none group-data-open/button:scale-y-[-1]";
+
+/**
+ * A menu of choices, of which the row for `value` is checked. Choosing a row closes the menu and runs `onChoose`, for the
+ * checked row too, which the library's radio group doesn't report. `trigger` is the menu's button.
+ */
+function ChoiceMenu({ value, onChoose, trigger, label, className, children }: {
+	value?: string;
+	onChoose: (value: string) => void;
+	trigger: ReactElement;
+	/** A heading over the choices, which also names them. */
+	label?: string;
+	className?: string;
+	children: ReactNode;
+}) {
+	const chosen = useRef(value);
+	return (
+		<DropdownMenu
+			onOpenChange={(open, { reason }) => {
+				if (open) chosen.current = value;
+				// Nothing behind the menu takes focus until it has let go of the page, which is once this returns.
+				else if (reason === "item-press") queueMicrotask(() => chosen.current !== undefined && onChoose(chosen.current));
+			}}
+		>
+			<DropdownMenuTrigger render={trigger} />
+			<DropdownMenuContent align="start" sideOffset={6} className={className}>
+				<MenuRadioGroup value={value} onValueChange={(next) => void (chosen.current = next)}>
+					{label && <DropdownMenuLabel>{label}</DropdownMenuLabel>}
+					{children}
+				</MenuRadioGroup>
+			</DropdownMenuContent>
+		</DropdownMenu>
+	);
+}
+
+/** One row of a `ChoiceMenu`, with a check at its end while it is the chosen one. */
+function ChoiceItem({ children, ...props }: Pick<ComponentProps<typeof MenuRadioItem>, "value"> & { children: ReactNode }) {
+	return (
+		<MenuRadioItem closeOnSelect className={ROW} {...props}>
+			{children}
+			<MenuItemIndicator className="flex"><IconCheckMicro className="size-3.5" /></MenuItemIndicator>
+		</MenuRadioItem>
 	);
 }
 
@@ -132,6 +187,9 @@ function DropdownMenuSeparator({ className, ...props }: ComponentProps<typeof Me
 }
 
 export {
+	CHEVRON,
+	ChoiceItem,
+	ChoiceMenu,
 	DropdownMenu,
 	DropdownMenuContent,
 	DropdownMenuGroup,

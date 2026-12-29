@@ -115,34 +115,14 @@
 	}
 }
 
-/* A chosen row (the composer's model picker) takes Neuve's select tone. */
-:root [data-slot$="-item"][data-selected] {
+/* A chosen row (the composer's menus and model picker) takes Neuve's select tone. */
+:root [data-slot$="-item"]:is([data-selected], [aria-checked="true"]) {
 	background-color: var(--nv-select);
 	color: var(--foreground);
 }
 
-:root [data-slot$="-item"][data-selected] * {
+:root [data-slot$="-item"]:is([data-selected], [aria-checked="true"]) * {
 	color: inherit;
-}
-
-/* The composer's agent beam glows Neuve green, the agent's colour, instead of Ace's. */
-:root .composer\:body[data-beam="ace"]::before {
-	border-color: color-mix(in oklab, var(--accent) 55%, transparent);
-}
-
-:root button[data-beam="ace"]:not(:disabled) {
-	box-shadow: 0 0 12px 0 color-mix(in oklab, var(--accent) 45%, transparent);
-}
-
-/* Plan mode shows the plan agent's tone the same way: a border, and a still ink button that glows. */
-:root .composer\:body[data-beam="plan"]::before {
-	border-color: color-mix(in oklab, var(--agent-plan) 55%, transparent);
-}
-
-:root button[data-beam="plan"]:not(:disabled) {
-	background: var(--primary);
-	color: var(--primary-foreground);
-	box-shadow: 0 0 12px 0 color-mix(in oklab, var(--agent-plan) 45%, transparent);
 }
 
 /* ─────────────────────────────────────────────────────────
