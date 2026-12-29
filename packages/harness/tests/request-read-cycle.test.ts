@@ -806,6 +806,30 @@ const infer = (cycleId: string, text: string) =>
     conditions: [{ text, source: "commit-text", sourceRef: null }],
   });
 
+// Workers can finish an earlier request after the next one has already joined the queue.
+test("a queued review keeps its original scope when the previous review finishes", () => {
+  const repo = fixture();
+  return repo.run(
+    Effect.gen(function* () {
+      const first = yield* repo.request();
+      const original = yield* infer(first.cycleId, "Print the name.");
+      const earlier = yield* repo.request(repo.commit("change greeting"));
+      const head = repo.commit("add punctuation");
+      const queued = yield* repo.request(head);
+      const changed = yield* infer(earlier.cycleId, "Print the full name.");
+      expect(
+        (yield* Conditions.inForceOnBranch("feature"))?.conditions,
+      ).toEqual(changed.conditions);
+      expect((yield* Conditions.inForce(queued.cycleId)).conditions).toEqual(
+        original.conditions,
+      );
+      yield* infer(queued.cycleId, "End the greeting with a period.");
+      expect((yield* repo.request(head)).dedupeKey).toBe(queued.dedupeKey);
+      expect(yield* reviewJobs).toHaveLength(3);
+    }),
+  );
+});
+
 // Earlier inferences can already have named proof. This review's own answer is an output.
 test("inherited proof targets stay separate when two branches reach the same range", () => {
   const repo = fixture();

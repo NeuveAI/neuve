@@ -39,7 +39,9 @@ Git identifies the base and head commits. Records compares the contents of the n
 
 If Neuve reads a file but cannot save a copy, Records retains its digest and reports the gap. A change to the text or a successful copy on the next read gets a fresh review.
 
-Proof that names a condition belongs to its recorded ID. Branches with distinct IDs get separate reviews, even when an earlier review inferred the same words on both. A review’s own answer leaves its original request unchanged. A later read that carries that answer can still join the same job.
+Proof that names a condition belongs to its recorded ID. Branches with distinct IDs get separate reviews, even when an earlier review inferred the same words on both.
+
+Binding the Git range fixes which earlier conditions the queued review receives. A worker finishing another review later can inform new requests and proof on the branch. It cannot change a queued request. A review’s own answer also leaves its original request unchanged. A later read that carries that answer can still join the same job.
 
 If several branches end at the head and none is checked out, a single review bound to the range can be rejoined. Otherwise Neuve asks for `--branch` before queuing any work.
 

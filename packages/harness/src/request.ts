@@ -769,7 +769,10 @@ const proofTargets = (held: Conditions.InForce) =>
 /** A later read can carry this review's answer. Rejoin it under the original inputs. */
 const localPlanIdentity = (cycleId: string, nextCycle = false) =>
   Effect.gen(function* () {
-    const held = yield* Conditions.inForce(cycleId);
+    const held = yield* Conditions.inForce(
+      cycleId,
+      nextCycle ? "branch" : "cycle",
+    );
     if (!held.statedIn || Conditions.isProvisional(held)) {
       const assignment = nextCycle ? undefined : yield* pinnedFiles(cycleId);
       const identity = (list: Conditions.InForce) =>
