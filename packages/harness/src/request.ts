@@ -751,14 +751,11 @@ const pinnedFiles = (cycleId: string) =>
         omitted,
         sources: sources
           .map((source) => {
-            switch (source.kind) {
-              case "repository-document":
-                return [source.kind, source.blob];
-              case "working-file":
-                return [source.kind, source.sha256];
-              case "gap":
-                return [source.kind, source.path];
-            }
+            if (source.kind === "gap") return [source.kind, source.path];
+            if (source.kind === "repository-document" && !source.sha256)
+              return [source.kind, source.blob];
+            // Preserve the key for existing byte digests, regardless of where the bytes came from.
+            return ["working-file", source.sha256];
           })
           .sort(),
       }),

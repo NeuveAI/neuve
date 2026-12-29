@@ -350,6 +350,7 @@ export const CycleLocalScopeSelected = event(
           LocalScopePath.extend({
             kind: z.literal("repository-document"),
             blob: GitOid,
+            sha256: Sha256.optional(),
           }),
           LocalScopePath.extend({
             kind: z.literal("working-file"),

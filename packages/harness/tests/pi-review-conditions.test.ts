@@ -1388,9 +1388,8 @@ test("the seventh stated condition carries its own proof to Verify and publicati
       result.sent.find((call) => call.agent.startsWith(agent))!.messages,
     ).join("\n");
   expect(task("frame")).toContain(priority);
-  expect(task("frame")).toContain(
-    'kind=\\"carried-scope\\" plan=\\"plan.md\\"',
-  );
+  expect(task("frame")).toContain('kind=\\"carried-scope\\"');
+  expect(task("frame")).not.toContain("plan.md");
   expect(task("frame")).not.toContain("S1 working-file");
   expect(task("frame")).toContain(lines[6]!);
   expect(task("map")).toContain(lines[6]!);
@@ -2163,6 +2162,7 @@ test("local and incoming defects use the stated request, including unselected li
     expect(task.split(STATED[0]!)).toHaveLength(2);
     if (task.includes(rejected)) {
       expect(task).toContain(`D1 ${STATED[0]}`);
+      expect(task).toContain("Scope D1\\nRequested beyond the limit:");
       expect(task.indexOf(STATED[0]!)).toBeLessThan(
         task.indexOf("process.exit(2)"),
       );

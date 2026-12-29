@@ -799,12 +799,15 @@ test.each(["same", "reordered", "different"] as const)(
   },
 );
 
-const readPlan = (repo: ReturnType<typeof fixture>, text: string) =>
+const readNamedPlan = (
+  repo: ReturnType<typeof fixture>,
+  base: string,
+  file: string,
+) =>
   repo.run(
     Effect.gen(function* () {
-      const { repository, base, location } = repo;
-      writeFileSync(join(repository, "plan.md"), text);
-      const plan = yield* readLocalScope(repository, base, ["plan.md"]);
+      const { repository, location } = repo;
+      const plan = yield* readLocalScope(repository, base, [file]);
       return yield* repo.read(
         "feature",
         base,
@@ -813,6 +816,32 @@ const readPlan = (repo: ReturnType<typeof fixture>, text: string) =>
       );
     }),
   );
+
+const readPlan = (repo: ReturnType<typeof fixture>, text: string) => {
+  writeFileSync(join(repo.repository, "plan.md"), text);
+  return readNamedPlan(repo, repo.base, "plan.md");
+};
+
+// The same bytes have a Git blob ID at the base and a working-file digest after a move.
+test("moving a tracked plan without changing the range or the request shares one review", async () => {
+  const repo = fixture();
+  writeFileSync(
+    join(repo.repository, "plan.md"),
+    "## Done when\n- Print the name.",
+  );
+  repo.git("add", "plan.md");
+  const base = repo.commit("add plan");
+  const head = repo.commit("greet caller");
+  const review = async (file: string) => {
+    await readNamedPlan(repo, base, file);
+    return repo.run(repo.request(head, { range: base + ".." + head }));
+  };
+  const original = await review("plan.md");
+  repo.git("mv", "plan.md", "moved.md");
+  const moved = await review("moved.md");
+  expect(moved.dedupeKey).toBe(original.dedupeKey);
+  expect(await repo.run(reviewJobs)).toHaveLength(1);
+});
 
 // The same assignment can qualify two different lists over the same commits.
 test("keeps the assigned list and exclusions when the next read names nothing", async () => {

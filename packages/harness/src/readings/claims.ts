@@ -434,11 +434,9 @@ const requestClauses = (p: ClaimEvidence): string[] => {
   if (!request) return [];
   const stated = Conditions.isProvisional(request) ? [] : request.conditions;
   const met = "met" in p;
-  const subject = met
-    ? stated.find((row) => row.text === p.condition)
-    : undefined;
-  const path = subject?.sourceRef?.path;
-  const doneWhen = met ? undefined : p.doneWhen;
+  const cited = met ? { text: p.condition, id: p.met.answer.row } : p.doneWhen;
+  const subject = stated.find((row) => row.text === cited?.text);
+  const path = met ? subject?.sourceRef?.path : undefined;
   const qualify = sourceQualifier(
     { conditions: stated, outOfScope: request.outOfScope },
     p.introductions?.keys(),
@@ -467,11 +465,8 @@ const requestClauses = (p: ClaimEvidence): string[] => {
     `${from ? `[${from}] ` : ""}${oneLine(text)}\n`;
   return [
     ...stated.flatMap((condition, position) => {
-      if (met && condition === subject)
-        return stated.length > 1
-          ? [`Scope ${oneLine(p.met.answer.row)}\n`]
-          : [];
-      if (condition.text === doneWhen?.text) return [];
+      if (cited && condition === subject)
+        return stated.length > 1 ? [`Scope ${oneLine(cited.id)}\n`] : [];
       const from = qualify(condition, p.origins);
       const selected = frame?.doneWhen.find(
         ({ text }) => text === condition.text,

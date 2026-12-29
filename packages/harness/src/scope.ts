@@ -679,7 +679,12 @@ const namedScope = (
     (read.kind === "missing" ||
       (blob !== undefined && Buffer.compare(read.bytes, blob) === 0))
   )
-    return { kind: "repository-document" as const, path, blob: entry.oid };
+    return {
+      kind: "repository-document" as const,
+      path,
+      blob: entry.oid,
+      ...(blob && { sha256: sha256Hex(blob) }),
+    };
   if (read.kind === "missing")
     return {
       kind: "gap" as const,
