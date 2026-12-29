@@ -91,12 +91,6 @@
 	}
 }
 
-/* One scrollbar: a thin thumb at ≥3:1 on every surface (WCAG 1.4.11). Shadow roots inherit it. */
-* {
-	scrollbar-color: var(--input) transparent;
-	scrollbar-width: thin;
-}
-
 @source "../**/*.{ts,tsx}";
 
 :root {
@@ -213,9 +207,12 @@
 	transition-duration: 0s !important;
 }
 @layer base {
+	/* One scrollbar: a thin thumb at ≥3:1 on every surface (WCAG 1.4.11). Shadow roots inherit it. */
 	* {
 		@apply border-border;
 		-webkit-tap-highlight-color: transparent;
+		scrollbar-color: var(--input) transparent;
+		scrollbar-width: thin;
 	}
 
 	body {
