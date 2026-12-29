@@ -124,11 +124,11 @@ export const Conversation = memo(function Conversation(
 	useEffect(() => {
 		if (target && live && before !== undefined && target.entry < before) more();
 	}, [target, live, before]);
-	// The step stays outlined until the person's next press, key or scroll, which still does what it does.
+	// The step stays outlined until the person's next press or key, or a scroll in the chat, which still does what it does.
 	useEffect(() => {
 		if (!target) return;
 		const listening = new AbortController();
-		for (const type of ["pointerdown", "keydown", "wheel"]) {
+		for (const type of ["pointerdown", "keydown"]) {
 			addEventListener(type, () => publish(channel.id, { target: null }), { capture: true, signal: listening.signal });
 		}
 		return () => listening.abort();
@@ -551,7 +551,7 @@ export const Conversation = memo(function Conversation(
 	}, [transcript.live, transcript.busy, results, onWork, beside]);
 	return (
 		<>
-			<div className="relative min-h-0 flex-1">
+			<div className="relative min-h-0 flex-1" onWheelCapture={target && (() => publish(channel.id, { target: null }))}>
 				{transcript.live
 					? (
 						<ReviewActionsProvider value={review}>

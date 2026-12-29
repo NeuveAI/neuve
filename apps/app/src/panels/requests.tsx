@@ -266,13 +266,14 @@ export function Requests({ channel, channels, user }: { channel: Listing; channe
 	}, [groups, filter]);
 	// Try again goes once the list is back, and the filters take the keyboard it had.
 	const tab = useRef<HTMLElement>(null);
-	const retried = useRef(false);
+	// Whether Try again has the keyboard, or had it when it went.
+	const held = useRef(false);
 	useLayoutEffect(() => {
 		if (lost !== undefined) return;
-		if (retried.current && document.activeElement === document.body) {
+		if (held.current && document.activeElement === document.body) {
 			tab.current?.querySelector<HTMLElement>("[role=radio][aria-checked=true]")?.focus();
 		}
-		retried.current = false;
+		held.current = false;
 	}, [lost]);
 	const retry = !gone && lost !== undefined && (
 		<Button
@@ -280,10 +281,9 @@ export function Requests({ channel, channels, user }: { channel: Listing; channe
 			className="shrink-0"
 			disabled={asking}
 			focusableWhenDisabled
-			onClick={() => {
-				retried.current = true;
-				retryRequests(channel.id);
-			}}
+			onFocus={() => void (held.current = true)}
+			onBlur={(event) => void (held.current = !event.currentTarget.isConnected)}
+			onClick={() => retryRequests(channel.id)}
 		>
 			{asking ? "Trying again…" : "Try again"}
 		</Button>

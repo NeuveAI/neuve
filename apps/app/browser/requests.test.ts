@@ -147,9 +147,15 @@ describeAce("Permission requests", (use, ace) => {
 	}));
 
 	// The landing waits for a frame, which a busy or hidden tab gives late. Whoever has moved on by then must not be pulled back.
-	test.each(["press", "wheel"] as const)("a person who moves on by %s before the chat lands on a step keeps their place", (how) => use(async (page) => {
-		// Too narrow for two panes, so the chat shows only once it is asked for.
-		await page.size(800, 1000);
+	// A list still rolling under the button is no such move, and must not cost the landing that was just asked for.
+	test.each([
+		// First, as a tab opened in a narrow window stays in the chat's own pane.
+		["a list still scrolling doesn't stop the chat from landing on a step", "list", true],
+		["a person who presses elsewhere before the chat lands on a step keeps their place", "press", false],
+		["a person who scrolls the chat before it lands on a step keeps their place", "wheel", false],
+	] as const)("%s", (_, how, lands) => use(async (page) => {
+		// Too narrow for two panes, so the chat shows only once it is asked for, except beside the list that scrolls.
+		await page.size(800, how === "list" ? 1280 : 1000);
 		ace().play([{ tool: "bash", args: { command: `git push origin ${how}` }, id: how }, { text: "Done" }]);
 		await page.press("button", "Channel long");
 		await page.find("tab", "long");
@@ -172,12 +178,16 @@ describeAce("Permission requests", (use, ace) => {
 		const { x, top } = await page.find("textbox", "Message");
 		await page.wait("the step", () => page.tab.evaluate<boolean>(`!!document.querySelector("[data-step=${how}]")`));
 		if (how === "press") await page.press("textbox", "Message");
-		else await page.wheel(x, top - 200, -100);
+		else if (how === "wheel") await page.wheel(x, top - 200, -100);
+		else {
+			const list = await page.find("button", "Show in chat");
+			await page.wheel(list.x, list.y, 100);
+		}
 		await Bun.sleep(300);
 		await page.tab.evaluate("__frames()");
 		await Bun.sleep(1000);
 		// Not where the keyboard is instead: showing a tab puts it on that tab a frame later, too.
-		expect(await on(page, `[data-step=${how}]`)).toBe(false);
+		expect(await on(page, `[data-step=${how}]`)).toBe(lands);
 	})());
 
 	// A tab saved while the host could send the list must not outlive that, nor take the chat with it.

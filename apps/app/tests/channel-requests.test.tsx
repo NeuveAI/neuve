@@ -115,12 +115,19 @@ const until = async (seen: () => unknown) => {
 	}
 };
 
+/** The two ways the host takes a watch of the list, once it knows of it. */
+const accept = ({ op }: Asked) => op === "info" ? { chats: [{ id: 1 }] } : undefined;
+const refuse = (asked: Asked) => {
+	if (asked.channelApprovals) throw new Error("Neuve is pausing or shutting down");
+	return accept(asked);
+};
+
 let root: ReturnType<typeof createRoot>;
 const show = (props: Parameters<typeof Watch>[0] = {}) => act(async () => root.render(<Watch {...props} />));
 beforeEach(() => {
 	asked = [];
 	watches = [];
-	answer = ({ op }) => op === "info" ? { chats: [{ id: 1 }] } : undefined;
+	answer = accept;
 	root = createRoot(document.body.appendChild(document.createElement("div")));
 });
 afterEach(async () => {
@@ -169,10 +176,6 @@ test.each([
 	["never came", false],
 	["stopped coming", true],
 ])("a list that %s can be asked for again from its tab, once per press", async (_, came) => {
-	const refuse = ({ op, channelApprovals }: Asked) => {
-		if (channelApprovals) throw new Error("Neuve is pausing or shutting down");
-		return op === "info" ? { chats: [{ id: 1 }] } : undefined;
-	};
 	if (!came) answer = refuse;
 	await show();
 	if (came) {
@@ -191,7 +194,7 @@ test.each([
 	expect([asks() - before, document.activeElement]).toEqual([1, button("Try again")]);
 
 	const taken = Promise.withResolvers<void>();
-	answer = ({ op, channelApprovals }) => channelApprovals ? taken.promise : op === "info" ? { chats: [{ id: 1 }] } : undefined;
+	answer = ({ op, channelApprovals }) => channelApprovals ? taken.promise : accept({ op });
 	await press("Try again");
 	await press("Trying again…");
 	expect(asks() - before).toBe(2);
@@ -202,6 +205,19 @@ test.each([
 	expect(document.activeElement!.textContent).toBe("All 1");
 	await choose("Allow");
 	expect(sent("approval-answer")).toHaveLength(1);
+});
+
+// Why: a new connection brings the list back too, and takes the button from under a keyboard that never pressed it.
+test("a list that comes back by itself takes the keyboard Try again had", async () => {
+	answer = refuse;
+	await show();
+	await until(() => button("Try again"));
+	await act(async () => button("Try again").focus());
+	answer = accept;
+	await act(async () => reconnect.forEach((listener) => listener()));
+	await says(live);
+	expect(document.querySelector("[role=alert]")).toBeNull();
+	expect(document.activeElement!.textContent).toBe("All 0");
 });
 
 // Why: a channel's watch ends before its listing says the host is gone or the channel is moving. Dropping the list at
