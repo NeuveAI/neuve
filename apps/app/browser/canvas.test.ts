@@ -157,6 +157,22 @@ describeAce("A live canvas", (use, ace) => {
 		expect(await page.inside<number>("Where", "__count.parts")).toBeGreaterThan(0);
 	}));
 
+	// The press takes the canvas's frame away, and Chrome then often leaves the release unanswered.
+	test("a canvas that stops under a held button leaves the pointer working", use(async (page) => {
+		await page.press("button", "Channel other");
+		await page.rest();
+		await makeCanvas(page, ace(), `export default ({ React }) => function Held({ state, change }) {
+			if (state.floor > 50) throw new Error("Too high");
+			return React.createElement("button", { onPointerDown: () => change("Raised the floor", [{ path: ["floor"], now: 55 }]) }, "Raise");
+		}`, "Held");
+		for (let turn = 0; turn < 10; turn++) {
+			await page.press("button", "Raise");
+			await page.text("Too high");
+			await page.press("button", "Undo");
+		}
+		await page.find("button", "Raise");
+	}));
+
 	test("a canvas that stopped on a value draws again once it is undone, and an archived one offers no Undo and takes no change", use(async (page) => {
 		await page.press("button", "Channel other");
 		await page.rest();
