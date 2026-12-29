@@ -145,8 +145,13 @@ const RowBasisSchema = z.strictObject({
   requirements: z.array(
     z.strictObject({
       requirement: z.string(),
-      kinds: z.array(z.string()),
+      clippedConditionId: z.string().nullable().optional(),
+      kinds: z.array(ProofKind),
       proof: z.array(z.string()),
+      agree: z.boolean().nullable().optional(),
+      testable: z.boolean().optional(),
+      sharedTestable: z.boolean().optional(),
+      untested: z.string().optional(),
     }),
   ),
 });
@@ -978,8 +983,18 @@ export function renderReading(
                   : { conditionId: row.conditionId }),
                 requirements: row.requirements.map((r) => ({
                   requirement: r.requirement,
+                  ...(r.sharedTestable === undefined ||
+                  r.clippedConditionId === undefined
+                    ? {}
+                    : { clippedConditionId: r.clippedConditionId }),
                   kinds: [...r.kinds],
                   proof: [...r.proof],
+                  ...(r.agree === undefined ? {} : { agree: r.agree }),
+                  ...(r.testable === undefined ? {} : { testable: r.testable }),
+                  ...(r.sharedTestable === undefined
+                    ? {}
+                    : { sharedTestable: r.sharedTestable }),
+                  ...(r.untested === undefined ? {} : { untested: r.untested }),
                 })),
               })),
             },

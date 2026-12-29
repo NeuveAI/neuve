@@ -7,7 +7,8 @@ const STROKE = 1.75
 
 /**
  * A unit's unmet checkpoints in one count: "3 unmet", where unmet is
- * Missing, Out of date or Conflicting. A unit with none unmet
+ * Missing, Out of date or Conflicting, and apart from them "2 not listed",
+ * whose proof the review couldn't list. A unit with neither
  * shows nothing, never "met", so thin proof is not shown as met either.
  * The checkpoints themselves are on the unit's page, which the row opens.
  */
@@ -18,7 +19,9 @@ export function CheckpointCount({
   checkpoints: UnitCheckpoints | undefined
   className?: string
 }) {
-  if (!checkpoints || checkpoints.unmet === 0) return null
+  const { unmet = 0, unlisted = 0 } = checkpoints ?? {}
+  const count = unmet + unlisted
+  if (count === 0) return null
   return (
     <span
       className={cn(
@@ -31,9 +34,12 @@ export function CheckpointCount({
         className="size-[13px] shrink-0"
         strokeWidth={STROKE}
       />
-      {checkpoints.unmet} unmet
+      {[
+        ...(unmet > 0 ? [`${unmet} unmet`] : []),
+        ...(unlisted > 0 ? [`${unlisted} not listed`] : []),
+      ].join(" · ")}
       <span className="sr-only">
-        {checkpoints.unmet === 1 ? " checkpoint" : " checkpoints"}
+        {count === 1 ? " checkpoint" : " checkpoints"}
       </span>
     </span>
   )

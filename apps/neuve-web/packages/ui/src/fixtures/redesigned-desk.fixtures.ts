@@ -801,6 +801,146 @@ export const guidedProofRecordedDeskFixture: ReviewDeskData = {
   },
 }
 
+/**
+ * Rows whose recorded proof falls short: records that disagree, a record
+ * out of date, a claim whose proof the check wasn't given in full, and no
+ * test run.
+ */
+export const guidedProofStatesDeskFixture: ReviewDeskData = {
+  ...humanRequiredDecidedDeskFixture,
+  delivery: {
+    stops: ["facts", "guided"],
+    facts: text(PROBE_FACTS),
+    check: scopeCheck([
+      {
+        id: "D1",
+        criterion: SCOPE_ROWS.D1,
+        status: "no-evidence",
+        does: DOES["no-evidence"],
+        evidence: [PROBE_LINES],
+        proofState: "conflicting",
+        proofNote: "Its records disagree: a test run and logs.",
+      },
+      {
+        id: "D2",
+        criterion: SCOPE_ROWS.D2,
+        status: "no-evidence",
+        does: DOES["no-evidence"],
+        evidence: [PROBE_LINES],
+        proofState: "out-of-date",
+        proofNote:
+          "Out of date: the files it covers changed after a proof record it rests on was taken.",
+      },
+      {
+        id: "D3",
+        criterion: SCOPE_ROWS.D3,
+        status: "no-evidence",
+        does: DOES["no-evidence"],
+        evidence: [PROBE_LINES],
+        rejections: ["uninspected"],
+      },
+      {
+        id: "D4",
+        criterion: "An empty folder is probed again",
+        status: "no-evidence",
+        does: DOES["no-evidence"],
+        evidence: [PROBE_LINES],
+        proofState: "thin",
+        proofNote: "No current test run is recorded, and a test can check it.",
+      },
+    ]),
+  },
+}
+
+const UNLISTED_CHECKPOINT = {
+  number: 1,
+  requirement: "An empty folder is probed again",
+  proof: "unlisted",
+  note: "Recorded proof couldn’t be listed.",
+} as const
+const UNLISTED_CHECKPOINT_KEY = `checkpoint:${PROBE.id}:1`
+
+/**
+ * Records couldn't list the proof, so neither the row's lack of evidence nor
+ * the checkpoint, anchored to the unit as a whole, is Missing.
+ */
+export const proofUnlistedDeskFixture: ReviewDeskData = {
+  ...humanRequiredDecidedDeskFixture,
+  markers: {
+    [UNLISTED_CHECKPOINT_KEY]: {
+      key: UNLISTED_CHECKPOINT_KEY,
+      tone: "checkpoint",
+      short: "Checkpoint",
+      peek: UNLISTED_CHECKPOINT.requirement,
+      kindLabel: "Checkpoint",
+      title: UNLISTED_CHECKPOINT.requirement,
+      meta: "This unit as a whole",
+      quote: UNLISTED_CHECKPOINT.requirement,
+      applies: UNLISTED_CHECKPOINT.note,
+      checkpoint: UNLISTED_CHECKPOINT,
+      source: {
+        kind: "Checkpoint",
+        chips: [{ text: "Checkpoint", tone: "neutral" }],
+        title: UNLISTED_CHECKPOINT.requirement,
+        subtitle: "This unit as a whole",
+        actions: [],
+        facts: [],
+        blocks: [],
+        citedBy: ["This unit"],
+      },
+    },
+  },
+  delivery: {
+    stops: ["facts", "briefed", "guided"],
+    facts: text(PROBE_FACTS),
+    check: {
+      ...scopeCheck([
+        {
+          id: "D1",
+          criterion: SCOPE_ROWS.D1,
+          status: "no-evidence",
+          does: DOES["no-evidence"],
+          evidence: [PROBE_LINES],
+        },
+      ]),
+      proofUnlisted: true,
+      checkpoints: [{ ...UNLISTED_CHECKPOINT, unmet: false }],
+    },
+  },
+}
+
+const PARTLY_LISTED_CHECKPOINT = {
+  ...UNLISTED_CHECKPOINT,
+  note: "Recorded proof was listed only in part.",
+}
+
+/**
+ * The same where Records listed only a part of the proof: what the listed
+ * records show still stands, here records that disagree.
+ */
+export const proofPartlyListedDeskFixture: ReviewDeskData = {
+  ...proofUnlistedDeskFixture,
+  markers: {
+    [UNLISTED_CHECKPOINT_KEY]: {
+      ...proofUnlistedDeskFixture.markers[UNLISTED_CHECKPOINT_KEY]!,
+      applies: PARTLY_LISTED_CHECKPOINT.note,
+      checkpoint: PARTLY_LISTED_CHECKPOINT,
+    },
+  },
+  delivery: {
+    ...proofUnlistedDeskFixture.delivery!,
+    check: {
+      ...proofUnlistedDeskFixture.delivery!.check!,
+      proofUnlisted: "partly",
+      criteria: [
+        ...proofUnlistedDeskFixture.delivery!.check!.criteria,
+        guidedProofStatesDeskFixture.delivery!.check!.criteria[0]!,
+      ].map((criterion, at) => ({ ...criterion, id: `D${at + 1}` })),
+      checkpoints: [{ ...PARTLY_LISTED_CHECKPOINT, unmet: false }],
+    },
+  },
+}
+
 /* ── Briefed and Explained from the briefing step ──────────
  * The readers lane's briefing writes a Briefed where a change has no text
  * of its own and an Explained for every change it read, one plain sentence

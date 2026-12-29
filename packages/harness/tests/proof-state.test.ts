@@ -7,6 +7,7 @@ import {
   metProblem,
   rowProofState,
   servesRow,
+  sufficient,
   type NamedProof,
   type RowProof,
 } from "../src/proof-state.ts";
@@ -65,7 +66,7 @@ test("proof state follows the shared rule's order, and only Proven is solid", ()
   ]);
   const thin = coverageOf(requirement(["run"]), records);
   expect([thin.proofState, thin.coverage]).toEqual(["thin", "shallow"]);
-  // Excused from a test run only by an explicit "not testable" with a reason.
+  // An exemption waives the test, not the need for two accessible kinds.
   expect(
     coverageOf(
       {
@@ -77,7 +78,7 @@ test("proof state follows the shared rule's order, and only Proven is solid", ()
       },
       new Map([
         ["lint", { kind: "static-analysis", currency: "current" }],
-        ["run", { kind: "screenshot", currency: "current" }],
+        ["run", { kind: "log", currency: "current" }],
       ]),
     ).proofState,
   ).toBe("thin");
@@ -92,10 +93,45 @@ test("proof state follows the shared rule's order, and only Proven is solid", ()
       },
       new Map([
         ["lint", { kind: "static-analysis", currency: "current" }],
-        ["run", { kind: "screenshot", currency: "current" }],
+        ["run", { kind: "log", currency: "current" }],
       ]),
     ).proofState,
   ).toBe("proven");
+});
+
+// Without a proposal there is no inspection to disclose that Verify reads text only.
+// A valid video stays linked but cannot supply a required kind or appear in an agreement.
+test("Assess and unassessed rows count only usable kinds before any proposal", () => {
+  const text = "The greeting names the caller.";
+  const listed = new Map<string, RowProof>(
+    (["test-run", "video", "log"] as const).map((kind) => [
+      kind,
+      { id: kind, kind, requirement: text, currency: "current" },
+    ]),
+  );
+  const check = {
+    ...requirement([...listed.keys()]),
+    kinds: ["video"] as const,
+    requirement: text,
+  };
+  const row = { row: "D1", text, requirements: [check] };
+  const assessment = coverageOf(check, listed);
+  expect(assessment.proofState).toBe("thin");
+  expect(rowProofState(row, listed)).toMatchObject({
+    state: "thin",
+    proofNote: assessment.proofNote,
+  });
+  expect(
+    metProblem({ row: row.row, cites: check.proof }, row, listed),
+  ).toBeUndefined();
+  const unassessed = { ...row, requirements: [] };
+  const optional = rowProofState(unassessed, listed);
+  expect(optional.state).toBe("proven");
+  expect(optional.proofNote).toBe(
+    "Its kinds of proof agree and are current: a test run and logs.",
+  );
+  listed.delete("log");
+  expect(rowProofState(unassessed, listed).state).toBe("thin");
 });
 
 // Why: a row is met only on proof that serves it, and a proof record now names the condition it
@@ -125,13 +161,28 @@ test("a record that names a condition serves that condition's row alone, and the
   expect(
     servesRow(proof("a", "test-run", null, "current", row.text)[1], row),
   ).toBe(true);
-  // A row whose cycle recorded no condition matches by words whatever the record names.
+  // Neither a row missing its ID nor an Assess citation may appropriate a named record.
   expect(
     servesRow(proof("a", "test-run", "c9", "current", row.text)[1], {
       ...row,
       conditionId: undefined,
     }),
-  ).toBe(true);
+  ).toBe(false);
+  expect(
+    servesRow(proof("a", "test-run", "c9", "current", row.text)[1], {
+      ...row,
+      requirements: [{ requirement: row.text, kinds: [], proof: ["a"] }],
+    }),
+  ).toBe(false);
+  // Changing case, whitespace or punctuation changes a stated condition.
+  for (const words of [
+    row.text.toUpperCase(),
+    " " + row.text,
+    row.text.slice(0, -1),
+  ])
+    expect(
+      servesRow(proof("a", "test-run", null, "current", words)[1], row),
+    ).toBe(false);
 
   const states = (proofs: ReadonlyArray<readonly [string, RowProof]>) => {
     const held = new Map(proofs);
@@ -186,3 +237,227 @@ test("a record that names a condition serves that condition's row alone, and the
     states([proof("a", "test-run", "c2"), proof("b", "static-analysis", "c2")]),
   ).toEqual(["missing", false]);
 });
+
+// A newer log can be visible while the test it needs is older than the listing limit.
+test("Assess and Guided describe the listed log without claiming the test was never recorded", () => {
+  const text = "The command retries.";
+  const record = {
+    id: "p1",
+    kind: "log" as const,
+    requirement: text,
+    currency: "current",
+  };
+  const listed = new Map([[record.id, record]]);
+  const check = {
+    ...requirement([record.id]),
+    requirement: text,
+    kinds: ["log", "test-run"] as const,
+  };
+  const row = { row: "D1", text, requirements: [check] };
+  const assessed = coverageOf(check, listed, [], true);
+  const guided = rowProofState(row, listed, undefined, true);
+  expect(assessed.proofState).toBe("thin");
+  expect(assessed.note).not.toContain("not recorded");
+  expect(assessed.proofNote).toBe(
+    "The listed proof contains only logs. It lacks a test run.",
+  );
+  expect(guided).toMatchObject({
+    state: "thin",
+    proofIds: [record.id],
+    proofNote: assessed.proofNote,
+  });
+  expect(rowProofState(row, listed).proofNote).toBe(
+    "One kind of proof alone: logs; not recorded: a test run.",
+  );
+});
+
+// Two available kinds cannot cure a conflicting, incomplete or stale checkpoint. Both
+// the row and the check of a proposed met answer must apply the checkpoint's own inputs.
+test("the row and its cited subset must support every matching requirement independently", () => {
+  const held = new Map(
+    [
+      ...records,
+      ["log", { kind: "log" as const, currency: "current" }] as const,
+    ].map(([id, proof]) => [
+      id,
+      { ...proof, id, scopeItem: "condition", requirement: "Other words" },
+    ]),
+  );
+  const check = (
+    requirements: ReturnType<typeof requirement>[],
+    cites = ["run", "lint"],
+  ) => {
+    const row = {
+      row: "D1",
+      conditionId: "condition",
+      text: "It works",
+      requirements: requirements.map((r) => ({
+        ...r,
+        requirement: "It works",
+      })),
+    };
+    const state = rowProofState(row, held);
+    return [state.state, !metProblem({ row: row.row, cites }, row, held)];
+  };
+  expect(check([requirement([])])).toEqual(["missing", false]);
+  expect(check([requirement(["run"]), requirement(["lint"])])).toEqual([
+    "thin",
+    false,
+  ]);
+  expect(check([requirement(["run", "lint"], { agree: false })])).toEqual([
+    "conflicting",
+    false,
+  ]);
+  expect(check([requirement(["run", "lint", "old-run"])])).toEqual([
+    "out-of-date",
+    false,
+  ]);
+  expect(check([requirement(["run", "lint"])])).toEqual(["proven", true]);
+  expect(check([requirement(["run", "lint"])], ["run", "log"])).toEqual([
+    "proven",
+    false,
+  ]);
+  expect(check([], ["lint", "log"])).toEqual(["proven", false]);
+
+  // The same pair can support a narrower claim within a compound requirement, but a keep
+  // cannot settle another requirement on this file solely because it names the same IDs.
+  const pair = ["run", "lint"];
+  const confirmed = (proof: string[], agree: boolean | null) => {
+    const row = {
+      row: "D1",
+      conditionId: "condition",
+      text: "It works",
+      requirements: [
+        { ...requirement(pair), requirement: "It works" },
+        { ...requirement(proof), requirement: "A distinct assertion", agree },
+      ],
+    };
+    return rowProofState(row, held, pair, false, pair).state;
+  };
+  held.set("other", { ...held.get("log")!, id: "other", scopeItem: "second" });
+  expect(confirmed(pair, null)).toBe("thin");
+  expect(confirmed([...pair, "", " "], null)).toBe("thin");
+  expect(confirmed([...pair, "run", ""], false)).toBe("conflicting");
+  expect(confirmed([...pair, "other"], false)).toBe("proven");
+
+  // Two independently proven requirements can still leave a claim short of
+  // a required kind or a test. Combining the named IDs would hide that gap.
+  held.set("second-run", { ...held.get("run")!, id: "second-run" });
+  const shared = (proof: string[], cites: string[], exempt = false) => {
+    const row = {
+      row: "D1",
+      conditionId: "condition",
+      text: "It works",
+      requirements: [
+        {
+          ...requirement(exempt ? ["lint", "log"] : pair),
+          requirement: "It works",
+          kinds: exempt ? (["log"] as const) : [],
+          testable: !exempt,
+          untested: exempt ? "Needs direct observation." : "",
+        },
+        {
+          ...requirement(proof),
+          requirement: "Another assertion",
+          kinds: ["log"] as const,
+          sharedTestable: true,
+        },
+      ],
+    };
+    expect(rowProofState(row, held).state).toBe("proven");
+    return metProblem({ row: row.row, cites }, row, held);
+  };
+  expect(shared(["run", "log"], pair)).toBeDefined();
+  expect(shared(["second-run", "log"], [...pair, "log"])).toBeDefined();
+  expect(shared(["second-run", "log"], ["lint", "log"], true)).toBeDefined();
+  expect(
+    shared(["second-run", "log"], [...pair, "second-run", "log"]),
+  ).toBeUndefined();
+});
+
+// Naming a test run and requiring one through testability impose the same
+// obligation. Two other observed kinds cannot replace the shared test.
+test.each(["local", "shared"])(
+  "a test run named by the %s check is still required by both",
+  (named) => {
+    const text = "It works";
+    const held = new Map(
+      (["test-run", "log", "telemetry", "static-analysis"] as const).map(
+        (kind) => [
+          kind,
+          {
+            id: kind,
+            kind,
+            currency: "current",
+            requirement: text,
+            conditionId: "one",
+          },
+        ],
+      ),
+    );
+    const cites = ["test-run", "log", "telemetry"];
+    const requirementFor = (where: string) =>
+      named === where
+        ? {
+            kinds: ["test-run"] as const,
+            testable: false,
+            untested: "Needs direct observation.",
+          }
+        : { kinds: [], testable: true };
+    const row = {
+      row: "D1",
+      text,
+      requirements: [
+        {
+          requirement: text,
+          proof: cites,
+          agree: true,
+          ...requirementFor("local"),
+        },
+        {
+          requirement: "Another assertion",
+          proof: ["test-run", "static-analysis"],
+          agree: true,
+          sharedTestable: named === "local",
+          ...requirementFor("shared"),
+        },
+      ],
+    };
+    expect(metProblem({ row: row.row, cites }, row, held)).toBeUndefined();
+    const checked = rowProofState(row, held, cites);
+    expect(checked.proofIds).toEqual([...cites].sort());
+    // The test can be available for the row without being named in the
+    // assessment. Its absence is specific to those cited observations.
+    expect(checked.proofNote).not.toContain("No test can check it");
+    const subset = {
+      ...requirement(["log", "telemetry"]),
+      ...requirementFor("local"),
+    };
+    const limited = coverageOf(subset, held);
+    expect(limited.proofNote).toContain("The cited proof");
+    expect(limited.proofNote).toContain("test run");
+    expect(coverageOf(subset, held, [], true).proofNote).toBe(
+      limited.proofNote,
+    );
+    const unrelated = new Map(
+      [...held].map(([id, p]) => [
+        id,
+        { ...p, conditionId: subset.proof.includes(id) ? "here" : "another" },
+      ]),
+    );
+    expect(coverageOf(subset, unrelated).proofNote).not.toContain(
+      "cited proof",
+    );
+    const unnamed = new Map(
+      [...held].map(([id, p]) => [id, { ...p, conditionId: undefined }]),
+    );
+    expect(coverageOf(subset, unnamed).proofNote).not.toContain("cited proof");
+    expect(
+      sufficient(checked.support!.checks, held, ["log", "telemetry"]),
+    ).toBe(false);
+    expect(
+      rowProofState(row, held, cites, false, undefined, new Set(["test-run"]))
+        .state,
+    ).toBe("thin");
+  },
+);

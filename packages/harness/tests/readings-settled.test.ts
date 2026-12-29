@@ -11,6 +11,7 @@ import {
   lineCiteOf,
 } from "@neuve/records-schema";
 import { publishSettled } from "../src/publish-sections.ts";
+import { recordedLane } from "../src/lane-rule.ts";
 import {
   assessExpand,
   type AssessAnswer,
@@ -37,6 +38,7 @@ import {
   rangeHunksOf,
   rowEvidence,
   SECTION_MESSAGE,
+  sectionAdded,
   sectionMessage,
   withoutCodes,
   readingCitation,
@@ -215,6 +217,9 @@ const build = (options: {
   readonly frame?: GuidedFrame;
   /** The proof record IDs a cite may name; p1 and p2 when absent. */
   readonly proofs?: ReadonlySet<string>;
+  readonly proofListingGap?: Parameters<
+    typeof settledBatches
+  >[0]["proofListingGap"];
   readonly conditionIds?: ReadonlyMap<string, string>;
   readonly attached?: ReadonlyMap<string, ReadonlySet<string>>;
 }) => {
@@ -241,6 +246,7 @@ const build = (options: {
       sections: decided.sections,
       collected,
       conditionIds: options.conditionIds,
+      proofListingGap: options.proofListingGap,
       attached: options.attached,
       proofs: options.proofs ?? new Set(["p1", "p2"]),
     }),
@@ -330,6 +336,82 @@ const expectPublishable = (batch: SettledBatch) => {
   // The digest is code's: counts and facts, no verdict words.
   expect(batch.digest.text).not.toMatch(/approv|request/i);
 };
+
+// A later section of the same file cannot close on proof its first section
+// disputes or could not inspect, even though only one displays the checkpoint.
+test.each([
+  ["conflict", false, "conflicting"],
+  ["unverified", null, "thin"],
+  ["unavailable", true, "thin"],
+  ["agree", true, "proven"],
+  ["exempt", true, "proven"],
+] as const)(
+  "an untied requirement constrains both sections of one file (%s)",
+  (mode, firstAgree, state) => {
+    const collected = collectedFor();
+    const sections = plan.sections
+      .filter((s) => s.path === helper.path)
+      .map((s) => ({ ...s, declared: "test" as const }));
+    for (const section of sections) {
+      const first = section.key === helper.key;
+      const assessment = judgementFor("static-automation");
+      const requirement = assessment.easeOfValidation.requirements[0]!;
+      const agree = first ? firstAgree : true;
+      collected.set(section.key, {
+        assess: assessed({
+          ...assessment,
+          easeOfValidation: {
+            level: "easy",
+            requirements: [
+              {
+                ...requirement,
+                anchors: [],
+                cites: ["p1"],
+                agree,
+                kinds: ["static-analysis"],
+                testable: mode !== "exempt",
+                untested:
+                  mode === "exempt" ? `Inspect ${section.name} directly.` : "",
+              },
+            ],
+          },
+        }),
+        ...(first && mode === "unavailable" ? { pruned: new Set(["p2"]) } : {}),
+        review: reviewed("approve"),
+        claims: [],
+        steps: STEP,
+      });
+    }
+    const decided = decideSections({
+      plan: { ...plan, sections, unread: [] },
+      hunks,
+      groups: [group("m1", [helper.path])],
+      collected,
+      proofs: new Map([[helper.path, RECORDS]]),
+      excluded: [],
+    });
+    expect(decided.sections).toHaveLength(2);
+    for (const { section, decision } of decided.sections) {
+      const entry = decision!.entry!;
+      const r = entry.assess!.easeOfValidation.requirements[0]!;
+      expect(r).toMatchObject({
+        agree: section.key !== helper.key || firstAgree === true,
+        proof: ["p1", "p2"],
+        coverage: state === "proven" ? "solid" : "shallow",
+        proofState: state,
+      });
+      if (mode === "exempt")
+        expect(r.proofNote).toContain(`Inspect ${section.name} directly.`);
+      // The export in the second section independently raises its surfaced lane.
+      expect(entry.lane.judged).toBe(
+        state === "proven" ? "static-automation" : "agentic",
+      );
+      expect(recordedLane(entry, sectionAdded(section, hunks))).toMatchObject(
+        entry.lane,
+      );
+    }
+  },
+);
 
 test("a settled batch of a mixed range passes every check the publisher makes and every field rule of the contract", () => {
   const all = group("m1", [...KEPT]);
@@ -2306,6 +2388,43 @@ test("an unserved condition gives one stable gap unless attached elsewhere", () 
   expect(conditionGaps(collected).gaps).toEqual([]);
 });
 
+// A candidate can be listed for a row even when no assessment links it to the requirement.
+test("a truncated listing leaves an empty requirement unknown alongside a refusal and a Thin row", () => {
+  const collected = checkedRows("refuted");
+  const entry = collected.get(count.key)!;
+  if (!entry.review.judged) throw new Error("Missing Lane review");
+  const { rows, rowProofs } = entry.review.judgement;
+  collected.set(count.key, {
+    ...entry,
+    review: judgedWith("approve", rows, {
+      fileProofs: 4,
+      rowProofs: [...rowProofs!, { row: "D3", state: "missing", proofIds: [] }],
+    }),
+  });
+  const kind = "proof-listing-truncated";
+  expect(parseRows(collected).rows[2]?.proofState).toBe("missing");
+  const { out } = build({
+    groups: [linked],
+    frame: FRAME,
+    collected,
+    proofListingGap: {
+      kind,
+      key: kind,
+      detail: "Only the newest proof was listed.",
+    },
+  });
+  const guided = out.batches[0]!.units.find((u) => u.path === count.path)!
+    .guided.rows;
+  expect(guided[0]).toMatchObject({
+    status: "no-evidence",
+    proofState: "proven",
+    rejections: [{ reason: "refuted", proofIds: ["p1", "p2"] }],
+  });
+  expect(guided[1]).toMatchObject({ proofState: "thin", proofIds: ["p3"] });
+  expect(guided[2]?.status).toBe("no-evidence");
+  expect(guided[2]?.proofState).toBeUndefined();
+});
+
 test("a refuted met gives one gap saying what the claim check found", () => {
   const { gaps, row } = conditionGaps(checkedRows("refuted"));
   expect(row).toMatchObject({
@@ -2317,7 +2436,7 @@ test("a refuted met gives one gap saying what the claim check found", () => {
 });
 
 test.each(["unconfirmed", "not-reached", "no stored claim"] as const)(
-  "a met claim with outcome %s gives one gap saying the proof was not checked",
+  "a met claim with outcome %s leaves one unconfirmed gap",
   (verify) => {
     const collected = checkedRows(
       verify === "no stored claim" ? undefined : verify,
@@ -2331,7 +2450,7 @@ test.each(["unconfirmed", "not-reached", "no stored claim"] as const)(
     expect(gaps).toEqual([
       countGap(
         "unconfirmed",
-        'The recorded proof for the condition "Count returns the number of parsed items." was not checked, so it reads no evidence.',
+        'The check could not confirm the condition "Count returns the number of parsed items.", so it reads no evidence.',
       ),
     ]);
   },

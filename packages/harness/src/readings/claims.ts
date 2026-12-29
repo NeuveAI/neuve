@@ -1,13 +1,17 @@
 import { Blobs, sha256Hex, type Proofs } from "@neuve/records-core";
+import { mediaTypeFits, ProofInspection } from "@neuve/records-schema";
 import { Effect } from "effect";
 import { z } from "zod";
 import { dataBlock } from "../data-block.ts";
 import { blobTextOf } from "../lookups.ts";
+import { maskText } from "../masking.ts";
 import type { RangeView } from "../pipeline.ts";
 import type { AgentStep } from "../pi/stages/agent.ts";
+import { supportsInspection } from "../proof-state.ts";
 import {
   VERIFY_INPUT_CHARS,
   VerifySubmission,
+  verifyMetSystem,
   verifySystem,
 } from "../verify.ts";
 import type { Anchor, LaneReviewJudgement } from "./answers.ts";
@@ -118,6 +122,8 @@ export const ClaimStored = VerifySubmission.extend({
   /** The section identity key the claim is on. */
   section: z.string().min(1),
   source: z.enum(["agent", "final-generation", "backstop"]),
+  /** Contents supplied for an answered met check. Older checks have no inspection details. */
+  inspections: z.array(ProofInspection).optional(),
 });
 export type ClaimStored = z.infer<typeof ClaimStored>;
 
@@ -144,7 +150,11 @@ const bounded = (text: string, room: number, marker: string) =>
     ? text
     : text.slice(0, Math.max(0, room - marker.length)) + marker;
 
-type Excerpt = { readonly heading: string; readonly text: string };
+type Excerpt = {
+  readonly heading: string;
+  readonly text: string;
+  readonly inspection?: ProofInspection;
+};
 
 /** Divide the space left by the claim and headings evenly among the cited excerpts. */
 const verificationTask = (
@@ -166,7 +176,8 @@ const verificationTask = (
         ),
     );
   };
-  if (excerpts.length === 0) return task(body);
+  const inspections: ProofInspection[] = [];
+  if (excerpts.length === 0) return { task: task(body), inspections };
   const marker = "\n[context truncated]\n";
   const textRoom =
     room - excerpts.reduce((size, { heading }) => size + heading.length, 0);
@@ -176,12 +187,18 @@ const verificationTask = (
     "\n[evidence truncated]\n",
   );
   const perExcerpt = Math.floor((textRoom - section.length) / excerpts.length);
-  return task(
-    section +
-      excerpts
-        .map(({ heading, text }) => heading + bounded(text, perExcerpt, marker))
-        .join(""),
-  );
+  const rendered = excerpts.map(({ heading, text, inspection }) => {
+    // A met check needs the whole condition to inspect an observation against it.
+    const limit = inspection && section !== body ? 0 : perExcerpt;
+    if (inspection)
+      inspections.push(
+        inspection.status === "inspected" && text.length > limit
+          ? { ...inspection, status: "truncated" }
+          : inspection,
+      );
+    return heading + bounded(text, limit, marker);
+  });
+  return { task: task(section + rendered.join("")), inspections };
 };
 
 /**
@@ -227,40 +244,75 @@ export const claimTask = (
       text: `${text}\n`,
     };
   });
-  return verificationTask(body, excerpts, searched);
+  return verificationTask(body, excerpts, searched).task;
 };
 
-/** A missing, pruned or non-text artefact leaves the recorder's words available for inspection. */
+type MetExcerpt = Excerpt & { readonly inspection: ProofInspection };
+
+/** The recorder's assertion is separate from the masked artefact text Verify can inspect. */
 export const metEvidence = (
   id: string,
-  records: ReadonlyArray<Proofs.ProofRecordView>,
+  records: ReadonlyArray<
+    Pick<
+      Proofs.ProofRecordView,
+      "id" | "kind" | "requirement" | "claim" | "artefact"
+    >
+  >,
 ) =>
   Effect.gen(function* () {
     const proof = records.find((proof) => proof.id === id);
-    if (proof === undefined)
-      return { heading: id + "\n", text: "Unavailable.\n" };
-    const { kind, requirement, claim, artefact } = proof;
     const heading =
-      JSON.stringify({ id, kind, requirement: requirement.text, claim }) +
-      "\nArtefact:\n";
-    const unavailable = { heading, text: "Unavailable.\n" };
-    if (artefact.prunedAt !== null || kind === "screenshot" || kind === "video")
-      return unavailable;
+      JSON.stringify({
+        id,
+        kind: proof?.kind,
+        requirement: proof && maskText(proof.requirement.text),
+        recorderClaim: proof && maskText(proof.claim),
+      }) + "\nArtefact:\n";
+    const excerpt = (
+      status: ProofInspection["status"],
+      text?: string,
+    ): MetExcerpt => ({
+      heading,
+      text: text === undefined ? `Unavailable. (${status})\n` : text + "\n",
+      inspection: { proofId: id, status },
+    });
+    if (proof === undefined) return excerpt("missing");
+    const { kind, artefact } = proof;
+    if (artefact.prunedAt !== null) return excerpt("pruned");
+    if (!supportsInspection(kind) || !mediaTypeFits(kind, artefact.mediaType))
+      return excerpt("unsupported");
     const store = yield* Blobs.BlobStore;
-    const read = yield* store
-      .get(artefact.hash)
-      .pipe(Effect.catch(() => Effect.succeed(null)));
-    if (read?._tag !== "Present") return unavailable;
-    const text = new TextDecoder().decode(
-      read.bytes.subarray(0, VERIFY_INPUT_CHARS * 4),
-    );
-    return { heading, text: text + "\n" };
+    const read = yield* Effect.result(store.get(artefact.hash));
+    if (read._tag === "Failure")
+      return excerpt(
+        read.failure._tag === "BlobMissing" ? "missing" : "unreadable",
+      );
+    if (read.success._tag === "Pruned") return excerpt("pruned");
+    const { bytes } = read.success;
+    const prefix = bytes.subarray(0, VERIFY_INPUT_CHARS * 4);
+    const cut = prefix.length < bytes.length;
+    let text: string;
+    try {
+      text = new TextDecoder("utf-8", { fatal: true }).decode(prefix, {
+        stream: cut,
+      });
+      if (!cut && artefact.mediaType === "application/json") JSON.parse(text);
+      if (!cut && artefact.mediaType === "application/x-ndjson")
+        for (const line of text.split("\n")) if (line.trim()) JSON.parse(line);
+    } catch {
+      return excerpt("unreadable");
+    }
+    if (text.includes("\0") || (!cut && !text.trim()))
+      return excerpt("unreadable");
+    return cut
+      ? excerpt("truncated", maskText(text) + "\n[context truncated]")
+      : excerpt("inspected", maskText(text));
   });
 
 interface MetEvidence {
   readonly met: ReturnType<typeof metClaim>;
   readonly condition: string;
-  readonly excerpts: ReadonlyArray<Excerpt>;
+  readonly excerpts: ReadonlyArray<MetExcerpt>;
 }
 
 const metClaimTask = ({ met, condition, excerpts }: MetEvidence) =>
@@ -302,10 +354,19 @@ export const claimVerifyStep = (
     readonly turnLimit: number;
   } & ClaimEvidence,
 ): AgentStep<VerifySubmission, ClaimStored> => {
-  const task =
+  const { task, inspections } =
     "met" in p
       ? metClaimTask(p)
-      : claimTask(p.comment, p.reading, p.evidence, p.found, p.doneWhen);
+      : {
+          task: claimTask(
+            p.comment,
+            p.reading,
+            p.evidence,
+            p.found,
+            p.doneWhen,
+          ),
+          inspections: undefined,
+        };
   const fallback = (): VerifySubmission => ({
     decision: "drop",
     reason: "The claim was not checked.",
@@ -317,7 +378,7 @@ export const claimVerifyStep = (
       turnLimit: p.turnLimit,
       // A claim check the provider could not answer leaves the claim unconfirmed, never a held review.
       unanswered: "fail",
-      system: verifySystem,
+      system: inspections === undefined ? verifySystem : verifyMetSystem,
       task,
       tools: [],
       submit: {
@@ -328,18 +389,31 @@ export const claimVerifyStep = (
     },
     op: "harness.verify-claim",
     opVersion: 2,
-    inputs: { claim: p.key, section: p.section, task: sha256Hex(task) },
-    compose: (r) => ({
-      ...(r.output ?? fallback()),
+    inputs: {
       claim: p.key,
       section: p.section,
-      source:
+      task: sha256Hex(task),
+      ...(inspections === undefined
+        ? {}
+        : { inspections: sha256Hex(JSON.stringify(inspections)) }),
+    },
+    compose: (r) => {
+      const source =
         r.status === "submitted"
           ? "agent"
           : r.status === "final-generation"
             ? "final-generation"
-            : "backstop",
-    }),
+            : "backstop";
+      return {
+        ...(r.output ?? fallback()),
+        claim: p.key,
+        section: p.section,
+        source,
+        ...(inspections && r.output && source !== "backstop"
+          ? { inspections }
+          : {}),
+      };
+    },
     schema: ClaimStored,
     note: (o) => `${o.decision}; source ${o.source}`,
   });

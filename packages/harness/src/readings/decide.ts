@@ -14,7 +14,12 @@ import {
   type FloorOptions,
   type Move,
 } from "../lane-rule.ts";
-import { coverageOf, type NamedProof } from "../proof-state.ts";
+import {
+  coverageOf,
+  testableRequirement,
+  type NamedProof,
+  type RequirementProof,
+} from "../proof-state.ts";
 import type {
   Anchor,
   AssessJudgement,
@@ -123,6 +128,10 @@ export interface DecideInput {
   readonly proof: {
     /** The proof records a requirement may name, with their currency for this section's file. */
     readonly records: ReadonlyMap<string, NamedProof>;
+    readonly unavailable?: ReadonlySet<string> | undefined;
+    /** Requirements that apply here, including folded checkpoints, by assessment index. */
+    readonly applicable?: ReadonlyMap<number, RequirementProof> | undefined;
+    readonly listingTruncated?: boolean;
     /** The pinned sources this section's requirements rest on, by their snapshot IDs. */
     readonly sources: ReadonlyArray<{
       readonly id: string;
@@ -139,11 +148,15 @@ export interface DecideInput {
 /** A requirement as stored: as the reading wrote it, with what code set. */
 export interface StoredRequirement {
   readonly requirement: string;
+  readonly anchoredElsewhere?: true;
+  readonly clippedConditionId?: string | null;
   readonly cites: ReadonlyArray<string>;
   readonly coverage: "missing" | "shallow" | "solid";
   readonly proof: ReadonlyArray<string>;
+  readonly unavailableProof?: ReadonlyArray<string>;
   readonly kinds: AssessJudgement["easeOfValidation"]["requirements"][number]["kinds"];
-  readonly agree: boolean;
+  readonly agree: boolean | null;
+  readonly agreementUnverified?: true;
   readonly testable: boolean;
   readonly untested: string;
   readonly proofState: CheckpointState;
@@ -368,16 +381,35 @@ const storedAssess = (
     codeFactors: judgement.codeFactors,
     easeOfValidation: {
       level: judgement.easeOfValidation.level,
-      requirements: judgement.easeOfValidation.requirements.map((r) => {
-        const proof = coverageOf(r, input.proof.records, statuses);
+      requirements: judgement.easeOfValidation.requirements.map((r, index) => {
+        const applicable = input.proof.applicable?.get(index);
+        const proof = coverageOf(
+          applicable ?? r,
+          input.proof.records,
+          statuses,
+          input.proof.listingTruncated,
+          input.proof.unavailable,
+        );
         return {
           requirement: r.requirement,
+          ...(input.proof.applicable && !applicable
+            ? { anchoredElsewhere: true as const }
+            : {}),
+          ...(r.clippedConditionId === undefined
+            ? {}
+            : { clippedConditionId: r.clippedConditionId }),
           cites: r.cites,
           coverage: proof.coverage,
           proof: r.proof,
+          ...(proof.unavailableProof
+            ? { unavailableProof: proof.unavailableProof }
+            : {}),
           kinds: r.kinds,
-          agree: r.agree,
-          testable: r.testable,
+          // Only a negative about a larger set is unverified. Keep its original Boolean on disk.
+          ...(r.agree === null
+            ? { agree: false, agreementUnverified: true as const }
+            : { agree: r.agree }),
+          testable: testableRequirement(r),
           untested: r.untested,
           proofState: proof.proofState,
           coverageNote: proof.note,

@@ -509,6 +509,20 @@ export const RejectedClaim = z.strictObject({
 });
 export type RejectedClaim = z.infer<typeof RejectedClaim>;
 
+/** What Verify received of a proof record's contents, independently of the claim's outcome. */
+export const ProofInspection = z.strictObject({
+  proofId: z.string(),
+  status: z.enum([
+    "inspected",
+    "truncated",
+    "unsupported",
+    "pruned",
+    "missing",
+    "unreadable",
+  ]),
+});
+export type ProofInspection = z.infer<typeof ProofInspection>;
+
 const GuidedEvidence = z.array(z.string());
 
 /** One Guided row as Publish stores it: this unit's status for one obligation. */
@@ -526,7 +540,9 @@ export const GuidedContentRow = z.looseObject({
   evidence: GuidedEvidence,
   conditionId: z.string().optional(),
   proofIds: z.array(z.string()).optional(),
-  proofState: z.enum(["missing", "thin", "out-of-date", "proven"]).optional(),
+  proofState: CheckpointState.optional(),
+  proofNote: z.string().optional(),
+  inspections: z.array(ProofInspection).optional(),
   rejections: z.array(RejectedClaim).optional(),
   /** Assemble rated the row solid and the review disagreed. */
   disagreement: z.string().optional(),
@@ -649,6 +665,8 @@ export const ManifestBatch = z.looseObject({
   batch: z.string(),
   candidate: z.string().optional(),
   batchId: z.string(),
+  /** Independently assessed batches place their own checkpoints. Older classes could span batches. */
+  checkpointScope: z.literal("batch").optional(),
   /** `computation:<key>` of the assembled batch every reference and citation resolves through. */
   assembled: z.string().optional(),
   units: z.array(ManifestUnit),
@@ -676,11 +694,21 @@ export type ManifestBatch = z.infer<typeof ManifestBatch>;
 export const PacketConditions = z.strictObject({
   omitted: z.int().min(0),
   inferred: z.boolean(),
+  unmatched: z
+    .array(
+      z.strictObject({
+        proofId: z.string(),
+        reason: z.enum(["names-no-condition-in-force", "wording-differs"]),
+      }),
+    )
+    .optional(),
   rows: z.array(
     z.strictObject({
       conditionId: z.string(),
       text: z.string(),
       proofIds: z.array(z.string()),
+      /** Earlier files checked for currency when a proof explicitly names this condition. */
+      attachedPaths: z.array(z.string()).optional(),
       skipped: z.enum(["past-the-limit", "no-frame-row"]).optional(),
     }),
   ),
@@ -1030,11 +1058,19 @@ const JudgedFactor = z.looseObject({
  */
 const JudgedRequirement = z.looseObject({
   requirement: z.string(),
+  /** This class requirement is tied only to lines outside the section. */
+  anchoredElsewhere: z.literal(true).optional(),
+  /** Only when clipped: the condition the original words matched, or null for no match. */
+  clippedConditionId: z.string().nullable().optional(),
   cites: LocalIds,
   coverage: z.enum(["missing", "shallow", "solid"]),
   proof: z.array(z.string()),
+  /** Linked records whose contents were unavailable for this requirement when assessed. */
+  unavailableProof: z.array(z.string()).optional(),
   kinds: z.array(ProofKind),
   agree: z.boolean(),
+  /** A recorded disagreement concerned a larger set. The retained records have no decision yet. */
+  agreementUnverified: z.literal(true).optional(),
   testable: z.boolean(),
   anchors: z.array(
     z.looseObject({

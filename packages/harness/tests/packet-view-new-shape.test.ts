@@ -122,7 +122,7 @@ test("a new-shape packet prints each unit's lane, its sections' trails, the coun
   expect(checkpoints).toHaveLength(2);
   for (const checkpoint of checkpoints)
     expect(lines).toContain(
-      `      requirement ${checkpoint.proof.toUpperCase()} (coverage solid): ${checkpoint.requirement} [proof ${tail(fixture.namedProof)}]`,
+      `      requirement OUT-OF-DATE (coverage shallow, recorded coverage solid): ${checkpoint.requirement} [proof ${tail(fixture.namedProof)}]`,
     );
 
   // The section no agent decided: its cause and reading, and the lane code applied.
@@ -690,6 +690,120 @@ const readWith = async (
     throw new Error("expected both publications of the chain");
   return { fixture, second: read.second, first: read.first };
 };
+
+// Records folds disagreement across copies of a requirement. The change that displays the
+// checkpoint can still have solid coverage in its original assessment.
+test("a conflicting checkpoint shows its own coverage alongside the original assessment", async () => {
+  const { fixture, second } = await readWith({ spans: true });
+  const batch = second.batches[0]!;
+  const unit = batch.units[0]!;
+  const checkpoint = unit.checkpoints[0]!;
+  const lines = describePacket({
+    ...second,
+    batches: [
+      {
+        ...batch,
+        units: [
+          { ...unit, checkpoints: [{ ...checkpoint, proof: "conflicting" }] },
+        ],
+      },
+      ...second.batches.slice(1),
+    ],
+  });
+  expect(lines).toContain(
+    `      requirement CONFLICTING (coverage shallow, recorded coverage solid): ${checkpoint.requirement} [proof ${tail(fixture.namedProof)}]`,
+  );
+});
+
+// Even when proof, cites and displayed words all match, the first assessment's coverage
+// cannot be attributed to the second condition.
+test("clipped checkpoints show the original coverage of the condition they name", async () => {
+  const { fixture, second } = await readWith({ spans: true });
+  const unit = second.batches[0]!.units[0]!;
+  const checkpoint = unit.checkpoints[0]!;
+  if (!("section" in checkpoint)) throw new Error("Missing section checkpoint");
+  const section = unit.sections.find((s) => s.key === checkpoint.section)!;
+  const requirements = section.assess!.easeOfValidation.requirements;
+  const original = requirements.find(
+    (r) => r.requirement === checkpoint.requirement,
+  )!;
+  const requirement = "The command retries…";
+  requirements.unshift(
+    {
+      ...original,
+      requirement,
+      clippedConditionId: null,
+      agree: false,
+      coverage: "shallow",
+    },
+    { ...original, requirement, clippedConditionId: "count" },
+  );
+  Object.assign(checkpoint, {
+    requirement,
+    clippedConditionId: "count",
+    proof: "conflicting",
+  });
+  expect(describePacket(second)).toContain(
+    `      requirement CONFLICTING (coverage shallow, recorded coverage solid): ${requirement} [proof ${tail(fixture.namedProof)}]`,
+  );
+});
+
+// An incomplete listing leaves availability unknown only for its run. A receipt can also contain
+// checkpoints with recorded observations and batches frozen by a different run.
+test.each(["failed", "truncated"])(
+  "a %s proof listing cannot make an empty checkpoint read Missing",
+  async (problem) => {
+    const { fixture, second } = await readWith({ spans: true });
+    const gap = second.gaps[0]!;
+    const { range, cycleId } = gap.attribution;
+    const digest = {
+      digest: "Retry limits.",
+      verification: "1 without proof.",
+    };
+    const detail =
+      problem === "failed"
+        ? "Records could not list proof."
+        : "Records listed only the newest proof.";
+    const incomplete = (runId: string) =>
+      describePacket({
+        ...second,
+        batches: [
+          { ...second.batches[0]!, digest },
+          ...second.batches.slice(1),
+        ],
+        gaps: [
+          {
+            ...gap,
+            attribution: { range, cycleId, runId, stage: "publish" },
+            payload: {
+              kind: `proof-listing-${problem}`,
+              detail,
+            },
+          },
+        ],
+      });
+    const missing =
+      "      requirement MISSING (coverage missing): The guide names the retry flag.";
+    const listed = describePacket(second);
+    expect(listed).toContain(missing);
+    const other = incomplete("another-run");
+    expect(other).toContain(missing);
+    expect(other).toContain("  verification: 1 without proof.");
+    const lines = incomplete(fixture.runId);
+    expect(lines).toContain(
+      `  recorded verification (proof listing ${problem}): "1 without proof."`,
+    );
+    expect(lines).toContain(
+      `      requirement PROOF UNKNOWN (listing ${problem}): The guide names the retry flag.`,
+    );
+    expect(lines).not.toContain(missing);
+    expect(lines).toContain(`          ${detail}`);
+    const observations = listed.filter((line) => line.includes("[proof "));
+    expect(observations).toHaveLength(2);
+    for (const line of observations) expect(lines).toContain(line);
+    expect(lines).toContain("    closure: open: needs a person's disposition");
+  },
+);
 
 // The working words stay internal: no line a person reads names a section, a floor, a backstop, a
 // reading group or an impact kind. Over every shape the fixture takes (plain with its undecided
