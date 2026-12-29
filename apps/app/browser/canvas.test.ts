@@ -7,7 +7,7 @@ import { makeCanvas } from "./canvas";
 import { describeAce } from "./setup";
 
 describeAce("A live canvas", (use, ace) => {
-	test("a title too long for its tab offers the menu of tabs again after a reload", use(async (page) => {
+	test("a title too long for its tab draws no scrollbar, and offers the menu of tabs again after a reload", use(async (page) => {
 		const title = "Memory floor under a build burst with twelve builds";
 		await page.press("button", "Channel other");
 		await page.rest();
@@ -19,6 +19,8 @@ describeAce("A live canvas", (use, ace) => {
 		await page.tab.send("Page.reload");
 		await page.find("tab", title);
 		await page.find("button", "All 1 tabs");
+		// Read from the style, which says so on a Mac too, where scrollbars may take no room.
+		expect(await page.tab.evaluate<string>(`getComputedStyle(document.querySelector("[data-layout-tabs]")).scrollbarWidth`)).toBe("none");
 	}));
 
 	test("a change and a pointer in one window show in another, and a press that moves nothing is no change", use(async (first) => {

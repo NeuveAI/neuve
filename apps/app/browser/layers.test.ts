@@ -159,7 +159,7 @@ describeAce("Ace's layers", (use, ace) => {
 		expect(await shown("Picture")).toEqual([true]);
 	}));
 
-	test("a second right-click leaves the keyboard with the open menu", use(async (page) => {
+	test("a second right-click leaves the keyboard with the open menu, where an unavailable item reads as one at full strength", use(async (page) => {
 		const row = await page.find("button", "Channel other");
 		for (let press = 0; press < 2; press++) {
 			await page.pressAt(row.x, row.y, "right");
@@ -168,6 +168,19 @@ describeAce("Ace's layers", (use, ace) => {
 		}
 		await page.key("ArrowDown");
 		await page.focuses("menuitem", "Pin channel");
+		const look = (name: string) => page.tab.evaluate<{ color: string; icon: string; opacity: string }>(`(() => {
+			const item = [...document.querySelectorAll("[role=menuitem]")].find((each) => each.textContent.startsWith("${name}"));
+			const { color, opacity } = getComputedStyle(item);
+			return { color, icon: getComputedStyle(item.querySelector("svg")).color, opacity };
+		})()`);
+		const resting = await look("Delete channel");
+		const { color } = await look("Rename channel");
+		expect(resting).toEqual({ color: resting.icon, icon: resting.icon, opacity: "1" });
+		expect(resting.color).not.toBe(color);
+		// Highlighted, it must not take the colour of an item that can be chosen.
+		await page.key("End");
+		await page.focuses("menuitem", "Delete channel Archive first");
+		expect(await look("Delete channel")).toEqual(resting);
 	}));
 
 	// The menu stands at the end of the page, so from there the browser would go on from the top.
