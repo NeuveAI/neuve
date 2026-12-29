@@ -14,6 +14,7 @@ import { planTool } from "./plan-card";
 import { commentWords, type Said } from "./plan-comments";
 import { type ReviewCards, reviewNotice, reviewTool, wakeNote, wakePhase } from "./review-card";
 import type { Item, Tool } from "./transcript";
+import { underWay } from "./under-way";
 
 /** The sender value of this channel's agent, which also keys its avatar. */
 export const AGENT = "ace:agent";
@@ -226,7 +227,8 @@ function tool(
 		...(tool.result
 			? {
 				result: {
-					content: review?.result ?? tool.result.text,
+					// Why a call never began is in the channel's words alone.
+					content: (tool.unrun ? undefined : review?.result) ?? tool.result.text,
 					...(tool.result.at === undefined || tool.unrun ? {} : { at: recordTime(tool.result.at, shownAt) }),
 					...(tool.result.images
 						? {
@@ -393,11 +395,11 @@ export function toEvents(
 		const content: Event.Message.Agent["content"] = item.text ? [text(item.text)] : [];
 		for (const call of item.tools) {
 			const answer = commentAnswer(call);
-			content.push(answer === undefined ? tool(call, busy, reviews, image, captions[call.call], recaps[call.call], item.at) : text(answer));
+			content.push(answer === undefined ? tool(call, underWay(item, busy, draft.turn), reviews, image, captions[call.call], recaps[call.call], item.at) : text(answer));
 		}
 		for (const call of item.tools) {
 			const name = shownAs(call, reviews)?.name ?? call.name;
-			if (call.result?.interrupted) {
+			if (call.result?.interrupted && !call.unrun) {
 				content.push(
 					text(`The channel restarted while ${name} ran, so it may have partially run.`),
 				);

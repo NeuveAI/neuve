@@ -59,7 +59,7 @@ function record(data: ToolData): string {
 	let words = (data.requests ?? [])
 		.map(({ answer, why, at }) => [why ? `${answer}: ${why}` : answer, at].filter(Boolean).join(", "));
 	if (data.status === "stopped") words.push(data.unrun ? "Not run" : "Stopped");
-	else if (data.unrun && !words.length) return "Not run";
+	else if (data.unrun && data.status !== "success" && (data.requests ?? []).every(({ allowed }) => allowed)) words.push("Not run");
 	return [...new Set(words)].join(" · ");
 }
 

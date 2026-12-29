@@ -253,6 +253,7 @@ export const Conversation = memo(function Conversation(
 				connected,
 				builds,
 				canvases,
+				transcript.turn,
 			),
 		[
 			drawn,
@@ -470,11 +471,12 @@ export const Conversation = memo(function Conversation(
 	const items = transcript.live ? transcript.items : undefined;
 	useEffect(() => {
 		if (beside) return;
-		const { info, shared, sharedLive, desktop, desktopLive, permissions, permissionsLive, isolated } =
+		const { info, turn, shared, sharedLive, desktop, desktopLive, permissions, permissionsLive, isolated } =
 			transcript;
 		publish(channel.id, {
 			info,
 			items,
+			turn,
 			shared,
 			sharedLive,
 			desktop,
@@ -488,6 +490,7 @@ export const Conversation = memo(function Conversation(
 		channel.id,
 		transcript.info,
 		items,
+		transcript.turn,
 		transcript.shared,
 		transcript.sharedLive,
 		transcript.desktop,

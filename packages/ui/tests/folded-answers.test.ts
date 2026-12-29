@@ -65,6 +65,11 @@ test("a group's words name only what its steps did", () => {
 	expect(says({ ...stopped, requests: [{ answer: "Allowed by you", at: "1:00 PM" }] })).toEqual([undefined, "Allowed by you, 1:00 PM · Stopped"]);
 	expect(says({ ...stopped, unrun: true, requests: [{ answer: "Allowed by you", at: "1:00 PM" }] })).toEqual([undefined, "Allowed by you, 1:00 PM · Not run"]);
 	expect(says(unknown)).toEqual([undefined, ""]);
+	const allowed = [{ answer: "Allowed by you", allowed: true }];
+	expect(says({ ...unrun, requests: allowed })).toEqual([undefined, "Allowed by you · Not run"]);
+	expect(says({ ...unrun, ...denied })).toEqual([undefined, "Denied by you"]);
+	// A row that is only a request had nothing to run.
+	expect(says({ unrun: true, status: "success", requests: allowed })).toEqual([undefined, "Allowed by you"]);
 	const files = folded(tool("w1", { name: "edit", arguments: { path: "a.ts" } }), tool("w2", { name: "edit", status: "error", arguments: { path: "b.ts" } })).turn!.files;
 	expect(files.map(({ path }) => path)).toEqual(["a.ts"]);
 });

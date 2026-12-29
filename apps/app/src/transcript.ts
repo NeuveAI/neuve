@@ -51,7 +51,7 @@ export type Tool = {
 	progress?: { text: string; truncated?: boolean };
 	/** Nothing ran: the reply ended first, the call was refused or skipped, or the row is only a permission request. */
 	unrun?: boolean;
-	/** The settled permission requests about this call, oldest first. */
+	/** The permission requests about this call, oldest first. */
 	requests?: Step.Request[];
 };
 
@@ -354,8 +354,7 @@ export function apply(state: Transcript, event: Event): Transcript {
 										call: tool.call,
 										name: tool.name,
 										args: tool.args,
-										// The host's words for a handoff are all that tells a command it skipped from one it cut short.
-										...(event.handoff && event.text.startsWith("<harness>\n[error] Not run:") ? { unrun: true } : {}),
+										...(event.unrun ? { unrun: true } : {}),
 										result: {
 											...(event.at === undefined ? {} : { at: event.at }),
 											error: event.error,

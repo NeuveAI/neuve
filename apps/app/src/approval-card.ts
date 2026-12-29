@@ -102,12 +102,12 @@ function closed(state: Extract<ApprovalRequest["state"], { kind: "closed" }>, na
  * What became of a request, or that it still waits. The time names its day unless that is
  * the day of `shown`. An unreadable request's stored reason is a placeholder, so it gives none.
  */
-export function answerOf(request: ApprovalRequest, name: Name, shown?: number): Pick<Step.Request, "answer" | "why" | "at"> {
+export function answerOf(request: ApprovalRequest, name: Name, shown?: number): Pick<Step.Request, "answer" | "allowed" | "why" | "at"> {
 	const { state } = request;
 	if (state.kind === "open") return { answer: "Waiting for an answer" };
 	const at = state.at === undefined ? {} : { at: recordTime(state.at, shown) };
 	return state.kind === "answered"
-		? { answer: `${state.decision === "allow" ? "Allowed" : "Denied"} by ${name(state.by, state.label)}`, ...at }
+		? { answer: `${state.decision === "allow" ? "Allowed" : "Denied"} by ${name(state.by, state.label)}`, ...(state.decision === "allow" ? { allowed: true } : {}), ...at }
 		: { answer: "Not answered", ...(request.unreadable ? {} : { why: closed(state, name) }), ...at };
 }
 

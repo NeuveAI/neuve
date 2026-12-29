@@ -2,18 +2,19 @@ import { useLocalAtom } from "@ace/ui/local-atom";
 
 import type { ApprovalCardView } from "./approval-card";
 import type { Item, Tool } from "./transcript";
+import { underWay } from "./under-way";
 
 type Reply = Extract<Item, { kind: "reply" }>;
 
-/** The newest reply whose run has ended: any but those of `turn` while the chat is `busy`. */
+/** The newest reply whose run has ended. */
 export function finishedReply(items: Item[], busy: boolean, turn?: number): Reply | undefined {
-	return items.findLast((item): item is Reply => item.kind === "reply" && !(busy && item.turn === turn));
+	return items.findLast((item): item is Reply => item.kind === "reply" && !underWay(item, busy, turn));
 }
 
 /**
  * Tells a screen reader, once each, that a reply finished, a question is asked or a permission is
- * requested. What the chat already held when it opened is not told. Draw one for as long as the
- * chat shows.
+ * requested. A reply the chat already held when it opened is not told; a question or request still
+ * waiting is. Draw one for as long as the chat shows.
  */
 export function Announcements({ who, reply, question, approvals }: {
 	/** Who asks and replies. */

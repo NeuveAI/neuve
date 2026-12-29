@@ -55,7 +55,7 @@ export function PlanCard({ view, width }: { view: PlanCardView; width: number })
 				icon={IconTasks}
 				title={
 					<>
-						<span className="min-w-0 shrink-[1000] truncate">{view.title || "Plan"}</span>
+						<span className="min-w-0 truncate">{view.title || "Plan"}</span>
 						<PlanBadge state={view.state} />
 					</>
 				}

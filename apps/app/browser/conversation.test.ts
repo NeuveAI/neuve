@@ -4,6 +4,7 @@
 import { expect, test } from "bun:test";
 
 import type { Seed, SeedItem } from "../../../packages/channel/src/seed";
+import { drawAlone } from "./composers";
 import type { Page } from "./page";
 import { describeAce } from "./setup";
 
@@ -75,7 +76,8 @@ const ENDS = {
 	aborted: ["Stopped", ", 1 step stopped", "ok\n", ["aborted", "Tool bash was aborted"]],
 	interrupted: ["Stopped", ", 1 step stopped", "ok\n", ["interrupted", "Tool bash was interrupted and may have partially run"]],
 	handoff: ["Stopped", ", 1 step stopped", "", ["handoff", "Stopped: #worker sent a message to this chat."]],
-	skipped: ["Not run", "", "", ["handoff", "Not run: #worker sent a message to this chat."]],
+	skipped: ["Not run", "", "", ["handoff_skipped", "Not run: #worker sent a message to this chat."]],
+	blocked: ["Not run", "", "", ["blocked", "Tool call blocked: This command needs a person’s permission."]],
 	failed: ["Failed", ", ran 1 step", "ok\n", ["tool_error", "Command exited with code 1"]],
 	missing: ["", "", undefined, undefined],
 } as const;
@@ -97,11 +99,13 @@ const ended: Seed = {
 	}],
 };
 
-/** What both the chat and the details sidebar say of how a sub-agent ended, and the code and words its result is stored with. */
+/** What both the chat and the details sidebar say of how a sub-agent ended, and the code and words its result is stored with. The sidebar says stopped of a call that never began or has no result. */
 const HELPERS = {
 	aborted: ["Stopped", "aborted", "Tool subagent was aborted"],
 	interrupted: ["Stopped", "interrupted", "Tool subagent was interrupted and may have partially run"],
 	failed: ["Failed", "tool_error", "Subagent chat 2 ended unanswered with faux/coder (no answer was recorded)"],
+	blocked: ["Not run", "blocked", "Tool call blocked: This chat can’t start more."],
+	missing: [""],
 } as const;
 const helped: Seed = {
 	format: "ace-seed",
@@ -114,7 +118,7 @@ const helped: Seed = {
 			return [
 				{ author: "owner", text: `Case ${code}`, at: new Date(at).toISOString(), invoke: true },
 				say(at + 1000, [{ type: "toolCall", id: code, name: "subagent", arguments: { task: `Look into ${code}` } }]),
-				ran(at + 2000, code, "", end, "subagent"),
+				...(end.length ? [ran(at + 2000, code, "", end as unknown as readonly [string, string], "subagent")] : []),
 				say(at + 3000, [{ type: "text", text: `End ${code}` }]),
 			];
 		}),
@@ -191,6 +195,24 @@ const told = (page: Page) => page.tab.evaluate<string[]>("__told");
 /** The task each message with buttons asks for, or all it says. */
 const buttonsOn = (page: Page) =>
 	page.tab.evaluate<string[]>(`[...document.querySelectorAll("[data-message-toolbar]")].map((bar) => { const { textContent } = bar.closest("[data-message-id]"); return textContent.match(/ Task \\d/)?.[0] ?? textContent; })`);
+
+/** Each card whose state is cut short, that runs past its edge, or that needs another height than the one counted for it. */
+const misdrawn = (page: Page) =>
+	page.tab.evaluate<string[]>(`[...document.querySelectorAll("[data-card]")].flatMap((each) => {
+		const { card, counted } = each.dataset;
+		const wrong = [...each.querySelectorAll("[data-slot=state-pill]")].filter((state) => {
+			const words = document.createRange();
+			words.selectNodeContents(state);
+			return words.getBoundingClientRect().right > state.getBoundingClientRect().right - parseFloat(getComputedStyle(state).paddingRight);
+		}).map((state) => card + ", cuts " + state.textContent);
+		for (const count of each.querySelectorAll("span"))
+			if (/^\\d+ units? need/.test(count.textContent) && count.scrollWidth > count.clientWidth) wrong.push(card + ", cuts " + count.textContent);
+		const section = each.querySelector("section");
+		if (section.scrollWidth > section.clientWidth) wrong.push(card + ", runs past its edge");
+		for (const part of each.querySelectorAll("section, footer, p")) part.style.blockSize = "auto";
+		const { height } = each.getBoundingClientRect();
+		return Math.abs(height - counted) < 1 ? wrong : [...wrong, card + ", needs " + height + " and has " + counted];
+	})`);
 
 describeAce("Ace's chat", (use, ace) => {
 	const open = async (page: Page, channel: string, text: string) => {
@@ -314,6 +336,12 @@ describeAce("Ace's chat", (use, ace) => {
 		await forget(page);
 	})());
 
+	test("each card in each state is as tall as counted and shows its whole state, at a phone's width and at the widest", use(async (page) => {
+		await drawAlone(page, "cards.tsx");
+		await page.wait("the cards", () => page.tab.evaluate<boolean>("!!document.querySelector('[data-card]')"));
+		expect(await misdrawn(page)).toEqual([]);
+	}));
+
 	test("a screen reader is told once of each finished reply, question and permission request", use(async (page) => {
 		await listen(page);
 		await open(page, "wrapped", "quoted");
@@ -388,13 +416,20 @@ describeAce("Ace's chat", (use, ace) => {
 
 	test("the details sidebar says of a sub-agent what its step in the chat says", use(async (page) => {
 		await page.size(4000);
-		await open(page, "helped", "End failed");
+		await open(page, "helped", "End missing");
+		const beside = (code: string) => page.wait(`${code} in the sidebar`, () => page.tab.evaluate<string>(`document.querySelector("[aria-label$=': Look into ${code}']")?.ariaLabel.split(":")[0]`));
 		for (const [code, [word]] of Object.entries(HELPERS)) {
 			await unfold(page, code);
 			const [said] = await step(page, code);
-			const beside = await page.wait(`${code} in the sidebar`, () => page.tab.evaluate<string>(`document.querySelector("[aria-label$=': Look into ${code}']")?.ariaLabel.split(":")[0]`));
-			expect([code, said, beside]).toEqual([code, word, word.toLowerCase()]);
+			expect([code, said, await beside(code)]).toEqual([code, word, word === "Failed" ? "failed" : "stopped"]);
 		}
+		// A later turn never brings it back.
+		ace().play([]);
+		await send(page, "go on");
+		await stream(page, "going");
+		expect([await step(page, "missing"), await beside("missing")]).toEqual([["", false], "stopped"]);
+		ace().reply(null);
+		await page.gone("button", "Stop response");
 	}));
 
 	test("the keyboard reaches a step's Details, and stays in the chat when what it is on folds or scrolls away", use(async (page) => {

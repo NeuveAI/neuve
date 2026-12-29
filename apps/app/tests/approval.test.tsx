@@ -414,7 +414,7 @@ test("each request is drawn once, an open one only on the step it holds: on its 
 		{ ...asked("network", "f", 9650), asked: { ...command, network: { host: "example.com", protocol: "https" } } } as ApprovalRequest,
 	];
 	const events = toEvents(
-		withRequests(items, requests, name, true), "t", true, { text: "" }, {}, new Map(), {}, {}, {}, () => undefined, {},
+		withRequests(items, requests, name, true), "t", true, { text: "", turn: 1 }, {}, new Map(), {}, {}, {}, () => undefined, {},
 	);
 	const drawn = events.flatMap((event) => event.type === "message" ? event.content.flatMap((part) => part.type === "tool" ? [part] : []) : []);
 	expect(drawn.map(({ id, name, arguments: args, status, requests, unrun }) => [id, `${name} ${args.summary}`, status, requests?.map((value) => value.answer), unrun])).toEqual([
@@ -428,4 +428,21 @@ test("each request is drawn once, an open one only on the step it holds: on its 
 	]);
 	// The answer the turn ends on stays its last words, or the turn would never fold.
 	expect(events.at(-1)?.uid).toBe("e2");
+});
+
+// Why: a restart ends a call that was still waiting for an answer the way it ends one that ran, and a call the
+// host blocks after a person allowed it has only that answer. Both would tell the person that work was done.
+test("a step a restart left unanswered says no part of it ran, and one blocked after an answer keeps who allowed it", () => {
+	const settled = (callId: string, state: ApprovalRequest["state"]) => ({ ...request(state, callId), callId, openedAt: 2 }) as ApprovalRequest;
+	const step = (call: string, mark: object) => ({ call, name: "bash", args: { command: call }, result: { at: 5, error: true, text: "why", ...mark } });
+	const items: Item[] = [{ kind: "reply", key: "t1", turn: 1, at: 1, model: "m", text: "", tools: [step("waiting", { interrupted: true }), { ...step("allowed", {}), unrun: true }] }];
+	const [event] = toEvents(
+		withRequests(items, [settled("waiting", { kind: "closed", reason: "restarted", at: 4 }), settled("allowed", { kind: "answered", by: "me", at: 3, decision: "allow" })], name),
+		"t", false, { text: "" }, {}, new Map(), {}, {}, {}, () => undefined, {},
+	);
+	const content = event?.type === "message" ? event.content : [];
+	expect(content.map((part) => part.type === "tool" ? [part.unrun, part.requests?.map(({ answer, allowed }) => [answer, allowed])] : part)).toEqual([
+		[true, [["Not answered", undefined]]],
+		[true, [["Allowed by me", true]]],
+	]);
 });

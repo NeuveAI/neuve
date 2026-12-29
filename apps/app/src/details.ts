@@ -35,6 +35,8 @@ export type Details = {
 	/** What the chat's agent was asked to do and hasn't finished; `null` once it has. */
 	asked?: Ask | null;
 	items?: Item[];
+	/** The turn the shown chat's newest input started. */
+	turn?: number;
 	/** Whether teammates may invoke agents, as the chat's watch reports it. */
 	shared?: boolean;
 	/** Whether the watch follows sharing changes; older hosts report only a snapshot. */

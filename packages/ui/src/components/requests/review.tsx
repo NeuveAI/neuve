@@ -1,4 +1,3 @@
-import { layout, measureNaturalWidth, prepare, prepareWithSegments } from "@chenglou/pretext";
 import { type ComponentProps, createContext, type MouseEvent, use } from "react";
 
 import { useLocalAtom } from "../../hooks/use-local-atom";
@@ -9,12 +8,11 @@ import { cn } from "../../lib/utils";
 import { Spinner } from "../../ui/spinner";
 import { Button } from "../../ui/button";
 import { controlHeight } from "../../lib/control-height";
-import { FONT } from "../blocks/constants";
 
 import { NeuveMark } from "../neuve-mark/neuve-mark";
 import { needPerson } from "../session-details/session-details";
 
-import { CARD, CARD_HEAD, cardWidth, RequestCard, RequestCardBody, RequestCardFooter, RequestCardHead, StatePill } from "./card";
+import { CARD, CARD_HEAD, cardWidth, RequestCard, RequestCardBody, RequestCardFooter, RequestCardHead, StatePill, textHeight, textWidth, WrappedText } from "./card";
 
 type Review = Extract<ReviewCardView, { kind: "review" }>;
 
@@ -55,18 +53,8 @@ const BUTTON_SLACK = 4;
 // Room left over so a slightly wider rendering truncates the status instead of wrapping it.
 const SLACK = 16;
 const CELL_GAP = 12;
-
-const FAMILY = FONT.replace(/^\S+\s+/, "");
-const font = (size: number, weight = 400) => `${weight} ${size}px ${FAMILY}`;
-
-function lines(text: string, size: number, lineHeight: number, width: number, weight?: number) {
-	// Measured a little narrower than drawn, so a rounding difference leaves space, never overlap.
-	return layout(prepare(text, font(size, weight)), Math.max(1, width - 2), lineHeight).height;
-}
-
-function natural(text: string, size: number, weight?: number) {
-	return measureNaturalWidth(prepareWithSegments(text, font(size, weight)));
-}
+// The footer's spinner and the gap after it.
+const SPINNER = 18;
 
 const TITLE = "Neuve review";
 const NO_APPROVAL = "Completing a review does not approve the change.";
@@ -149,7 +137,7 @@ function lanesHeight(columns: number) {
 function laneColumns(lanes: Review["finished"] & {}, inner: number): 1 | 2 | 4 {
 	// Glyph, two 6px gaps, label, count, and a little room for rounding.
 	let cells = LANES.map((lane) =>
-		10 + 12 + natural(lane.label, 12) + natural(String(lanes.byReviewLane[lane.key]), 12, 500) + 4
+		10 + 12 + textWidth(lane.label, 12) + textWidth(String(lanes.byReviewLane[lane.key]), 12, 500) + 4
 	);
 	if (cells.reduce((sum, cell) => sum + cell, 0) + CELL_GAP * 3 <= inner) return 4;
 	if (Math.max(...cells) * 2 + CELL_GAP <= inner) return 2;
@@ -183,7 +171,7 @@ function footer(
 	let used = 0;
 	let widest = 0;
 	for (let action of actions) {
-		let width = Math.max(controlHeight(0), natural(action.label, 12, 500) + BUTTON_PAD_X * 2 + BUTTON_SLACK);
+		let width = Math.max(controlHeight(0), textWidth(action.label, 12, 500) + BUTTON_PAD_X * 2 + BUTTON_SLACK);
 		let row = rows.at(-1);
 		if (row && used + BUTTON_GAP + width <= inner) {
 			row.push(action);
@@ -194,10 +182,11 @@ function footer(
 		}
 		widest = Math.max(widest, used);
 	}
-	let text = status ? natural(status, 12) + (busy ? 18 : 0) : 0;
+	let spinner = busy ? SPINNER : 0;
+	let text = status ? textWidth(status, 12) + spinner : 0;
 	// Actions alone sit in rows; a status alone wraps; both share a row only when they fit in one.
 	let inline = !status || (rows.length === 1 && text + FOOT_GAP + widest + SLACK <= inner);
-	let statusHeight = status && !inline ? lines(status, 12, LINE, inner) : LINE;
+	let statusHeight = status && !inline ? textHeight(status, 12, LINE, inner - spinner) : LINE;
 	let buttons = rows.length * controlHeight(CARD.button) + Math.max(0, rows.length - 1) * BUTTON_ROW_GAP;
 	let body = !rows.length
 		? statusHeight
@@ -231,7 +220,7 @@ export function reviewCardPlan(view: ReviewCardView, available: number): Plan {
 		kind: "text",
 		text: value,
 		strong,
-		height: lines(value, 13, TEXT_LINE, inner, strong ? 500 : 400),
+		height: textHeight(value, 13, TEXT_LINE, inner, strong ? 500 : 400),
 	});
 	let plan: Omit<Plan, "height" | "width" | "stateBelow">;
 
@@ -329,8 +318,10 @@ export function reviewCardPlan(view: ReviewCardView, available: number): Plan {
 					);
 				}
 				let judgment = finished ? needPerson(finished.needJudgment) : "Finished";
+				let current = finished?.complete && !card.newCommits;
+				let tone = finished?.needJudgment ? "person" as const : current ? "success" as const : "muted" as const;
 				plan = {
-					state: { label: judgment, tone: finished?.needJudgment ? "person" : "success" },
+					state: { label: judgment, tone },
 					...meta,
 					mono: true,
 					items,
@@ -372,7 +363,7 @@ export function reviewCardPlan(view: ReviewCardView, available: number): Plan {
 		}
 	}
 
-	let beside = natural(TITLE, 14, 500) + CARD.pillGap + natural(plan.state?.label ?? "", 12, 500) + CARD.pillPadX * 2 + BUTTON_SLACK;
+	let beside = textWidth(TITLE, 14, 500) + CARD.pillGap + textWidth(plan.state?.label ?? "", 12, 500) + CARD.pillPadX * 2 + BUTTON_SLACK;
 	let stateBelow = !!plan.state && beside > inner - CARD.icon - CARD.iconGap;
 	let height = CARD_HEAD + (stateBelow ? CARD.pill : 0);
 	if (plan.items.length) {
@@ -541,7 +532,7 @@ function Body({ item }: { item: Item }) {
 					className={item.strong ? "font-medium" : undefined}
 					style={{ blockSize: item.height }}
 				>
-					{item.text}
+					<WrappedText>{item.text}</WrappedText>
 				</p>
 			);
 	}

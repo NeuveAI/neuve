@@ -39,7 +39,6 @@ export function useChatKeys({ view, keep, onMove }: Options) {
 	let home = useRef<HTMLElement | null>(null);
 	let start = useRef<HTMLSpanElement | null>(null);
 	let end = useRef<HTMLSpanElement | null>(null);
-	let leaving = useRef(false);
 	// Set by the keyboard and cleared by the pointer: which of the two the person is using.
 	let active = useRef(false);
 
@@ -74,9 +73,7 @@ export function useChatKeys({ view, keep, onMove }: Options) {
 		active.current = true;
 		if (event.altKey || event.ctrlKey || event.metaKey) return;
 		if (event.key === "Tab") {
-			leaving.current = true;
 			(event.shiftKey ? start : end).current?.focus({ preventScroll: true });
-			leaving.current = false;
 			return;
 		}
 		if (event.shiftKey) return;
@@ -117,7 +114,7 @@ export function useChatKeys({ view, keep, onMove }: Options) {
 	};
 
 	let enter = (event: FocusEvent<HTMLElement>) => {
-		if (leaving.current) return;
+		if (view()?.contains(event.relatedTarget)) return;
 		let element = nearest();
 		if (!element) return;
 		// A popup that closes under the pointer leaves the focus here too, and moves nothing.
