@@ -312,6 +312,32 @@ describeAce("A live canvas", (use, ace) => {
 		await page.key("End");
 		await page.type("Z");
 		await page.text("6, new, true, InesZ");
+		// Escape gives up the text, and what comes next counts though no key brings it, as from the emoji picker.
+		await page.key("Escape");
+		await page.rest();
+		await page.text("6, new, true, Ines");
+		await page.tab.send("Input.insertText", { text: "Y" });
+		await page.text("6, new, true, InesY");
+		await page.key("Tab");
+		await page.focuses("button", "Close");
+		// With nothing on trial Escape gives up nothing. A screen reader's press brings no key or pointer either.
+		await page.key("Escape");
+		await page.rest();
+		await page.inside("Lanes", `document.querySelector("[role=switch]").click()`);
+		await page.text("6, new, false, InesY");
+		// The canvas hears no release of a key once the keyboard is elsewhere.
+		await page.press("slider", "Builds");
+		await page.tab.send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...right });
+		await page.text("7, new, false, InesY");
+		await page.key("Escape");
+		await page.text("6, new, false, InesY");
+		await page.press("textbox", "Message");
+		await page.tab.send("Input.dispatchKeyEvent", { type: "keyUp", ...right });
+		await page.rest();
+		await page.inside("Lanes", `document.querySelector("[role=switch]").click()`);
+		await page.text("6, new, true, InesY");
+		await page.rest();
+		expect((await changes(page)).slice(0, 3)).toEqual(["Set paused to true", "Set paused to false", "Made InesY the owner"]);
 	}));
 
 	// Agents record every lift of what they draw, and try a second value beside the one a slider sets.
@@ -323,9 +349,15 @@ describeAce("A live canvas", (use, ace) => {
 			const dot = (now) => [{ path: ["dots", "a"], now }];
 			const to = (now) => [{ path: ["dots", "a", "x"], now }];
 			const floor = (now) => [{ path: ["floor"], now }, { path: ["wave"], now: 0 }];
+			const kept = React.useRef();
 			return h("div", null,
 				h("div", {
-					role: "group", "aria-label": "Board", style: { height: 200 },
+					role: "group", "aria-label": "Board", tabIndex: 0, style: { height: 200 },
+					onKeyDown: ({ key }) => {
+						const by = { ArrowRight: 1, ArrowLeft: -1 }[key];
+						if (by) preview(to(kept.current = state.dots.a.x + by));
+					},
+					onKeyUp: () => kept.current && change("Stepped the dot to " + kept.current, to(kept.current)),
 					onPointerDown: (event) => {
 						event.preventDefault();
 						if (!state.dots.a) change("Added a dot", dot({ x: 0 }));
@@ -357,6 +389,8 @@ describeAce("A live canvas", (use, ace) => {
 		await page.text("Dot at 1");
 		await page.key("Escape");
 		await page.text("Dot at 0");
+		await page.key("Tab");
+		await page.rest();
 		await mouse("mouseMoved", x + 40);
 		await mouse("mouseReleased", x + 40);
 		await mouse("mousePressed", x);
@@ -401,6 +435,50 @@ describeAce("A live canvas", (use, ace) => {
 			await mouse("mouseReleased", giveUp === "Escape" ? slider.x + 60 : slider.x, slider.y);
 			await page.text("Wave 1");
 		}
+
+		// Escape gives up a held key too, on a drawing that keeps the value itself and records it at any key's release.
+		const right = { key: "ArrowRight", code: "ArrowRight", windowsVirtualKeyCode: 39 };
+		const left = { key: "ArrowLeft", code: "ArrowLeft", windowsVirtualKeyCode: 37 };
+		const escape = { key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 };
+		const send = (type: string, key: object) => page.tab.send("Input.dispatchKeyEvent", { type, ...key });
+		const giveUp = async (from: number) => {
+			await send("rawKeyDown", right);
+			await page.text(`Dot at ${from + 1}`);
+			await send("rawKeyDown", escape);
+			await page.text(`Dot at ${from}`);
+			await send("rawKeyDown", { ...right, autoRepeat: true });
+			await page.rest();
+			await page.text(`Dot at ${from}`);
+		};
+		await page.inside("Target", `document.querySelector("[role=group]").focus()`);
+		for (const [from, lifts] of [[escape, right], [right, escape]].entries()) {
+			await giveUp(from);
+			for (const key of lifts) {
+				await send("keyUp", key);
+				await page.rest();
+				await page.text(`Dot at ${from}`);
+			}
+			await send("rawKeyDown", right);
+			await send("keyUp", right);
+			await page.text(`Dot at ${from + 1}`);
+		}
+		await page.rest();
+		expect((await changes(page)).filter((line) => line.startsWith("Stepped"))).toEqual(["Stepped the dot to 2", "Stepped the dot to 1"]);
+		// Another key or a press is a new edit, though the first key is still held.
+		await page.inside("Target", `document.querySelector("[role=group]").focus()`);
+		await giveUp(2);
+		await send("rawKeyDown", left);
+		await page.text("Dot at 1");
+		await send("keyUp", left);
+		await page.rest();
+		await giveUp(1);
+		await mouse("mousePressed", x);
+		await mouse("mouseMoved", x + 80);
+		await page.text("Dot at 4");
+		await mouse("mouseReleased", x + 80);
+		await page.rest();
+		await page.text("Dot at 4");
+		for (const key of [escape, right]) await send("keyUp", key);
 
 		const data = { items: [{ mimeType: "text/uri-list", data: new URL("/elsewhere", ace().url).href }], dragOperationsMask: 1 };
 		for (const type of ["dragEnter", "dragOver", "drop"])

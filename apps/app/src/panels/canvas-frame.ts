@@ -72,8 +72,9 @@ function connect(port: MessagePort) {
 	const tell = (message: FromFrame) => port.postMessage(JSON.stringify(message));
 	const fail = (cause: unknown) => tell({ kind: "error", text: cause instanceof Error ? cause.message : String(cause) });
 	let archived = false;
-	/** The pointer's press under way. Escape gives it up, and nothing it asks for is taken until it is lifted. */
-	let press: "held" | "given up" | undefined;
+	let pressed = false;
+	/** Escape gave up a press, or what a held key tried. Nothing it asks for is taken until it is lifted or another begins. */
+	let givenUp = false;
 	/** What everyone had when this window began trying. */
 	let began: Panel["state"] | undefined;
 	const show = (ops: RequestedOp[]) => {
@@ -81,10 +82,10 @@ function connect(port: MessagePort) {
 		store.set(tried, ops);
 	};
 	const preview = (ops: RequestedOp[]) => {
-		if (!archived && press !== "given up") show(ops);
+		if (!archived && !givenUp) show(ops);
 	};
 	const change = (text: string, ops: RequestedOp[]) => {
-		if (archived || press === "given up") return;
+		if (archived || givenUp) return;
 		// An edit brought back to where it began is no change, though someone else may have changed the value since.
 		if (!began || ![began, store.get(shown)].every((state) => equal(applied(state, ops), state))) {
 			tell({ kind: "change", text, ops });
@@ -92,13 +93,13 @@ function connect(port: MessagePort) {
 		}
 		show([]);
 	};
+	/** Text is no key's or press's: it stays on trial until its field is left, and can come without either. */
+	const writing = () => document.activeElement?.matches(":read-write");
 	let lifting = false;
 	const lifted = () => {
 		if (!lifting) return;
-		lifting = false;
-		press = undefined;
-		// Text stays on trial until its field is left.
-		if (!document.activeElement?.matches(":read-write")) show([]);
+		lifting = pressed = givenUp = false;
+		if (!writing()) show([]);
 	};
 	/** Ends what is tried with its press or key, once all that hears the release has run and before the next one starts. */
 	const lift = () => {
@@ -131,20 +132,29 @@ function connect(port: MessagePort) {
 
 	addEventListener("pointerdown", ({ pointerType }) => {
 		lifted();
-		press = "held";
+		pressed = true;
+		givenUp = false;
 		// A drawing may prevent the focus a press brings, and Escape must reach it. A finger's focus would close the keyboard under it.
 		if (pointerType !== "touch") window.focus();
 	}, true);
 	for (const type of ["pointerup", "pointercancel"] as const) addEventListener(type, ({ isPrimary }) => isPrimary && lift(), true);
 	// A frame can miss a release outside it. The pointer then comes back with no button held.
-	addEventListener("pointermove", ({ buttons }) => press && !buttons && lift(), true);
+	addEventListener("pointermove", ({ buttons }) => pressed && !buttons && lift(), true);
 	// Another window or the menu a press opens can take its release.
 	for (const type of ["blur", "contextmenu"]) addEventListener(type, lift);
-	addEventListener("keyup", () => press || lift(), true);
-	addEventListener("keydown", ({ key, isComposing }) => {
+	// The key given up may be let go before Escape or after it, and Escape's own release records nothing.
+	addEventListener("keyup", ({ key }) => {
+		if (pressed || givenUp && key === "Escape") return;
+		givenUp ||= key === "Escape";
+		lift();
+	}, true);
+	addEventListener("keydown", ({ key, isComposing, repeat }) => {
 		lifted();
-		if (key !== "Escape" || isComposing) return;
-		press &&= "given up";
+		if (key !== "Escape" || isComposing) {
+			givenUp &&= pressed || repeat;
+			return;
+		}
+		givenUp ||= pressed || !!began && !writing();
 		show([]);
 	}, true);
 	document.addEventListener("dragover", refuseLink);
