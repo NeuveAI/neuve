@@ -441,7 +441,7 @@ test("a review judges its cycle's recorded conditions by id, and proof counts on
   // Verify sees each observation once. The proposal and recorder's conclusions stay
   // with the reading and the recorded proof, outside the question it must decide.
   const reading = "The function returns the name in the greeting.";
-  expect(task).toContain("src/greet.ts\nD1 [plan.md] " + STATED[0]);
+  expect(task).toContain("src/greet.ts\nD1 " + STATED[0]);
   expect(task).not.toContain(reading);
   const checksByName = [
     ["name-test", "test-run"],
@@ -1395,17 +1395,17 @@ test("the seventh stated condition carries its own proof to Verify and publicati
   expect(task("frame")).toContain(lines[6]!);
   expect(task("map")).toContain(lines[6]!);
   expect(task("assess.")).not.toContain(lines[6]!);
-  expect(task("lane-review.")).toContain(`D5 [plan.md] ${lines[6]}`);
+  expect(task("lane-review.")).toContain(`D5 ${lines[6]}`);
   expect(task("lane-review.")).not.toContain("No conditions were selected");
   const check = task("verify.claim.");
-  expect(check).toContain("src/greet.ts\nD5 [plan.md] " + lines[6]);
+  expect(check).toContain("src/greet.ts\nD5 " + lines[6]);
   expect(check).toContain(priority);
   // A deferred line can qualify the seventh. It is context only, never the claim or its proof.
-  const deferred = "Requested beyond the limit: [plan.md] " + lines[4];
+  const deferred = "Requested beyond the limit: " + lines[4];
   expect(check).toContain(deferred);
   expect(check.replace(deferred, "")).not.toContain(lines[4]!);
   expect(check).not.toContain(ids[4]!);
-  expect(check).toContain("Outside this part: [plan.md] " + lines[5]);
+  expect(check).toContain("Outside this part: " + lines[5]);
   expect(check.split(lines[6]!)).toHaveLength(2);
   for (const kind of ["test-run", "static-analysis"])
     expect(check).toContain(
@@ -1443,7 +1443,6 @@ test("the seventh stated condition carries its own proof to Verify and publicati
 test.each([
   ["inferred", "exclusion"],
   ["inferred", "assignment"],
-  ["inferred", "assignment by file name"],
   ["stated", "exclusion"],
   ["stated", "assignment"],
   ["stated", "assignment across headings"],
@@ -1452,8 +1451,6 @@ test.each([
   async (basis, change) => {
     const stated = basis === "stated";
     const exclusion = change === "exclusion";
-    const byName = change === "assignment by file name";
-    const instruction = "Use the caller type named by this file.";
     const repeated = change === "assignment across headings";
     const headings = repeated
       ? ["Acceptance for local callers", "Acceptance for hosted callers"]
@@ -1461,11 +1458,9 @@ test.each([
     const list = headings
       .map((heading) => "\n## " + heading + "\n- " + STATED[0])
       .join("");
-    const [first, next] = byName
-      ? ["local.md", "hosted.md"]
-      : exclusion
-        ? ["Hosted callers.", "Local callers."]
-        : ["Local callers only.", "Hosted callers only."];
+    const [first, next] = exclusion
+      ? ["Hosted callers.", "Local callers."]
+      : ["Local callers only.", "Hosted callers only."];
     const cycles = [first, next, next, ...(stated ? [undefined] : [])];
     const cites: string[] = [];
     const checks: string[][] = [];
@@ -1473,7 +1468,7 @@ test.each([
     let range: { baseOid: string; headOid: string } | undefined;
     for (const [i, subject] of cycles.entries()) {
       const cycleId = mintUlid();
-      const file = byName ? subject : "plan.md";
+      const file = !stated && i === 2 ? "renamed.md" : "plan.md";
       const folder = repeated && i ? "/other/" : "/private/";
       const result = await runReview({
         directory: join(directory, basis + "-" + change),
@@ -1492,7 +1487,7 @@ test.each([
                   [folder + file]:
                     "# Request digest\n" +
                     (exclusion ? "## Out of scope\n- " : "") +
-                    (byName ? instruction : subject) +
+                    subject +
                     (stated && !i ? list : ""),
                 });
           await openOnBranch(records, cycleId, input, plan);
@@ -1562,34 +1557,22 @@ test.each([
       expect(checks).toHaveLength(i === 0 ? 1 : 2);
       if (repeated) {
         const both = headings
-          .map((heading) => "plan.md · " + heading)
+          .map((heading) => (i ? "Plan 1 · " + heading : heading))
           .join(" AND ");
         expect(textOf(frame.messages)).toContain(both);
         expect(checks.at(-1)).toContain(`D1 [${both}] ` + STATED[0]);
         expect(checks.at(-1)?.join("")).not.toContain("/private/");
         if (i) {
           expect(textOf(frame.messages)).not.toContain("/other/");
-          expect(textOf(frame.messages)).toContain("File 2 · plan.md");
-          expect(checks.at(-1)).toContain("Scope [File 2 · plan.md]: " + next);
+          expect(textOf(frame.messages)).toContain("Plan 2");
+          expect(checks.at(-1)).toContain("Scope [Plan 2]: " + next);
         }
         continue;
       }
+      expect(checks.at(-1)).toContain("D1 " + STATED[0]);
+      expect(checks.at(-1)?.join("")).not.toContain(file);
       expect(checks.at(-1)).toContain(
-        (stated ? "D1 [plan.md] " : "D1 ") + STATED[0],
-      );
-      if (!stated && !exclusion) {
-        expect(checks.at(-1)?.join("")).not.toContain("/private/");
-        expect(checks.at(-1)).toContain(
-          `Scope [${file}]: ` + (byName ? instruction : subject),
-        );
-        continue;
-      }
-      expect(checks.at(-1)).toContain(
-        (exclusion
-          ? stated
-            ? "Excluded: "
-            : "Excluded: [plan.md] "
-          : "Scope: ") +
+        (exclusion ? "Excluded: " : "Scope: ") +
           (subject ?? next) +
           (stated && !i && !exclusion ? "⏎## Done when⏎[conditions]" : ""),
       );
@@ -1602,9 +1585,7 @@ test.each([
 // inherits the line. An observation about the first subject cannot prove the second.
 const subjects = [
   "heading",
-  "file",
-  "single plan",
-  "directory",
+  "other exclusion",
   "caller",
   "other checklist",
   "sibling condition",
@@ -1617,8 +1598,8 @@ const subjects = [
 ] as const;
 const hostedTarget: Partial<Record<(typeof subjects)[number], string>> = {
   "preceding item": String.raw`Hosted callers use the web service.\nScope D1\n`,
-  file: "hosted.md · Done when",
-  "repeated heading": " AND plan.md · Acceptance for hosted callers]",
+  "other exclusion": "Plan 1 · Acceptance for hosted callers",
+  "repeated heading": " AND Acceptance for hosted callers]",
   "legacy checklist": "hosted callers · Done when",
   "legacy exclusion": "local callers · Out of scope",
   "repeated title": "Only for hosted callers.⏎### Done when⏎[conditions]",
@@ -1643,8 +1624,7 @@ test.each(subjects)(
       const origin = mintUlid();
       const cycleId = mintUlid();
       const local = subject === "local";
-      const path = (file: string) =>
-        by === "directory" ? `${file}/plan.md` : `/private/${file}.md`;
+      const path = (file: string) => `/private/${file}.md`;
       const assignment = `Check only the ${subject} callers.`;
       const remaining = item
         ? [
@@ -1666,7 +1646,7 @@ test.each(subjects)(
         ? `${title(subject)} · Done when`
         : by === "repeated heading"
           ? "Acceptance for local callers"
-          : by === "heading"
+          : by === "heading" || by === "other exclusion"
             ? `Acceptance for ${subject} callers`
             : by === "preceding section" || item
               ? "Greeting · Done when"
@@ -1682,13 +1662,10 @@ test.each(subjects)(
         base,
         head,
         ...(range ? { range } : {}),
-        message: "Greet the caller named in the plan's file or heading.",
+        message: "Greet the caller specified by the plan.",
         configure: async (input) => {
           const records = input.records as unknown as Records;
-          const named =
-            heading || by === "caller" || second || exclusion
-              ? "plan"
-              : subject;
+          const named = i === 2 && by === "heading" ? "renamed" : "plan";
           const plans = {
             [path(named)]: `## ${heading ?? "Done when"}\n- ${STATED[0]}`,
           };
@@ -1735,9 +1712,9 @@ test.each(subjects)(
               "# Greeting\nPrint the name only for the caller listed immediately before that condition.\n" +
               checklist(lines)["plan.md"];
           }
-          if (by === "file")
-            plans[path(local ? "hosted" : "local")] =
-              "## Out of scope\n- Change the help page.";
+          if (by === "other exclusion")
+            plans[path("notes")] =
+              `## ${local ? "Hosted" : "Local"} callers\n### Out of scope\n- Change the help page.`;
           // A separate assignment can have the same basename as the checklist.
           if (by === "caller") plans["/other/plan.md"] = assignment;
           // Either another item or another checklist's heading can be the only assignment.
@@ -1822,22 +1799,16 @@ test.each(subjects)(
           .filter(({ agent }) => agent.startsWith(name))
           .map(({ messages }) => linesOf(messages).join("\n"));
       const label =
-        heading !== undefined
-          ? `plan.md · ${heading}`
-          : by === "file"
-            ? `File ${local ? 2 : 1} · ${subject}.md · Done when`
-            : by === "other checklist"
-              ? "File 2 · plan.md · Done when"
-              : by === "caller" || sibling || exclusion
-                ? "plan.md"
-                : by === "directory"
-                  ? `${subject}/plan.md`
-                  : `${subject}.md`;
+        by === "other exclusion"
+          ? `Plan 1 · ${heading}`
+          : by === "other checklist" || by === "caller"
+            ? "Plan 1"
+            : (heading ?? "");
       const subjectLabel = added
-        ? label + " AND plan.md · Acceptance for hosted callers"
+        ? label + " AND Acceptance for hosted callers"
         : label;
-      expect(sent("assess.").join("")).not.toContain(label);
-      if (i !== 2) {
+      if (label) expect(sent("assess.").join("")).not.toContain(label);
+      if (i !== 2 && label) {
         expect(sent("frame").join("")).toContain(label);
         expect(sent("map").join("")).toContain(
           String.raw`\"from\":\"${subjectLabel}\"`,
@@ -1882,31 +1853,33 @@ test.each(subjects)(
       }
       if (by === "caller" && i !== 2) {
         expect(sent("frame").join("")).toContain(assignment);
-        expect(sent("frame").join("")).toContain("File 2 · plan.md");
+        expect(sent("frame").join("")).toContain("Plan 2");
         expect(sent("frame").join("")).not.toContain("/other/");
         expect(sent("assess.").join("")).not.toContain(assignment);
-        expect(checks[0]).toContain("Scope [File 2 · plan.md]: " + assignment);
+        expect(checks[0]).toContain("Scope [Plan 2]: " + assignment);
         expect(checks[0]).not.toContain("/other/");
       }
       if (second && i !== 2) {
         expect(checks[0]).toContain(
           sibling
-            ? "Scope D2: [plan.md] " + assignment
-            : `Scope D2: [File 1 · assignment.md · ${assignment} · Done when] ${STATED[1]}`,
+            ? "Scope D2: " + assignment
+            : `Scope D2: [Plan 2 · ${assignment} · Done when] ${STATED[1]}`,
         );
         expect(checks[0]!.split(assignment)).toHaveLength(2);
         expect(sent("assess.").join("")).not.toContain(assignment);
       }
-      if (by === "file" && i !== 2)
+      if (by === "other exclusion" && i !== 2)
         expect(checks[0]).toContain(
-          `Excluded: [File ${local ? "1 · hosted" : "2 · local"}.md · Out of scope] Change the help page.`,
+          `Excluded: [Plan 2 · ${local ? "Hosted" : "Local"} callers · Out of scope] Change the help page.`,
         );
       for (const task of checks) observed.push([task, subjectLabel]);
     }
     for (const [task, label] of observed) {
-      expect(task).toContain("src/greet.ts\nD1 [" + label + "] " + STATED[0]);
+      expect(task).toContain(
+        `src/greet.ts\nD1 ${label ? `[${label}] ` : ""}${STATED[0]}`,
+      );
       expect(task).not.toContain("/private/");
-      if (by === "file") {
+      if (by === "other exclusion") {
         expect(task).not.toContain("Excluded: Change the help page.");
         expect(task.split("Change the help page.")).toHaveLength(2);
       } else expect(task).not.toContain("Change the help page.");
@@ -1974,7 +1947,7 @@ test("a named plan keeps the published section of long lines and their exact pre
     agent.startsWith("lane-review."),
   )!;
   expect(textOf(lane.messages)).toContain(
-    `D1 [plan.md · Done when · Local callers] ${STATED[1]}`,
+    `D1 [Done when · Local callers] ${STATED[1]}`,
   );
   expect(
     rows.filter((row) => ["D1", "D3", "D5"].includes(String(row["row"]))),
@@ -2022,7 +1995,7 @@ test("local and incoming defects use the stated request, including unselected li
     required: string,
     range?: { baseOid: string; headOid: string },
     swapped = false,
-    files?: readonly [string] | readonly [string, string],
+    files?: readonly [string, string],
   ) => {
     const cycleId = mintUlid();
     const fallback = answerer({
@@ -2070,7 +2043,7 @@ test("local and incoming defects use the stated request, including unselected li
                 outOfScope: [
                   {
                     text: "Changing the help page.",
-                    sourceRef: from(files[1] ?? files[0], "Out of scope"),
+                    sourceRef: from(files[1], "Out of scope"),
                   },
                 ],
               }
@@ -2156,8 +2129,7 @@ test("local and incoming defects use the stated request, including unselected li
         if (agent.startsWith("verify.claim.")) {
           const requested =
             text.includes(rejected) &&
-            (text.includes(`[plan.md · Acceptance for local] ${STATED[1]}`) ||
-              text.includes("D1 from [local.md]"));
+            text.includes(`[Acceptance for local] ${STATED[1]}`);
           return submit("submit_verify", {
             decision: requested ? "drop" : "keep",
             reason: requested
@@ -2182,10 +2154,10 @@ test("local and incoming defects use the stated request, including unselected li
   expect(checks(first)).toHaveLength(2);
   for (const task of checks(first)) {
     expect(task).toContain(
-      `Requested beyond the limit: [plan.md · Acceptance for local] ${STATED[1]}`,
+      `Requested beyond the limit: [Acceptance for local] ${STATED[1]}`,
     );
     expect(task).toContain(
-      `Outside this part: [plan.md · Acceptance for hosted] ${guest}`,
+      `Outside this part: [Acceptance for hosted] ${guest}`,
     );
     expect(task).toContain("Excluded: Changing the help page.");
     expect(task.split(STATED[0]!)).toHaveLength(2);
@@ -2224,11 +2196,9 @@ test("local and incoming defects use the stated request, including unselected li
   expect(checks(swapped)).toHaveLength(2);
   for (const task of checks(swapped)) {
     expect(task).toContain(
-      `Outside this part: [plan.md · Acceptance for hosted] ${STATED[1]}`,
+      `Outside this part: [Acceptance for hosted] ${STATED[1]}`,
     );
-    expect(task).toContain(
-      `Requested D5: [plan.md · Acceptance for local] ${guest}`,
-    );
+    expect(task).toContain(`Requested D5: [Acceptance for local] ${guest}`);
   }
   for (const key of keys(swapped)) expect(keys(first)).not.toContain(key);
   expect(comments(swapped).some((body) => body.includes(rejected))).toBe(true);
@@ -2240,74 +2210,50 @@ test("local and incoming defects use the stated request, including unselected li
   expect(checks(changed)).toHaveLength(2);
   for (const key of keys(changed)) expect(keys(first)).not.toContain(key);
   expect(comments(changed).some((body) => body.includes(rejected))).toBe(true);
-  // With identical headings, selection and words, only the file assigns each outcome.
-  const byFile = async (files: readonly [string, string]) => {
-    const result = await review(STATED[1]!, first.manifest.range, false, files);
-    expect(result.outcome.status).toBe("completed");
-    const file = (name: string) =>
-      `File ${name === "local" ? 2 : 1} · ${name}.md`;
-    const a = file(files[0]);
-    const b = file(files[1]);
-    const sent = (name: string) =>
-      result.sent
-        .filter(({ agent }) => agent.startsWith(name))
-        .map(({ messages }) => textOf(messages));
-    const map = sent("map")[0]!;
-    expect(map).toContain(
-      "-export const caller = 'A';\\n+export const caller = '';",
-    );
-    expect(map).toContain("+  if (name === '') process.exit(2);");
-    expect(map).toContain(`${a} · Done when`);
-    expect(map).toContain(`${b} · Done when`);
-    expect(map.indexOf(a)).toBeLessThan(map.indexOf(b));
-    expect(sent("assess.")).toEqual([]);
-    expect(sent("lane-review.")).toHaveLength(2);
-    for (const task of sent("lane-review.")) {
-      expect(task).toContain(`D1 [${a} · Done when] ${STATED[1]}`);
-      expect(task).toContain(`D2 [${b} · Done when] ${guest}`);
-    }
-    expect(checks(result)).toHaveLength(2);
-    for (const task of checks(result)) {
-      expect(task).toContain(
-        task.includes(rejected)
-          ? `D1 from [${a} · Done when]`
-          : `Requested D1: [${a} · Done when] ${STATED[1]}`,
-      );
-      expect(task).toContain(`Requested D2: [${b} · Done when] ${guest}`);
-      expect(task).toContain(
-        `Excluded: [${b} · Out of scope] Changing the help page.`,
-      );
-    }
-    expect(
-      textOf(result.sent.flatMap(({ messages }) => messages)),
-    ).not.toContain("/private/");
-    return keys(result);
-  };
-  const local = await byFile(["local", "hosted"]);
-  const same = await review(STATED[1]!, first.manifest.range, false, [
+  // Renaming both plans must preserve the evidence, the source links and the checked claims.
+  const split = await review(STATED[1]!, first.manifest.range, false, [
     "local",
     "hosted",
   ]);
-  expect(checks(same)).toEqual([]);
-  expect(keys(same)).toEqual(local);
-  for (const key of await byFile(["hosted", "local"]))
-    expect(local).not.toContain(key);
-  for (const file of ["hosted", "local"]) {
-    const one = await review(STATED[1]!, first.manifest.range, false, [file]);
-    expect(checks(one)).toHaveLength(2);
-    for (const task of checks(one)) {
-      expect(task).toContain(
-        task.includes(rejected)
-          ? `D1 from [${file}.md]`
-          : `Requested D1: [${file}.md] ${STATED[1]}`,
-      );
-      expect(task).not.toContain("/private/");
-    }
-    expect(comments(one).some((body) => body.includes(rejected))).toBe(
-      file === "hosted",
-    );
-    expect(comments(one).some((body) => body.includes(trailing))).toBe(true);
+  expect(split.outcome.status).toBe("completed");
+  const sent = (name: string) =>
+    split.sent
+      .filter(({ agent }) => agent.startsWith(name))
+      .map(({ messages }) => textOf(messages));
+  const map = sent("map")[0]!;
+  expect(map).toContain(
+    "-export const caller = 'A';\\n+export const caller = '';",
+  );
+  expect(map).toContain("+  if (name === '') process.exit(2);");
+  expect(map).toContain("Plan 1");
+  expect(map).toContain("Plan 2");
+  expect(map.indexOf("Plan 1")).toBeLessThan(map.indexOf("Plan 2"));
+  expect(sent("assess.")).toEqual([]);
+  expect(sent("lane-review.")).toHaveLength(2);
+  for (const task of sent("lane-review.")) {
+    expect(task).toContain(`D1 [Plan 1] ${STATED[1]}`);
+    expect(task).toContain(`D2 [Plan 2] ${guest}`);
   }
+  expect(checks(split)).toHaveLength(2);
+  for (const task of checks(split)) {
+    expect(task).toContain(
+      task.includes(rejected)
+        ? "D1 from [Plan 1]"
+        : `Requested D1: [Plan 1] ${STATED[1]}`,
+    );
+    expect(task).toContain(`Requested D2: [Plan 2] ${guest}`);
+    expect(task).toContain("Excluded: [Plan 2] Changing the help page.");
+  }
+  expect(textOf(split.sent.flatMap(({ messages }) => messages))).not.toMatch(
+    /\/private\/|(?:local|hosted)\.md/,
+  );
+  const renamed = await review(STATED[1]!, first.manifest.range, false, [
+    "hosted",
+    "local",
+  ]);
+  expect(checks(renamed)).toEqual([]);
+  expect(keys(renamed)).toEqual(keys(split));
+  expect(comments(renamed)).toEqual(comments(split));
   keep(
     "defect-request.json",
     [first, repeated, swapped, changed].map((result) => ({
@@ -2367,7 +2313,7 @@ for (const outside of [true, false])
       agent.startsWith("verify.claim."),
     );
     expect(textOf(check!.messages)).toContain(
-      `${outside ? "Outside this part" : "Assignment unresolved"}: [plan.md] ${STATED[5]}`,
+      `${outside ? "Outside this part" : "Assignment unresolved"}: ${STATED[5]}`,
     );
     const packet = await runIn(records!)(
       PublishedPackets.readStanding(cycleId),
@@ -2454,9 +2400,7 @@ test.each(["keep", "drop"] as const)(
         },
         linked,
         decision: (task) =>
-          task.includes(`D1 [plan.md] ${conditions[0]}`)
-            ? "conflict"
-            : decision,
+          task.includes(`D1 ${conditions[0]}`) ? "conflict" : decision,
         assessment: () => ({
           classes: [
             {
@@ -3903,7 +3847,7 @@ test.each(["keep", "drop"] as const)(
         unnamed: { 8: stated[3]! },
         telemetryAt: 8,
         decision: (task) =>
-          task.includes(`D2 [plan.md] ${stated[1]}`) ? "conflict" : decision,
+          task.includes(`D2 ${stated[1]}`) ? "conflict" : decision,
       },
     );
     const kept = decision === "keep";

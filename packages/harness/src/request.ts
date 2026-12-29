@@ -741,7 +741,7 @@ const formatBranchNames = (
     branches.map((name) => JSON.stringify(name)),
   );
 
-const localPlanIdentity = (cycleId: string) =>
+const pinnedFiles = (cycleId: string) =>
   Effect.gen(function* () {
     const [entry] = yield* Log.history({
       kind: "cycle.local-scope-selected@1",
@@ -769,6 +769,33 @@ const localPlanIdentity = (cycleId: string) =>
     );
   });
 
+/** Match what the branch carries into review. A review's own inferences never change its key. */
+const localPlanIdentity = (cycleId: string, nextCycle = false) =>
+  Effect.gen(function* () {
+    const held = yield* Conditions.inForce(cycleId);
+    if (!held.statedIn || Conditions.isProvisional(held))
+      return nextCycle ? undefined : yield* pinnedFiles(cycleId);
+    const { statedIn, assignedIn = statedIn } = held;
+    const assignment = yield* pinnedFiles(assignedIn);
+    if (held.writtenAt === "cycle-open" && assignment) {
+      if (statedIn === assignedIn) return assignment;
+      // The original files preserve all headings, including repeats stored as one line.
+      const original = yield* pinnedFiles(statedIn);
+      if (original) return sha256Hex(canonicalJson({ original, assignment }));
+    }
+    // A later read states its lines without pinning the file.
+    const lines = (rows: Conditions.StatedScope["outOfScope"]) =>
+      rows.map(({ text, sourceRef }) => [sourceRef?.section, text]);
+    return sha256Hex(
+      canonicalJson({
+        assignment,
+        conditions: lines(held.conditions),
+        outOfScope: lines(held.outOfScope),
+        omitted: held.omitted,
+      }),
+    );
+  });
+
 type ReviewBranch = {
   readonly branch: string | undefined;
   readonly sharedTips?: readonly string[];
@@ -781,22 +808,23 @@ const selectReviewCycle = (range: Range, target: ReviewBranch | undefined) =>
       target?.branch === undefined
         ? undefined
         : yield* Cycles.branchReadCycle(target.branch);
-    if (read !== undefined && boundCycles.includes(read.cycleId))
-      return { cycleId: read.cycleId, bound: true };
-    const [bound] = boundCycles;
-    if (bound !== undefined) {
-      if (read?.open) {
-        const plan = yield* localPlanIdentity(read.cycleId);
-        if (plan !== undefined) {
-          for (const cycleId of boundCycles)
-            if ((yield* localPlanIdentity(cycleId)) === plan)
-              return { cycleId, bound: true, plan };
-          return { cycleId: read.cycleId, bound: false, plan };
-        }
-      }
-      return { cycleId: bound, bound: true };
-    }
-    if (read?.open) return { cycleId: read.cycleId, bound: false };
+    const bound =
+      target?.branch === undefined
+        ? boundCycles[0]
+        : read && boundCycles.includes(read.cycleId)
+          ? read.cycleId
+          : undefined;
+    if (bound !== undefined)
+      return {
+        cycle: { cycleId: bound, bound: true },
+        plan: target && (yield* localPlanIdentity(bound)),
+      };
+    const plan = read && (yield* localPlanIdentity(read.cycleId, !read.open));
+    for (const cycleId of boundCycles)
+      if ((yield* localPlanIdentity(cycleId)) === plan)
+        return { cycle: { cycleId, bound: true }, plan };
+    if (read?.open)
+      return { cycle: { cycleId: read.cycleId, bound: false }, plan };
     if (target?.sharedTips !== undefined) {
       if (target.branch !== undefined) {
         const other = yield* Effect.findFirst(
@@ -807,7 +835,7 @@ const selectReviewCycle = (range: Range, target: ReviewBranch | undefined) =>
               (cycle) => cycle?.open ?? false,
             ),
         );
-        if (Option.isNone(other)) return undefined;
+        if (Option.isNone(other)) return { cycle: undefined, plan };
       }
       return yield* Effect.fail(
         new Error(
@@ -815,7 +843,7 @@ const selectReviewCycle = (range: Range, target: ReviewBranch | undefined) =>
         ),
       );
     }
-    return undefined;
+    return { cycle: undefined, plan };
   });
 
 /** Calls for the same cycle already agree on the source range and pinned plan. */
@@ -839,7 +867,7 @@ export const boundReviewDecision = (range: Range, branch: string) =>
   Effect.gen(function* () {
     const { routingIntent } = yield* reviewPreferences({});
     if (!routingIntent) return;
-    const cycle = yield* selectReviewCycle(range, { branch });
+    const { cycle } = yield* selectReviewCycle(range, { branch });
     const saved = yield* sharedReviewConfig(cycle, routingIntent);
     if (saved) return (yield* checkReviewRoute(saved)).decision;
   });
@@ -1078,8 +1106,8 @@ export const requestReview = (options: ReviewOptions) =>
           event?.kind === "review.requested@1"
             ? readData(PipelineConfig, event.payload.pipeline.config)
             : undefined;
-        const cycle = event
-          ? undefined
+        const { cycle, plan } = event
+          ? {}
           : yield* selectReviewCycle(range, branchSelection);
         const selected = yield* Effect.gen(function* () {
           if (frozen && "route" in frozen) {
@@ -1195,10 +1223,6 @@ export const requestReview = (options: ReviewOptions) =>
         }
         const cycleId = cycle?.cycleId ?? mintUlid();
         const joined = cycle?.bound === true;
-        const plan =
-          branchSelection === undefined || cycle === undefined
-            ? undefined
-            : (cycle.plan ?? (yield* localPlanIdentity(cycleId)));
         const existingKey =
           joined && plan !== undefined
             ? yield* Cycles.requestedRunKey(

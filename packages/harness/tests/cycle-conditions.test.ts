@@ -1647,7 +1647,7 @@ test("a pinned list keeps all headings for repeated conditions and exclusions", 
   );
   expect(introductions).toEqual(files);
   const both =
-    "File 2 · plan.md · Local callers · Done when AND File 2 · plan.md · Hosted callers · Done when";
+    "Plan 1 · Local callers · Done when AND Plan 1 · Hosted callers · Done when";
   // A linked objection still needs both subjects when the full plan cannot fit.
   const objection = claimVerifyStep({
     key: "claim",
@@ -1673,6 +1673,6 @@ test("a pinned list keeps all headings for repeated conditions and exclusions", 
   const source = selectedSource(held, { origins, introductions });
   expect(source("Reject empty names.")).toEqual({ from: both });
   expect(source("Keep the order.")).toEqual({
-    from: "File 3 · same.md · Acceptance",
+    from: "Plan 3 · Acceptance",
   });
 });

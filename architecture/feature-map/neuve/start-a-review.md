@@ -6,7 +6,7 @@ A person or an agent asks for a review of a commit range and gets a current revi
 
 ## Sub-features
 
-- **Request a range.** The range is written `<base>..<head>`. The same range, plan and settings always name the same review, so a second request joins the first. *(Command, Web app)*
+- **Request a range.** The range is written `<base>..<head>`. Requests for the same Git range, scope and settings share one review. Renaming a plan leaves that review in place. Changing the written requirements, assignment or exclusions gives the same range its own review. *(Command, Web app)*
 - **Follow or detach.** The request follows the run to its end, or returns as soon as the job is queued. *(Command)*
 - **Read the result.** The published batches, each unit's lane, owned ranges, comments, disposition and whether it still waits on a person, then the gaps the run disclosed. *(Command)*
 - **Check the conditions.** Read the stated conditions in order, or see that the review inferred them. A review checks up to five applicable conditions. Priorities and exceptions in the requested work count wherever they appear in the plan. For each condition, see which units met it, failed it or left it unverified, or why the review skipped it. A repeated gap lists every affected unit once. Proof offered for a skipped condition stays available for inspection while Records keeps it. *(Command, Web app)*

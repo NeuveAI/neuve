@@ -593,20 +593,21 @@ test("Frame keeps carried conditions and exclusions under their own headings and
           `Out of scope for ${first}`,
         );
         expect(spec.task).toContain(
-          `[local.md · Acceptance for ${first}]\n1 Keep drafts\n2 Keep history\n[local.md · Acceptance for ${last}]\n3 Discard drafts`,
+          `[Acceptance for ${first}]\n1 Keep drafts\n2 Keep history\n[Acceptance for ${last}]\n3 Discard drafts`,
         );
         expect(spec.task).toContain(
-          `[local.md · Out of scope for ${first}]\nUpload drafts`,
+          `[Out of scope for ${first}]\nUpload drafts`,
         );
       }
       const plain = (other?: string) =>
         request("Done when", "Done when", "Out of scope", other);
       const single = (yield* plain()).spec.task;
       expect(single).toContain(
-        "[local.md]\n1 Keep drafts\n2 Keep history\n3 Discard drafts",
+        "1 Keep drafts\n2 Keep history\n3 Discard drafts",
       );
-      expect(single).toContain("[local.md]\nUpload drafts");
+      expect(single).toContain("Upload drafts");
       expect(single).not.toContain("/private/");
+      expect(single).not.toContain("local.md");
       expect((yield* step(held)).spec.task).not.toContain("local.md");
       // Keep priorities from the opening plan intact, without inventing a current source to cite.
       const pinned = {
@@ -618,9 +619,7 @@ test("Frame keeps carried conditions and exclusions under their own headings and
       };
       const priority = "Put history first.";
       const carried = yield* step(pinned, priority);
-      expect(carried.spec.task).toContain(
-        'kind="carried-scope" plan="local.md"',
-      );
+      expect(carried.spec.task).toContain('kind="carried-scope"');
       expect(carried.spec.task).toContain(priority);
       expect(carried.spec.task).not.toContain("/private/");
       expect(carried.inputs).toEqual((yield* step(pinned, priority)).inputs);
@@ -633,18 +632,15 @@ test("Frame keeps carried conditions and exclusions under their own headings and
       );
       expect(unfit.spec.task).not.toContain(priority);
       expect(unfit.spec.task).toContain("1 Keep drafts");
-      const { spec } = yield* plain("/private/hosted.md");
-      expect(spec.task).toContain("local.md · Done when]\n1 Keep drafts");
-      expect(spec.task).toContain("hosted.md · Done when]\n3 Discard drafts");
-      expect(spec.task).toContain("hosted.md · Out of scope]\nUpload drafts");
-      expect(spec.task).not.toContain("/private/");
-      const sameName = yield* plain("/other/local.md");
-      expect(sameName.spec.task).toContain(
-        "[File 2 · local.md · Done when]\n1 Keep drafts",
-      );
-      expect(sameName.spec.task).toContain(
-        "[File 1 · local.md · Done when]\n3 Discard drafts",
-      );
+      const split = yield* plain("/private/hosted.md");
+      expect(split.spec.task).toContain("[Plan 1]\n1 Keep drafts");
+      expect(split.spec.task).toContain("[Plan 2]\n3 Discard drafts");
+      expect(split.spec.task).toContain("[Plan 2]\nUpload drafts");
+      expect(split.spec.task).not.toContain("/private/");
+      expect(split.spec.task).not.toContain("hosted.md");
+      const renamed = yield* plain("/other/local.md");
+      expect(renamed.spec.task).toBe(split.spec.task);
+      expect(renamed.inputs).toEqual(split.inputs);
     }),
   );
 });

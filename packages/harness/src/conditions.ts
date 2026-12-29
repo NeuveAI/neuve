@@ -190,7 +190,7 @@ export const selectedSource = (
   recorded: Conditions.Recorded,
   { origins = [], introductions, request = recorded }: ConditionContext = {},
 ) => {
-  const qualify = sourceQualifier(request, undefined, introductions?.keys());
+  const qualify = sourceQualifier(request, introductions?.keys());
   const stated = Conditions.isProvisional(request) ? [] : request.conditions;
   return (text: string, id?: string) => {
     const condition = stated.find(

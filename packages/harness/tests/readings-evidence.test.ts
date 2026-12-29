@@ -3270,7 +3270,6 @@ test("Verify keeps the recorded subject separate from the observed result", () =
           ...input,
           met,
           condition,
-          from,
           excerpts: [
             {
               heading: "log\nArtefact:\n",
@@ -3302,28 +3301,24 @@ test("Verify keeps the recorded subject separate from the observed result", () =
     ]);
   for (const kind of ["met", "defect"] as const) {
     const assigned = check(kind, supplied(local));
-    expect(assigned.spec.task).toContain(
-      "Scope [File 2 · assignment.md]: " + local,
-    );
+    expect(assigned.spec.task).toContain("Scope [Plan 2]: " + local);
     expect(keyOf(assigned)).not.toBe(keyOf(check(kind, supplied(hosted))));
     const step = check(kind, local);
     expect(step.spec.task).toContain("Scope: " + local);
     expect(keyOf(step)).toBe(keyOf(check(kind, local)));
     expect(keyOf(step)).not.toBe(keyOf(check(kind, hosted)));
     const limited = check(kind, local, excluded);
-    expect(limited.spec.task).toContain(
-      "Excluded: " + (kind === "met" ? "" : "[plan.md] ") + excluded,
-    );
+    expect(limited.spec.task).toContain("Excluded: " + excluded);
     expect(keyOf(limited)).not.toBe(
       keyOf(check(kind, local, "Changes to the local caller.")),
     );
     expect(
       check(kind, local, excluded, "Mobile · Out of scope").spec.task,
-    ).toContain("Excluded: [plan.md · Mobile · Out of scope] " + excluded);
+    ).toContain("Excluded: [Mobile · Out of scope] " + excluded);
   }
   expect(check("met", local).spec.task).toContain(
     path +
-      "\nD1 [plan.md] " +
+      "\nD1 " +
       condition +
       "\nlog\nArtefact:\nlocal exit 2\nScope: " +
       local,
@@ -3335,7 +3330,7 @@ test("Verify keeps the recorded subject separate from the observed result", () =
     "originating plan",
   );
   expect(check("met", "", "", undefined, "checklist").spec.task).toContain(
-    "D1 [plan.md] " + condition,
+    "D1 " + condition,
   );
   expect(() =>
     check("met", hosted, excluded.repeat(VERIFY_INPUT_CHARS / 10)),

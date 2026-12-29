@@ -10,6 +10,7 @@ import * as TestClock from "effect/testing/TestClock";
 import {
   Blobs,
   Computations,
+  Conditions,
   Cycles,
   HumanCommands,
   Identity,
@@ -49,6 +50,7 @@ import {
   readLocalScope,
   readScopeOpening,
   readScopeText,
+  statedScope,
 } from "../src/scope.ts";
 import { inputOf, threeBatches } from "./publish-sections-fixtures.ts";
 
@@ -97,6 +99,7 @@ const fixture = () => {
     branch = "feature",
     revision = base,
     selectScope?: Parameters<typeof Cycles.openOrJoinCycle<never, never>>[2],
+    stated?: Conditions.StatedScope,
   ) =>
     Cycles.openOrJoinCycle(
       {
@@ -107,6 +110,7 @@ const fixture = () => {
       },
       Identity.UNRESOLVED_ACTOR,
       selectScope,
+      stated,
     );
   const run = <A, E>(
     effect: Effect.Effect<
@@ -794,6 +798,94 @@ test.each(["same", "reordered", "different"] as const)(
     }
   },
 );
+
+const readPlan = (repo: ReturnType<typeof fixture>, text: string) =>
+  repo.run(
+    Effect.gen(function* () {
+      const { repository, base, location } = repo;
+      writeFileSync(join(repository, "plan.md"), text);
+      const plan = yield* readLocalScope(repository, base, ["plan.md"]);
+      return yield* repo.read(
+        "feature",
+        base,
+        (cycleId) => keepLocalScope({ location, cycleId }, plan, () => {}),
+        statedScope(plan),
+      );
+    }),
+  );
+
+// The same assignment can qualify two different lists over the same commits.
+test("keeps the assigned list and exclusions when the next read names nothing", async () => {
+  const repo = fixture();
+  const assigned = "Check the command.\n## Out of scope\n- Web service.";
+  const assign = async (item: string) => {
+    await readPlan(repo, "## Done when\n- " + item);
+    await repo.run(repo.request());
+    const read = await readPlan(repo, assigned);
+    const review = await repo.run(repo.request());
+    expect(review.cycleId).toBe(read.cycleId);
+    return review;
+  };
+  const first = await assign("Print the name.");
+  const second = await assign("Reject blank names.");
+  expect(second.dedupeKey).not.toBe(first.dedupeKey);
+  await repo.run(repo.read());
+  const carried = await repo.run(repo.request());
+  expect(carried.cycleId).toBe(second.cycleId);
+  expect(carried.dedupeKey).toBe(second.dedupeKey);
+  expect(await repo.run(Conditions.inForce(carried.cycleId))).toMatchObject({
+    conditions: [{ text: "Reject blank names." }],
+    outOfScope: [{ text: "Web service." }],
+  });
+  expect(await repo.run(reviewJobs)).toHaveLength(4);
+  const tip = repo.commit("follow-up");
+  const direct = await repo.run(repo.request(tip));
+  expect(direct.config.localPlan).toBe(second.config.localPlan);
+  expect((await repo.run(repo.request(tip))).dedupeKey).toBe(direct.dedupeKey);
+});
+
+// A later read can state a checklist without adding a file to the opening selection.
+test("a later checklist changes a review even with no new pinned file", async () => {
+  const repo = fixture();
+  const first = await repo.run(repo.request());
+  await repo.run(
+    Conditions.recordFirstReview({
+      cycleId: first.cycleId,
+      actor: Identity.UNRESOLVED_ACTOR,
+      conditions: [
+        { text: "Print the name.", source: "commit-text", sourceRef: null },
+      ],
+    }),
+  );
+  const next = await repo.run(repo.read());
+  expect((await repo.run(repo.request())).dedupeKey).toBe(first.dedupeKey);
+  const list = "## Done when\n- Print the name.";
+  const late = await readPlan(repo, list);
+  expect(late.cycleId).toBe(next.cycleId);
+  const second = await repo.run(repo.request());
+  expect(second.cycleId).toBe(late.cycleId);
+  expect(second.dedupeKey).not.toBe(first.dedupeKey);
+  await repo.run(repo.read());
+  expect((await repo.run(repo.request())).dedupeKey).toBe(second.dedupeKey);
+  await readPlan(repo, list + "\n- Reject blank names.");
+  const third = await repo.run(repo.request());
+  expect(third.dedupeKey).not.toBe(second.dedupeKey);
+  expect(await repo.run(reviewJobs)).toHaveLength(3);
+});
+
+// A read on another branch without a plan cannot borrow this branch's requirements.
+test("an empty read joins only the review without a stated scope", async () => {
+  const repo = fixture();
+  await readPlan(repo, "## Done when\n- Print the name.");
+  const first = await repo.run(repo.request());
+  repo.git("switch", "-c", "followup");
+  const read = await repo.run(repo.read("followup"));
+  const second = await repo.run(repo.request());
+  expect(second.cycleId).toBe(read.cycleId);
+  expect(second.dedupeKey).not.toBe(first.dedupeKey);
+  await repo.run(repo.read("followup"));
+  expect((await repo.run(repo.request())).dedupeKey).toBe(second.dedupeKey);
+});
 
 test("reuses the key and queued job of a review written before plans joined the key", async () => {
   const repo = fixture();

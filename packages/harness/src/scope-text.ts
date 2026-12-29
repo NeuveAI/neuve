@@ -1,4 +1,3 @@
-import { win32 } from "node:path";
 import { Effect } from "effect";
 import type { CycleCondition } from "@neuve/records-schema";
 import { estimateTokens } from "./budget.ts";
@@ -11,7 +10,6 @@ import {
 } from "./lookups.ts";
 import type { RangeManifest } from "./manifest.ts";
 import type { ChangeMap } from "./review-map.ts";
-import { oneLine } from "./readings/reading.ts";
 import { scopeStratum } from "./scope.ts";
 
 // Candidate obligations
@@ -89,10 +87,6 @@ export type FrameLists = {
   outOfScope?: readonly FrameLine[] | undefined;
 };
 
-/** Keep repository paths intact and private directories out of plan labels. */
-export const planName = (path: string) =>
-  oneLine(win32.isAbsolute(path) ? win32.basename(path) : path);
-
 /**
  * Frame's scope listing and the section bodies that fit `bound` tokens: tickets and pull requests
  * first, then plans, documents and AGENTS.md; commit messages are listed without their sections.
@@ -102,7 +96,7 @@ export const scopeBlock = (
   ctx: LookupContext,
   bound: number,
   lists: FrameLists = {},
-  fileName: (path: string) => string = planName,
+  fileLabel: (path: string) => string = () => "",
 ) =>
   Effect.gen(function* () {
     const snapshot = ctx.snapshot;
@@ -127,9 +121,12 @@ export const scopeBlock = (
     for (const source of sources) {
       const listedOnly = lists.conditions !== undefined && source.contextOnly;
       const title =
-        source.kind === "working-file" ? fileName(source.title) : source.title;
+        source.kind === "working-file" ||
+        (source.kind === "repository-document" && !source.contextOnly)
+          ? fileLabel(source.ref.path ?? source.title)
+          : source.title;
       listing.push(
-        `${source.id} ${source.kind} · ${scopeStratum(source)} · fetched ${source.fetchedAt} · ${title}${listedOnly ? " (context only, do not cite)" : ""}${source.status === "gap" ? ` · gap: ${source.gap ?? ""}` : ""}`,
+        `${source.id} ${source.kind} · ${scopeStratum(source)} · fetched ${source.fetchedAt}${title ? ` · ${title}` : ""}${listedOnly ? " (context only, do not cite)" : ""}${source.status === "gap" ? ` · gap: ${source.gap ?? ""}` : ""}`,
       );
       for (const section of source.kind === "commit-text"
         ? []

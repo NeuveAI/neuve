@@ -11,7 +11,6 @@ import {
   type CandidateObligation,
   type FrameLine,
   type FrameLists,
-  planName,
   scopeBlock,
 } from "./scope-text.ts";
 import { oneLine } from "./readings/reading.ts";
@@ -351,64 +350,47 @@ export const recordedRows = (
     };
   });
 
-/** Qualify lines from the same plan together. Keep absolute directories private even for namesakes. */
+/** Link a clause to its heading and, across documents, to the order in which they were supplied. */
 export const sourceQualifier = (
-  { conditions, outOfScope }: FrameLists,
-  listed?: ScopeSnapshot["sources"],
-  supplied?: Iterable<string>,
+  { conditions = [], outOfScope = [] }: FrameLists,
+  supplied: Iterable<string> = [],
 ) => {
   const paths = [
-    ...new Set(
-      [...(conditions ?? []), ...(outOfScope ?? [])].flatMap(({ sourceRef }) =>
+    ...new Set([
+      ...supplied,
+      ...[...conditions, ...outOfScope].flatMap(({ sourceRef }) =>
         sourceRef ? [sourceRef.path] : [],
       ),
-    ),
-  ].sort();
-  // Keep the row labels used by Map and Lane. A file with no rows can still assign the work.
-  const files = [...new Set([...paths, ...(supplied ?? [])])];
-  const named =
-    paths.length === 1 &&
-    listed?.some(
-      (s) =>
-        !s.contextOnly &&
-        s.status === "fetched" &&
-        s.ref.path === paths[0] &&
-        s.title === s.ref.path,
-    );
-  const label = (row: FrameLine | string) => {
-    const ref =
-      typeof row === "string" ? { path: row, section: null } : row.sourceRef;
-    const heading = ref?.section ?? "";
-    const path = ref?.path;
-    if (!path) return oneLine(heading);
-    const file = planName(path);
-    const index = files.indexOf(path);
-    if (
-      typeof row === "string" &&
-      (index < 0 ||
-        !files.some((other) => other !== path && planName(other) === file))
-    )
-      return file;
-    if (files.length === 1 || (paths.length === 1 && paths[0] === path)) {
-      return oneLine(
-        !heading || heading === "Done when" || heading === "Out of scope"
-          ? file
-          : `${file} · ${heading}`,
-      );
-    }
-    return oneLine(
-      `File ${index + 1} · ${file}${heading ? ` · ${heading}` : ""}`,
-    );
+    ]),
+  ];
+  const file = (path: string) => {
+    const index = paths.indexOf(path);
+    return paths.length > 1 && index >= 0 ? `Plan ${index + 1}` : "";
+  };
+  const label = ({ sourceRef }: FrameLine) => {
+    const heading = sourceRef?.section;
+    return [
+      sourceRef && file(sourceRef.path),
+      heading &&
+        heading !== "Done when" &&
+        heading !== "Out of scope" &&
+        oneLine(heading),
+    ]
+      .filter(Boolean)
+      .join(" · ");
   };
   return (row: FrameLine | string, origins?: readonly FrameLine[]) => {
-    if (typeof row === "string") return label(row);
+    if (typeof row === "string") return file(row);
     if (origins && origins.length > 1) {
       const subjects = new Set(
-        origins.filter((item) => item.text === row.text).map(label),
+        origins
+          .filter((item) => item.text === row.text)
+          .map(label)
+          .filter(Boolean),
       );
       if (subjects.size > 1) return [...subjects].join(" AND ");
     }
-    return named ? oneLine(row.sourceRef?.section ?? "") : label(row);
+    return label(row);
   };
 };
 
@@ -447,20 +429,16 @@ export const frameTask = (
 ) =>
   Effect.gen(function* () {
     const { ctx } = o;
-    const qualify = sourceQualifier(o, ctx.snapshot?.sources, o.supplied);
+    const qualify = sourceQualifier(o, o.supplied ?? o.carried?.keys());
     let room = FRAME_SCOPE_TOKENS;
     const carried: string[] = [];
     if (o.carried) {
       if (!o.carried.size)
         carried.push("The earlier plan's context is unavailable.");
-      const qualifyCarried = sourceQualifier(o, undefined, o.carried.keys());
       for (const [path, text] of o.carried) {
         if (!text) continue;
-        const plan = qualifyCarried({
-          text,
-          sourceRef: { path, section: null, sectionId: null },
-        });
-        const block = dataBlock("carried-scope", { plan }, text);
+        const plan = qualify(path);
+        const block = dataBlock("carried-scope", plan ? { plan } : {}, text);
         const cost = estimateTokens(Buffer.byteLength(block));
         if (cost > room) {
           carried.push("An earlier plan's context did not fit.");
