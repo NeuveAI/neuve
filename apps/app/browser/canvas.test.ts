@@ -210,7 +210,7 @@ describeAce("A live canvas", (use, ace) => {
 		await makeCanvas(page, ace());
 		await makeCanvas(page, ace(), undefined, "Cache");
 		expect(await shown()).toEqual(["short", "Cache"]);
-		await page.focuses("generic", "Message");
+		await page.focuses("textbox", "Message");
 		await page.press("button", "Open Floor");
 		await page.focuses("tab", "Floor");
 		expect(await shown()).toEqual(["short", "Floor"]);
@@ -225,7 +225,7 @@ describeAce("A live canvas", (use, ace) => {
 		await page.press("button", "Empty cache");
 		await page.text("No cache");
 		ace().play([{ text: "Still here" }]);
-		await page.press("generic", "Message");
+		await page.press("textbox", "Message");
 		await page.type("go");
 		await page.press("button", "Send");
 		await page.text("Still here");
