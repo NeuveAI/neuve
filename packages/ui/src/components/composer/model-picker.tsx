@@ -219,7 +219,7 @@ function ModelMenu(
 					</Button>
 				</div>
 				<SelectEmpty className="text-center not-empty:py-2 text-xs/relaxed text-muted-foreground">No models found</SelectEmpty>
-				<SelectList className="no-scrollbar max-h-[min(--spacing(56),calc(var(--list-height)---spacing(9)))] touch:max-h-[min(--spacing(56),calc(var(--list-height)-var(--spacing-touch)---spacing(2)))] scroll-py-1 overflow-y-auto overscroll-contain p-1 empty:p-0">
+				<SelectList className="max-h-[min(--spacing(56),calc(var(--list-height)---spacing(9)))] touch:max-h-[min(--spacing(56),calc(var(--list-height)-var(--spacing-touch)---spacing(2)))] scroll-py-1 overflow-y-auto overscroll-contain p-1 empty:p-0">
 					{({ items }) => (items as ListItem[]).map(item => (
 						<SelectItem
 							key={item.value}

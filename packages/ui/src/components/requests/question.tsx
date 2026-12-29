@@ -364,7 +364,7 @@ function QuestionTabs({ questions, index, view, presence, tabId, panelId, select
 			bare
 			role="tablist"
 			aria-label="Questions"
-			className="scrollbar-none flex min-w-0 overflow-x-auto"
+			className="flex min-w-0 overflow-x-auto"
 		>
 			{questions.map((item, tab) => {
 				let selected = tab === index;
