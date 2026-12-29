@@ -296,7 +296,7 @@ export class Channel {
 	#feed?: Awaited<ReturnType<NonNullable<Options["feed"]>>>;
 	#backgroundTasks = new Set<Promise<unknown>>();
 	#admissions = new Map<ChatId, Promise<unknown>>();
-	#canvasStarts = new SharedWork<MessagePosted, unknown>();
+	#canvasStarts = new SharedWork<MessagePosted>();
 	// Only a dormant worker’s checkout can be purged. Check its recovery refs once per opening.
 	#checkedLanes = new Set<string>();
 	#changingModes = new Map<ChatId, Promise<unknown>>();
@@ -1546,13 +1546,14 @@ export class Channel {
 		const key = CANVAS_REQUEST_PREFIX + await digest({ version: 1, canvas: id, text: request.text });
 		const { outcome } = await this.#canvasStarts.run({
 			scope: "canvas-start", key,
-			run: () => {
-				const task = this.#startCanvas(ask, key, suggestionOpen).then(
-					value => ({ kind: "succeeded" as const, value }),
-					(error: unknown) => ({ kind: "failed" as const, error }),
-				);
+			run: async () => {
+				const task = this.#startCanvas(ask, key, suggestionOpen);
 				this.#backgroundTasks.add(task);
-				return task.finally(() => this.#backgroundTasks.delete(task));
+				try {
+					return { kind: "succeeded", value: await task };
+				} finally {
+					this.#backgroundTasks.delete(task);
+				}
 			},
 		});
 		if (outcome.kind === "failed") throw outcome.error;

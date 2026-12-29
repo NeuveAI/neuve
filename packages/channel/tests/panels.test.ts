@@ -1,12 +1,14 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall, getCurrentTools, type TranscriptContext } from "@earendil-works/pi-ai";
-import type { Harness, JsonObject, JsonValue } from "@earendil-works/pi-durable";
+import { ROOT_CONVERSATION_ID, type Harness, type JsonObject, type JsonValue } from "@earendil-works/pi-durable";
+import { SharedWork } from "@neuve/records-core/shared-work";
 import { errorFrame, frameError, parseFrame } from "@ace/channel/frame";
 import { RequestSchema } from "@ace/channel/parse";
 import { applyOps, difference, type RequestedOp } from "@ace/channel/panel-change";
 import { ChannelRefusal, STORAGE_TOOL, type Said } from "@ace/channel/protocol";
 import { userContent } from "../../harness/src/chat-runtime/transcript";
+import { PanelsDoc } from "../src/panels";
 import { Fixture, isolateClaudeConfig, MODEL, OWNER, type Watch } from "./helpers";
 
 let fixture: Fixture;
@@ -541,23 +543,69 @@ test("turning Agent access off refuses a teammate's Start waiting for admission"
 	}
 });
 
-test("a Start refusal keeps its class, message and reason on the client", async () => {
+test("two Start subscribers get the original refusal and the next press succeeds", async () => {
 	const refusal = new ChannelRefusal("routing_hold", "This model is unavailable.");
-	let hold = false;
-	const { watch, panel } = await open({ prepareModels: async () => {
-		if (hold) throw refusal;
-	} });
-	hold = true;
-	const error = await fixture.request(startRequest(panel)).catch((error: unknown) => error);
-	expect(error).toBe(refusal);
-	const frame = parseFrame(JSON.stringify(errorFrame(1, error)));
-	expect(frame).toEqual({ id: 1, ok: false, error: refusal.message, reason: refusal.reason });
-	if ("ok" in frame && !frame.ok) {
-		const client = frameError(frame);
-		expect(client).toBeInstanceOf(ChannelRefusal);
-		expect(client).toMatchObject({ message: refusal.message, reason: refusal.reason });
+	let harness!: Harness;
+	let refuse = false;
+	const entered = Promise.withResolvers<void>();
+	const release = Promise.withResolvers<void>();
+	const joined = Promise.withResolvers<void>();
+	fixture = await Fixture.create({
+		extension: { attach: async value => { harness = value; } },
+		prepareModels: async () => {
+			if (!refuse) return;
+			refuse = false;
+			entered.resolve();
+			await release.promise;
+			throw refusal;
+		},
+	});
+	const panel = "queue";
+	await harness.commit(async tx => {
+		(await tx.doc(PanelsDoc)).panels[panel] = {
+			...canvas, id: panel, chat: ROOT_CONVERSATION_ID, call: "create",
+			made: { by: `agent@${ROOT_CONVERSATION_ID}`, at: Date.now() }, changes: [],
+		};
+	}, context);
+	await fixture.request({ op: "share", author: OWNER, shared: true });
+	const run = SharedWork.prototype.run;
+	const observe = spyOn(SharedWork.prototype, "run").mockImplementation(function (options) {
+		return run.call(this, {
+			...options,
+			onEvent: event => {
+				options.onEvent?.(event);
+				if (options.scope === "canvas-start" && event.role === "waiter") joined.resolve();
+			},
+		});
+	});
+	const press = (author: string) => fixture.request(startRequest(panel, author)).catch((error: unknown) => error);
+	refuse = true;
+	fixture.script(fauxAssistantMessage("Ready after retry"));
+	const before = fixture.faux.state.callCount;
+	try {
+		const first = press(OWNER);
+		await entered.promise;
+		const second = press("jo");
+		await Promise.race([joined.promise, Bun.sleep(300)]);
+		release.resolve();
+		for (const error of await Promise.all([first, second])) {
+			expect(error).toBe(refusal);
+			const frame = parseFrame(JSON.stringify(errorFrame(1, error)));
+			expect(frame).toEqual({ id: 1, ok: false, error: refusal.message, reason: refusal.reason });
+			if ("ok" in frame && !frame.ok) {
+				const client = frameError(frame);
+				expect(client).toBeInstanceOf(ChannelRefusal);
+				expect(client).toMatchObject({ message: refusal.message, reason: refusal.reason });
+			}
+		}
+		expect(fixture.faux.state.callCount).toBe(before);
+		const { submission } = await fixture.request<{ submission: number }>(startRequest(panel));
+		expect(await fixture.request({ op: "wait", submission })).toBe("done");
+		expect(fixture.faux.state.callCount).toBe(before + 1);
+	} finally {
+		release.resolve();
+		observe.mockRestore();
 	}
-	await watch.stop();
 });
 
 test("Start refuses an open suggestion, Agent access off, an agent author and an unknown canvas", async () => {
