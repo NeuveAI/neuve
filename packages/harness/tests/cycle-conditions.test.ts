@@ -6,22 +6,8 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import * as BunFileSystem from "@effect/platform-bun/BunFileSystem";
-import { Effect, Layer } from "effect";
-import type { FileSystem } from "effect/FileSystem";
-import type { SqlClient } from "effect/sql/SqlClient";
-import {
-  Blobs,
-  Computations,
-  Conditions,
-  Cycles,
-  Identity,
-  JobQueue,
-  Log,
-  Proofs,
-  Store,
-  storeLocationIn,
-} from "@neuve/records-core";
+import { Effect } from "effect";
+import { Conditions, Cycles, Identity, Log, Proofs } from "@neuve/records-core";
 import { MAX_CYCLE_CONDITIONS_BYTES } from "@neuve/records-schema";
 import { checklistOf, suppliedList } from "../src/checklist.ts";
 import {
@@ -40,6 +26,7 @@ import {
   readLocalScope,
   statedScope,
 } from "../src/scope.ts";
+import { reviewCycle } from "./fixtures/review-cycle.ts";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -52,29 +39,8 @@ const LONG = `The greeting stays on one line, ${"whatever the name holds, ".repe
 const fixture = () => {
   const repository = mkdtempSync(join(tmpdir(), "neuve-conditions-"));
   roots.push(repository);
-  const git = (...args: string[]) => {
-    const result = Bun.spawnSync(["git", "-C", repository, ...args], {
-      env: {
-        ...process.env,
-        GIT_CONFIG_GLOBAL: "/dev/null",
-        GIT_CONFIG_NOSYSTEM: "1",
-      },
-    });
-    if (!result.success) throw new Error(result.stderr.toString());
-    return result.stdout.toString().trim();
-  };
-  git("init", "-q", "-b", "feature");
-  git("config", "user.email", "git@example.test");
-  git("config", "user.name", "Git User");
-  const commit = (text: string) => {
-    writeFileSync(join(repository, "file.txt"), text);
-    git("add", "file.txt");
-    git("commit", "-qm", text);
-    return git("rev-parse", "HEAD");
-  };
-  const base = commit("base");
-  const head = commit("review head");
-  const location = storeLocationIn(join(repository, ".git"));
+  const repo = reviewCycle(repository);
+  const { git, base, head, location, run } = repo;
   const stated = (
     lines: ReadonlyArray<string>,
     source: "checklist" | "request-digest" = "checklist",
@@ -116,29 +82,22 @@ const fixture = () => {
       requester: { _tag: "Unresolved" },
       frozenConfig: defaultConfig(),
     });
-  const run = <A, E>(
-    effect: Effect.Effect<
-      A,
-      E,
-      | SqlClient
-      | FileSystem
-      | Blobs.BlobStore
-      | Computations.ComputationStore
-      | JobQueue.JobQueue
-    >,
-  ) =>
-    Effect.runPromise(
-      Store.prepareForWrite.pipe(
-        Effect.andThen(effect),
-        Effect.provide(
-          Layer.mergeAll(
-            JobQueue.layer,
-            Computations.layer.pipe(Layer.provideMerge(Blobs.layer(location))),
-          ),
-        ),
-        Effect.provide(Store.layer(location, { create: true })),
-        Effect.provide(BunFileSystem.layer),
-      ),
+  const pinned = (paths: string[], branch = "feature", baseOid = base) =>
+    run(
+      Effect.gen(function* () {
+        const { cycleId } = yield* repo.readFiles(paths, {
+          branch,
+          baseOid,
+          branchTipOid: baseOid,
+        });
+        const held = yield* Conditions.inForce(cycleId);
+        const context = yield* conditionIntroductions(
+          repository,
+          location,
+          held,
+        );
+        return { cycleId, held, context };
+      }),
     );
   const events = () =>
     run(Log.history({ kind: "cycle.conditions-recorded@1", limit: 50 })).then(
@@ -147,18 +106,7 @@ const fixture = () => {
           event.kind === "cycle.conditions-recorded@1" ? [event] : [],
         ),
     );
-  return {
-    repository,
-    location,
-    base,
-    head,
-    commit,
-    git,
-    read,
-    request,
-    run,
-    events,
-  };
+  return { ...repo, read, request, events, pinned };
 };
 
 test("the checklist finder gives each line whole, and what the plan leaves out", () => {
@@ -803,7 +751,7 @@ test("a proof that names an id the branch never recorded is refused with the ids
   const record = (scopeItem: string) =>
     repo.run(
       Effect.result(
-        Proofs.recordAsCaller(storeLocationIn(join(repo.repository, ".git")), {
+        Proofs.recordAsCaller(repo.location, {
           repository: repo.repository,
           mask: (text) => text,
           override: "claude-code:conditions-test",
@@ -839,7 +787,7 @@ test("a scope item is refused on a branch with no conditions and on a detached h
   const record = () =>
     repo.run(
       Effect.result(
-        Proofs.recordAsCaller(storeLocationIn(join(repo.repository, ".git")), {
+        Proofs.recordAsCaller(repo.location, {
           repository: repo.repository,
           mask: (text) => text,
           override: "claude-code:conditions-test",
@@ -883,23 +831,19 @@ test("a plan's condition stays in force and nameable after the file it was judge
     repo
       .run(
         Effect.result(
-          Proofs.recordAsCaller(
-            storeLocationIn(join(repo.repository, ".git")),
-            {
-              repository: repo.repository,
-              mask: (text) => text,
-              override: "claude-code:conditions-test",
-              input: {
-                kind: "test-run",
-                range:
-                  range ?? `${repo.base}..${repo.git("rev-parse", "HEAD")}`,
-                claim: "The test passed.",
-                requirement: "The greeting names the caller.",
-                scopeItem,
-                text: `1 pass at ${repo.git("rev-parse", "HEAD")} ${scopeItem}`,
-              },
+          Proofs.recordAsCaller(repo.location, {
+            repository: repo.repository,
+            mask: (text) => text,
+            override: "claude-code:conditions-test",
+            input: {
+              kind: "test-run",
+              range: range ?? `${repo.base}..${repo.git("rev-parse", "HEAD")}`,
+              claim: "The test passed.",
+              requirement: "The greeting names the caller.",
+              scopeItem,
+              text: `1 pass at ${repo.git("rev-parse", "HEAD")} ${scopeItem}`,
             },
-          ),
+          }),
         ),
       )
       .then((result) =>
@@ -991,22 +935,19 @@ test("the id check reads the branch the proof's range names, not the one checked
     repo
       .run(
         Effect.result(
-          Proofs.recordAsCaller(
-            storeLocationIn(join(repo.repository, ".git")),
-            {
-              repository: repo.repository,
-              mask: (text) => text,
-              override: "claude-code:conditions-test",
-              input: {
-                kind: "test-run",
-                range,
-                claim: "The test passed.",
-                requirement: "The greeting names the caller.",
-                scopeItem: condition!.conditionId,
-                text: `1 pass ${range} ${++attempt}`,
-              },
+          Proofs.recordAsCaller(repo.location, {
+            repository: repo.repository,
+            mask: (text) => text,
+            override: "claude-code:conditions-test",
+            input: {
+              kind: "test-run",
+              range,
+              claim: "The test passed.",
+              requirement: "The greeting names the caller.",
+              scopeItem: condition!.conditionId,
+              text: `1 pass ${range} ${++attempt}`,
             },
-          ),
+          }),
         ),
       )
       .then((result) =>
@@ -1064,33 +1005,13 @@ test("a later read of an open cycle whose opening stated nothing records the pla
   await repo.run(repo.request());
   const assignment = "Local callers only.";
   writeFileSync(join(repo.repository, "part.md"), assignment);
-  const selected = await repo.run(
-    readLocalScope(repo.repository, repo.head, ["part.md"]),
-  );
-  const part = await repo.run(
-    Cycles.openOrJoinCycle(
-      {
-        baseOid: repo.head,
-        baseRef: repo.head,
-        branch: "feature",
-        branchTipOid: repo.head,
-      },
-      Identity.UNRESOLVED_ACTOR,
-      (cycleId) =>
-        keepLocalScope(
-          { location: repo.location, cycleId },
-          selected,
-          () => {},
-        ),
-      statedScope(selected),
-    ),
-  );
-  const carried = await repo.run(Conditions.inForce(part.cycleId));
+  const {
+    cycleId,
+    held: carried,
+    context,
+  } = await repo.pinned(["part.md"], "feature", repo.head);
   expect(carried.statedIn).toBe(first.cycleId);
-  expect(carried.assignedIn).toBe(part.cycleId);
-  const context = await repo.run(
-    conditionIntroductions(repo.repository, repo.location, carried),
-  );
+  expect(carried.assignedIn).toBe(cycleId);
   expect(context.introductions.get("part.md")).toBe(assignment);
   // A cycle whose opening stated lines keeps them: a later read records nothing.
   const other = fixture();
@@ -1117,22 +1038,19 @@ const branched = () => {
     repo
       .run(
         Effect.result(
-          Proofs.recordAsCaller(
-            storeLocationIn(join(repo.repository, ".git")),
-            {
-              repository: repo.repository,
-              mask: (text) => text,
-              override: "claude-code:conditions-test",
-              input: {
-                kind: "test-run",
-                range,
-                claim: "The test passed.",
-                requirement: LINE,
-                scopeItem,
-                text: `1 pass ${++attempt}`,
-              },
+          Proofs.recordAsCaller(repo.location, {
+            repository: repo.repository,
+            mask: (text) => text,
+            override: "claude-code:conditions-test",
+            input: {
+              kind: "test-run",
+              range,
+              claim: "The test passed.",
+              requirement: LINE,
+              scopeItem,
+              text: `1 pass ${++attempt}`,
             },
-          ),
+          }),
         ),
       )
       .then((result) =>
@@ -1593,7 +1511,7 @@ test("a named file whose first heading is Request digest is recorded as the requ
 // The same two sentences can describe opposite callers when just the neighbouring
 // checklist items switch places, with or without a heading between them.
 test("a pinned plan keeps each condition beside the words that qualify it", async () => {
-  const { repository, location, run, base } = fixture();
+  const { repository, pinned } = fixture();
   const command = { heading: "Command", text: "Reject an empty name." };
   const library = { heading: "Library", text: "Greet empty names as guests." };
   for (const headings of [true, false]) {
@@ -1608,28 +1526,14 @@ test("a pinned plan keeps each condition beside the words that qualify it", asyn
         .join("\n");
       const body = "## Done when\n" + details;
       writeFileSync(join(repository, "plan.md"), body);
-      const read = await run(readLocalScope(repository, base, ["plan.md"]));
-      const opened = await run(
-        Cycles.openOrJoinCycle(
-          {
-            baseOid: base,
-            baseRef: base,
-            branch: `feature-${headings}-${swap}`,
-            branchTipOid: base,
-          },
-          Identity.UNRESOLVED_ACTOR,
-          (cycleId) => keepLocalScope({ location, cycleId }, read, () => {}),
-          statedScope(read),
-        ),
+      const { held, context } = await pinned(
+        ["plan.md"],
+        `feature-${headings}-${swap}`,
       );
-      const held = await run(Conditions.inForce(opened.cycleId));
       expect(held.conditions.map((row) => row.sourceRef?.section)).toEqual(
         pair.map(({ heading }) =>
           headings ? "Done when · " + heading : "Done when",
         ),
-      );
-      const context = await run(
-        conditionIntroductions(repository, location, held),
       );
       expect(context.introductions.get("plan.md")).toBe(
         headings ? details : body,
@@ -1640,7 +1544,7 @@ test("a pinned plan keeps each condition beside the words that qualify it", asyn
 
 // Records keeps one ID per wording. The same words can apply to two different subjects.
 test("a pinned list keeps all headings for repeated conditions and exclusions", async () => {
-  const { repository, location, run, base } = fixture();
+  const { repository, pinned } = fixture();
   const repeated = (heading: string, text: string) =>
     ["Local", "Hosted"]
       .map((caller) => `## ${caller} callers\n### ${heading}\n- ${text}`)
@@ -1659,21 +1563,12 @@ test("a pinned list keeps all headings for repeated conditions and exclusions", 
     ],
   ]);
   for (const [file, text] of files) writeFileSync(join(repository, file), text);
-  const read = await run(readLocalScope(repository, base, [...files.keys()]));
-  const opened = await run(
-    Cycles.openOrJoinCycle(
-      { baseOid: base, baseRef: base, branch: "feature", branchTipOid: base },
-      Identity.UNRESOLVED_ACTOR,
-      (cycleId) => keepLocalScope({ location, cycleId }, read, () => {}),
-      statedScope(read),
-    ),
-  );
-  const held = await run(Conditions.inForce(opened.cycleId));
+  const {
+    held,
+    context: { introductions, origins },
+  } = await pinned([...files.keys()]);
   expect(held.conditions).toHaveLength(2);
   expect(held.outOfScope).toHaveLength(1);
-  const { introductions, origins } = await run(
-    conditionIntroductions(repository, location, held),
-  );
   expect(introductions).toEqual(files);
   const both =
     "Plan 1 · Local callers · Done when AND Plan 1 · Hosted callers · Done when";

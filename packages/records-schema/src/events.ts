@@ -335,6 +335,7 @@ export const MAX_SCOPE_DOCUMENTS = 20;
 
 const LocalScopePath = z.strictObject({
   path: z.string().min(1),
+  sha256: Sha256.optional(),
   namedAs: z
     .array(z.string().min(1))
     .min(1)
@@ -350,7 +351,6 @@ export const CycleLocalScopeSelected = event(
           LocalScopePath.extend({
             kind: z.literal("repository-document"),
             blob: GitOid,
-            sha256: Sha256.optional(),
           }),
           LocalScopePath.extend({
             kind: z.literal("working-file"),

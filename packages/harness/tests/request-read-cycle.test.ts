@@ -2,14 +2,9 @@ import { afterEach, expect, spyOn, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import * as BunFileSystem from "@effect/platform-bun/BunFileSystem";
-import { Deferred, Duration, Effect, Fiber, Layer, Option } from "effect";
-import type { FileSystem } from "effect/FileSystem";
-import type { SqlClient } from "effect/sql/SqlClient";
+import { Deferred, Duration, Effect, Fiber, Option } from "effect";
 import * as TestClock from "effect/testing/TestClock";
 import {
-  Blobs,
-  Computations,
   Conditions,
   Cycles,
   HumanCommands,
@@ -19,9 +14,7 @@ import {
   mintUlid,
   PublishedPackets,
   Queries,
-  Store,
   isReviewRun,
-  storeLocationIn,
 } from "@neuve/records-core";
 import { defaultConfig, PIPELINE_VERSION, runKeyFor } from "../src/config.ts";
 import { AccountStore } from "@neuve/runtime";
@@ -50,9 +43,9 @@ import {
   readLocalScope,
   readScopeOpening,
   readScopeText,
-  statedScope,
 } from "../src/scope.ts";
 import { inputOf, threeBatches } from "./publish-sections-fixtures.ts";
+import { reviewCycle } from "./fixtures/review-cycle.ts";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -63,29 +56,8 @@ afterEach(() => {
 const fixture = () => {
   const repository = mkdtempSync(join(tmpdir(), "neuve-request-cycle-"));
   roots.push(repository);
-  const git = (...args: string[]) => {
-    const result = Bun.spawnSync(["git", "-C", repository, ...args], {
-      env: {
-        ...process.env,
-        GIT_CONFIG_GLOBAL: "/dev/null",
-        GIT_CONFIG_NOSYSTEM: "1",
-      },
-    });
-    if (!result.success) throw new Error(result.stderr.toString());
-    return result.stdout.toString().trim();
-  };
-  git("init", "-q", "-b", "feature");
-  git("config", "user.email", "git@example.test");
-  git("config", "user.name", "Git User");
-  const commit = (text: string) => {
-    writeFileSync(join(repository, "file.txt"), text);
-    git("add", "file.txt");
-    git("commit", "-qm", text);
-    return git("rev-parse", "HEAD");
-  };
-  const base = commit("base");
-  const head = commit("review head");
-  const location = storeLocationIn(join(repository, ".git"));
+  const repo = reviewCycle(repository);
+  const { git, base, head, location } = repo;
   const request = (target = head, overrides: Partial<ReviewOptions> = {}) =>
     requestReview({
       repository,
@@ -99,7 +71,6 @@ const fixture = () => {
     branch = "feature",
     revision = base,
     selectScope?: Parameters<typeof Cycles.openOrJoinCycle<never, never>>[2],
-    stated?: Conditions.StatedScope,
   ) =>
     Cycles.openOrJoinCycle(
       {
@@ -110,33 +81,12 @@ const fixture = () => {
       },
       Identity.UNRESOLVED_ACTOR,
       selectScope,
-      stated,
     );
-  const run = <A, E>(
-    effect: Effect.Effect<
-      A,
-      E,
-      | SqlClient
-      | FileSystem
-      | Blobs.BlobStore
-      | Computations.ComputationStore
-      | JobQueue.JobQueue
-    >,
-  ) =>
-    Effect.runPromise(
-      Store.prepareForWrite.pipe(
-        Effect.andThen(effect),
-        Effect.provide(
-          Layer.mergeAll(
-            JobQueue.layer,
-            Computations.layer.pipe(Layer.provideMerge(Blobs.layer(location))),
-          ),
-        ),
-        Effect.provide(Store.layer(location, { create: true })),
-        Effect.provide(BunFileSystem.layer),
-      ),
-    );
-  return { repository, location, base, head, commit, git, read, request, run };
+  const readPlan = (text: string) => {
+    writeFileSync(join(repository, "plan.md"), text);
+    return repo.readFiles(["plan.md"]);
+  };
+  return { ...repo, read, readPlan, request };
 };
 
 const scopeJobs = Effect.gen(function* () {
@@ -799,31 +749,8 @@ test.each(["same", "reordered", "different"] as const)(
   },
 );
 
-const readNamedPlan = (
-  repo: ReturnType<typeof fixture>,
-  base: string,
-  file: string,
-) =>
-  repo.run(
-    Effect.gen(function* () {
-      const { repository, location } = repo;
-      const plan = yield* readLocalScope(repository, base, [file]);
-      return yield* repo.read(
-        "feature",
-        base,
-        (cycleId) => keepLocalScope({ location, cycleId }, plan, () => {}),
-        statedScope(plan),
-      );
-    }),
-  );
-
-const readPlan = (repo: ReturnType<typeof fixture>, text: string) => {
-  writeFileSync(join(repo.repository, "plan.md"), text);
-  return readNamedPlan(repo, repo.base, "plan.md");
-};
-
 // The same bytes have a Git blob ID at the base and a working-file digest after a move.
-test("moving a tracked plan without changing the range or the request shares one review", async () => {
+test("moving a tracked plan without changing the range or the request shares one review", () => {
   const repo = fixture();
   writeFileSync(
     join(repo.repository, "plan.md"),
@@ -832,88 +759,146 @@ test("moving a tracked plan without changing the range or the request shares one
   repo.git("add", "plan.md");
   const base = repo.commit("add plan");
   const head = repo.commit("greet caller");
-  const review = async (file: string) => {
-    await readNamedPlan(repo, base, file);
-    return repo.run(repo.request(head, { range: base + ".." + head }));
-  };
-  const original = await review("plan.md");
-  repo.git("mv", "plan.md", "moved.md");
-  const moved = await review("moved.md");
-  expect(moved.dedupeKey).toBe(original.dedupeKey);
-  expect(await repo.run(reviewJobs)).toHaveLength(1);
+  const review = (file: string) =>
+    repo
+      .readFiles([file], { baseOid: base })
+      .pipe(Effect.andThen(repo.request(head, { range: base + ".." + head })));
+  return repo.run(
+    Effect.gen(function* () {
+      const original = yield* review("plan.md");
+      repo.git("mv", "plan.md", "moved.md");
+      const moved = yield* review("moved.md");
+      expect(moved.dedupeKey).toBe(original.dedupeKey);
+      expect(yield* reviewJobs).toHaveLength(1);
+    }),
+  );
+});
+
+// Proof explicitly naming one branch's condition cannot satisfy another branch's ID.
+test("the same checklist with distinct proof targets keeps each review on its own cycle", () => {
+  const repo = fixture();
+  repo.git("branch", "followup");
+  return repo.run(
+    Effect.gen(function* () {
+      writeFileSync(
+        join(repo.repository, "plan.md"),
+        "## Done when\n- Print the name.",
+      );
+      for (const branch of ["feature", "followup"]) {
+        const read = yield* repo.readFiles(["plan.md"], { branch });
+        const review = yield* repo.request(repo.head, { branch });
+        expect(review.cycleId).toBe(read.cycleId);
+      }
+      expect(yield* reviewJobs).toHaveLength(2);
+    }),
+  );
+});
+
+// Records still has the checklist when it cannot keep the full document.
+test("a failed copy never substitutes an earlier checklist at the same path", () => {
+  const repo = fixture();
+  return repo.run(
+    Effect.gen(function* () {
+      const folder = join(repo.location.directory, "scope");
+      writeFileSync(folder, "Blocks the folder");
+      const changed = "## Acceptance for hosted callers\n- Print the name.";
+      yield* repo.readPlan(
+        "## Acceptance for local callers\n- Print the name.",
+      );
+      const first = yield* repo.request();
+      const next = yield* repo.readPlan(changed);
+      const second = yield* repo.request();
+      expect(second.cycleId).toBe(next.cycleId);
+      expect(second.dedupeKey).not.toBe(first.dedupeKey);
+      rmSync(folder);
+      yield* repo.readPlan(changed);
+      expect((yield* repo.request()).dedupeKey).not.toBe(second.dedupeKey);
+    }),
+  );
 });
 
 // The same assignment can qualify two different lists over the same commits.
-test("keeps the assigned list and exclusions when the next read names nothing", async () => {
+test("keeps the assigned list and exclusions when the next read names nothing", () => {
   const repo = fixture();
-  const assigned = "Check the command.\n## Out of scope\n- Web service.";
-  const assign = async (item: string) => {
-    await readPlan(repo, "## Done when\n- " + item);
-    await repo.run(repo.request());
-    const read = await readPlan(repo, assigned);
-    const review = await repo.run(repo.request());
-    expect(review.cycleId).toBe(read.cycleId);
-    return review;
-  };
-  const first = await assign("Print the name.");
-  const second = await assign("Reject blank names.");
-  expect(second.dedupeKey).not.toBe(first.dedupeKey);
-  await repo.run(repo.read());
-  const carried = await repo.run(repo.request());
-  expect(carried.cycleId).toBe(second.cycleId);
-  expect(carried.dedupeKey).toBe(second.dedupeKey);
-  expect(await repo.run(Conditions.inForce(carried.cycleId))).toMatchObject({
-    conditions: [{ text: "Reject blank names." }],
-    outOfScope: [{ text: "Web service." }],
-  });
-  expect(await repo.run(reviewJobs)).toHaveLength(4);
-  const tip = repo.commit("follow-up");
-  const direct = await repo.run(repo.request(tip));
-  expect(direct.config.localPlan).toBe(second.config.localPlan);
-  expect((await repo.run(repo.request(tip))).dedupeKey).toBe(direct.dedupeKey);
+  return repo.run(
+    Effect.gen(function* () {
+      const assigned = "Check the command.\n## Out of scope\n- Web service.";
+      const assign = (item: string) =>
+        Effect.gen(function* () {
+          yield* repo.readPlan("## Done when\n- " + item);
+          yield* repo.request();
+          const read = yield* repo.readPlan(assigned);
+          const review = yield* repo.request();
+          expect(review.cycleId).toBe(read.cycleId);
+          return review;
+        });
+      const first = yield* assign("Print the name.");
+      const second = yield* assign("Reject blank names.");
+      expect(second.dedupeKey).not.toBe(first.dedupeKey);
+      yield* repo.read();
+      const carried = yield* repo.request();
+      expect(carried.cycleId).toBe(second.cycleId);
+      expect(carried.dedupeKey).toBe(second.dedupeKey);
+      expect(yield* Conditions.inForce(carried.cycleId)).toMatchObject({
+        conditions: [{ text: "Reject blank names." }],
+        outOfScope: [{ text: "Web service." }],
+      });
+      expect(yield* reviewJobs).toHaveLength(4);
+      const tip = repo.commit("follow-up");
+      const direct = yield* repo.request(tip);
+      expect(direct.config.localPlan).toBe(second.config.localPlan);
+      expect((yield* repo.request(tip)).dedupeKey).toBe(direct.dedupeKey);
+    }),
+  );
 });
 
 // A later read can state a checklist without adding a file to the opening selection.
-test("a later checklist changes a review even with no new pinned file", async () => {
+test("a later checklist changes a review even with no new pinned file", () => {
   const repo = fixture();
-  const first = await repo.run(repo.request());
-  await repo.run(
-    Conditions.recordFirstReview({
-      cycleId: first.cycleId,
-      actor: Identity.UNRESOLVED_ACTOR,
-      conditions: [
-        { text: "Print the name.", source: "commit-text", sourceRef: null },
-      ],
+  return repo.run(
+    Effect.gen(function* () {
+      const first = yield* repo.request();
+      yield* Conditions.recordFirstReview({
+        cycleId: first.cycleId,
+        actor: Identity.UNRESOLVED_ACTOR,
+        conditions: [
+          { text: "Print the name.", source: "commit-text", sourceRef: null },
+        ],
+      });
+      const next = yield* repo.read();
+      expect((yield* repo.request()).dedupeKey).toBe(first.dedupeKey);
+      const list = "## Done when\n- Print the name.";
+      const late = yield* repo.readPlan(list);
+      expect(late.cycleId).toBe(next.cycleId);
+      const second = yield* repo.request();
+      expect(second.cycleId).toBe(late.cycleId);
+      expect(second.dedupeKey).not.toBe(first.dedupeKey);
+      yield* repo.read();
+      expect((yield* repo.request()).dedupeKey).toBe(second.dedupeKey);
+      yield* repo.readPlan(list + "\n- Reject blank names.");
+      const third = yield* repo.request();
+      expect(third.dedupeKey).not.toBe(second.dedupeKey);
+      expect(yield* reviewJobs).toHaveLength(3);
     }),
   );
-  const next = await repo.run(repo.read());
-  expect((await repo.run(repo.request())).dedupeKey).toBe(first.dedupeKey);
-  const list = "## Done when\n- Print the name.";
-  const late = await readPlan(repo, list);
-  expect(late.cycleId).toBe(next.cycleId);
-  const second = await repo.run(repo.request());
-  expect(second.cycleId).toBe(late.cycleId);
-  expect(second.dedupeKey).not.toBe(first.dedupeKey);
-  await repo.run(repo.read());
-  expect((await repo.run(repo.request())).dedupeKey).toBe(second.dedupeKey);
-  await readPlan(repo, list + "\n- Reject blank names.");
-  const third = await repo.run(repo.request());
-  expect(third.dedupeKey).not.toBe(second.dedupeKey);
-  expect(await repo.run(reviewJobs)).toHaveLength(3);
 });
 
 // A read on another branch without a plan cannot borrow this branch's requirements.
-test("an empty read joins only the review without a stated scope", async () => {
+test("an empty read joins only the review without a stated scope", () => {
   const repo = fixture();
-  await readPlan(repo, "## Done when\n- Print the name.");
-  const first = await repo.run(repo.request());
-  repo.git("switch", "-c", "followup");
-  const read = await repo.run(repo.read("followup"));
-  const second = await repo.run(repo.request());
-  expect(second.cycleId).toBe(read.cycleId);
-  expect(second.dedupeKey).not.toBe(first.dedupeKey);
-  await repo.run(repo.read("followup"));
-  expect((await repo.run(repo.request())).dedupeKey).toBe(second.dedupeKey);
+  return repo.run(
+    Effect.gen(function* () {
+      yield* repo.readPlan("## Done when\n- Print the name.");
+      const first = yield* repo.request();
+      repo.git("switch", "-c", "followup");
+      const read = yield* repo.read("followup");
+      const second = yield* repo.request();
+      expect(second.cycleId).toBe(read.cycleId);
+      expect(second.dedupeKey).not.toBe(first.dedupeKey);
+      yield* repo.read("followup");
+      expect((yield* repo.request()).dedupeKey).toBe(second.dedupeKey);
+    }),
+  );
 });
 
 test("reuses the key and queued job of a review written before plans joined the key", async () => {

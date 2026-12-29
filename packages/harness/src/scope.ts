@@ -850,6 +850,7 @@ export const keepLocalScope = (
             kind: "gap" as const,
             path: pin.path,
             namedAs: pin.namedAs,
+            sha256: pin.sha256,
             reason: "The file was read but its copy could not be kept.",
           });
         }),

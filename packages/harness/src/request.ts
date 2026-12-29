@@ -751,7 +751,8 @@ const pinnedFiles = (cycleId: string) =>
         omitted,
         sources: sources
           .map((source) => {
-            if (source.kind === "gap") return [source.kind, source.path];
+            if (source.kind === "gap")
+              return [source.kind, source.sha256 ?? source.path];
             if (source.kind === "repository-document" && !source.sha256)
               return [source.kind, source.blob];
             // Preserve the key for existing byte digests, regardless of where the bytes came from.
@@ -769,18 +770,22 @@ const localPlanIdentity = (cycleId: string, nextCycle = false) =>
     if (!held.statedIn || Conditions.isProvisional(held))
       return nextCycle ? undefined : yield* pinnedFiles(cycleId);
     const { statedIn, assignedIn = statedIn } = held;
+    // A named proof serves one recorded ID, even when two branches state the same words.
+    const ids = held.conditions.map((row) => row.conditionId).sort();
     const assignment = yield* pinnedFiles(assignedIn);
     if (held.writtenAt === "cycle-open" && assignment) {
-      if (statedIn === assignedIn) return assignment;
       // The original files preserve all headings, including repeats stored as one line.
-      const original = yield* pinnedFiles(statedIn);
-      if (original) return sha256Hex(canonicalJson({ original, assignment }));
+      const original =
+        statedIn === assignedIn ? assignment : yield* pinnedFiles(statedIn);
+      if (original)
+        return sha256Hex(canonicalJson({ ids, original, assignment }));
     }
     // A later read states its lines without pinning the file.
     const lines = (rows: Conditions.StatedScope["outOfScope"]) =>
       rows.map(({ text, sourceRef }) => [sourceRef?.section, text]);
     return sha256Hex(
       canonicalJson({
+        ids,
         assignment,
         conditions: lines(held.conditions),
         outOfScope: lines(held.outOfScope),

@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -103,7 +104,7 @@ for (const source of ["control", "count", "parameters", "file", "paths"]) {
       expect(JSON.parse(child.stdout.toString())).toEqual({
         commits: "2",
         files: "H a.ts",
-        root: repository,
+        root: realpathSync(repository),
         ignorestat: "false",
       });
     } finally {

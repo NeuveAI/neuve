@@ -1460,7 +1460,7 @@ test.each([
     const [first, next] = exclusion
       ? ["Hosted callers.", "Local callers."]
       : ["Local callers only.", "Hosted callers only."];
-    const cycles = [first, next, next, ...(stated ? [undefined] : [])];
+    const cycles = [first, next, stated ? undefined : next];
     const cites: string[] = [];
     const checks: string[][] = [];
     let id: unknown;

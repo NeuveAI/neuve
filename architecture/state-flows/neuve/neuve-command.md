@@ -37,7 +37,9 @@ flowchart TD
 
 Git identifies the base and head commits. Records compares the contents of the named files. Reordering or renaming them leaves the review in place. A tracked file keeps its Git object ID and the same content digest a working file would get. An older record with only the object ID can need one fresh review when compared with a new read.
 
-When a branch keeps an earlier checklist and supplies a new assignment, the review depends on both. A later read can add a checklist without saving a new file. In that case the recorded wording, headings, exclusions and omission counts identify the list. A review’s own inferences cannot change its identity.
+If Neuve reads a file but cannot save a copy, Records retains its digest and reports the gap. A change to the text or a successful copy on the next read gets a fresh review.
+
+Proof that names a condition belongs to its recorded ID. When branches have identical checklists with distinct IDs, each gets its own review. When a branch keeps an earlier checklist and supplies a new assignment, the review depends on both. A later read can add a checklist without saving a new file. In that case the recorded wording, headings, exclusions and omission counts identify the list along with the IDs. A review’s own inferences cannot change its identity.
 
 ```mermaid
 stateDiagram-v2
