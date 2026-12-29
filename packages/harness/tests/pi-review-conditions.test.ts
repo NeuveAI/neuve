@@ -1450,13 +1450,27 @@ const subjects = [
   "other checklist",
   "sibling condition",
   "repeated heading",
+  "legacy checklist",
+  "legacy exclusion",
+  "repeated title",
 ] as const;
+const hostedTarget: Partial<Record<(typeof subjects)[number], string>> = {
+  file: "hosted.md · Done when",
+  "repeated heading": " AND plan.md · Acceptance for hosted callers]",
+  "legacy checklist": "hosted callers · Done when",
+  "legacy exclusion": "local callers · Out of scope",
+  "repeated title": "Only for hosted callers.⏎### Done when⏎[conditions]",
+};
 test.each(subjects)(
   "a met check follows the assigned %s and reuses only the same assignment",
   async (by) => {
     const where = join(directory, `met-${by}`);
     const sibling = by === "sibling condition";
     const second = sibling || by === "other checklist";
+    const exclusion = by === "legacy exclusion";
+    const nested = by === "legacy checklist" || by === "repeated title";
+    const title = (caller: string) =>
+      by === "repeated title" ? "Assignment" : caller + " callers";
     const cites: string[] = [];
     const observed: [string, string][] = [];
     let range: { baseOid: string; headOid: string } | undefined;
@@ -1468,8 +1482,9 @@ test.each(subjects)(
       const path = (file: string) =>
         by === "directory" ? `${file}/plan.md` : `/private/${file}.md`;
       const assignment = `Check only the ${subject} callers.`;
-      const heading =
-        by === "repeated heading"
+      const heading = nested
+        ? `${title(subject)} · Done when`
+        : by === "repeated heading"
           ? "Acceptance for local callers"
           : by === "heading"
             ? `Acceptance for ${subject} callers`
@@ -1488,11 +1503,33 @@ test.each(subjects)(
         message: "Greet the caller named in the plan's file or heading.",
         configure: async (input) => {
           const records = input.records as unknown as Records;
-          const named = heading || by === "caller" || second ? "plan" : subject;
+          const named =
+            heading || by === "caller" || second || exclusion
+              ? "plan"
+              : subject;
           const plans = {
             [path(named)]: `## ${heading ?? "Done when"}\n- ${STATED[0]}`,
           };
           if (added) plans[path(named)] += "\n" + added;
+          // Only the list moves. The two descriptions and the recorded words stay fixed.
+          if (nested || exclusion) {
+            const list = exclusion
+              ? "### Out of scope\n- Changing the greeting."
+              : "### Done when\n- " + STATED[0];
+            const owner = exclusion ? (local ? "hosted" : "local") : subject;
+            const part = (caller: string) =>
+              `## ${title(caller)}\nOnly for ${caller} callers.` +
+              (caller === owner
+                ? "\n" + list
+                : by === "repeated title"
+                  ? "\n### Done when"
+                  : "");
+            plans[path(named)] = [
+              ...(exclusion ? [plans[path(named)]] : []),
+              part("local"),
+              part("hosted"),
+            ].join("\n");
+          }
           if (by === "file")
             plans[path(local ? "hosted" : "local")] =
               "## Out of scope\n- Change the help page.";
@@ -1508,6 +1545,11 @@ test.each(subjects)(
               `# ${assignment}\n## Done when\n- ${STATED[1]}`;
           }
           const stated = await pinPlans(records, origin, input, plans);
+          // Earlier scope reads recorded just the checklist heading on each line.
+          if (by === "legacy checklist")
+            stated.conditions[0]!.sourceRef!.section = "Done when";
+          if (exclusion)
+            stated.outOfScope[0]!.sourceRef!.section = "Out of scope";
           const [current] = await openOnBranch(records, origin, input, stated);
           await openOnBranch(records, cycleId, input, []);
           id ??= current;
@@ -1547,12 +1589,7 @@ test.each(subjects)(
           verify: (messages) => {
             const results = resultsOf(messages);
             // The other file's exclusion must not change the subject of D1.
-            const target =
-              by === "file"
-                ? "hosted.md · Done when"
-                : by === "repeated heading"
-                  ? " AND plan.md · Acceptance for hosted callers]"
-                  : "hosted";
+            const target = hostedTarget[by] ?? "hosted";
             return textOf(messages).includes(target)
               ? results.map(() => ({ excerpt: "", outcome: "unobserved" }))
               : results;
@@ -1587,7 +1624,7 @@ test.each(subjects)(
             ? `File ${local ? 2 : 1} · ${subject}.md · Done when`
             : by === "other checklist"
               ? "File 2 · plan.md · Done when"
-              : by === "caller" || sibling
+              : by === "caller" || sibling || exclusion
                 ? "plan.md"
                 : by === "directory"
                   ? `${subject}/plan.md`
@@ -1607,6 +1644,16 @@ test.each(subjects)(
       }
       const checks = sent("verify.claim.");
       expect(checks).toHaveLength(i === 2 ? 0 : 1);
+      if (exclusion && i !== 2) {
+        const excluded = `${local ? "hosted" : "local"} callers · Out of scope`;
+        expect(sent("frame").join("")).toContain(excluded);
+        expect(checks[0]).toContain(excluded);
+      }
+      if (by === "repeated title" && i !== 2) {
+        const placed = `Only for ${subject} callers.\n### Done when\n[conditions]`;
+        expect(sent("frame").join("")).toContain(placed);
+        expect(checks[0]).toContain(placed.replaceAll("\n", "⏎"));
+      }
       if (added && i !== 2) {
         expect(sent("frame").join("")).toContain(added);
         expect(sent("assess.").join("")).not.toContain(

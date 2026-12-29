@@ -179,6 +179,7 @@ export const settleConditions = (
   );
 
 export interface ConditionContext {
+  readonly request?: Conditions.Recorded | undefined;
   readonly introductions?: ReadonlyMap<string, string> | undefined;
   readonly origins?: readonly FrameLine[] | undefined;
 }
@@ -186,10 +187,10 @@ export interface ConditionContext {
 /** Keep a selected line's source separate from its wording. A listed row also has its recorded ID. */
 export const selectedSource = (
   recorded: Conditions.Recorded,
-  { origins = [], introductions }: ConditionContext = {},
+  { origins = [], introductions, request = recorded }: ConditionContext = {},
 ) => {
-  const qualify = sourceQualifier(recorded, undefined, introductions?.keys());
-  const stated = Conditions.isProvisional(recorded) ? [] : recorded.conditions;
+  const qualify = sourceQualifier(request, undefined, introductions?.keys());
+  const stated = Conditions.isProvisional(request) ? [] : request.conditions;
   return (text: string, id?: string) => {
     const condition = stated.find(
       (entry) =>

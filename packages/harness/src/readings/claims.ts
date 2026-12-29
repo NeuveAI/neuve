@@ -396,7 +396,6 @@ export const unavailableAttachments = (
   );
 
 interface ClaimScope extends ConditionContext {
-  readonly request?: Conditions.Recorded | undefined;
   readonly frame?: Pick<Frame, "doneWhen" | "outside"> | undefined;
 }
 

@@ -35,6 +35,7 @@ import {
   type Range,
 } from "@neuve/records-schema";
 import {
+  type ChecklistItem,
   doneWhenItems,
   isRequestDigest,
   outOfScopeItems,
@@ -1112,7 +1113,10 @@ export const conditionIntroductions = (
     const unavailable = {
       introductions: new Map<string, string>(),
       origins: [],
+      request: held,
     };
+    const conditions = [...held.conditions];
+    const outOfScope = [...held.outOfScope];
     const introductions = new Map<string, string>();
     const origins: FrameLine[] = [];
     const cycleId = held.statedIn;
@@ -1132,16 +1136,33 @@ export const conditionIntroductions = (
           ? heldLocalText({ location, cycleId }, pin.sourceId, pin.sha256)
           : gitBlobText(pin.blob, blobs.get(pin.blob));
       if (text === undefined) return unavailable;
+      // Earlier readers recorded only the checklist heading. Only a unique line in
+      // its original file can supply the missing headings without guessing.
+      const pinned = <T extends FrameLine>(
+        rows: T[],
+        items: ChecklistItem[],
+      ) => {
+        for (const [i, row] of rows.entries()) {
+          const ref = row.sourceRef;
+          if (ref?.path !== pin.path || ref.sectionId !== null) continue;
+          const matches = items.filter((item) => item.text === row.text);
+          const item = matches.length === 1 ? matches[0] : undefined;
+          if (
+            item &&
+            ref.section === item.checklist &&
+            ref.section !== item.heading
+          )
+            rows[i] = { ...row, sourceRef: { ...ref, section: item.heading } };
+        }
+        return rows.filter((row) => row.sourceRef?.path === pin.path);
+      };
+      const items = doneWhenItems(text);
+      const exclusions = outOfScopeItems(text);
       const lists = {
-        conditions: held.conditions.filter(
-          (row) => row.sourceRef?.path === pin.path,
-        ),
-        outOfScope: held.outOfScope.filter(
-          (row) => row.sourceRef?.path === pin.path,
-        ),
+        conditions: pinned(conditions, items),
+        outOfScope: pinned(outOfScope, exclusions),
       };
       // Records keeps repeated wording once. Each occurrence may name a different subject.
-      const items = doneWhenItems(text);
       for (const item of items)
         origins.push({
           text: item.text,
@@ -1149,34 +1170,42 @@ export const conditionIntroductions = (
         });
       if (
         items.length !== lists.conditions.length ||
-        outOfScopeItems(text).length !== lists.outOfScope.length
+        exclusions.length !== lists.outOfScope.length
       ) {
         introductions.set(pin.path, maskText(text.trim()));
         continue;
       }
       const rows = [...lists.conditions, ...lists.outOfScope];
       const lines = text.split("\n");
-      const context = sectionsOf("S1", text).flatMap(
-        ({ startLine, endLine, title }, i) => {
-          const part = lines.slice(startLine - 1, endLine);
-          if (suppliedList(part.join("\n"), lists)) return [];
-          // A mixed section links each qualification to the item it describes.
-          if (
-            i === 0 &&
-            title &&
-            (isRequestDigest(text) ||
-              (rows.length > 0 &&
-                rows.every((row) =>
-                  row.sourceRef?.section?.startsWith(title + " · "),
-                )))
-          )
-            return part.slice(1);
-          return part;
-        },
-      );
+      const sections = sectionsOf("S1", text);
+      const repeated =
+        new Set(sections.map((s) => s.title)).size < sections.length;
+      const context = sections.flatMap(({ startLine, endLine, title }, i) => {
+        const part = lines.slice(startLine - 1, endLine);
+        // When headings repeat, only a reference in place distinguishes the
+        // section containing the list from an empty section with the same title.
+        const label = suppliedList(part.join("\n"), lists);
+        if (label) return repeated ? [part[0]!, `[${label}]`] : [];
+        // A mixed section links each qualification to the item it describes.
+        if (
+          i === 0 &&
+          title &&
+          (isRequestDigest(text) ||
+            (rows.length > 0 &&
+              rows.every((row) =>
+                row.sourceRef?.section?.startsWith(title + " · "),
+              )))
+        )
+          return part.slice(1);
+        return part;
+      });
       introductions.set(pin.path, maskText(context.join("\n").trim()));
     }
-    return { introductions, origins };
+    return {
+      introductions,
+      origins,
+      request: { ...held, conditions, outOfScope },
+    };
   });
 
 const fetchCycleLocalScope = (

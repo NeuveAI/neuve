@@ -364,11 +364,9 @@ export const stageRun = (
           signal,
         );
         const recorded = await run(cycleConditions(ctx), signal);
-        const carried =
-          recorded.writtenAt === "cycle-open" &&
-          recorded.statedIn !== ctx.cycleId
-            ? (await readConditionContext(ctx, run, recorded, signal))
-                .introductions
+        const pinned =
+          recorded.writtenAt === "cycle-open"
+            ? await readConditionContext(ctx, run, recorded, signal)
             : undefined;
         const step = await run(
           frameStep(
@@ -376,8 +374,10 @@ export const stageRun = (
             setup.precompute,
             view,
             await candidatesOf(view, signal),
-            recorded,
-            carried,
+            { ...recorded, ...pinned?.request },
+            recorded.statedIn !== ctx.cycleId
+              ? pinned?.introductions
+              : undefined,
           ),
           signal,
         );
