@@ -72,22 +72,38 @@ function connect(port: MessagePort) {
 	const tell = (message: FromFrame) => port.postMessage(JSON.stringify(message));
 	const fail = (cause: unknown) => tell({ kind: "error", text: cause instanceof Error ? cause.message : String(cause) });
 	let archived = false;
-	/** What everyone had when the pointer, and when a key, went down, with what was changed here since, until it is lifted. */
-	const began = new Map<"pointer" | "key", Panel["state"]>();
-	// A value put back to where it began, or to what everyone has, is no longer tried, so that others' changes show.
-	// Nor is one that everyone's state cannot take now: it would come back with the value it was tried on.
+	/** The pointer's press under way. Escape gives it up, and nothing it asks for is taken until it is lifted. */
+	let press: "held" | "given up" | undefined;
+	/** What everyone had when this window began trying. */
+	let began: Panel["state"] | undefined;
+	const show = (ops: RequestedOp[]) => {
+		began = ops.length ? began ?? store.get(held) : undefined;
+		store.set(tried, ops);
+	};
 	const preview = (ops: RequestedOp[]) => {
-		const now = store.get(held);
-		// A state the ops cannot be made on, as it is from before the value was added, comes back as the same object.
-		const back = equal(applied(now, ops), now) || [...began.values()].some((state) => applied(state, ops) !== state && equal(applied(state, ops), state));
-		if (!archived) store.set(tried, back ? [] : ops);
+		if (!archived && press !== "given up") show(ops);
 	};
 	const change = (text: string, ops: RequestedOp[]) => {
-		if (archived) return;
-		tell({ kind: "change", text, ops });
-		store.set(held, (state) => applied(state, ops));
-		for (const [hand, state] of began) began.set(hand, applied(state, ops));
-		store.set(tried, []);
+		if (archived || press === "given up") return;
+		// An edit brought back to where it began is no change, though someone else may have changed the value since.
+		if (!began || ![began, store.get(shown)].every((state) => equal(applied(state, ops), state))) {
+			tell({ kind: "change", text, ops });
+			store.set(held, (state) => applied(state, ops));
+		}
+		show([]);
+	};
+	let lifting = false;
+	const lifted = () => {
+		if (!lifting) return;
+		lifting = false;
+		press = undefined;
+		// Text stays on trial until its field is left.
+		if (!document.activeElement?.matches(":read-write")) show([]);
+	};
+	/** Ends what is tried with its press or key, once all that hears the release has run and before the next one starts. */
+	const lift = () => {
+		lifting = true;
+		setTimeout(lifted);
 	};
 
 	const body = document.createElement("div");
@@ -113,10 +129,20 @@ function connect(port: MessagePort) {
 		}
 	};
 
-	addEventListener("pointerdown", ({ isPrimary }) => isPrimary && began.set("pointer", store.get(held)), true);
-	addEventListener("keydown", () => began.has("key") || began.set("key", store.get(held)), true);
-	for (const type of ["pointerup", "lostpointercapture"] as const) addEventListener(type, ({ isPrimary }) => isPrimary && began.delete("pointer"));
-	for (const type of ["keyup", "blur"]) addEventListener(type, () => began.delete("key"));
+	addEventListener("pointerdown", () => {
+		lifted();
+		press = "held";
+	}, true);
+	for (const type of ["pointerup", "lostpointercapture"] as const) addEventListener(type, ({ isPrimary }) => isPrimary && lift(), true);
+	// Another window or the menu a press opens can take its release.
+	for (const type of ["blur", "contextmenu"]) addEventListener(type, lift);
+	addEventListener("keyup", () => press || lift(), true);
+	addEventListener("keydown", ({ key, isComposing }) => {
+		lifted();
+		if (key !== "Escape" || isComposing) return;
+		press &&= "given up";
+		show([]);
+	}, true);
 	document.addEventListener("dragover", refuseLink);
 	body.addEventListener("pointerover", ({ target }) => {
 		if (target instanceof Element) tell({ kind: "part", part: target.closest<HTMLElement>("[data-part]")?.dataset.part });
@@ -145,10 +171,8 @@ function connect(port: MessagePort) {
 			else document.documentElement.setAttribute(name, value);
 		}
 		if (data.state) store.set(held, data.state);
-		// What was tried on a value now removed must not come back with it.
-		if (store.get(shown) === store.get(held)) store.set(tried, []);
 		if (data.archived !== undefined) archived = data.archived;
-		if (archived) store.set(tried, []);
+		if (archived) show([]);
 		if (data.parts) {
 			parts = data.parts;
 			place();

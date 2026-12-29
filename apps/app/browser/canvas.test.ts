@@ -193,8 +193,6 @@ describeAce("A live canvas", (use, ace) => {
 				}
 				await mouse("mouseReleased", giveUp === "Escape" ? x + 60 : x);
 				await first.text(`${size} GB`);
-				// Command, held to go to another app, is let go there. The old value can still be chosen on return.
-				await first.tab.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Meta", code: "MetaLeft", windowsVirtualKeyCode: 91 });
 				await second.tab.front();
 				await second.press("slider", "Cache size");
 				await second.key("ArrowRight");
@@ -236,7 +234,7 @@ describeAce("A live canvas", (use, ace) => {
 			const h = React.createElement;
 			const set = (key, now) => [{ path: [key], now }];
 			const builds = (now) => [{ path: ["lane", "builds"], now }];
-			return h("div", { style: { width: 318 } },
+			return h("div", { style: { display: "grid", width: 318 } },
 				state.lane && h(Slider, { label: "Builds", value: state.lane.builds, max: 8, onValueChange: (now) => preview(builds(now)), onValueCommit: (now) => change("Allowed " + now + " builds", builds(now)) }),
 				h(Segmented, { "aria-label": "Order", value: state.order, options: [{ value: "old", label: "Oldest first" }, { value: "new", label: "Newest first" }, { value: "large", label: "Largest first" }, { value: "small", label: "Smallest first" }], onValueChange: (now) => change("Put the " + now + " first", set("order", now)) }),
 				h(Switch, { "aria-label": "Paused", checked: state.paused, onCheckedChange: (now) => change("Set paused to " + now, set("paused", now)) }),
@@ -274,6 +272,14 @@ describeAce("A live canvas", (use, ace) => {
 			words.selectNodeContents(group.querySelector("[role=radio]:nth-last-of-type(1)"));
 			return words.getBoundingClientRect().bottom - group.getBoundingClientRect().bottom;
 		})()`)).toBeLessThan(0);
+		// With room to spare it is as wide as they are, though a grid stretches what is in it.
+		expect(await page.inside<number>("Lanes", `(() => {
+			const group = document.querySelector("[role=radiogroup]");
+			group.parentElement.style.width = "900px";
+			const spare = group.getBoundingClientRect().right - group.querySelector("[role=radio]:nth-last-of-type(1)").getBoundingClientRect().right;
+			group.parentElement.style.width = "318px";
+			return spare;
+		})()`)).toBeLessThan(3);
 
 		// A value removed under a held key comes back as it was, without what was tried on it. A click would let go of the key.
 		const redo = () => page.tab.evaluate(`document.querySelector("section[aria-label=Lanes] button[aria-label=Redo]").click()`);
@@ -289,21 +295,30 @@ describeAce("A live canvas", (use, ace) => {
 		await page.text("6, new, true, Ines");
 	}));
 
-	// Ace's own guard can't see into the frame, and Chrome opens the link in a tab over Ace.
-	test("what a press adds to a canvas follows its drag, and a link dropped there is refused, with Ace in front", use(async (page) => {
+	// Agents record every lift of what they draw, and try a second value beside the one a slider sets.
+	test("what a drag tries on a canvas ends with it, given up or not, and a link dropped there is refused, with Ace in front", use(async (page) => {
 		await page.press("button", "Channel other");
 		await page.rest();
-		await makeCanvas(page, ace(), `export default ({ React }) => function Board({ state, change, preview }) {
+		await makeCanvas(page, ace(), `export default ({ React, Slider }) => function Board({ state, change, preview }) {
+			const h = React.createElement;
 			const dot = (now) => [{ path: ["dots", "a"], now }];
-			return React.createElement("div", {
-				role: "group", "aria-label": "Board", style: { height: 200 },
-				onPointerDown: () => state.dots.a || change("Added a dot", dot({ x: 0 })),
-				onPointerMove: ({ buttons, clientX }) => buttons && preview(clientX > 400 ? dot() : [{ path: ["dots", "a", "x"], now: 1 }]),
-				onPointerUp: () => preview([]),
-			}, state.dots.a ? "Dot at " + state.dots.a.x : "No dot");
-		}`, "Target", { dots: {} });
+			const to = (now) => [{ path: ["dots", "a", "x"], now }];
+			const floor = (now) => [{ path: ["floor"], now }, { path: ["wave"], now: 0 }];
+			return h("div", null,
+				h("div", {
+					role: "group", "aria-label": "Board", style: { height: 200 },
+					onPointerDown: () => state.dots.a || change("Added a dot", dot({ x: 0 })),
+					onPointerMove: ({ buttons, currentTarget, nativeEvent }) => {
+						const x = Math.round((nativeEvent.offsetX - currentTarget.offsetWidth / 2) / 20);
+						if (buttons) preview(x > 5 ? dot() : to(x));
+					},
+					onPointerUp: () => state.dots.a && change("Moved the dot to " + state.dots.a.x, to(state.dots.a.x)),
+				}, state.dots.a ? "Dot at " + state.dots.a.x : "No dot"),
+				h(Slider, { label: "Floor", value: state.floor, max: 64, onValueChange: (now) => preview(floor(now)), onValueCommit: (now) => change("Set the floor to " + now, floor(now)) }),
+				h("output", null, "Wave " + state.wave));
+		}`, "Target", { dots: {}, floor: 8, wave: 1 });
 		const { x, y } = await page.find("group", "Board");
-		const mouse = (type: string, to: number) => page.tab.send("Input.dispatchMouseEvent", { type, x: to, y, button: "left", buttons: 1, clickCount: 1 });
+		const mouse = (type: string, to: number, at = y) => page.tab.send("Input.dispatchMouseEvent", { type, x: to, y: at, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1 });
 		await mouse("mousePressed", x);
 		await page.text("Dot at 0");
 		await mouse("mouseMoved", x + 20);
@@ -313,23 +328,49 @@ describeAce("A live canvas", (use, ace) => {
 		await page.text("No dot");
 		await mouse("mouseReleased", x + 200);
 		await page.text("Dot at 0");
-		// So does what somebody else adds while a key is held here. Undo and Redo stand for them.
-		const step = (name: string) => page.tab.evaluate(`document.querySelector("section[aria-label=Target] button[aria-label=${name}]").click()`);
-		await step("Undo");
-		await page.text("No dot");
-		await page.tab.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Shift", code: "ShiftLeft", windowsVirtualKeyCode: 16 });
-		await step("Redo");
-		await page.text("Dot at 0");
+		// After Escape the hand is still down, and what it does until it lifts is not wanted.
 		await mouse("mousePressed", x);
 		await mouse("mouseMoved", x + 20);
 		await page.text("Dot at 1");
-		// A move made while it is removed does not come back with it.
+		await page.key("Escape");
+		await page.text("Dot at 0");
+		await mouse("mouseMoved", x + 40);
+		await mouse("mouseReleased", x + 40);
+		await mouse("mousePressed", x);
+		await mouse("mouseMoved", x + 20);
+		await mouse("mouseReleased", x + 20);
+		await page.text("Dot at 1");
+		await page.rest();
+		expect(await changes(page)).toEqual(["Moved the dot to 1", "Added a dot", "Built it"]);
+		// Brought back to where it began, it leaves what somebody else did meanwhile. Undo and Redo stand for them.
+		const step = (name: string) => page.tab.evaluate(`document.querySelector("section[aria-label=Target] button[aria-label=${name}]").click()`);
+		await mouse("mousePressed", x + 20);
+		await mouse("mouseMoved", x + 40);
+		await page.text("Dot at 2");
+		await step("Undo");
+		await mouse("mouseMoved", x + 20);
+		await page.text("Dot at 1");
+		await mouse("mouseReleased", x + 20);
+		await page.text("Dot at 0");
+		// Nor does a drag on what they remove come back with it.
+		await mouse("mousePressed", x);
+		await mouse("mouseMoved", x + 20);
+		await page.text("Dot at 1");
 		await step("Undo");
 		await page.text("No dot");
-		await mouse("mouseMoved", x + 30);
+		await mouse("mouseReleased", x + 20);
 		await step("Redo");
 		await page.text("Dot at 0");
-		await mouse("mouseReleased", x + 30);
+		const slider = await page.find("slider", "Floor");
+		for (const giveUp of ["Escape", "back"] as const) {
+			await mouse("mousePressed", slider.x, slider.y);
+			await mouse("mouseMoved", slider.x + 60, slider.y);
+			await page.text("Wave 0");
+			if (giveUp === "Escape") await page.key("Escape");
+			else await mouse("mouseMoved", slider.x, slider.y);
+			await mouse("mouseReleased", giveUp === "Escape" ? slider.x + 60 : slider.x, slider.y);
+			await page.text("Wave 1");
+		}
 
 		const data = { items: [{ mimeType: "text/uri-list", data: new URL("/elsewhere", ace().url).href }], dragOperationsMask: 1 };
 		for (const type of ["dragEnter", "dragOver", "drop"])
