@@ -45,19 +45,19 @@ export function changePanel(panel: Panel | undefined, by: string, id: string, re
 }
 
 const parameters = Type.Object({
-	id: Type.Optional(Type.String({ description: "The canvas to change or read, from the call that made it." })),
-	version: Type.Optional(Type.String({ description: "The version of the interface you edited." })),
-	title: Type.Optional(Type.String({ description: "What the tab shows, such as \"Build queue bench\"." })),
-	source: Type.Optional(Type.String({ description: 'One plain JavaScript module, no JSX or imports: `export default ({ React, atom, useAtom }) => { const open = atom(false); return function Canvas({ state, change, preview }) { const [isOpen, setOpen] = useAtom(open); const h = React.createElement; return h("button", { onClick: () => setOpen(!isOpen) }, isOpen ? state.floor : "Floor") } }`. This React has no `useState` or `useReducer`. `state` is JSON everyone shares: keep everything a person can vary there, and compute results while drawing. Keep what one person sees, such as an open menu, in an atom made inside the exported function and outside the component. `preview(ops)` shows ops in this window while a drag or slider moves. Call `change(text, ops)` once when it ends, with text worded as `change.text` below. An op is `{ path: ["floor"], now: 24 }`; leave out `now` to remove the value. A list is replaced whole, so keep items people edit as records by id. Let people act on the drawing itself, by mouse and keyboard. Put `data-part="floor"`, a short name in plain words, on each element people may point at. The title shows above, so add no heading and no sentences, only names, values and units in sentence case at full opacity. It fills a tab 350 to 1200 pixels wide and must work in light and dark: use inline styles with `var(--foreground)`, `var(--background)`, `var(--card)`, `var(--muted)` for fills, `var(--border)`, `var(--accent)` green, `var(--warning)`, `var(--destructive)`, and `var(--agent-1)` to `var(--agent-6)` to tell series apart.' })),
-	state: Type.Optional(Type.Unsafe<Panel["state"]>({ type: "object", description: "Initial values for a new canvas." })),
+	id: Type.Optional(Type.String({ description: "The canvas to change or read." })),
+	version: Type.Optional(Type.String({ description: "The version you edited." })),
+	title: Type.Optional(Type.String({ description: "A short name for the tab." })),
+	source: Type.Optional(Type.String({ description: "One plain JavaScript module, no JSX or imports: `export default ({ React, atom, useAtom, Button, Input, Segmented, Slider, Switch }) => { const h = React.createElement; return function Canvas({ state, change, preview }) { const size = now => [{ path: ['size'], now }]; return h(Slider, { label: 'Cache size', 'data-part': 'cache size', value: state.size, max: 64, format: v => v + ' GB', onValueChange: v => preview(size(v)), onValueCommit: v => change('Set the cache size to ' + v + ' GB', size(v)) }) } }`. Use these for every control, never a bare `button`. `Segmented` picks one of `options: [{ value, label }]`. It and `Input`, for text, take `value` and `onValueChange`; pass `Input` `onBlur` to call `change`. `Switch` takes `checked` and `onCheckedChange`. Give every `Button` but the main one `variant: 'outline'`. Name each control in view or by `aria-label`. There is no `useState`. `state` is JSON everyone shares: keep all a person can vary there and compute results while drawing. Keep what one person sees, such as a selection, in an `atom` made outside the component. `preview` shows ops in this window; `change` records them, once per action. Omit `now` to remove a value. A list is replaced whole, so keep editable items as records by id. Draw the rest in SVG or divs, and let people act on it by mouse and keyboard. Put `data-part`, a short plain name, on what people may point at. The title shows above: add no heading or sentences, only names, values and units, at full opacity. Fit 350 to 1200 pixels wide. For light and dark, style inline, never by class, with `var()` of `--foreground`, `--muted` for fills, `--border`, `--accent` (green), `--warning`, `--destructive`, and `--agent-1` to `--agent-6` for series." })),
+	state: Type.Optional(Type.Unsafe<Panel["state"]>({ type: "object", description: "A new canvas's values." })),
 	change: Type.Optional(Type.Object({
-		text: Type.String({ description: 'The item and its new value in the past tense, such as "Moved the floor to 24 GB".' }),
+		text: Type.String({ description: "The item and its new value in the past tense, as in the example." }),
 		ops: Type.Optional(Type.Array(Type.Object({
 			path: Type.Array(Type.String(), { description: "Keys to the value." }),
 			now: Type.Optional(Type.Unsafe<JSONType>({ description: "The new value." })),
-		}, { additionalProperties: false }), { description: "The values to set, in order." })),
-		part: Type.Optional(Type.String({ description: "The data-part this change is about. Your pointer shows there." })),
-	}, { additionalProperties: false, description: "Listed under your name once it sets a value or replaces the interface." })),
+		}, { additionalProperties: false }), { description: "The values to set." })),
+		part: Type.Optional(Type.String({ description: "The data-part changed. Your pointer shows there." })),
+	}, { additionalProperties: false, description: "Listed under your name." })),
 }, { additionalProperties: false });
 
 /** What an agent is told of a canvas. `seen` is what it now knows of the interface; a value change, which shows it none, names no version. */
@@ -79,7 +79,7 @@ export function canvasTool(point: (author: string, panel: string, part: string) 
 		name: "neuve-panels",
 		tools: [defineTool({
 			name: CANVAS_TOOL,
-			description: "Build a live canvas: a small interactive interface beside this chat where people and you change the same values. Use it when someone asks to see, try or play with how something behaves, or to explore an interface idea, instead of describing it or writing an HTML file. Not for questions about the code or changes to the project. Send title, source and state to create, id alone to read, or id and change to set values. To replace the interface, read it first, then send id, its version, the edited source and change.text. In replies, use its title.",
+			description: "Build a live canvas: a small interface beside this chat where people and you change the same values. Use it when someone asks to see, try or play with how something behaves, or to explore an interface idea, instead of describing it or writing an HTML file. Not for questions about the code or changes to the project. Send title, source and state to create, id alone to read, or id and change to set values. To replace the interface, read it first, then send id, its version, the edited source and change.text. In replies, use its title.",
 			parameters,
 			async execute({ id, version, title, source, state, change }, api, context) {
 				const chat = api.conversationId;
