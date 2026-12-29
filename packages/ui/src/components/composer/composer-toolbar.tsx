@@ -141,6 +141,9 @@ function ComposerToolbar({ className, disabled, value, onAction }: Props) {
 				"scroll-fade scrollbar-none w-full min-w-0 py-0.5 -my-0.5 [--focus-offset:-2px]",
 				className,
 			)}
+			onWheel={(event) => {
+				if (!event.deltaX) event.currentTarget.scrollLeft += event.deltaY;
+			}}
 		>
 			<Toolbar
 				aria-label="Composer tools"
