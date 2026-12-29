@@ -390,7 +390,7 @@ export function CommentComposer(
 			{error && <p role="alert" className="px-1 pb-1.5 text-xs leading-4 text-destructive">{error}</p>}
 			<div className="flex items-center justify-end gap-1.5">
 				<Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => setClosing(true)}>Cancel</Button>
-				<Button size="sm" aria-disabled={empty || busy || undefined} className="aria-disabled:opacity-50" onClick={() => void submit()}>
+				<Button size="sm" aria-disabled={empty || busy || undefined} onClick={() => void submit()}>
 					{action}
 				</Button>
 			</div>

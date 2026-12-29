@@ -1,5 +1,6 @@
 import type { ComponentPropsWithRef, ReactNode } from "react";
 
+import { controlHeight } from "../../lib/control-height";
 import { cn } from "../../lib/utils";
 
 /**
@@ -22,8 +23,10 @@ export const CARD = {
 /** A card's head with its border, the height of a card that has nothing under its head. */
 export const CARD_HEAD = CARD.border * 2 + CARD.headPadY * 2 + CARD.titleLine + CARD.metaGap + CARD.metaLine;
 
-/** A footer holding one row of small buttons, with its divider. */
-export const CARD_FOOTER = CARD.border + CARD.footPadY * 2 + 24;
+/** The height of a footer holding one row of small buttons, with its divider. */
+export function cardFooterHeight() {
+	return CARD.border + CARD.footPadY * 2 + controlHeight(24);
+}
 
 /**
  * The shell of a card that asks a person for something: a question, a review, a plan to approve.

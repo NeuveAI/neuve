@@ -287,8 +287,8 @@ function CreatePr({ creating, onCreate, onDraft }: {
 			variant="ghost"
 			size="sm"
 			className="-mx-2 w-[calc(100%+1rem)]"
-			primaryClassName="min-w-0 flex-1 justify-start gap-2 px-2 font-normal disabled:opacity-100"
-			triggerClassName="text-muted-foreground disabled:opacity-100"
+			primaryClassName="min-w-0 flex-1 justify-start gap-2 px-2 font-normal"
+			triggerClassName="text-muted-foreground"
 			contentClassName="inline-[max-content]"
 			disabled={creating || !onCreate}
 			onClick={onCreate}

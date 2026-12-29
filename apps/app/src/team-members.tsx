@@ -259,7 +259,7 @@ export function InviteTeammate({ channel, opener, onClose }: {
 				<Button
 					focusableWhenDisabled
 					variant={adding ? "default" : "destructive"}
-					className="max-w-full data-disabled:opacity-50"
+					className="max-w-full"
 					disabled={!!busy}
 					onClick={() => void confirm(change)}
 				>

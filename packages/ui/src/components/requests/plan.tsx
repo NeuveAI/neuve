@@ -4,7 +4,7 @@ import { useLocalAtom } from "../../hooks/use-local-atom";
 import type { PlanCardView } from "../../types";
 import { Button } from "../../ui/button";
 
-import { CARD, CARD_FOOTER, CARD_HEAD, RequestCard, RequestCardFooter, RequestCardHead, StatePill } from "./card";
+import { CARD, CARD_HEAD, cardFooterHeight, RequestCard, RequestCardFooter, RequestCardHead, StatePill } from "./card";
 
 /** What the plan card's controls do; the app provides them around the timeline. */
 type PlanActions = {
@@ -37,7 +37,7 @@ export function PlanBadge({ state }: { state: PlanCardView["state"] }) {
 
 /** The card's height: its head, less the line under the title when it has none, and its footer. */
 export function planCardHeight(view: PlanCardView) {
-	return CARD_HEAD - (view.meta === undefined ? CARD.metaGap + CARD.metaLine : 0) + CARD_FOOTER;
+	return CARD_HEAD - (view.meta === undefined ? CARD.metaGap + CARD.metaLine : 0) + cardFooterHeight();
 }
 
 export function planCardWidth(available: number) {
@@ -73,11 +73,11 @@ export function PlanCard({ view, width }: { view: PlanCardView; width: number })
 				{action && (
 					<Button
 						size="sm"
-						className="aria-disabled:opacity-50"
-						aria-disabled={!allowed || approving || undefined}
-						title={allowed ? undefined : NOT_ALLOWED_TO_APPROVE}
+						unavailable={allowed ? null : NOT_ALLOWED_TO_APPROVE}
+						disabled={approving}
+						focusableWhenDisabled
 						onClick={() => {
-							if (!actions || !allowed || approving) return;
+							if (!actions) return;
 							setApproving(true);
 							void actions.approve(view.plan, view.hash).finally(() => setApproving(false));
 						}}

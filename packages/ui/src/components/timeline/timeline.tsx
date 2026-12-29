@@ -40,6 +40,7 @@ import { iconFor } from "../../lib/tool-icon";
 import { agentColor, agentLabel } from "../../lib/agent";
 import { reviewPath, useReviewOpen } from "../../lib/review-link";
 import { recordTime } from "../../lib/time";
+import { controlHeight, touchScreen } from "../../lib/control-height";
 import { cn } from "../../lib/utils";
 import {
 	type AgentTurn,
@@ -121,7 +122,8 @@ let ids = new WeakMap<Block, string>();
 let seq = 0;
 /** How far the floating toolbar overlaps the top edge of the message bubble. */
 const OVERLAP = 10;
-const TOOLBAR_HEIGHT = 30;
+/** The space a message's buttons have around them in their bar, with its border. */
+const TOOLBAR_FRAME = 6;
 /** Sticky top offset for long Ace turns — matches the avatar's `sticky top-3`. */
 const STICKY_TOP = 12;
 const VIEWPORT_PAD = 8;
@@ -198,6 +200,7 @@ function FloatingToolbar(
 		onOpenChange,
 		sticky,
 		width,
+		tall,
 	}: {
 		align: "left" | "right";
 		actions?: MessageToolbarProps["actions"];
@@ -207,6 +210,8 @@ function FloatingToolbar(
 		onOpenChange?: (open: boolean) => void;
 		sticky?: boolean;
 		width: number;
+		/** The height of the message it is for. */
+		tall: number;
 	},
 ) {
 	let frame = useRef<HTMLDivElement | null>(null);
@@ -252,9 +257,15 @@ function FloatingToolbar(
 	}, [align, sticky, width]);
 
 	let right = align === "right";
+	let height = TOOLBAR_FRAME + controlHeight(24);
+	// A finger's bar is too tall to fit above its message, where the row would cut it off, and would hide a
+	// short message it lay over. So it goes over the end of a reply, or in the space kept beside a message,
+	// raised where the message is lower than it so that it ends with the row.
+	let finger = !!touchScreen()?.matches;
+	let rise = finger ? Math.min(0, tall + CONTENT_GAP - height) : 0;
 	let transform = [
 		shift ? `translateX(${shift}px)` : "",
-		sticky ? `translateY(calc(-100% + ${OVERLAP}px))` : "",
+		sticky && !finger ? `translateY(calc(-100% + ${OVERLAP}px))` : "",
 	].filter(Boolean).join(" ") || undefined;
 
 	return (
@@ -268,13 +279,16 @@ function FloatingToolbar(
 			)}
 			style={{
 				inlineSize: width,
-				[right ? "insetInlineEnd" : "insetInlineStart"]: -OFFSET,
+				[right ? "insetInlineEnd" : "insetInlineStart"]: !finger ? -OFFSET : sticky ? 0 : -height - 2,
 				...(sticky
 					? {
-						blockSize: TOOLBAR_HEIGHT,
-						marginBlockEnd: -TOOLBAR_HEIGHT,
-						top: STICKY_TOP + TOOLBAR_HEIGHT - OVERLAP,
+						blockSize: height,
+						marginBlockStart: rise,
+						marginBlockEnd: -height - rise,
+						top: finger ? STICKY_TOP : STICKY_TOP + height - OVERLAP,
 					}
+					: finger
+					? { top: rise }
 					: { bottom: `calc(100% - ${OVERLAP}px)` }),
 			}}
 		>
@@ -794,7 +808,7 @@ type Unsent = "pending" | "failed";
 
 type GroupState = ReturnType<typeof frame>;
 type GroupRender = { props: GroupProps; state: GroupState };
-type RowToolbar = (id: string, fit: number, sticky?: boolean) => ReactNode;
+type RowToolbar = (id: string, fit: number, tall: number, sticky?: boolean) => ReactNode;
 
 function GroupView(props: GroupProps) {
 	let { turn, onRowEnter, onRowLeave, editable, onToolbarAction, onOpenChange } = props;
@@ -812,7 +826,7 @@ function GroupView(props: GroupProps) {
 			if (id) onRowEnter(id);
 		})
 		: undefined;
-	let toolbar = (id: string, fit: number, sticky?: boolean) => {
+	let toolbar: RowToolbar = (id, fit, tall, sticky) => {
 		if (active !== id) return false;
 		let actions = typeof props.actions === "function" ? props.actions(id) : props.actions;
 		let canEdit = own && !!editable?.has(id);
@@ -827,6 +841,7 @@ function GroupView(props: GroupProps) {
 				canEdit={canEdit}
 				sticky={sticky}
 				width={fit}
+				tall={tall}
 				onAction={(action) => onToolbarAction?.(id, action)}
 				onOpenChange={onOpenChange}
 			/>
@@ -1025,7 +1040,12 @@ function GroupTurn({ props, state, toolbar }: GroupRender & { toolbar: RowToolba
 						data-message-id={turn.final.uid}
 						className="group/final relative"
 					>
-						{toolbar(turn.final.uid, content, true)}
+						{toolbar(
+							turn.final.uid,
+							content,
+							measureRow(blocks.get(turn.final.uid) || [], content - BUBBLE_PAD_X * 2).height + BUBBLE_PAD_Y * 2,
+							true,
+						)}
 						<div className="flex flex-col" style={{ gap: REACTION_GAP }}>
 							<div
 								className="rounded-2xl bg-muted"
@@ -1141,7 +1161,7 @@ function GroupRows({ props, state, toolbar }: GroupRender & { toolbar: RowToolba
 							maxInlineSize: isBubble ? "100%" : undefined,
 						}}
 					>
-						{toolbar(uid, wide)}
+						{toolbar(uid, wide, measureRow(b, inner).height + (isBubble ? BUBBLE_PAD_Y * 2 : 0))}
 						<div
 							className={cn(
 								"relative rounded-2xl",

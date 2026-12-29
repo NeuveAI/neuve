@@ -2,16 +2,21 @@ import { createContext, use } from "react";
 
 import { IconCanvas } from "../../icons";
 import type { CanvasCardView } from "../../types";
+import { controlHeight } from "../../lib/control-height";
 import { Button } from "../../ui/button";
 
-import { CARD_HEAD, RequestCard, RequestCardHead } from "./card";
+import { CARD, CARD_HEAD, RequestCard, RequestCardHead } from "./card";
 import { planCardWidth } from "./plan";
 
 const CanvasOpenContext = createContext<((canvas: string) => void) | null>(null);
 /** Provides what a canvas's card does when it is opened. */
 export const CanvasOpenProvider = CanvasOpenContext.Provider;
 
-export const canvasCardHeight = CARD_HEAD;
+/** The card's height: its head, higher where the button beside its two lines is. */
+export function canvasCardHeight() {
+	const lines = CARD.titleLine + CARD.metaGap + CARD.metaLine;
+	return CARD_HEAD - lines + Math.max(lines, controlHeight(24));
+}
 
 /** A live canvas the chat's agent made: its title, who made it and when, and the way into it. */
 export function CanvasCard({ view, width }: { view: CanvasCardView; width: number }) {
@@ -20,7 +25,7 @@ export function CanvasCard({ view, width }: { view: CanvasCardView; width: numbe
 		<RequestCard
 			aria-label={view.title}
 			className="overflow-hidden"
-			style={{ inlineSize: planCardWidth(width), blockSize: canvasCardHeight }}
+			style={{ inlineSize: planCardWidth(width), blockSize: canvasCardHeight() }}
 		>
 			<RequestCardHead
 				title={
