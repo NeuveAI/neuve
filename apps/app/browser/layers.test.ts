@@ -123,6 +123,35 @@ describeAce("Ace's layers", (use, ace) => {
 		await page.find("button", "Dark skin tone");
 	}));
 
+	// A dialog removed from under the pointer sends no leave, without which React reports no enter for the message below.
+	test("a message shows its buttons once Escape closes a dialog over it, and keeps them beside its text", use(async (page) => {
+		// Tall enough to show the channel from its first message.
+		await page.size(2 * HEIGHT);
+		await page.press("button", "Channel other");
+		await page.find("StaticText", "Picture");
+		await page.rest();
+		/** For each message with buttons, whether it holds this text. */
+		const shown = (text: string) => page.tab.evaluate<boolean[]>(`[...document.querySelectorAll("[data-message-toolbar]")].map((bar) => bar.closest("[data-message-id]").textContent.includes("${text}"))`);
+		// The first and the last message of one group, and an agent's.
+		for (const text of ["Picture", " Question 1", "Answer 1"]) {
+			const { x, y } = await page.find("StaticText", text);
+			await page.hover("StaticText", " Question 1");
+			await page.press("button", "More");
+			await page.press("menuitem", "Delete");
+			await page.find("button", "Delete message");
+			await page.moveTo(x, y);
+			await page.key("Escape");
+			await page.gone("dialog");
+			await page.rest();
+			await page.moveTo(x + 3, y + 1);
+			await page.rest();
+			expect(await shown(text)).toEqual([true]);
+			await page.moveTo(x + 500, y);
+			await page.rest();
+			expect(await shown(text)).toEqual([true]);
+		}
+	}));
+
 	test("a second right-click leaves the keyboard with the open menu", use(async (page) => {
 		const row = await page.find("button", "Channel other");
 		for (let press = 0; press < 2; press++) {

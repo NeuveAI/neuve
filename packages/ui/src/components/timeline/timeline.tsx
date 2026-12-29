@@ -800,12 +800,15 @@ function GroupView(props: GroupProps) {
 	let { turn, onRowEnter, onRowLeave, editable, onToolbarAction, onOpenChange } = props;
 	let state = frame(props);
 	let { uid, active, own, mine } = state;
+	// React misses an enter when what lay over the message was removed, so this hears every move onto something in the group.
 	let enter = uid && onRowEnter
 		? ((e: MouseEvent<HTMLElement>) => {
 			let target = e.target;
 			let node = target instanceof Element
 				? target.closest<HTMLElement>("[data-message-id]")
 				: null;
+			// Between two messages, the last one entered keeps its toolbar.
+			if (!node && e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget)) return;
 			onRowEnter(node?.dataset.messageId || uid);
 		})
 		: undefined;
@@ -835,7 +838,7 @@ function GroupView(props: GroupProps) {
 			data-hover-message-id={uid}
 			className={cn("flex h-full", mine && "flex-row-reverse")}
 			style={{ gap: AVATAR_GAP, paddingInline: PAD }}
-			onMouseEnter={enter}
+			onMouseOver={enter}
 			onMouseLeave={onRowLeave}
 		>
 			<GroupAvatar props={props} state={state} />
@@ -988,7 +991,6 @@ function GroupTurn({ props, state, toolbar }: GroupRender & { toolbar: RowToolba
 		openGroups,
 		onToggleWorking,
 		onToggleGroup,
-		onRowEnter,
 		currentUser,
 		onReact,
 		onOpenChange,
@@ -1021,7 +1023,6 @@ function GroupTurn({ props, state, toolbar }: GroupRender & { toolbar: RowToolba
 					<div
 						data-message-id={turn.final.uid}
 						className="group/final relative"
-						onMouseEnter={onRowEnter && (() => onRowEnter(turn.final!.uid))}
 					>
 						{toolbar(turn.final.uid, content, true)}
 						<div className="flex flex-col" style={{ gap: REACTION_GAP }}>
@@ -1077,7 +1078,6 @@ function GroupRows({ props, state, toolbar }: GroupRender & { toolbar: RowToolba
 		unsent,
 		mentioned,
 		target,
-		onRowEnter,
 		currentUser,
 		onReact,
 		onOpenChange,
@@ -1139,7 +1139,6 @@ function GroupRows({ props, state, toolbar }: GroupRender & { toolbar: RowToolba
 							inlineSize: isBubble ? wide : undefined,
 							maxInlineSize: isBubble ? "100%" : undefined,
 						}}
-						onMouseEnter={onRowEnter && (() => onRowEnter(uid))}
 					>
 						{toolbar(uid, wide)}
 						<div
