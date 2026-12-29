@@ -795,6 +795,15 @@ test("the same checklist with distinct proof targets keeps each review on its ow
         failure: { message: expect.stringContaining("pass --branch") },
       });
       expect(yield* reviewJobs).toHaveLength(2);
+      // Once both tips advance, the same commit no longer identifies either branch.
+      const later = repo.commit("advance both tips");
+      for (const branch of ["feature", "followup"])
+        repo.git("branch", "-f", branch, later);
+      repo.git("switch", "--detach", repo.head);
+      const unnamed = yield* repo.request();
+      expect(unnamed.openedCycle).toBe(true);
+      expect((yield* repo.request()).dedupeKey).toBe(unnamed.dedupeKey);
+      expect(yield* reviewJobs).toHaveLength(3);
     }),
   );
 });

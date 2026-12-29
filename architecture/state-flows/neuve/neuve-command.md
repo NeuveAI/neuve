@@ -43,7 +43,7 @@ Proof that names a condition belongs to its recorded ID. Branches with distinct 
 
 Binding the Git range fixes which earlier conditions the queued review receives. A worker finishing another review later can inform new requests and proof on the branch. It cannot change a queued request. A review’s own answer also leaves its original request unchanged. A later read that carries that answer can still join the same job.
 
-If several branches end at the head and none is checked out, a single review bound to the range can be rejoined. Otherwise Neuve asks for `--branch` before queuing any work.
+If several branches end at the head and none is checked out, Neuve rejoins a single bound review or asks for `--branch`. When no branch ends at the head, an unnamed request uses the range without a branch’s plan. Name a branch that contains the head to review its scope.
 
 When a branch keeps an earlier checklist and supplies a new assignment, the review depends on both. A later read can add a checklist without saving a new file. In that case the recorded wording, headings, exclusions and omission counts identify the list along with the IDs.
 

@@ -834,7 +834,7 @@ const selectReviewCycle = (range: Range, target: ReviewBranch | undefined) =>
     const read =
       branch === undefined ? undefined : yield* Cycles.branchReadCycle(branch);
     const bound =
-      branch === undefined
+      !target || (sharedTips && branch === undefined)
         ? boundCycles[0]
         : read && boundCycles.includes(read.cycleId)
           ? read.cycleId
