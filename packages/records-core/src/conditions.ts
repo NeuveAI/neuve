@@ -557,6 +557,12 @@ export const inForce = (
     } satisfies InForce;
   });
 
+/** Admission and Frame use the same inputs even after the review records its answer. */
+export const atRequest = (cycleId: string, held: InForce) =>
+  held.statedIn === cycleId && isProvisional(held)
+    ? inForce(cycleId, true)
+    : Effect.succeed(held);
+
 /**
  * The conditions in force on a branch now: those in force for its newest cycle. It is what a proof
  * recorded on the branch may name and what the branch's next review judges, read by one rule.

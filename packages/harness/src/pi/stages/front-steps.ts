@@ -1,4 +1,4 @@
-import { sha256Hex } from "@neuve/records-core";
+import { Conditions, sha256Hex } from "@neuve/records-core";
 import { Effect } from "effect";
 import { turnLimitFor } from "../../config.ts";
 import {
@@ -45,7 +45,6 @@ import { statedFrameScope } from "../../scope.ts";
 import { erased, type AgentResult, type AgentStep } from "./agent.ts";
 import {
   inferredEarlier,
-  inferredHere,
   qualifiedRows,
   type ConditionContext,
   type ReviewConditions,
@@ -72,12 +71,10 @@ export const frameStep = (
       recorded !== undefined && inferredEarlier(ctx.cycleId, recorded);
     const earlier = recorded?.offered ?? [];
     const held = provisional ? [] : (recorded?.conditions ?? []);
-    // Given to Frame in its task: every list in force but the one this cycle's own first review
-    // inferred, so that review's Frame is reused.
     const atOpening =
       recorded !== undefined &&
       held.length > 0 &&
-      !inferredHere(ctx.cycleId, recorded);
+      !Conditions.isProvisional(recorded);
     const snapshot =
       atOpening && view.snapshot
         ? statedFrameScope(view.snapshot, recorded)

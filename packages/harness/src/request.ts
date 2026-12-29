@@ -64,7 +64,6 @@ import {
   type StubSettings,
   type ReadingsConfig,
 } from "./config.ts";
-import { reviewInputConditions } from "./conditions.ts";
 import { DEFAULT_READING_BOUNDS } from "./reading-groups.ts";
 import { READING_RECIPE_SCOPE_AND_TESTS } from "./readings/plan.ts";
 import { z } from "zod";
@@ -779,7 +778,7 @@ const localPlanIdentity = (cycleId: string, nextCycle = false) =>
           : assignment;
       const opened = nextCycle
         ? held
-        : yield* reviewInputConditions(cycleId, held);
+        : yield* Conditions.atRequest(cycleId, held);
       const plan = identity(opened);
       return opened === held ? { plan } : { plan, inferred: identity(held) };
     }
@@ -816,15 +815,23 @@ type ReviewBranch = {
   readonly sharedTips?: readonly string[];
 };
 
+const branchRequired = (tips: readonly string[]) =>
+  Effect.fail(
+    new Error(
+      `${formatBranchNames(tips, "conjunction")} end at this review's head, so pass --branch <name> with the branch to review.`,
+    ),
+  );
+
 const selectReviewCycle = (range: Range, target: ReviewBranch | undefined) =>
   Effect.gen(function* () {
     const boundCycles = yield* Cycles.boundToRange(range);
+    const { branch, sharedTips } = target ?? {};
+    if (sharedTips && branch === undefined && boundCycles.length !== 1)
+      return yield* branchRequired(sharedTips);
     const read =
-      target?.branch === undefined
-        ? undefined
-        : yield* Cycles.branchReadCycle(target.branch);
+      branch === undefined ? undefined : yield* Cycles.branchReadCycle(branch);
     const bound =
-      target?.branch === undefined
+      branch === undefined
         ? boundCycles[0]
         : read && boundCycles.includes(read.cycleId)
           ? read.cycleId
@@ -846,23 +853,16 @@ const selectReviewCycle = (range: Range, target: ReviewBranch | undefined) =>
     }
     if (read?.open)
       return { cycle: { cycleId: read.cycleId, bound: false }, plan };
-    if (target?.sharedTips !== undefined) {
-      if (target.branch !== undefined) {
-        const other = yield* Effect.findFirst(
-          target.sharedTips.filter((tip) => tip !== target.branch),
-          (tip) =>
-            Effect.map(
-              Cycles.branchReadCycle(tip),
-              (cycle) => cycle?.open ?? false,
-            ),
-        );
-        if (Option.isNone(other)) return { cycle: undefined, plan };
-      }
-      return yield* Effect.fail(
-        new Error(
-          `${formatBranchNames(target.sharedTips, "conjunction")} end at this review's head, so pass --branch <name> with the branch to review.`,
-        ),
+    if (sharedTips) {
+      const other = yield* Effect.findFirst(
+        sharedTips.filter((tip) => tip !== branch),
+        (tip) =>
+          Effect.map(
+            Cycles.branchReadCycle(tip),
+            (cycle) => cycle?.open ?? false,
+          ),
       );
+      if (Option.isSome(other)) return yield* branchRequired(sharedTips);
     }
     return { cycle: undefined, plan };
   });

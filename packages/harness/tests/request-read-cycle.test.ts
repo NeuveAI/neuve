@@ -789,6 +789,11 @@ test("the same checklist with distinct proof targets keeps each review on its ow
         const review = yield* repo.request(repo.head, { branch });
         expect(review.cycleId).toBe(read.cycleId);
       }
+      // With neither branch checked out, registration order cannot choose whose proof to use.
+      repo.git("switch", "--detach", repo.head);
+      expect(yield* Effect.result(repo.request())).toMatchObject({
+        failure: { message: expect.stringContaining("pass --branch") },
+      });
       expect(yield* reviewJobs).toHaveLength(2);
     }),
   );
