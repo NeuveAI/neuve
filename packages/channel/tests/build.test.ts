@@ -3673,6 +3673,35 @@ test("a say mention steers each distinct plan agent as the person without announ
 	expect(run.runs.filter(value => value.chat === chat)).toHaveLength(before);
 });
 
+// Only messages posted to the thread should replace the channel's latest announcement.
+test("a mentioned plan agent announces its reply but neither its subagent task nor a Neuve note", async () => {
+	const run = await setup();
+	const { fixture, watch, said } = run;
+	const { chat, agent } = await startBuild(run);
+	const conversation = (await run.harness.conversation(chat as ConversationId, context))!;
+	const note = "[Neuve system note] Check @reviewer before answering.";
+	said.length = 0;
+	fixture.script(
+		tool("subagent", { task: "Check the queue for @reviewer." }, "check-queue"),
+		async () => {
+			await fixture.channel.submitInput(conversation, { type: "input", whenBusy: "steer", content: note }, context);
+			return fauxAssistantMessage("The queue is clear.");
+		},
+		request => {
+			expect(request.messages.findLast(message => message.role === "user")?.content).toBe(note);
+			return fauxAssistantMessage("I checked the queue.");
+		},
+	);
+	await fixture.request({ op: "say", author: OWNER, agents: [chat], text: "Check the queue." });
+	const message = await watch.until("message", event => event.text === "Check the queue.");
+	expect(await agent.until("result", event => event.call === "check-queue")).toMatchObject({ text: "The queue is clear.", error: false });
+	const reply = await watch.until("message", event => event.text === "I checked the queue.");
+	expect(said).toEqual([
+		{ chat: message.chat, at: message.at, author: OWNER },
+		{ chat: reply.chat, at: reply.at, author: `agent@${chat}` },
+	]);
+});
+
 // A stopped build can look active while its agent stays asleep or a later Stop reuses the old note.
 test("a mention wakes a stopped plan and a second Stop writes its own note", async () => {
 	const joined = Promise.withResolvers<void>();

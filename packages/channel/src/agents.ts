@@ -36,6 +36,8 @@ const subagentArguments = toolArguments("subagent", z.strictObject({
 	model: SubagentModel.optional(),
 }), { model: "a model in provider/model-id form named by the owner's latest message, or omit model to use the channel's selection" }, { coerce: true });
 
+export const SUBAGENT_REQUEST_PREFIX = "subagent:";
+
 /**
  * A subagent works in a child chat owned by this tool call's task, so stopping or killing the parent
  * reaches the child. The child stays in the channel afterwards for people to read or continue.
@@ -83,7 +85,7 @@ export const subagent = (
 					const request = {
 						type: "input",
 						content: room.content(author, args.task),
-						requestId: `subagent:${api.taskId}`,
+						requestId: `${SUBAGENT_REQUEST_PREFIX}${api.taskId}`,
 					} as const;
 					const submission = await submitInput(handle, request, context);
 					const settled = await submission.wait(context);

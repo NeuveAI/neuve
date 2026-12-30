@@ -56,7 +56,7 @@ import { type ExecutionEnv, FileError, getOrThrow } from "@earendil-works/pi-dur
 import { FileReadError, readThrough } from "./workspace";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
 
-import { type Directory, messaging, subagent } from "./agents";
+import { type Directory, messaging, subagent, SUBAGENT_REQUEST_PREFIX } from "./agents";
 import { type Browser, browser } from "./browser";
 import { Builds, BuildsDoc, buildSummary, buildTools, isMentionSubmission, isWorkMessageSubmission, MentionStopping, waitForBrief, workLog, type BuildHost, type BuildsState, type Mention } from "./build";
 import {
@@ -592,8 +592,9 @@ export class Channel {
 				const submission = change.value;
 				const workMessage = isWorkMessageSubmission(submission);
 				const mention = isMentionSubmission(submission);
+				const subagentTask = submission.type === "input" && submission.requestId?.startsWith(SUBAGENT_REQUEST_PREFIX);
 				if (workMessage) handoffs.buildSteer(submission);
-				if (submission.entry !== undefined && (workMessage || mention || channel.#builds.isBrief(submission))) {
+				if (submission.entry !== undefined && (workMessage || mention || subagentTask || channel.#builds.isBrief(submission))) {
 					unannouncedEntries.add(submission.entry);
 				}
 				channel.#builds.postedMention(submission);
@@ -2115,7 +2116,7 @@ export class Channel {
 	}
 
 	#said(entry: EntryRecord, suppressMentions = false): void {
-		const human = room.human(entry);
+		const human = room.human(entry, true);
 		if (!human) return;
 		const names = suppressMentions ? [] : [...human.text.matchAll(MENTION)].map(match => match[1]!.toLowerCase());
 		const mentions = [...new Set(names)];
