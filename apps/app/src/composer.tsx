@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { type ReactNode, type Ref, useEffect, useImperativeHandle, useMemo, useRef, useSyncExternalStore } from "react";
 
 import {
 	type Attachment,
@@ -112,6 +112,8 @@ const MODEL_FAULT =
 const RETRY = "Try again.";
 
 type Props = {
+	/** For what is beside the box and goes, to give its text the keyboard. */
+	ref?: Ref<Pick<ChatComposerHandle, "regain">>;
 	channel: Listing;
 	chat: number;
 	/** The chat's stored mode, which a chat this browser hasn't remembered opens in; absent while unknown. */
@@ -174,6 +176,7 @@ export function TeamNotice({ what, host }: { what: string; host: string }) {
 /** A failed admission keeps the draft and attachments available for retry. */
 export function Composer(
 	{
+		ref,
 		channel,
 		chat: id,
 		chatMode,
@@ -200,6 +203,7 @@ export function Composer(
 	}: Props,
 ) {
 	const composer = useRef<ChatComposerHandle>(null);
+	useImperativeHandle(ref, () => ({ regain: () => composer.current?.regain() }), []);
 	const sending = useRef(false);
 	const typed = useRef(0);
 	const [pending, setPending] = useLocalAtom(() => false);

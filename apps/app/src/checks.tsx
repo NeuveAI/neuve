@@ -5,8 +5,8 @@ import { useDetails } from "./details";
 import { useGit } from "./git";
 import { host } from "./host";
 
-/** Failed checks on the chat's open pull request, until they pass or someone dismisses them. */
-export function Checks({ channel, chat, user }: { channel: Listing; chat: number; user: string }) {
+/** Failed checks on the chat's open pull request, until they pass or someone dismisses them; `returnFocus` then takes the keyboard they had. */
+export function Checks({ channel, chat, user, returnFocus }: { channel: Listing; chat: number; user: string; returnFocus: () => void }) {
 	const { pull } = useDetails(channel.id);
 	const { fix } = useGit(channel, chat, user);
 	// Keyed by the failed runs, so a rerun that fails again shows once more; kept across reloads.
@@ -25,6 +25,7 @@ export function Checks({ channel, chat, user }: { channel: Listing; chat: number
 			failed={failed}
 			fix={fix?.(failed)}
 			onDismiss={() => dismiss(key)}
+			returnFocus={returnFocus}
 		/>
 	);
 }

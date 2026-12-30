@@ -122,9 +122,9 @@ describeAce("The Plan tab", (ace) => {
 		await page.key("Space");
 		await card("five times");
 		await go("Remove");
-		// The message before then has its own Remove in the same place.
+		// The message before then has its Remove in the same place, with the keyboard.
 		await page.holdEnter();
-		await card("five times");
+		await page.wait("Remove for the message before", () => page.tab.evaluate<boolean>(`document.activeElement.matches("article button:not([aria-disabled])") && document.activeElement.textContent === "Remove"`));
 		expect([await page.count("Or two."), await page.count("Or one."), await page.count("Unknown reply in this plan comment.")]).toEqual([1, 0, 0]);
 		await go("Send 2 comments", "footer");
 		await page.key("Space");

@@ -219,7 +219,7 @@ function commentSlots(
 	comments: PlanCommentActions,
 	composing: (PlanSelection & { key: number }) | undefined,
 	onClose: () => void,
-	returnFocus: () => HTMLElement | null,
+	returnFocus: () => void,
 ): PlanSlot[] {
 	let slots = comments.list.map((comment): PlanSlot => {
 		let { placement } = comment;
@@ -277,7 +277,7 @@ export type PlanViewProps = {
 export function PlanView({ plan, text, error, approve, comments, send, className }: PlanViewProps) {
 	let scroller = useRef<HTMLDivElement>(null);
 	let paper = useRef<HTMLDivElement>(null);
-	let words = () => scroller.current;
+	let toWords = () => scroller.current?.focus({ preventScroll: true });
 	let title = useId();
 	let [chip, setChip] = useLocalAtom<PlanSelection & { top: number; left: number; side: "top" | "bottom"; closing?: boolean } | undefined>(() => undefined);
 	let [composing, setComposing] = useLocalAtom<PlanSelection & { key: number } | undefined>(() => undefined);
@@ -370,7 +370,7 @@ export function PlanView({ plan, text, error, approve, comments, send, className
 							<PlanDocument
 								text={text}
 								title={plan.title}
-								slots={comments ? commentSlots(comments, composing, () => setComposing(undefined), words) : []}
+								slots={comments ? commentSlots(comments, composing, () => setComposing(undefined), toWords) : []}
 							/>
 						)
 						: <p role={error ? "alert" : "status"} className={cn("pt-1.5 text-sm leading-[22px] wrap-anywhere", error ? "text-destructive" : "text-(--nv-ink-2)")}>{error ?? "Loading the plan…"}</p>}
@@ -402,7 +402,7 @@ export function PlanView({ plan, text, error, approve, comments, send, className
 					<div className="ml-auto flex flex-wrap justify-end gap-2">
 						{send && kept > 0 && (
 							<Button
-								ref={leaving(words)}
+								ref={leaving(toWords)}
 								variant="outline"
 								disabled={send.sending}
 								focusableWhenDisabled
@@ -416,7 +416,7 @@ export function PlanView({ plan, text, error, approve, comments, send, className
 						)}
 						{approve && (
 							<Button
-								ref={leaving(words)}
+								ref={leaving(toWords)}
 								unavailable={approve.blocked ?? null}
 								disabled={approve.approving || text === undefined}
 								focusableWhenDisabled

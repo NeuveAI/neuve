@@ -138,21 +138,21 @@ describeAce("Ace on GitHub", (use, ace) => {
 		await forget(page);
 	}));
 
-	// Enter held on Dismiss goes on to whatever then has the keyboard, and in the message box it sends.
-	test("a failed checks notice that goes leaves the keyboard with its chat, and nothing written there is sent", use(async (page) => {
+	// Enter still held on Dismiss goes on in the message box, where a press of it sends.
+	test("a failed checks notice that goes gives the keyboard to the message box, and nothing written there is sent", use(async (page) => {
 		await onGithub(page, { pull: pull({ checks: [FAILED] }) });
 		await page.press("button", "Channel other");
 		await page.press("textbox", "Message");
 		await page.type("not yet");
-		const chat = () => page.wait("the keyboard with the chat", () => page.tab.evaluate<boolean>(`document.activeElement.matches("[role=tabpanel]") && document.activeElement.contains(document.querySelector("[contenteditable]"))`));
+		const box = () => page.focuses("textbox", "Message");
 		const focus = (name: string) => page.wait(name, () => page.tab.evaluate<boolean>(`(() => { const found = [...document.querySelectorAll("[role=status]:has([data-git-action]) :is(a, button)")].find((each) => (each.ariaLabel || each.textContent) === "${name}"); found?.focus(); return !!found; })()`));
 		await focus("test");
 		await tell(page, { pull: pull() });
-		await chat();
+		await box();
 		await tell(page, { pull: pull({ checks: [FAILED] }) });
 		await focus("Dismiss failed checks");
-		await page.holdEnter();
-		await chat();
+		await page.holdEnter(3000);
+		await box();
 		expect(await page.tab.evaluate<string>(`document.querySelector("[contenteditable]").textContent`)).toEndWith("not yet");
 		await forget(page);
 	}));

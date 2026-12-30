@@ -10,7 +10,7 @@ const card = (messages: PlanCommentView["messages"], delivery: Pick<PlanCommentV
 		<PlanCommentCard
 			comment={{ id: "c", placement: { kind: "stays", hash: "a".repeat(64), lines: [{ line: 1, text: "x" }] }, quote: "x", section: "", messages, ...delivery }}
 			actions={{ list: [], agentAvatar: "agent.png", edit: async () => {}, remove: async () => {} }}
-			returnFocus={() => null}
+			returnFocus={() => {}}
 		/>,
 	);
 const removes = (html: string) => html.match(/>Remove</g)?.length ?? 0;

@@ -5,6 +5,7 @@ import {
 	BuildActionsProvider,
 	Button,
 	CanvasOpenProvider,
+	type ChatComposerHandle,
 	ChatStatus,
 	PlanActionsProvider,
 	ReviewActionsProvider,
@@ -293,6 +294,7 @@ export const Conversation = memo(function Conversation(
 		],
 	);
 	const timeline = useRef<ScrollViewHandle>(null);
+	const box = useRef<Pick<ChatComposerHandle, "regain">>(null);
 	/** Brings the person's own message into view, wherever they had scrolled. */
 	const follow = useCallback(() => timeline.current?.follow(), []);
 	const returnFromPlan = usePlanReturn(channel.id, id);
@@ -666,12 +668,12 @@ export const Conversation = memo(function Conversation(
 					<ChatStatus data-typing className="absolute inset-x-5 bottom-full" typing={typing} disclaimer="" />
 				)}
 				{/*
-				 * A card that asks for an answer always keeps some height, and where that leaves the box too little they
-				 * scroll together, with room under the line being written for Send, and over the first thing for its focus
-				 * ring. None of it depends on where the keyboard is: a press moves it, and must move nothing else. The files
-				 * waiting to be sent scroll in a row of their own, which gives up no height.
+				 * A card that asks for an answer always keeps some height, and the failed checks' notice a line. Where that
+				 * leaves the box too little they scroll together, with room under the line being written for Send, and over the
+				 * first thing for its focus ring. None of it depends on where the keyboard is: a press moves it, and must move
+				 * nothing else. The files waiting to be sent scroll in a row of their own, which gives up no height.
 				 */}
-				<div className="-mt-1 grid min-h-0 scroll-pb-29 grid-cols-1 grid-rows-[minmax(0,max-content)_max-content_auto_1fr_auto] overflow-y-auto px-3 pt-1 pb-3 has-[[data-slot=request-card]]:grid-rows-[minmax(--spacing(30),max-content)_max-content_auto_1fr_auto]">
+				<div className="-mt-1 grid min-h-0 scroll-pb-29 grid-cols-1 grid-rows-[minmax(var(--least,0px),max-content)_max-content_auto_1fr_auto] overflow-y-auto px-3 pt-1 pb-3 has-[[data-slot=request-card]]:[--least:--spacing(30)] not-has-[[data-slot=request-card]]:has-[[data-slot=checks]]:[--least:--spacing(11.5)]">
 					{/* Scrolls only once the message's text is down to its smallest. */}
 					<div className="overflow-y-auto">
 						{transcript.live && (notice || changing || transcript.restarting || retrying) && (
@@ -722,7 +724,7 @@ export const Conversation = memo(function Conversation(
 								mayAnswer={mayAsk}
 							/>
 						))}
-						{transcript.live && <Checks channel={channel} chat={id} user={user} />}
+						{transcript.live && <Checks channel={channel} chat={id} user={user} returnFocus={() => box.current?.regain()} />}
 						{transcript.live && (
 							<MessageQueue
 								messages={transcript.queue}
@@ -764,6 +766,7 @@ export const Conversation = memo(function Conversation(
 					{!locked && (
 						<div className={edited ? "hidden" : "contents"}>
 							<MessageBox
+								ref={box}
 								channel={channel}
 								chat={id}
 								chatMode={chat && (chat.mode ?? "ace")}

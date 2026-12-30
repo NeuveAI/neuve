@@ -5,6 +5,7 @@ import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef } fr
 import { useLocalAtom } from "../../hooks/use-local-atom";
 import { IconMessage } from "../../icons";
 import { leaving } from "../../lib/leaving";
+import { pressOnce } from "../../lib/press-once";
 import { cn } from "../../lib/utils";
 import { Button } from "../../ui/button";
 import { motion } from "../../ui/popup";
@@ -317,7 +318,7 @@ export function CommentComposer(
 		action: string;
 		initial?: string;
 		/** What takes the keyboard when the composer goes. */
-		returnFocus: () => HTMLElement | null;
+		returnFocus: () => void;
 		onCancel: () => void;
 		onSubmit: (text: string) => Promise<void>;
 		/** Drawn as its own surface under a passage, rather than inside a card. */
@@ -418,10 +419,11 @@ export function PlanCommentCard(
 		comment: PlanCommentView;
 		actions: PlanCommentActions;
 		/** What takes the keyboard when the card goes. */
-		returnFocus: () => HTMLElement | null;
+		returnFocus: () => void;
 	},
 ) {
 	let card = useRef<HTMLElement>(null);
+	let toCard = () => card.current?.focus({ preventScroll: true });
 	let [open, setOpen] = useLocalAtom<{ kind: "reply" } | { kind: "edit"; message: string } | undefined>(() => undefined);
 	let [refused, setRefused] = useLocalAtom<string | undefined>(() => undefined);
 	let [removing, setRemoving] = useLocalAtom<string | undefined>(() => undefined);
@@ -433,11 +435,10 @@ export function PlanCommentCard(
 	let out = placement.kind === "changed" ? changeOf(placement.removed, placement.added).out : "";
 	let first = comment.messages[0]!.id;
 	let last = comment.messages.at(-1)!;
-	// The last message's Edit and Remove share the row with Reply, but never pass to the message before
-	// it: Enter held on Remove would remove that one too.
+	// The last message's Edit and Remove share the row with Reply, and pass to the message before it once it is removed.
 	let changes = (message: PlanCommentMessageView, className?: string) =>
 		message.kept && message.mine && !open && (actions.edit || actions.remove) && (
-			<div key={message.id} className={cn("flex gap-1", className)}>
+			<div className={cn("flex gap-1", className)}>
 				{actions.edit && (
 					<Button variant="ghost" size="sm" onClick={() => setOpen({ kind: "edit", message: message.id })}>
 						Edit
@@ -445,11 +446,12 @@ export function PlanCommentCard(
 				)}
 				{actions.remove && removable(message.id) && (
 					<Button
-						ref={leaving(() => card.current)}
+						ref={leaving(toCard)}
 						variant="ghost"
 						size="sm"
 						disabled={removing === message.id}
 						focusableWhenDisabled
+						onKeyDown={pressOnce}
 						onClick={() => {
 							setRefused(undefined);
 							setRemoving(message.id);
@@ -485,7 +487,7 @@ export function PlanCommentCard(
 							key={message.id}
 							action="Save"
 							initial={message.text}
-							returnFocus={() => card.current}
+							returnFocus={toCard}
 							onCancel={() => setOpen(undefined)}
 							onSubmit={async (text) => {
 								await actions.edit?.(comment.id, message.id === first ? undefined : message.id, text);
@@ -506,7 +508,7 @@ export function PlanCommentCard(
 			{open?.kind === "reply" && (
 				<CommentComposer
 					action="Reply"
-					returnFocus={() => card.current}
+					returnFocus={toCard}
 					onCancel={() => setOpen(undefined)}
 					onSubmit={async (text) => {
 						await actions.reply?.(comment.id, text);
