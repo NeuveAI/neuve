@@ -50,6 +50,9 @@ const KEYS: Record<string, { code: string; key: string; windowsVirtualKeyCode: n
 };
 const CTRL = 2;
 
+/** What a person presses, by element and by role. The hidden copy of a control that a form keeps is not pressed. */
+const CONTROLS = ":is(button, [data-slot=button], summary, select, a[href], input:is([type=radio], [type=checkbox]), [role=button], [role=link], [role=switch], [role=radio], [role=checkbox], [role=tab], [role^=menuitem], [role=option]):not(input[aria-hidden=true])";
+
 /** How long a page must stay unchanged to count as at rest. */
 const REST_MS = 400;
 const WAIT_MS = 15_000;
@@ -347,6 +350,101 @@ export class Page {
 		await this.touch();
 		await this.tab.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y, force: 0.5 }] });
 		await this.tab.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+	}
+
+	/**
+	 * What is wrong for a finger with each button, link, summary, select, switch, radio, checkbox, tab,
+	 * menu item and option shown `within` an element: under 44px, or something else where a finger lands
+	 * on it or at the middle of an edge of the 44px around that. A label that presses its control is part
+	 * of it. What a scroller can bring into view is judged there, and every scroll place is put back; a
+	 * picker that closes on a scroll closes. Not judged: a link in a sentence, what is inert, a container
+	 * that asks for a mouse's sizes, and a row the browser skips drawing while it is out of view. Never
+	 * looked at: text fields, sliders, separators that resize, and anything in a frame, as in a live
+	 * canvas, or in a shadow root, as in the emoji picker. Says so when it found nothing to judge.
+	 */
+	missed(within = "body"): Promise<string[]> {
+		return this.tab.evaluate(`(() => {
+			const FINGER = 44, controls = ${JSON.stringify(CONTROLS)}, within = ${JSON.stringify(within)};
+			const shown = (each) => each.checkVisibility({ visibilityProperty: true, opacityProperty: true, contentVisibilityAuto: true });
+			const inSentence = (link) => {
+				for (let each = link; link.localName === "a" && getComputedStyle(each).display === "inline"; each = each.parentElement)
+					if ([...each.parentElement.childNodes].some((node) => node.nodeType === Node.TEXT_NODE && /\\p{L}/u.test(node.data))) return true;
+				return false;
+			};
+			// Chrome rounds how far a box scrolls, so within a pixel is as far.
+			const reaches = (room, over) => room >= 1 && over > 0 && over <= room + 1;
+			const holders = (each) => each.parentElement && getComputedStyle(each).position !== "fixed" ? [each.parentElement, ...holders(each.parentElement)] : [];
+			// The box round what takes the press, and where in it a finger lands.
+			const measure = (seen) => {
+				const boxes = seen.map((part) => part.getBoundingClientRect()), x = boxes[0].left + boxes[0].width / 2, y = boxes[0].top + boxes[0].height / 2;
+				const left = Math.min(...boxes.map((box) => box.left)), right = Math.max(...boxes.map((box) => box.right));
+				const top = Math.min(...boxes.map((box) => box.top)), bottom = Math.max(...boxes.map((box) => box.bottom));
+				// A small control by the end of its label takes the finger further in.
+				const midX = Math.min(Math.max(x, left + FINGER / 2), right - FINGER / 2), midY = Math.min(Math.max(y, top + FINGER / 2), bottom - FINGER / 2);
+				return { left, right, top, bottom, x, y, midX, midY };
+			};
+			// How far a box scrolls to bring where a finger lands to its middle, as a header can stick to its edge. Nothing if no scroll brings in all that sticks out.
+			const toMiddle = (box, { left, right, top, bottom, midX, midY }) => {
+				const { overflowX, overflowY } = getComputedStyle(box), view = box.getBoundingClientRect();
+				// Scrolling never makes room for a finger in a view smaller than one.
+				const x = /auto|scroll/.test(overflowX) && view.width >= FINGER && (reaches(box.scrollLeft, view.left - left) || reaches(box.scrollWidth - box.clientWidth - box.scrollLeft, right - view.right));
+				const y = /auto|scroll/.test(overflowY) && view.height >= FINGER && (reaches(box.scrollTop, view.top - top) || reaches(box.scrollHeight - box.clientHeight - box.scrollTop, bottom - view.bottom));
+				return (x || y) && { left: x ? midX - (view.left + view.right) / 2 : 0, top: y ? midY - (view.top + view.bottom) / 2 : 0, behavior: "instant" };
+			};
+			let judged = 0;
+			const covered = (name, pressed, seen) => {
+				judged++;
+				const { x, y, midX, midY } = measure(seen), reach = FINGER / 2 - 1;
+				return [[x, y], [midX - reach, midY], [midX + reach, midY], [midX, midY - reach], [midX, midY + reach]].flatMap(([atX, atY]) => {
+					const hit = document.elementFromPoint(atX, atY);
+					return pressed.includes(hit?.closest(controls + ", label")) ? [] : [name + " is covered at " + Math.round(atX - x) + "," + Math.round(atY - y) + " by " + (hit ? hit.closest("button, a, [data-slot]")?.ariaLabel || hit.className || hit.localName : "the window's edge")];
+				});
+			};
+			const scrolledOut = [];
+			const faults = (each) => {
+				// A press on a select's label only moves the keyboard to it.
+				const pressed = [each, ...(each.localName === "select" ? [] : each.labels ?? [])], seen = pressed.filter(shown);
+				if (!seen.length || each.closest("[inert], [class*='--button-touch:0px']") || inSentence(each)) return [];
+				const at = measure(seen), width = at.right - at.left, height = at.bottom - at.top;
+				const name = (each.ariaLabel || each.ariaLabelledByElements?.[0]?.textContent || seen.at(-1).innerText || "").trim().slice(0, 40) || each.localName;
+				if (width < FINGER || height < FINGER) return [name + " is " + Math.floor(width) + "×" + Math.floor(height)];
+				if (!holders(each).some((box) => toMiddle(box, at))) return covered(name, pressed, seen);
+				scrolledOut.push([each, name, pressed, seen]);
+				return [];
+			};
+			const broughtIn = ([each, name, pressed, seen]) => {
+				const moved = [];
+				try {
+					for (const box of holders(each)) {
+						const by = toMiddle(box, measure(seen));
+						if (!by) continue;
+						moved.push([box, box.style.scrollbarWidth, { left: box.scrollLeft, top: box.scrollTop, behavior: "instant" }]);
+						// Once scrolled, a desktop's scrollbar shows for a moment and takes the presses under it. A phone's takes none.
+						box.style.scrollbarWidth = "none";
+						box.scrollBy(by);
+					}
+					return covered(name, pressed, seen);
+				} finally {
+					for (const [box, scrollbarWidth, place] of moved) {
+						box.scrollTo(place);
+						box.style.scrollbarWidth = scrollbarWidth;
+						// A scrollbar that takes room changes how far its box scrolls.
+						box.scrollTo(place);
+					}
+				}
+			};
+			// A control that takes no press now may let the points through, to it or past it, so all take them while any is judged.
+			const off = [...document.querySelectorAll(":disabled, [aria-disabled=true]")].filter(shown).map((each) => [each, each.style.pointerEvents]);
+			try {
+				for (const [each] of off) each.style.pointerEvents = "auto";
+				const wrong = [...document.querySelectorAll(":is(" + within + ") " + controls)].flatMap(faults);
+				// Last, as scrolling moves what else is in view.
+				wrong.push(...scrolledOut.flatMap(broughtIn));
+				return judged || wrong.length ? wrong : ["Nothing to press in " + within];
+			} finally {
+				for (const [each, pointerEvents] of off) each.style.pointerEvents = pointerEvents;
+			}
+		})()`);
 	}
 
 	/** Moves the keyboard to an element, as Tab does. */
