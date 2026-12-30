@@ -27,6 +27,13 @@ const fresh = async (page: Page) => {
 	await page.tab.send("Page.reload");
 };
 
+/** Whether the list is too long for its tab and at its end. */
+const atEnd = (page: Page) =>
+	page.tab.evaluate<boolean>(`(() => {
+		const { scrollHeight, scrollTop, clientHeight } = document.querySelector("[role=tabpanel]:has([role=radiogroup]) .overflow-y-auto");
+		return scrollTop > 0 && scrollHeight - scrollTop - clientHeight < 1;
+	})()`);
+
 /** Whether the keyboard is within what this selector finds. */
 const on = (page: Page, what: string) => page.tab.evaluate<boolean>(`!!document.activeElement.closest(${JSON.stringify(what)})`);
 
@@ -49,7 +56,8 @@ describeAce("Permission requests", (use, ace) => {
 		const outside = new GatewayClient(`${url!.replace(/^http/, "ws")}ws`, token);
 		const channel = await page.wait("the channel", async () => outside.channels.find((each) => each.name === name)?.id);
 		const { chat } = await outside.channel<{ chat: number }>(channel, { op: "chat", author: "owner" });
-		return { outside, ask: (text: string) => outside.channel(channel, { op: "ask", chat, author: "owner", text, attended: true }) };
+		const ask = (text: string) => outside.channel<{ submission: number }>(channel, { op: "ask", chat, author: "owner", text, attended: true });
+		return { outside, ask, ended: ({ submission }: { submission: number }) => outside.channel(channel, { op: "wait", submission }) };
 	};
 
 	test("a request answered from its tab keeps the keyboard, and Show in chat lands on its step above what is loaded", use(async (page) => {
@@ -117,6 +125,44 @@ describeAce("Permission requests", (use, ace) => {
 			// A channel that waits for an answer has another name in the list, where the next page looks for it.
 			await page.press("button", "Deny");
 			await page.gone("button", "Deny");
+		} finally {
+			outside.close();
+		}
+	}));
+
+	// A chat shown again is drawn as it was left until its watch has caught up, and what was loaded into that copy goes with it.
+	test("Show in chat reaches a step above what is loaded in a chat the Work log showed a moment ago", use(async (page) => {
+		await page.size(800, 1280);
+		await fresh(page);
+		await page.press("button", "Channel short");
+		await page.find("tab", "short");
+		await requests(page);
+		const { outside, ask, ended } = await elsewhere(page, "short");
+		const push = (id: string) => ({ tool: "bash", args: { command: `git push origin ${id}` }, id });
+		ace().play([push("left-early"), ...Array.from({ length: LATER + 1 }, () => ({ text: "Done" })), push("left-late"), { text: "Done" }]);
+		try {
+			for (const id of ["left-early", "left-late"]) {
+				const pushed = await ask(`Push ${id}`);
+				await page.press("button", "Deny");
+				await page.gone("button", "Deny");
+				await ended(pushed);
+				for (let turn = 1; id === "left-early" && turn <= LATER; turn++) await ended(await ask(`Then ${turn}`));
+			}
+			// Read again, so that the chat has only its newest turns.
+			await page.tab.send("Page.reload");
+			await page.find("radiogroup", "Permission requests");
+			await page.rest();
+			for (const id of ["left-late", "left-early"]) {
+				await row(page, `git push origin ${id}`);
+				await page.tab.evaluate(`[...document.querySelectorAll("li:has(> button[aria-expanded=true])")].find((each) => each.textContent.startsWith("git push origin ${id}")).querySelector("div:last-child > button").click()`);
+				await onScreen(page, id);
+				await page.wait("the keyboard on the step", () => on(page, `[data-step=${id}]`));
+				if (id === "left-early") break;
+				await page.press("button", "Close Work log");
+				await page.gone("tab", "Work log");
+			}
+			await Bun.sleep(1000);
+			expect(await on(page, "[data-step=left-early]")).toBe(true);
 		} finally {
 			outside.close();
 		}
@@ -192,50 +238,131 @@ describeAce("Permission requests", (use, ace) => {
 	}));
 
 	// What opens makes the list taller without a scroll, so the list still counted as at its end.
-	test.each(["row", "Details"] as const)("a request whose %s was opened stays where it is read when another arrives", (what) => use(async (page) => {
+	test.each([
+		["a row that was opened", "row", "empty"],
+		["a card whose Details were opened", "Details", "long"],
+	] as const)("%s stays where it is read when another request arrives", (_, what, channel) => use(async (page) => {
 		await page.size(800, 1280);
 		await fresh(page);
-		await page.press("button", "Channel short");
-		await page.find("tab", "short");
+		await page.press("button", `Channel ${channel}`);
+		await page.find("tab", channel);
 		await page.rest();
-		ace().play([
-			{ tool: "bash", args: { command: `git push origin ${what}` }, id: what }, ...(what === "row" ? [{ text: "Done" }] : []),
-			{ tool: "bash", args: { command: `git push origin after-${what}` }, id: `after-${what}` }, { text: "Done" }, { text: "Done" },
-		]);
-		await page.press("textbox", "Message");
-		await page.type("push");
-		await page.key("Enter");
-		await page.find("button", "Deny");
-		if (what === "row") {
+		const steps = (id: string) => [{ tool: "bash", args: { command: `git push origin ${id}` }, id }, { text: "Done" }];
+		ace().play(what === "row" ? ["first-row", "row", "after-row", "then-row", "last-row"].flatMap(steps) : [steps("Details")[0]!, steps("after-Details")[0]!, { text: "Done" }, { text: "Done" }, ...steps("last-Details")]);
+		for (const _ of what === "row" ? [1, 2] : [1]) {
+			await page.press("textbox", "Message");
+			await page.type("push");
+			await page.key("Enter");
+			await page.find("button", "Deny");
+			if (what === "Details") break;
 			await page.press("button", "Deny");
 			await page.gone("button", "Deny");
+			await page.rest();
 		}
 		await requests(page);
 		await page.rest();
+		const list = "[role=tabpanel]:has([role=radiogroup])";
+		const opener = (last: number) => `[...document.querySelectorAll("${list} ul ul > li")].at(-${last}).querySelector(${JSON.stringify(what === "row" ? "button" : "summary")})`;
+		const top = (last: number) => page.tab.evaluate<number>(`Math.round(${opener(last)}.getBoundingClientRect().top)`);
+		const press = async (last: number) => {
+			await page.tab.evaluate(`${opener(last)}.click()`);
+			await page.rest();
+		};
 		// So low that what opens reaches past the end.
 		await page.size(420, 1280);
 		await page.rest();
-		const opener = `[...document.querySelectorAll("[role=tabpanel]:has([role=radiogroup]) ul ul > li")].at(-LAST).querySelector(${JSON.stringify(what === "row" ? "button" : "summary")})`;
-		const top = (last: number) => page.tab.evaluate<number>(`Math.round(${opener.replace("LAST", String(last))}.getBoundingClientRect().top)`);
-		await page.tab.evaluate(`${opener.replace("LAST", "1")}.click()`);
-		await page.rest();
-		const before = await top(1);
-		const { outside, ask } = await elsewhere(page, "short");
-		try {
-			await ask("Push after");
-			await page.wait("the next request", () => page.tab.evaluate<boolean>(`document.querySelector("[role=tabpanel]:has([role=radiogroup])").textContent.includes("after-${what}")`));
+		await press(1);
+		if (what === "row") {
+			// Then just high enough for one open row, so that closing one of two leaves the list at its end, and the other to be read.
+			const more = await page.tab.evaluate<number>(`(() => { const { scrollHeight, clientHeight } = document.querySelector("${list} .overflow-y-auto"); return scrollHeight - clientHeight; })()`);
+			await press(1);
+			await page.size(420 + more, 1280);
 			await page.rest();
+			for (const last of [2, 1, 2]) await press(last);
+			expect(await page.tab.evaluate(`${opener(1)}.ariaExpanded`)).toBe("true");
+		}
+		const before = await top(1);
+		const { outside, ask } = await elsewhere(page, channel);
+		const arrives = async (id: string) => {
+			await ask(`Push ${id}`);
+			await page.wait("the next request", () => page.tab.evaluate<boolean>(`[...document.querySelectorAll("${list} button")].some((each) => each.textContent === "Deny") && document.querySelector("${list}").textContent.includes("git push origin ${id}")`));
+			await page.rest();
+		};
+		const deny = async () => {
+			await page.tab.evaluate(`[...document.querySelectorAll("${list} button")].find((each) => each.textContent === "Deny").click()`);
+			await page.rest();
+		};
+		try {
+			await arrives(`after-${what}`);
 			expect(await top(2)).toBe(before);
-			// An open request renames the channel's row, where the next page looks for it.
-			for (let open = what === "row" ? 1 : 2; open > 0; open--) {
-				await page.tab.evaluate(`[...document.querySelectorAll("[role=tabpanel]:has([role=radiogroup]) button")].find((each) => each.textContent === "Deny").click()`);
+			await deny();
+			// The answer takes the open Details away without a press on them, and the open row is scrolled past. Either way
+			// nothing open is in view any more, so the list follows its end again.
+			if (what === "row") {
+				await arrives("then-row");
+				await deny();
+				await page.size(300, 1280);
+				await page.tab.evaluate(`document.querySelector("${list} .overflow-y-auto").scrollTo(0, 1e6)`);
 				await page.rest();
-			}
+			} else await deny();
+			await page.gone("button", "Deny");
+			await arrives(`last-${what}`);
+			expect(await atEnd(page)).toBe(true);
+			await deny();
+			// An open request renames the channel's row, where the next page looks for it.
 			await page.gone("button", "Deny");
 		} finally {
 			outside.close();
 		}
 	})());
+
+	// Such a card's Details open by themselves, as they are all it can show. Nobody opened them to read.
+	test("the list follows a request this version can't read, and the one after it", use(async (page) => {
+		await page.size(800, 1280);
+		const { identifier } = (await page.tab.send("Page.addScriptToEvaluateOnNewDocument", { source: `(() => {
+			const dispatch = WebSocket.prototype.dispatchEvent;
+			WebSocket.prototype.dispatchEvent = function (event) {
+				const message = event.type === "message" ? JSON.parse(event.data) : {};
+				if (message.event?.kind !== "approval-requests") return dispatch.call(this, event);
+				for (const request of message.event.requests) if (JSON.stringify(request).includes("unreadable")) request.asked = { kind: "later" };
+				return dispatch.call(this, new MessageEvent("message", { data: JSON.stringify(message) }));
+			};
+		})()` })) as { identifier: string };
+		await fresh(page);
+		await page.press("button", "Channel long");
+		await page.find("tab", "long");
+		await requests(page);
+		await page.size(320, 1280);
+		await page.rest();
+		const push = (id: string) => ({ tool: "bash", args: { command: `git push origin ${id}` }, id });
+		ace().play([push("unreadable"), push("readable"), { text: "Done" }, { text: "Done" }]);
+		const list = "[role=tabpanel]:has([role=radiogroup])";
+		const first = await elsewhere(page, "long");
+		const next = await elsewhere(page, "long");
+		try {
+			await first.ask("Push one");
+			await page.wait("the open Details", () => page.tab.evaluate<boolean>(`!!document.querySelector("${list} details[open]")`));
+			await page.rest();
+			expect(await atEnd(page)).toBe(true);
+			await next.ask("Push another");
+			await page.wait("the next request", () => page.tab.evaluate<boolean>(`document.querySelector("${list}").textContent.includes("git push origin readable")`));
+			await page.rest();
+			expect(await atEnd(page)).toBe(true);
+			await page.tab.send("Page.reload");
+			await page.wait("the list again", () => page.tab.evaluate<boolean>(`!!document.querySelector("${list} details[open]")`));
+			await page.rest();
+			expect(await atEnd(page)).toBe(true);
+			for (const _ of [1, 2]) {
+				await page.tab.evaluate(`[...document.querySelectorAll("${list} button")].find((each) => each.textContent === "Deny").click()`);
+				await page.rest();
+			}
+			await page.gone("button", "Deny");
+		} finally {
+			first.outside.close();
+			next.outside.close();
+			await page.tab.send("Page.removeScriptToEvaluateOnNewDocument", { identifier });
+		}
+	}));
 
 	// The landing waits for a frame, which a busy or hidden tab gives late. Whoever has moved on by then must not be pulled back.
 	// A list still rolling under the button is no such move, and must not cost the landing that was just asked for.
@@ -243,6 +370,7 @@ describeAce("Permission requests", (use, ace) => {
 		// First, as a tab opened in a narrow window stays in the chat's own pane.
 		["a list still scrolling doesn't stop the chat from landing on a step", "list", true],
 		["a person who presses elsewhere before the chat lands on a step keeps their place", "press", false],
+		["a person who presses a key before the chat lands on a step keeps their place", "key", false],
 		["a person who scrolls the chat before it lands on a step keeps their place", "wheel", false],
 	] as const)("%s", (_, how, lands) => use(async (page) => {
 		// Too narrow for two panes, so the chat shows only once it is asked for, except beside the list that scrolls.
@@ -269,14 +397,18 @@ describeAce("Permission requests", (use, ace) => {
 		const { x, top } = await page.find("textbox", "Message");
 		await page.wait("the step", () => page.tab.evaluate<boolean>(`!!document.querySelector("[data-step=${how}]")`));
 		if (how === "press") await page.press("textbox", "Message");
+		else if (how === "key") await page.key("Escape");
 		else if (how === "wheel") await page.wheel(x, top - 200, -100);
 		else {
 			const list = await page.find("button", "Show in chat");
 			await page.wheel(list.x, list.y, 100);
 		}
 		await Bun.sleep(300);
+		const place = () => page.tab.evaluate<number>(`Math.round(document.querySelector("[role=tabpanel]:has([data-step=${how}]) [data-slot=scroll-view]").scrollTop)`);
+		const before = await place();
 		await page.tab.evaluate("__frames()");
 		await Bun.sleep(1000);
+		expect(await place()).toBe(before);
 		// Not where the keyboard is instead: showing a tab puts it on that tab a frame later, too.
 		expect(await on(page, `[data-step=${how}]`)).toBe(lands);
 	})());
@@ -320,4 +452,4 @@ describeAce("Permission requests", (use, ace) => {
 		})()`);
 		expect(wrong).toEqual([]);
 	}));
-});
+}, [{ format: "ace-seed", version: 1, name: "empty", chats: [{ model: { provider: "faux", modelId: "coder" }, items: [{ author: "owner", text: "Start", at: "2026-01-01T00:00:00.000Z" }] }] }]);

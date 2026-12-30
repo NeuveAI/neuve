@@ -120,10 +120,11 @@ export const Conversation = memo(function Conversation(
 	const openCanvas = useDetail(channel.id, "canvas");
 	const sought = useDetail(channel.id, "target");
 	const target = sought?.chat === id && sought.beside === !!beside ? sought : undefined;
-	const { live, before, more } = transcript;
+	// A chat drawn as it was left is replaced once its watch has caught up, and what was loaded into it goes too.
+	const { live, left, before, more } = transcript;
 	useEffect(() => {
-		if (target && live && before !== undefined && target.entry < before) more();
-	}, [target, live, before]);
+		if (target && live && !left && before !== undefined && target.entry < before) more();
+	}, [target, live, left, before]);
 	// The step stays outlined until the person's next press or key, or a scroll in the chat, which still does what it does.
 	useEffect(() => {
 		if (!target) return;
@@ -565,7 +566,7 @@ export const Conversation = memo(function Conversation(
 											working={transcript.busy || undefined}
 											currentUser={{ login: user, own: [user] }}
 											unread={first}
-											target={target?.call}
+											target={left ? undefined : target?.call}
 											summary={channel.summary}
 											mentioned={mentioned}
 											actions={actions}

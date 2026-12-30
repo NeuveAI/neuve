@@ -263,16 +263,16 @@ export function Requests({ channel, channels, user }: { channel: Listing; channe
 		const states = (groups ?? []).flatMap(({ rows }) => rows.map(({ request }) => request.state));
 		return FILTERS.map(({ value, label, holds }) => ({ value, label: `${label} ${states.filter(holds).length}` }));
 	}, [groups]);
-	// The newest request is at the end, as in the chat, so the list opens there and stays there as more arrive.
+	// The newest request is at the end, as in the chat, so the list opens there and stays there as more arrive, unless
+	// a person opened a row or a card's Details and hasn't scrolled past it.
 	const view = useRef<HTMLDivElement>(null);
 	const atEnd = useRef(true);
-	const measure = () => {
-		if (!view.current) return;
-		const { scrollHeight, scrollTop, clientHeight } = view.current;
-		atEnd.current = scrollHeight - scrollTop - clientHeight < 1;
-	};
 	useLayoutEffect(() => {
-		if (atEnd.current && view.current) view.current.scrollTop = view.current.scrollHeight;
+		const list = view.current;
+		if (!list || !atEnd.current) return;
+		const { top } = list.getBoundingClientRect();
+		const read = [...list.querySelectorAll("[aria-expanded=true], details[open]:not([data-default-open])")].some((each) => each.closest("li")!.getBoundingClientRect().bottom > top);
+		if (!read) list.scrollTop = list.scrollHeight;
 	}, [groups, filter]);
 	// Try again goes once the list is back, and the filters take the keyboard it had.
 	const tab = useRef<HTMLElement>(null);
@@ -333,11 +333,8 @@ export function Requests({ channel, channels, user }: { channel: Listing; channe
 				<div
 					ref={view}
 					className="min-h-0 flex-1 overflow-y-auto"
-					onScroll={measure}
-					// Opening a row or a card's Details makes the list taller without a scroll, and what opens is being read.
-					onClick={({ target }) => {
-						if ((target as Element).closest("[aria-expanded=false], details:not([open]) > summary")) atEnd.current = false;
-						else if ((target as Element).closest("[aria-expanded=true], summary")) requestAnimationFrame(measure);
+					onScroll={({ currentTarget: { scrollHeight, scrollTop, clientHeight } }) => {
+						atEnd.current = scrollHeight - scrollTop - clientHeight < 1;
 					}}
 				>
 					<ul className="flex flex-col gap-5 p-4">

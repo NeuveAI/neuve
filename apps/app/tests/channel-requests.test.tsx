@@ -380,13 +380,13 @@ const origins = (origin: ApprovalHistory["origins"][string]): ApprovalHistory =>
 const opened = async (result: object, state: ApprovalRequest["state"] = allowed) => {
 	asked = [];
 	answer = (asked) => asked.op === "history" ? { events: [{ kind: "result", chat: 1, call: "x", text: "out", error: true, ...result }] } : accept(asked);
-	publish("c", { info: { chats: [{ id: 1 }] } as never, step: () => {} });
+	publish("c", { info: { chats: [{ id: 1 }, { id: 2 }] } as never, step: () => {} });
 	await show();
-	await says(list(1, [request("a", state)], origins({ step: { entry: 4, call: "x", result: 5, ...(state === allowed && { failed: true }) } })));
+	await says(list(2, [request("a", state)], origins({ step: { entry: 4, call: "x", result: 5, ...(state === allowed && { failed: true }) } })));
 	await says(live);
 	expect(sent("history")).toEqual([]);
 	await press("run a");
-	expect(sent("history")).toEqual([expect.objectContaining({ chat: 1, through: 5 })]);
+	expect(sent("history")).toEqual([expect.objectContaining({ chat: 2, through: 5 })]);
 	return document.body.textContent!;
 };
 
