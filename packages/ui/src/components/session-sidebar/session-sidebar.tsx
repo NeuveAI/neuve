@@ -9,7 +9,8 @@ import { useAtom } from "jotai/react";
 import * as format from "../../lib/format";
 import { AnimatePresence, m as motion, useReducedMotion } from "motion/react";
 
-import { Presence, SessionItem } from "../session-item/session-item";
+import { Presence } from "../presence/presence";
+import { SessionItem } from "../session-item/session-item";
 import type { MoveTarget, SidebarRow } from "../session-item/session-item.types";
 import { middle } from "../../lib/truncate";
 import { cn } from "../../lib/utils";
@@ -245,7 +246,7 @@ function RepoRow({ repo, selected, onRepoChange, onRepoRemove }: {
 								<button
 									type="button"
 									aria-label={`Remove ${repo.name}`}
-									className="pointer-events-none absolute grid size-6 place-items-center rounded-md text-muted-foreground opacity-0 transition-[background-color,color,opacity] duration-150 ease-out hover:bg-foreground/10 hover:text-foreground focus-visible:bg-foreground/10 focus-visible:text-foreground group-hover/repo:text-foreground/80 group-hover/repo:pointer-events-auto group-hover/repo:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100"
+									className="pointer-events-none absolute grid size-6 place-items-center rounded-md text-muted-foreground opacity-0 transition-[background-color,color,opacity] duration-150 ease-out hover:bg-foreground/10 hover:text-foreground focus-visible:bg-foreground/10 focus-visible:text-foreground group-hover/repo:text-foreground group-hover/repo:pointer-events-auto group-hover/repo:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100"
 									onPointerDown={(event) => event.stopPropagation()}
 									onMouseUp={(event) => event.stopPropagation()}
 									onKeyDown={event => {
@@ -374,6 +375,12 @@ export function ProjectPicker(
 						))}
 					</DropdownMenuGroup>
 				))}
+				{selected.removable && onRepoRemove && (
+					<>
+						<DropdownMenuSeparator className="my-0.5" />
+						<DropdownMenuItem onClick={() => onRepoRemove(selected)}>Remove project…</DropdownMenuItem>
+					</>
+				)}
 			</DropdownMenuContent>
 		</DropdownMenu>
 	);
@@ -407,7 +414,7 @@ function GroupHeaderContent({ group, collapsed }: {
 				initial={false}
 				animate={{ rotate: collapsed ? -90 : 0 }}
 				transition={reduced ? CHEVRON_TRANSITION_REDUCED : CHEVRON_TRANSITION}
-				className="grid size-2.5 shrink-0 place-items-center opacity-0 transition-opacity duration-150 ease-out motion-reduce:transition-none group-hover/header:opacity-70 group-focus-visible/header:opacity-70"
+				className="grid size-2.5 shrink-0 place-items-center opacity-0 touch:opacity-100 transition-opacity duration-150 ease-out motion-reduce:transition-none group-hover/header:opacity-100 group-focus-visible/header:opacity-100"
 			>
 				<IconChevronDown
 					strokeWidth={3.3}
@@ -454,7 +461,7 @@ function GroupRows({
 	onCompute?: (row: SidebarRow, action: "start" | "stop") => void;
 }) {
 	return (
-		<div className={cn("px-1.5 pb-2", archived ? "pt-0" : "pt-1", archived && "opacity-70")}>
+		<div className={cn("px-1.5 pb-2", archived ? "pt-0" : "pt-1")}>
 			{rows.map((row) => (
 				<SessionItem
 					key={rowKey(row)}
@@ -559,8 +566,9 @@ function Group({
 		if (collapsed) onToggleGroup?.(group.id);
 		action?.();
 	}, [action, collapsed, group.id, onToggleGroup]);
+	// With larger text the buttons are no wider than a finger, so that "Channels" keeps its last letter.
 	let actionButtonClassName =
-		"size-6 border border-transparent bg-clip-padding text-muted-foreground shadow-none hover:border-edge hover:bg-background/50 hover:text-sidebar-foreground";
+		"size-6 touch:@max-[10.6rem]/header:min-w-[44px] border border-transparent bg-clip-padding text-muted-foreground shadow-none hover:border-edge hover:bg-background/50 hover:text-sidebar-foreground";
 
 	useEffect(() => {
 		let button = header.current;
@@ -630,8 +638,7 @@ function Group({
 								ref={header}
 								data-group-header
 								className={cn(
-									"[--button-touch:0px] sticky top-0 z-20 ml-[5px] mr-[3px] flex h-7 w-[calc(100%-8px)] items-center gap-1 rounded-md border border-transparent bg-transparent pr-1 pl-[9px] text-xs font-medium text-muted-foreground shadow-none transition-[background-color,border-color,box-shadow] duration-150 data-[shadow=true]:border-edge data-[shadow=true]:bg-sidebar data-[shadow=true]:shadow-surface",
-									archived && "text-muted-foreground/70",
+									"@container/header sticky top-0 z-20 ml-[5px] mr-[3px] flex h-7 touch:h-11.5 w-[calc(100%-8px)] items-center rounded-md border border-transparent bg-transparent pr-1 touch:pr-2.25 pl-[9px] text-xs font-medium text-muted-foreground shadow-none transition-[background-color,border-color,box-shadow] duration-150 data-[shadow=true]:border-edge data-[shadow=true]:bg-sidebar data-[shadow=true]:shadow-surface",
 									groupHeaderClassName,
 								)}
 							/>
@@ -646,7 +653,7 @@ function Group({
 							aria-expanded={!collapsed}
 							aria-controls={content}
 							onClick={() => onToggleGroup?.(group.id)}
-							className="group/header flex h-full min-w-0 flex-1 items-center gap-2 rounded-md py-1.5 pr-1 text-left transition-colors duration-150 -outline-offset-2"
+							className="group/header flex h-full min-w-0 flex-1 items-center gap-2 @max-[10.6rem]/header:gap-0.5 rounded-md py-1.5 pr-2 @max-[10.6rem]/header:pr-0 text-left transition-colors duration-150 -outline-offset-2"
 						>
 							<GroupHeaderContent
 								group={group}
@@ -654,7 +661,7 @@ function Group({
 							/>
 						</button>
 						{action && (
-							<div className="flex items-center gap-0.5">
+							<div className="flex items-center gap-0.5 @max-[10.6rem]/header:gap-0">
 								<Tooltip>
 									<TooltipTrigger
 										render={
@@ -750,8 +757,7 @@ function LoadingGroup({ rows, labelWidth }: { rows: number; labelWidth: string }
 				{Array.from(
 					{ length: rows },
 					(_, index) => (
-						<div key={index} className="flex h-8 items-center gap-1 px-1 -my-0.5">
-							<Skeleton className={cn("size-4 shrink-0 rounded-sm", placeholder)} />
+						<div key={index} className="-my-0.5 flex h-8 items-center px-1 touch:my-0 touch:h-touch">
 							<Skeleton
 								className={cn(
 									"h-4 min-w-0 flex-1",
@@ -783,14 +789,14 @@ function ArchiveButton({ onClick }: { onClick: () => void }) {
 			type="button"
 			aria-label="Show archived channels"
 			onClick={onClick}
-			className="group/archive mx-[5px] flex h-7 w-[calc(100%-8px)] items-center gap-2 rounded-lg px-2 text-left text-xs font-medium text-muted-foreground transition-[background-color,color,scale] duration-150 ease-out motion-reduce:transition-colors hover:bg-background/50 hover:text-sidebar-foreground motion-safe:active:scale-[0.96] -outline-offset-2"
+			className="group/archive mx-[5px] flex h-7 touch:h-touch w-[calc(100%-8px)] items-center gap-2 rounded-lg px-2 text-left text-xs font-medium text-muted-foreground transition-[background-color,color,scale] duration-150 ease-out motion-reduce:transition-colors hover:bg-background/50 hover:text-sidebar-foreground motion-safe:active:scale-[0.96] -outline-offset-2"
 		>
 			<IconArchive aria-hidden className="size-3.5 shrink-0" />
 			<span className="min-w-0 flex-1 truncate">Archived</span>
 			<IconChevronDown
 				aria-hidden
 				strokeWidth={3.3}
-				className="size-2.5 shrink-0 -rotate-90 opacity-60 transition-transform duration-150 ease-out motion-reduce:transition-none motion-safe:group-hover/archive:translate-x-0.5"
+				className="size-2.5 shrink-0 -rotate-90 transition-transform duration-150 ease-out motion-reduce:transition-none motion-safe:group-hover/archive:translate-x-0.5"
 			/>
 		</button>
 	);
@@ -803,12 +809,12 @@ function ArchivedHeader({ onBack }: { onBack: () => void }) {
 				type="button"
 				aria-label="Back to active channels"
 				onClick={onBack}
-				className="group/back mx-[5px] flex h-7 w-[calc(100%-8px)] min-w-0 items-center gap-1.5 rounded-lg px-2 text-xs font-medium text-muted-foreground transition-[background-color,color,scale] duration-150 ease-out motion-reduce:transition-colors hover:bg-background/50 hover:text-sidebar-foreground motion-safe:active:scale-[0.96] -outline-offset-2"
+				className="group/back mx-[5px] flex h-7 touch:h-touch w-[calc(100%-8px)] min-w-0 items-center gap-1.5 rounded-lg px-2 text-xs font-medium text-muted-foreground transition-[background-color,color,scale] duration-150 ease-out motion-reduce:transition-colors hover:bg-background/50 hover:text-sidebar-foreground motion-safe:active:scale-[0.96] -outline-offset-2"
 			>
 				<IconChevronDown
 					aria-hidden
 					strokeWidth={3.3}
-					className="size-2.5 shrink-0 rotate-90 opacity-70 transition-transform duration-150 ease-out motion-reduce:transition-none motion-safe:group-hover/back:-translate-x-0.5"
+					className="size-2.5 shrink-0 rotate-90 transition-transform duration-150 ease-out motion-reduce:transition-none motion-safe:group-hover/back:-translate-x-0.5"
 				/>
 				<span className="truncate">Back</span>
 			</button>
@@ -853,8 +859,8 @@ export function ProjectSidebar({
 			)}
 			{...props}
 		>
-			<header className="[--button-touch:0px] flex h-10.5 shrink-0 items-center border-b border-border/60 pr-2 pl-3 dark:border-transparent">
-				<div className="flex min-w-0 flex-1 translate-y-0.5 items-center">
+			<header className="flex h-10.5 touch:h-13 shrink-0 items-center border-b border-border/60 pr-2 pl-3 dark:border-transparent">
+				<div className="flex min-w-0 flex-1 translate-y-0.5 touch:translate-y-0 items-center">
 					<ProjectPicker
 						projectName={projectName}
 						repos={repos}

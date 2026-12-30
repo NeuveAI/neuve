@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { EffortSchema } from "./effort";
 import type { Request } from "./protocol";
-import { CANVAS_REQUEST_PREFIX, requestedOpsSchema, reservedBuildRequestId, reservedPlanRequestId, reservedReviewRequestId } from "./protocol";
+import { CANVAS_REQUEST_PREFIX, requestedOpsSchema, reservedBuildRequestId, reservedPlanRequestId, reservedReviewRequestId, reservedSubagentRequestId } from "./protocol";
 
 export { EffortSchema };
 
@@ -46,6 +46,8 @@ const requestId = z.string().min(1).max(200).refine(value => !reservedReviewRequ
 	message: "The neuve.plan:enter: request-ID namespace is reserved for the host",
 }).refine(value => !value.startsWith(CANVAS_REQUEST_PREFIX), {
 	message: "The neuve.canvas: request-ID namespace is reserved for the host",
+}).refine(value => !reservedSubagentRequestId(value), {
+	message: "The subagent: request-ID namespace is reserved for the host",
 }).optional();
 const agents = z.array(id).min(1).optional();
 /** Supplies an empty claim for clients that omit the author. */

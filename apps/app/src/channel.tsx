@@ -17,10 +17,12 @@ import {
 	type DetailsFact,
 	type DetailsLink,
 	type DetailsSubagent,
+	names,
 	ReviewLinkProvider,
 	reviewPath,
 	SessionDetailsView,
 	Sidebar,
+	type SidebarRow,
 	useLayoutRight,
 } from "@ace/ui";
 import { IconCloud, IconGlobe, IconHash } from "@ace/ui/icons";
@@ -28,7 +30,7 @@ import { recordTime } from "@ace/ui/time";
 
 import { AgentModel } from "./agent-model";
 import { agentName, buildBranches, planDetails } from "./build-card";
-import { ChannelAccess } from "./channel-access";
+import { ChannelAccess, useHere } from "./channel-access";
 import { useChannelRequests, useRequestsOffered } from "./channel-requests";
 import { Conversation } from "./conversation";
 import { forget, publish, useDetail, useDetails, useNewestPlan, useShownReviews } from "./details";
@@ -162,7 +164,7 @@ function routeFact(decision: RouteDecision): DetailsFact {
 	};
 }
 
-function facts(channel: Listing, info: ChannelInfo | undefined, chat: number, people: People): DetailsFact[] {
+function facts(channel: Listing, info: ChannelInfo | undefined, chat: number, people: People, here: SidebarRow["online"]): DetailsFact[] {
 	// A hosted workspace's user IDs name nobody to a reader, so its owner goes by name alone.
 	const name = placement(channel).kind === "workspace" ? people[channel.owner] || unnamed(channel.owner) : undefined;
 	const root = info?.chats.find((value) => value.id === chat);
@@ -180,6 +182,7 @@ function facts(channel: Listing, info: ChannelInfo | undefined, chat: number, pe
 		},
 		...where(channel),
 		{ label: "Owner", value: name || channel.owner.split("@")[0]!, title: name || channel.owner },
+		...(here.length ? [{ label: "Here", value: names(here), title: names(here) }] : []),
 		...(model
 			? [{
 				label: "Model",
@@ -230,7 +233,7 @@ function workspace(channel: Listing, channels: Listing[]): string | undefined {
 	return `Tools run on ${workspace} and fail while it's offline. Chat and model-only runs continue.`;
 }
 
-/** The sidebar row's stopped dot, on the Chat tab's cloud icon. */
+/** The Chat tab's cloud icon with a dot, while the channel's cloud workspace is stopped. */
 function StoppedCloud({ className }: { className?: string }) {
 	return (
 		<Badge
@@ -246,6 +249,7 @@ export function ChannelDetails({ channel, user, chat = 1 }: { channel: Listing; 
 	const details = useDetails(channel.id);
 	const channels = useSyncExternalStore(host.subscribe, () => host.channels);
 	const people = useSyncExternalStore(host.subscribe, () => host.people);
+	const here = useHere(channel, user);
 	const { changes, info, items, turn, builds } = details;
 	const busy = !!info?.chats.find((value) => value.id === chat)?.busy;
 	const pull = usePull(channel.repo, changes?.branch);
@@ -310,7 +314,7 @@ export function ChannelDetails({ channel, user, chat = 1 }: { channel: Listing; 
 					plans={plans}
 					workers={working}
 					links={shownLinks}
-					facts={facts(channel, info, chat, people)}
+					facts={facts(channel, info, chat, people, here)}
 					note={workspace(channel, channels)}
 					creatingPr={git.creatingPr}
 					onDiff={details.diff}
@@ -444,7 +448,7 @@ export function Channel(
 			canvas={canvas}
 			shells={shells}
 			terminals={!elsewhere}
-			actions={<ChannelAccess channel={channel} user={user} />}
+			actions={(tight) => <ChannelAccess channel={channel} user={user} tight={tight} />}
 			render={(data, uid, active, update) => {
 				if (uid === CHAT) {
 					return (

@@ -16,7 +16,7 @@ import {
 } from "@earendil-works/pi-durable";
 import { z } from "zod";
 
-import type { Delivery, ModelRef } from "./protocol";
+import { SUBAGENT_REQUEST_PREFIX, type Delivery, type ModelRef } from "./protocol";
 import type { Channel } from "./channel";
 import { channelNameFromPrefix, MetadataExtension } from "./metadata";
 import { PendingModelDoc } from "./model-settings";
@@ -83,7 +83,7 @@ export const subagent = (
 					const request = {
 						type: "input",
 						content: room.content(author, args.task),
-						requestId: `subagent:${api.taskId}`,
+						requestId: `${SUBAGENT_REQUEST_PREFIX}${api.taskId}`,
 					} as const;
 					const submission = await submitInput(handle, request, context);
 					const settled = await submission.wait(context);

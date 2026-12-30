@@ -93,7 +93,8 @@ function ResizeGrip({ axis, measure, className, ...props }: Props) {
 			: event.key === "End"
 			? item.max
 			: item.value + (event.key === ahead ? step : -step);
-		item.keep(clamp(value, item));
+		const next = clamp(value, item);
+		if (next !== item.value) item.keep(next);
 	}
 
 	return (

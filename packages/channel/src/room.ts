@@ -298,8 +298,8 @@ export type Human = {
 	invoked: boolean;
 };
 
-/** A human entry's author, text, and time, or undefined for any other entry. */
-export function human(entry: EntryRecord): Human | undefined {
+/** A message's author, text, and time. Require a saved author to omit unattributed inputs. */
+export function human(entry: EntryRecord, requireAuthor = false): Human | undefined {
 	const user = entry.model?.[0];
 	if (user?.role !== "user") return;
 	const label = savedDisplay(user.content);
@@ -316,20 +316,24 @@ export function human(entry: EntryRecord): Human | undefined {
 		};
 	}
 	if (entry.kind !== "pi.user") return;
-	return { ...input(user.content), ...metadata, invoked: true };
+	const input = readInput(user.content);
+	if (requireAuthor && input.author === undefined) return;
+	return { ...input, author: input.author ?? "unknown", ...metadata, invoked: true };
 }
 
 /** The author prefix is shared by queued inputs and their eventual transcript entries. */
 export function input(content: UserMessage["content"]): Omit<Human, "at" | "invoked" | "label"> {
+	const parsed = readInput(content);
+	return { ...parsed, author: parsed.author ?? "unknown" };
+}
+
+function readInput(content: UserMessage["content"]) {
 	const user: UserMessage = { role: "user", content, timestamp: 0 };
 	const attached = images(user);
 	const { body, files } = split(content);
 	const extra = { ...(attached ? { images: attached } : {}), ...(files ? { files } : {}) };
 	const author = prefix(body);
-	if (!author) {
-		return { author: "unknown", text: body, ...extra };
-	}
-	return { author, text: body.slice(author.length + 2), ...extra };
+	return { author, text: author ? body.slice(author.length + 2) : body, ...extra };
 }
 
 export type Room = { name: string; project: string };

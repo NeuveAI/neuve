@@ -469,7 +469,7 @@ describeAce("Ace's chat", (use, ace) => {
 		await send(page, "again");
 		await page.find("button", "Submit answer");
 		await open(page, "wrapped", "quoted");
-		await page.press("button", "Needs you: the agent is waiting for your answer short");
+		await page.press("button", "Channel short");
 		await page.press("button", "Skip");
 		await page.gone("button", "Submit answer");
 		await stream(page, "second");
@@ -653,6 +653,8 @@ describeAce("Ace's chat", (use, ace) => {
 	test("a message's reactions fit under it for a finger when the browser's text is twice as large", use(async (page) => {
 		await page.touch();
 		await page.tab.send("Page.setFontSizes", { fontSizes: { standard: 32, fixed: 26 } });
+		// Tall enough for every channel's row, in whatever order the list has them.
+		await page.size(4000);
 		await open(page, "wrapped", "quoted");
 		await page.size(4000, 320);
 		await page.rest();

@@ -693,16 +693,19 @@ test("approval steers a live implementer and a later plan starts a new one after
 	expect(run.worktrees).toHaveLength(2);
 });
 
-// A forged host request could look identical to a brief or claim a revision's retry key.
-test("direct channel routes refuse client use of build request IDs", async () => {
+// Direct channel routes also check request IDs when the parser is bypassed.
+test("direct channel routes refuse reserved client request IDs", async () => {
 	const run = await setup();
-	const requests: Request[] = [
-		{ op: "say", author: OWNER, text: "Brief", requestId: "neuve.build:forged" },
-		{ op: "ask", author: OWNER, text: "Brief", requestId: "neuve.build:forged" },
-		{ op: "plan-comments-send", author: OWNER, plan: "plan", requestId: "neuve.build:forged" },
-	];
+	const requests = [
+		{ op: "say", author: OWNER, text: "Brief" },
+		{ op: "ask", author: OWNER, text: "Brief" },
+		{ op: "plan-comments-send", author: OWNER, plan: "plan" },
+	] as const;
 	for (const request of requests) {
-		await expect(run.fixture.channel.handle(request, () => {})).rejects.toThrow("The neuve.build: request-ID namespace is reserved for the host.");
+		for (const prefix of ["neuve.build:", "subagent:"]) {
+			await expect(run.fixture.channel.handle({ ...request, requestId: `${prefix}1` }, () => {}))
+				.rejects.toThrow(`The ${prefix} request-ID namespace is reserved for the host.`);
+		}
 	}
 });
 
@@ -3690,6 +3693,35 @@ test("a say mention steers each distinct plan agent as the person without announ
 	expect(run.said.filter(value => value.chat === reviewer).map(value => value.author)).toEqual([OWNER]);
 	expect(run.said.filter(value => value.chat === chat).some(value => value.mentions?.includes("teammate"))).toBe(false);
 	expect(run.runs.filter(value => value.chat === chat)).toHaveLength(before);
+});
+
+// Only messages posted to the thread should replace the channel's latest announcement.
+test("a mentioned plan agent announces its reply but neither its subagent task nor a Neuve note", async () => {
+	const run = await setup();
+	const { fixture, watch, said } = run;
+	const { chat, agent } = await startBuild(run);
+	const conversation = (await run.harness.conversation(chat as ConversationId, context))!;
+	const note = "[Neuve system note] Check @reviewer before answering.";
+	said.length = 0;
+	fixture.script(
+		tool("subagent", { task: "Check the queue for @reviewer." }, "check-queue"),
+		async () => {
+			await fixture.channel.submitInput(conversation, { type: "input", whenBusy: "steer", content: note }, context);
+			return fauxAssistantMessage("The queue is clear.");
+		},
+		request => {
+			expect(request.messages.findLast(message => message.role === "user")?.content).toBe(note);
+			return fauxAssistantMessage("I checked the queue.");
+		},
+	);
+	await fixture.request({ op: "say", author: OWNER, agents: [chat], text: "Check the queue." });
+	const message = await watch.until("message", event => event.text === "Check the queue.");
+	expect(await agent.until("result", event => event.call === "check-queue")).toMatchObject({ text: "The queue is clear.", error: false });
+	const reply = await watch.until("message", event => event.text === "I checked the queue.");
+	expect(said).toEqual([
+		{ chat: message.chat, at: message.at, author: OWNER },
+		{ chat: reply.chat, at: reply.at, author: `agent@${chat}` },
+	]);
 });
 
 // A stopped build can look active while its agent stays asleep or a later Stop reuses the old note.

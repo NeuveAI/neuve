@@ -318,14 +318,16 @@ export function DirectoryCard(
 			<div className="flex items-center gap-2">
 				<IconDatabase className="size-3.5 shrink-0 text-primary" aria-hidden />
 				<span className="flex-1 text-xs font-medium">Team directory</span>
-				<button
+				<Button
 					type="button"
+					variant="ghost"
+					size="icon-sm"
 					aria-label="Dismiss"
-					className="text-muted-foreground hover:text-foreground"
+					className="-my-1 -mr-1 text-muted-foreground"
 					onClick={onDismiss}
 				>
-					<IconX className="size-3.5" aria-hidden />
-				</button>
+					<IconX aria-hidden />
+				</Button>
 			</div>
 			{/* `ace directory off` leaves the directory this Mac still serves; Join serves it again. */}
 			{serving || offered
@@ -341,20 +343,20 @@ export function DirectoryCard(
 						<div className="flex gap-2">
 							<Button
 								size="sm"
-								className="flex-1"
-								disabled={joining}
-								onClick={() => void join(serving ? undefined : offered?.url)}
-							>
-								{joining ? "Joining…" : "Join"}
-							</Button>
-							<Button
-								size="sm"
 								variant="outline"
 								className="flex-1 border"
 								disabled={joining}
 								onClick={onChange}
 							>
 								Change…
+							</Button>
+							<Button
+								size="sm"
+								className="flex-1"
+								disabled={joining}
+								onClick={() => void join(serving ? undefined : offered?.url)}
+							>
+								{joining ? "Joining…" : "Join"}
 							</Button>
 						</div>
 					</>

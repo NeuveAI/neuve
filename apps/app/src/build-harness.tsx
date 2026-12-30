@@ -476,7 +476,6 @@ const ROW = (patch: Partial<SidebarRow>): SidebarRow => ({
 	name: "exports",
 	createdAt: Math.floor(T / 1000),
 	lifecycle: "live",
-	private: false,
 	mine: true,
 	member: true,
 	connection: "idle",
@@ -493,7 +492,7 @@ function Rows() {
 	const rows = [
 		ROW({ name: "retry-exports", plans: { ready: true, humanRequired: 0 } }),
 		ROW({ name: "billing-sync", plans: { ready: false, humanRequired: 3 } }),
-		ROW({ name: "scheduler", needsAttention: "question" }),
+		ROW({ name: "scheduler", waiting: true }),
 		ROW({ name: "ledger", plans: { ready: true, humanRequired: 0 }, mentionCount: 2 }),
 		ROW({ name: "importer", plans: { ready: false, humanRequired: 1 }, connection: "connected", agent: "thinking" }),
 		ROW({ name: "search-index", unreadCount: 1 }),

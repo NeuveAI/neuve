@@ -10,7 +10,7 @@ export type CommandPaletteCommandItem = {
 	hiddenUntilSearch?: boolean;
 };
 
-type CommandPaletteSessionStatus = "idle" | "busy" | "unread" | "mention" | "attention";
+type CommandPaletteSessionStatus = "idle" | "busy" | "unread" | "mention" | "waiting" | "failed";
 
 type CommandPaletteSessionItem = {
 	kind: "session";
