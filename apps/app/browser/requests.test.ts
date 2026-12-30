@@ -470,9 +470,20 @@ describeAce("Permission requests", (use, ace) => {
 	}));
 
 	test("on a narrow touch screen a finger can press everything in the tab", use(async (page) => {
+		ace().play([{ tool: "bash", args: { command: "git push origin finger" }, id: "finger" }, { text: "Done" }]);
+		await page.press("textbox", "Message");
+		await page.type("push");
+		await page.key("Enter");
+		await page.find("button", "Deny");
 		await page.touch();
 		await page.size(700, 320);
 		await requests(page);
+		expect(await page.missed("[role=tabpanel]:has([role=radiogroup])")).toEqual([]);
+		await page.press("button", "Deny");
+		await page.gone("button", "Deny");
+		await page.rest();
+		await row(page, "git push origin finger");
+		await page.find("button", "Show in chat");
 		expect(await page.missed("[role=tabpanel]:has([role=radiogroup])")).toEqual([]);
 		expect(await page.tab.evaluate("document.documentElement.scrollWidth <= innerWidth")).toBe(true);
 	}));
