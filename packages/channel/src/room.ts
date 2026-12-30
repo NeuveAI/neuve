@@ -37,8 +37,12 @@ export function turnTracker() {
 	};
 }
 
-/** A human message that did not invoke an agent. */
-export const MessageEntry = defineEntry<{ author: string; text: string }>("ace.message");
+/** A message that did not invoke an agent in this chat. */
+export const MessageEntry = defineEntry<{ author: string; text: string; to?: string }>("ace.message");
+
+export function isMessageToAgent(entry: EntryRecord): boolean {
+	return MessageEntry.is(entry) && entry.data.to !== undefined && isAgent(entry.data.to);
+}
 
 /**
  * A person stopped the run before this entry. Its user message tells the chat's next run, which
@@ -290,6 +294,7 @@ function split(content: UserMessage["content"]): { body: string } & Attached {
 
 export type Human = {
 	author: string;
+	to?: string;
 	label?: string;
 	text: string;
 	images?: Image[];

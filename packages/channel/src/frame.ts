@@ -226,7 +226,7 @@ export const EventSchema = z.discriminatedUnion("kind", [
 	z.object({ kind: z.literal("plan-comments"), ...base, comments: z.array(PlanCommentSchema) }),
 	z.object({ kind: z.literal("panel"), ...base, panel: PanelSchema }),
 	z.object({ kind: z.literal("panel-pointer"), ...base, author: text, window: text, panel: text, part: text.optional() }),
-	z.object({ kind: z.literal("builds"), ...base, builds: z.array(BuildSchema), messages: z.array(WorkMessageSchema) }),
+	z.object({ kind: z.literal("builds"), ...base, builds: z.array(BuildSchema), messages: z.array(WorkMessageSchema), agentThread: id.optional() }),
 	z.object({ kind: z.literal("neuve:review:new-commits"), ...base, entry: id, at: z.number(), review: text, branch: text, reviewedHead: text, head: text, label: text }),
 	z.object({ kind: z.literal("neuve:review:requested"), ...base, entry: id, at: z.number(), review: text }),
 	z.object({
@@ -246,6 +246,7 @@ export const EventSchema = z.discriminatedUnion("kind", [
 		invoked: z.boolean(),
 		system,
 		agents: z.array(id).optional(),
+		to: text.optional(),
 		deleted: z.boolean().optional(),
 		edited: z.number().optional(),
 	}),

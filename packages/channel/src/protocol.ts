@@ -884,7 +884,7 @@ export type Event =
 	 * The channel's builds, oldest approval first, and every message their agents sent each other, in
 	 * the order sent. Channel-wide whichever chat is watched; sent on attachment and on every change.
 	 */
-	| { kind: "builds"; chat: ChatId; builds: Build[]; messages: WorkMessage[] }
+	| { kind: "builds"; chat: ChatId; builds: Build[]; messages: WorkMessage[]; agentThread?: ChatId }
 	/** Each canvas in the channel once when the watch opens, then each changed canvas in full. */
 	| { kind: "panel"; chat: ChatId; panel: Panel }
 	/** A window's pointer, never stored. A missing `part` means the pointer left. */
@@ -912,6 +912,8 @@ export type Event =
 		author: string;
 		/** The hosted display name saved when the author sent this message. */
 		label?: string;
+		/** The recipient's author value in the agent thread. */
+		to?: string;
 		text: string;
 		images?: Image[];
 		files?: TextFile[];

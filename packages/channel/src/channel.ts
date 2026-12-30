@@ -583,7 +583,7 @@ export class Channel {
 		// Scheduling has not resumed and no caller has this channel yet, so the initial snapshot
 		// and subscription cannot miss a run transition. LiveDoc forks start empty in pi.
 		channel.#planState = await recoverPlanCommentSends(harness, await harness.snapshot(PlansDoc, context), context);
-		channel.#builds.observe(await harness.snapshot(BuildsDoc, context));
+		channel.#builds.observe(await channel.#builds.restoreAgentThread());
 		await channel.#restoreRunsAndHandoffs(handoffs);
 		for (const submission of (await harness.inspect(context)).submissions) channel.#observeCanvasStart(submission);
 		let opened = false;
@@ -616,7 +616,7 @@ export class Channel {
 				if (change.type === "entry" && change.value.model?.[0]?.role === "assistant") {
 					channel.#caption(change.value.conversationId);
 				}
-				if (change.type === "entry" && !unannouncedEntries.has(change.value.id)) {
+				if (change.type === "entry" && !room.isMessageToAgent(change.value) && !unannouncedEntries.has(change.value.id)) {
 					channel.#said(change.value, commentMessages?.has(change.value.id));
 				}
 				if (change.type !== "document") continue;
@@ -706,14 +706,16 @@ export class Channel {
 				&& !channel.#runs.has(change.value.conversationId))) {
 				channel.#broadcast({ usageChanged: true });
 			}
-			if (changes.some((change) => change.type === "entry")) channel.#activity();
+			if (changes.some((change) => change.type === "entry" && !room.isMessageToAgent(change.value))) channel.#activity();
 		});
 		await channel.#builds.refreshReviews();
 		channel.#publishPlans();
 		if (options.relocate) {
 			await harness.commit(async (tx) => {
 				for await (const records of pages(cursor => tx.scanConversations({}, 256, cursor))) {
-					for (const record of records) await configure(tx, record.id, { cwd: options.project });
+					for (const record of records) {
+						if (record.id !== channel.#builds.agentThread) await configure(tx, record.id, { cwd: options.project });
+					}
 				}
 				(await tx.doc(LanesDoc)).lanes = {};
 			}, context);
@@ -833,6 +835,9 @@ export class Channel {
 			case "say":
 				return this.#admitted(request.chat, () => this.#say(request));
 			case "ask":
+				if (request.chat !== undefined && request.chat === this.#builds.agentThread) {
+					return this.#admitted(request.chat, () => this.#say({ ...request, op: "say" }));
+				}
 				return this.#ask(request);
 			case "select":
 				return this.#admitted(request.chat, () => this.#pick(request));
@@ -881,9 +886,9 @@ export class Channel {
 					const plan = await this.#plans.approve(this.#harness, id, request.plan, request.hash, request.author, context,
 						async (tx, stored, approved) => {
 							const label = room.label(approved.by, this.#options.people);
+							exit = await requestPlanExit(tx, id, { plan: stored.plan.id, hash: stored.plan.hash });
 							admission = approveBuild(tx, { stored, approved, ...(label && { label }) });
 							await admission;
-							exit = await requestPlanExit(tx, id, { plan: stored.plan.id, hash: stored.plan.hash });
 						});
 					const state = await (admission ?? this.#harness.commit(tx => approveBuild(tx), context));
 					if (exit) await this.#planExited(exit);
@@ -1015,7 +1020,7 @@ export class Channel {
 		const lanes = (await this.#harness.snapshot(LanesDoc, context))?.lanes || {};
 		const modes = (await this.#harness.snapshot(ChatModesDoc, context))?.chats || {};
 		const byPath = new Map(Object.entries(lanes).map(([lane, { path }]) => [path, lane]));
-		const chats: Chat[] = await Promise.all(records.map(async (record) => {
+		const chats: Chat[] = await Promise.all(records.filter(record => record.id !== this.#builds.agentThread).map(async (record) => {
 			const [agent, live, spent, modelChange] = await Promise.all([
 				this.#harness.snapshot(AgentDoc, record.id, context),
 				this.#harness.snapshot(LiveDoc, record.id, context),
@@ -1105,6 +1110,7 @@ export class Channel {
 	async #restoreRunsAndHandoffs(handoffs: Handoffs): Promise<void> {
 		for await (const records of conversationPages(this.#harness)) {
 			for (const { id } of records) {
+				if (id === this.#builds.agentThread) continue;
 				const live = await this.#harness.snapshot(LiveDoc, id, context);
 				if (live?.run) this.#runs.set(id, live.run.inputs);
 				if (!this.#builds.agent(id)) continue;
@@ -1295,7 +1301,7 @@ export class Channel {
 	/** Durably abort every chat's work, including background subagents, so reopening resumes none of it. */
 	/** The channel's chats as a seed another channel can import. */
 	export(): Promise<Seed> {
-		return exportSeed(this.#harness);
+		return exportSeed(this.#harness, this.#builds.agentThread);
 	}
 
 	/** Fills a new channel from a seed, `shift` milliseconds later than its own times. */
@@ -1501,7 +1507,7 @@ export class Channel {
 	}
 
 	#mention({ agents, author, text, requestId }: Extract<Request, { op: "say" | "ask" }>, thread: ConversationId, label?: string): Mention | undefined {
-		if (!agents) return;
+		if (!agents || (thread === this.#builds.agentThread && !agents.length)) return;
 		return { thread, author, ...(label && { label }), text, requestId: requestId ?? crypto.randomUUID(), agents: [...new Set(agents)] as ConversationId[] };
 	}
 
@@ -1520,7 +1526,7 @@ export class Channel {
 			const existing = await admitted(tx, chat, requestId, value);
 			if (existing !== undefined) return existing;
 			if (mention) {
-				await this.#builds.checkMention(tx, mention.agents, this.#mentionRefusal(mention.author));
+				await this.#builds.checkMention(tx, mention, this.#mentionRefusal(mention.author));
 			}
 		}, context);
 	}
@@ -1697,6 +1703,7 @@ export class Channel {
 	}
 
 	async #submitInput(handle: Pick<ConversationHandle, "id" | "submit">, input: InputSubmissionDraft, callContext: Context, canSubmit?: () => boolean) {
+		if (handle.id === this.#builds.agentThread) throw new Error("The agent thread has no agent of its own.");
 		if (canSubmit?.() === false) return;
 		const { requestId } = input;
 		if (requestId && await this.#harness.commit(tx => tx.submissionByRequest(handle.id, requestId), callContext)) {
@@ -1821,6 +1828,7 @@ export class Channel {
 		this.#author(request.author);
 		this.#maySelect(request.author);
 		const conversation = await this.#conversation(request.chat);
+		if (conversation.id === this.#builds.agentThread) throw new Error("The agent thread has no agent of its own.");
 		const agent = this.#builds.agent(conversation.id);
 		if (agent && !await this.#harness.commit(tx => tx.submissionByRequest(conversation.id, agent.requestId), context)) {
 			throw new Error(waitForBrief);
@@ -1946,6 +1954,7 @@ export class Channel {
 		callContext = context,
 	): Promise<SubmissionId> {
 		const chat = conversation.id;
+		if (chat === this.#builds.agentThread) throw new Error("The agent thread has no agent of its own.");
 		let modeChange: Awaited<ReturnType<typeof setChatMode>>;
 		let submission: SubmissionId;
 		try {
@@ -2542,6 +2551,7 @@ export class Channel {
 					kind: "builds", chat: conversation.id,
 					builds: Object.values(value?.records ?? {}).map(buildSummary),
 					messages: workLog(value),
+					...(value?.agentThread === undefined ? {} : { agentThread: value.agentThread }),
 				});
 				sendBuilds(builds.value);
 				builds.start(async value => sendBuilds(value));

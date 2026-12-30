@@ -72,12 +72,12 @@ async function history(harness: Harness, chat: ConversationId): Promise<EntryRec
  * People's messages as they read now, edits applied and deletions dropped, and agents' replies and
  * tool results. Subagent chats, run bookkeeping, and prompt markers stay behind.
  */
-export async function exportSeed(harness: Harness): Promise<Seed> {
+export async function exportSeed(harness: Harness, agentThread?: ConversationId): Promise<Seed> {
 	const { name, summary } = (await harness.snapshot(MetadataDoc, context))!;
 	const records = [];
 	for await (const page of conversationPages(harness)) records.push(...page);
 	const chats = await Promise.all(
-		records.filter((record) => !record.owner).map(async ({ id }): Promise<SeedChat> => {
+		records.filter((record) => !record.owner && record.id !== agentThread).map(async ({ id }): Promise<SeedChat> => {
 			const [agent, actions, captions, entries] = await Promise.all([
 				harness.snapshot(AgentDoc, id, context),
 				harness.snapshot(MessagesDoc, id, context),
