@@ -198,7 +198,8 @@ function connect(port: MessagePort) {
 	});
 
 	const start = (text: string) => {
-		if (!archived) tell({ kind: "start", text: String(text) });
+		// Words go when the values change, so they follow a change made by the same press.
+		queueMicrotask(() => archived || tell({ kind: "start", text: String(text) }));
 	};
 
 	let pointing: ToFrame["pointing"];
@@ -248,6 +249,18 @@ function connect(port: MessagePort) {
 		taking.signal.addEventListener("abort", () => {
 			field.readOnly = false;
 		});
+	};
+	/** Gives Tab a stop at each part it would pass by, until pointing ends. A tabindex of the canvas's own stays as it is. */
+	const reach = () => {
+		if (!pointing) return;
+		const stops = [...body.querySelectorAll<HTMLElement>("*")].filter((element) =>
+			element.tabIndex >= 0 && !element.matches(":disabled, a:not([href])") && element.checkVisibility({ visibilityProperty: true }));
+		const reached = new Set(stops.map(partOf));
+		for (const part of body.querySelectorAll<HTMLElement>("[data-part]:not([data-part=''], [tabindex])")) {
+			if (reached.has(part)) continue;
+			part.tabIndex = 0;
+			taking.signal.addEventListener("abort", () => part.removeAttribute("tabindex"));
+		}
 	};
 	const point = (next: ToFrame["pointing"]) => {
 		if (!next !== !pointing) {
@@ -320,6 +333,7 @@ function connect(port: MessagePort) {
 	let drawn = false;
 	const find = (part: string) => body.querySelector<HTMLElement>(`[data-part="${CSS.escape(part)}"]`);
 	const locate = () => {
+		reach();
 		// The canvas may have drawn the part anew, or given its element to another.
 		const name = picked ?? tag.textContent;
 		if (name && !(pointed?.isConnected && pointed.dataset.part === name)) ring(find(name));
@@ -353,7 +367,6 @@ function connect(port: MessagePort) {
 		if (data.state) {
 			store.set(held, data.state);
 			stored = data.stored;
-			document.documentElement.toggleAttribute("data-suggested", !!stored);
 		}
 		if (data.pointing !== undefined) {
 			point(data.pointing);

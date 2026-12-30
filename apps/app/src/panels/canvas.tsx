@@ -46,7 +46,7 @@ const RequestedOpsSchema = requestedOpsSchema();
 /**
  * What a frame's page adds to the app's styles. Webfonts are refused to an opaque origin, so it uses the
  * system's. The name of the part pointed at hangs on the part, or in a corner where a browser cannot
- * hang it. While a suggestion waits, its Keep is the one filled button.
+ * hang it.
  */
 const FRAME_STYLES = `
 :root { --font-sans: system-ui, sans-serif; --font-mono: ui-monospace, monospace; }
@@ -60,7 +60,6 @@ const FRAME_STYLES = `
 	#pointed { left: anchor(--pointed left, 8px); top: auto; bottom: anchor(--pointed top, calc(100% - 32px)); margin-block: 6px; position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline, --inside; }
 }
 @position-try --inside { left: 8px; top: 8px; bottom: auto; }
-[data-suggested] button.bg-primary:not(:disabled) { background: var(--background) !important; color: var(--foreground) !important; box-shadow: var(--shadow-button-neutral) !important; }
 `;
 
 type Props = { channel: string; id: string; user: string };
@@ -340,7 +339,16 @@ export function Canvas({ archived, owner, active, ...props }: Props & { archived
 
 	const suggestion = archived ? undefined : panel?.suggestion;
 	const compared = !!suggestion && comparing === suggestion.id;
-	const state = useMemo(() => panel && (suggestion && !compared ? suggestedState(panel) : panel.state), [panel, suggestion, compared]);
+	const proposed = useMemo(() => panel && (suggestion ? suggestedState(panel) : panel.state), [panel, suggestion]);
+	const state = compared ? panel?.state : proposed;
+	/** What the canvas shows, but for a look at what was there. */
+	const shows = useMemo(() => JSON.stringify([panel?.source, proposed]), [panel?.source, proposed]);
+	const showing = useRef(shows);
+	// Words name the values they were offered with. Those being sent wait for their answer.
+	useLayoutEffect(() => {
+		showing.current = shows;
+		setStarting((starting) => starting?.sending ? starting : undefined);
+	}, [shows, setStarting]);
 
 	const blocked = shared === false && owner !== user ? "Agent access is off" : undefined;
 	const agentChat = !!panel && readOnly(panel.chat, info?.chats.find((chat) => chat.id === panel.chat), builds?.list ?? []);
@@ -357,7 +365,9 @@ export function Canvas({ archived, owner, active, ...props }: Props & { archived
 		const { text } = starting;
 		setStarting({ text, sending: true });
 		const error = await send({ text });
-		setStarting(error === undefined ? undefined : { text, error });
+		const stale = showing.current !== shows;
+		if (error !== undefined && stale) toast.error("Could not start", { description: error });
+		setStarting(error === undefined || stale ? undefined : { text, error });
 	};
 	const cancel = () => {
 		if (!starting?.sending) setStarting(undefined);
@@ -464,13 +474,13 @@ export function Canvas({ archived, owner, active, ...props }: Props & { archived
 						onQuestion={setQuestion}
 						onSend={sendQuestion}
 						onEscape={escape}
-						onStart={(text) => starting || setStarting({ text })}
+						onStart={(text) => setStarting((starting) => starting?.sending ? starting : { text })}
 					/>
 				)}
 			</div>
 			<div aria-live="polite" className="max-h-3/4 shrink-0 overflow-y-auto">
 				{suggestion && (
-					<CanvasStrip key={suggestion.id} label="Suggestion" above={!!starting} {...face(suggestion.by)} text={suggestion.text} returnFocus={() => frame.current}>
+					<CanvasStrip key={suggestion.id} label="Suggestion" above={starting?.text} {...face(suggestion.by)} text={suggestion.text} returnFocus={() => frame.current}>
 						<CanvasCompare held={compared} onHold={(held) => setComparing(held ? suggestion.id : undefined)} />
 						<Button variant="outline" onClick={() => settle(suggestion, false)}>Put back</Button>
 						<Button onClick={() => settle(suggestion, true)}>Keep</Button>

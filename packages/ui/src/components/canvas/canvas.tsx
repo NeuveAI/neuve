@@ -128,8 +128,8 @@ type CanvasStripProps = {
 	name: string;
 	avatar?: string;
 	text: string;
-	/** Another strip is open below this one, which moves as that opens and closes. */
-	above?: boolean;
+	/** The words of the strip open below this one, which moves as they come, change and go. */
+	above?: string;
 	/** Why the last press did nothing. */
 	error?: string;
 	onEscape?: () => void;
@@ -142,13 +142,13 @@ type CanvasStripProps = {
 /** The time most systems allow between a double-click's presses, in milliseconds. A page cannot read the person's own. */
 const DOUBLE_CLICK = 500;
 
-/** Words under a live canvas that wait for a person's press, and take none from a pointer until longer than a double-click after they opened or moved. Where they are longer than there is room for, they scroll and the buttons stay in view. */
+/** Words under a live canvas that wait for a person's press, and take none from a pointer until longer than a double-click after they opened, changed or moved. Where they are longer than there is room for, they scroll and the buttons stay in view. */
 export function CanvasStrip({ label, name, avatar, text, above, error, onEscape, returnFocus, children }: CanvasStripProps) {
 	const strip = useRef<HTMLDivElement>(null);
 	const moved = useRef(0);
 	useLayoutEffect(() => {
 		moved.current = performance.now();
-	}, [above]);
+	}, [text, above]);
 	useReturnFocus(strip, returnFocus);
 	return (
 		<div

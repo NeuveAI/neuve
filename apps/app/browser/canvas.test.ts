@@ -29,6 +29,20 @@ const LIMITS: Seed = { format: "ace-seed", version: 1, name: "limits", chats: [{
 
 /** Longer than a strip takes no press for, once it has opened. */
 const settled = () => Bun.sleep(600);
+/** Presses and lets go at a point, as the `count`th press of a double-click that began at `at`, in seconds. */
+const click = async (page: Page, x: number, y: number, at = Date.now() / 1000, clickCount = 1) => {
+	for (const type of ["mousePressed", "mouseReleased"]) await page.tab.send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mousePressed" ? 1 : 0, clickCount, timestamp: at + clickCount / 10 });
+};
+/** Keeps the next question or Start from the host, until `refuse()` answers it. */
+const HOLD = `(() => {
+	const { send } = WebSocket.prototype;
+	WebSocket.prototype.send = function (data) {
+		const { id, request } = JSON.parse(data);
+		if (request?.op !== "ask") return send.call(this, data);
+		WebSocket.prototype.send = send;
+		globalThis.refuse = () => this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ id, ok: false, error: "The lane is gone" }) }));
+	};
+})()`;
 
 describeAce("A live canvas", (use, ace) => {
 	test("a title too long for its tab draws no scrollbar, and offers the menu of tabs again after a reload", use(async (page) => {
@@ -663,6 +677,9 @@ describeAce("A live canvas", (use, ace) => {
 		const raise = [{ path: ["lane", "size"], now: 32 }];
 		await offer(text, raise, "one");
 		await both("32, 4", 1);
+		// A canvas shows what it draws: its filled buttons stay as they are beside Keep.
+		const fill = (name: string) => `getComputedStyle([...document.querySelectorAll("button")].find((button) => button.textContent === "${name}")).backgroundColor`;
+		expect(await first.inside("Limits", fill("Saved both"))).toBe(await first.tab.evaluate<string>(fill("Keep")));
 		const { x, y } = await first.find("button", "Compare");
 		await first.moveTo(x, y);
 		await mouse("mousePressed", x, y);
@@ -878,7 +895,7 @@ describeAce("A live canvas", (use, ace) => {
 					h(Button, { onClick: () => start(${JSON.stringify(words)}) }, "Run more"),
 					h("input", { "aria-label": "Note", "data-part": "note", style: { position: "fixed", left: 12, bottom: 10 } }),
 					h("div", { style: { position: "fixed", right: 12, bottom: 10 } }, h(Button, { onClick: () => start("Clean up the queue") }, "Clean up")),
-					h("output", null, state.floor + " GB kept"));
+					h("div", { "data-part": "total" }, h("a"), h("input", { type: "hidden" }), h("p", { "data-part": "kept" }, h("output", { "data-part": "own", tabIndex: -1 }, state.floor + " GB kept"), h(Button, { disabled: true }, "Off"))));
 			};
 		}`;
 		const id = await makeCanvas(first, ace(), source, title, { floor: 50 });
@@ -887,9 +904,14 @@ describeAce("A live canvas", (use, ace) => {
 		await first.rest();
 		// Once, in the strip.
 		expect(await sent(first, "Words from drawing")).toBe(1);
-		await first.press("button", "Run more");
+		// Another press offers its own words instead, and a press meant for the last ones does not start them.
+		const [more, starts] = [await first.find("button", "Run more"), await first.find("button", "Start")];
+		const pressed = Date.now() / 1000;
+		await click(first, more.x, more.y, pressed);
+		await first.text(words);
+		await click(first, starts.x, starts.y, pressed + 0.1);
 		await first.rest();
-		expect(await sent(first, words)).toBe(0);
+		expect([await sent(first, "Words from drawing"), await sent(first, words)]).toEqual([0, 1]);
 		await first.focus("button", "Cancel");
 		await first.key("Escape");
 		await first.gone("group", "Start");
@@ -899,7 +921,7 @@ describeAce("A live canvas", (use, ace) => {
 		await first.moveTo(offer.x, offer.y);
 		const at = Date.now() / 1000;
 		for (const clickCount of [1, 2]) {
-			for (const type of ["mousePressed", "mouseReleased"]) await first.tab.send("Input.dispatchMouseEvent", { type, x: offer.x, y: offer.y, button: "left", buttons: type === "mousePressed" ? 1 : 0, clickCount, timestamp: at + clickCount / 10 });
+			await click(first, offer.x, offer.y, at, clickCount);
 			await first.find("group", "Start");
 		}
 		expect(await first.tab.evaluate(`document.elementFromPoint(${offer.x}, ${offer.y})?.textContent`)).toBe("Start");
@@ -996,6 +1018,17 @@ describeAce("A live canvas", (use, ace) => {
 		await asks("floor");
 		await first.key("Escape");
 		await asks();
+		// Tab stops at each control as ever, and at each part it can stop at nothing in, except where the canvas says otherwise.
+		const ringed = [];
+		for (let tab = 0; tab < 5; tab++) {
+			await first.key("Tab");
+			ringed.push(await first.inside(title, `document.querySelector("[data-pointed]")?.dataset.part ?? document.activeElement.textContent`));
+		}
+		expect(ringed).toEqual(["Run more", "note", "Clean up", "total", "kept"]);
+		await first.key("Enter");
+		await asks("kept");
+		await first.key("Escape");
+		await asks();
 		await first.touch();
 		await first.rest();
 		const slider = await first.find("slider", "Floor");
@@ -1017,6 +1050,7 @@ describeAce("A live canvas", (use, ace) => {
 		await first.text("Oldest first");
 		await asks();
 		await points(false);
+		expect(await first.inside(title, `[...document.querySelectorAll("[tabindex]")].map((stop) => stop.dataset.part + stop.tabIndex).join()`)).toBe("own-1");
 		expect(await compose()).toBe("日本");
 		expect(await sent(first, "Why this one?")).toBe(1);
 		await first.text(`floor in ${title}`);
@@ -1050,35 +1084,33 @@ describeAce("A live canvas", (use, ace) => {
 		await edit(first, ace(), { id, change: { text: "Lowered the floor", ops: [{ path: ["floor"], now: 20 }] } }, "Lowered it");
 		await first.press("button", "Raise");
 		await asks("order");
-		await first.tab.evaluate(`(() => {
-			const { send } = WebSocket.prototype;
-			WebSocket.prototype.send = function (data) {
-				const { id, request } = JSON.parse(data);
-				if (request?.op !== "ask") return send.call(this, data);
-				WebSocket.prototype.send = send;
-				globalThis.refuse = () => this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ id, ok: false, error: "The lane is gone" }) }));
-			};
-		})()`);
+		await first.tab.evaluate(HOLD);
 		await first.key("Enter");
 		await edit(first, ace(), { id, change: { text: "Filled it again", ops: [{ path: ["floor"], now: 100 }] } }, "Filled the rest");
 		await first.tab.evaluate("refuse()");
 		await first.text("The lane is gone");
 		await first.press("button", "Point");
 		await asks();
-		const empty = await makeCanvas(first, ace(), `export default ({ React, Button }) => () => React.createElement("div", { "data-part": "order" }, React.createElement(Button, null, "Sort"))`, "Sorting");
+		const empty = await makeCanvas(first, ace(), `export default ({ React, Button }) => ({ start }) => (start("Sort them"), React.createElement("div", { "data-part": "order" }, React.createElement(Button, null, "Sort")))`, "Sorting");
+		await first.find("group", "Start");
 		await first.press("button", "Point");
 		await first.press("button", "Sort");
 		await asks("order");
 		await edit(first, ace(), { id: empty, version: empty, source: "await new Promise((drawn) => setTimeout(drawn, 500)); export default () => () => null", change: { text: "Emptied it" } }, "Emptied it all");
 		await asks();
+		// What the last drawing offered went with it.
+		expect(await first.all("group", "Start")).toEqual([]);
 	}));
 
 	// Each reason hides the next one, so only the whole order shows that none is lost.
 	test("Start says why it cannot send, and Point is not in a canvas of an agent's own chat", use(async (page) => {
 		await page.press("button", "Channel other");
 		await page.rest();
-		const id = await makeCanvas(page, ace(), `export default ({ React, Button }) => function Clean({ start }) {
-			return React.createElement(Button, { onClick: () => start("Clean up") }, "Offer");
+		const id = await makeCanvas(page, ace(), `export default ({ React, Button }) => function Clean({ state: { floor }, change, start }) {
+			const button = (text, ...steps) => React.createElement(Button, { onClick: () => steps.forEach((step) => step()) }, text);
+			const offer = () => start("Keep " + (floor + 10));
+			const raise = () => change("Raised the floor", [{ path: ["floor"], now: floor + 10 }]);
+			return React.createElement("div", null, button("Offer", () => start("Clean up")), button("Offer more", () => start("Clean up more")), button("Offer, then raise", offer, raise), button("Raise, then offer", raise, offer), React.createElement("output", null, floor + " kept"));
 		}`, "Clean");
 		await suggest(page, ace(), id, "Raise the floor", [{ path: ["floor"], now: 60 }], "a floor");
 		await page.press("button", "Offer");
@@ -1089,7 +1121,7 @@ describeAce("A live canvas", (use, ace) => {
 		await page.moveTo(x, y);
 		const at = Date.now() / 1000;
 		for (const clickCount of [1, 2]) {
-			for (const type of ["mousePressed", "mouseReleased"]) await page.tab.send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mousePressed" ? 1 : 0, clickCount, timestamp: at + clickCount / 10 });
+			await click(page, x, y, at, clickCount);
 			await page.gone("group", "Start");
 		}
 		expect(await page.tab.evaluate(`document.elementFromPoint(${x}, ${y})?.textContent`)).toBe("Put back");
@@ -1102,9 +1134,26 @@ describeAce("A live canvas", (use, ace) => {
 		ace().play([{ text: "Cleaned up" }]);
 		await page.press("button", "Keep");
 		await page.gone("group", "Suggestion");
-		for (const type of ["mousePressed", "mouseReleased"]) await page.tab.send("Input.dispatchMouseEvent", { type, x: starts.x, y: starts.y, button: "left", buttons: type === "mousePressed" ? 1 : 0, clickCount: 1 });
+		await click(page, starts.x, starts.y);
 		await page.text("Cleaned up");
-		await suggest(page, ace(), id, "Raise it again", [{ path: ["floor"], now: 70 }], "it again");
+		// Words outlast the change their own press makes, before or after them, and give way to the next.
+		for (const [name, floor] of [["Offer, then raise", 70], ["Raise, then offer", 80]] as const) {
+			await page.press("button", name);
+			await page.text(`${floor} kept`);
+			await page.find("group", "Start");
+			expect([await page.count(`Keep ${floor - 10}`), await page.count(`Keep ${floor}`)]).toEqual([0, 1]);
+		}
+		// Those being sent stay for their answer. A refusal then says why, but leaves nothing to start for values that have gone.
+		await page.tab.evaluate(HOLD);
+		await page.focus("button", "Start");
+		await page.key("Space");
+		await page.press("button", "Offer, then raise");
+		await page.text("90 kept");
+		expect([await page.count("Keep 80"), await page.count("Keep 90")]).toEqual([1, 0]);
+		await page.tab.evaluate("refuse()");
+		await page.text("The lane is gone");
+		await page.gone("group", "Start");
+		await suggest(page, ace(), id, "Raise it again", [{ path: ["floor"], now: 100 }], "it again");
 		// Someone else's channel, that this person may not ask in until it says so.
 		await page.tab.send("Page.addScriptToEvaluateOnNewDocument", { source: `(() => {
 			const dispatch = WebSocket.prototype.dispatchEvent;
@@ -1134,6 +1183,26 @@ describeAce("A live canvas", (use, ace) => {
 		await say({ kind: "builds", messages: [], builds: [{ id: `9:${hash}`, chat: 9, plan: { id: "plan", hash, title: "Clean", call: "none" }, approved: { by: "owner", at: now }, state: { kind: "started" }, agents: [{ chat: 1, role: "implementer", started: at, state: "running", caption: "" }] }] });
 		await says("Start", "An agent's chat is read-only");
 		await page.gone("button", "Point");
+		await page.hover("button", "Changes");
+		await page.gone("tooltip", "An agent's chat is read-only");
+		// Other words can move the suggestion's strip under a double-click.
+		const [more, back] = [await page.find("button", "Offer more"), await page.find("button", "Put back")];
+		const pressed = Date.now() / 1000;
+		await click(page, more.x, more.y, pressed);
+		await page.text("Clean up more");
+		await click(page, back.x, back.y, pressed + 0.1);
+		// A look at what was there keeps the words. Putting it back does not.
+		const compare = await page.find("button", "Compare");
+		await page.moveTo(compare.x, compare.y);
+		const hold = (type: string) => page.tab.send("Input.dispatchMouseEvent", { type, x: compare.x, y: compare.y, button: "left", buttons: type === "mousePressed" ? 1 : 0, clickCount: 1 });
+		await hold("mousePressed");
+		await page.text("90 kept");
+		await hold("mouseReleased");
+		await page.text("100 kept");
+		await page.find("group", "Start");
+		await page.focus("button", "Put back");
+		await page.key("Space");
+		await page.gone("group", "Start");
 	}));
 
 	test("a canvas that stopped on a value draws again once it is undone, and an archived one offers no Undo and takes no change", use(async (page) => {
