@@ -22,7 +22,7 @@ interface Planned {
 
 /**
  * Gives the chat opened next a plan, which `revise` changes later. The channel keeps what is said on it, and sends and
- * approves it. While `window.__hold` is set, the plan's text is not answered.
+ * approves it. While `window.__hold` is set, the plan's text is not answered; while `window.__refuse` is, nothing is kept, and `window.__refused` counts what was asked.
  */
 export const onPlan = (page: Page, planned: Partial<Planned> = {}) =>
 	page.tab.evaluate(`(() => {
@@ -35,6 +35,7 @@ export const onPlan = (page: Page, planned: Partial<Planned> = {}) =>
 			if (!request?.op.startsWith("plan-")) return send.call(this, data);
 			// The channel takes a moment, in which the same can be asked again.
 			setTimeout(() => {
+				if (window.__refuse) return window.__refused++, answer({ ok: false, error: "The channel is restarting" });
 				const { comments, plan } = state;
 				const { op, author, lines, quote, text, comment, reply, hash } = request, name = "c" + performance.now(), at = Date.now();
 				if (reply && !comments.some((each) => each.replies.some((other) => other.id === reply))) return answer({ ok: false, error: "Unknown reply in this plan comment." });

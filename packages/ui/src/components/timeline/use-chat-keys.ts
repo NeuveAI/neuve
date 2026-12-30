@@ -1,5 +1,6 @@
 import { type FocusEvent, type KeyboardEvent, useRef } from "react";
 
+import { dropCaret } from "../../lib/drop-caret";
 import type { ScrollViewHandle } from "../scroll-view/scroll-view";
 
 /** What a message or a card in the chat has on it, so the keyboard stops there as one row. */
@@ -28,7 +29,7 @@ type Options = {
 /**
  * Makes a chat one Tab stop. Tab enters it where the keyboard last was, or at the newest message in
  * view. Up and Down go from row to row, scrolling first through one that reaches past the view; Left
- * and Right go through the controls in a row. Tab leaves the chat.
+ * and Right go through the controls in a row. On the view itself they only scroll. Tab leaves the chat.
  *
  * `edge` belongs on an empty element on each side of the chat, which the browser's own Tab order
  * enters and leaves by.
@@ -76,7 +77,7 @@ export function useChatKeys({ view, keep, onMove }: Options) {
 			(event.shiftKey ? start : end).current?.focus({ preventScroll: true });
 			return;
 		}
-		if (event.shiftKey) return;
+		if (event.shiftKey || target === root) return;
 		let row = target.closest<HTMLElement>(ROW);
 		let next: HTMLElement | undefined;
 		if (event.key === "ArrowDown" || event.key === "ArrowUp") {
@@ -108,10 +109,8 @@ export function useChatKeys({ view, keep, onMove }: Options) {
 	let onFocus = (event: FocusEvent<HTMLElement>) => {
 		let target = event.target;
 		if (!(target instanceof HTMLElement) || !view()?.contains(target)) return;
-		// WebKit scrolls for the caret, wherever the keyboard is.
-		let selection = getSelection();
-		let at = selection?.anchorNode;
-		if ((at instanceof Element ? at : at?.parentElement)?.closest("[contenteditable=true]")) selection?.removeAllRanges();
+		dropCaret();
+		if (target === view()) return;
 		place.current = target;
 		home.current = target.closest<HTMLElement>(ROW);
 		if (active.current) onMove(target.closest<HTMLElement>("[data-message-id]")?.dataset.messageId ?? null);

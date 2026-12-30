@@ -1,5 +1,7 @@
 import { type ComponentType, type FocusEvent, useLayoutEffect, useRef } from "react";
 
+import { dropCaret } from "../lib/drop-caret";
+import { pressOnce } from "../lib/press-once";
 import { cn } from "../lib/utils";
 import { DropdownMenuItem } from "../ui/dropdown-menu";
 import { SplitButton } from "../ui/split-button";
@@ -90,11 +92,14 @@ export function useGitKeyboard<Group extends HTMLElement>() {
 	const held = useRef(false);
 	useLayoutEffect(() => {
 		if (!held.current || document.activeElement !== document.body) return;
+		dropCaret();
 		const next = (selector: string) => ref.current?.querySelector<HTMLElement>(selector);
 		(next("[data-git-action][aria-disabled=true]") ?? next(":is(a, button):not([data-git-action], [data-git-action] + button)") ?? ref.current)?.focus();
 	});
 	return {
 		ref,
+		// A key held on an action is still down once the action is offered again, or another control has the keyboard.
+		onKeyDown: pressOnce,
 		onFocus: () => void (held.current = true),
 		// A window that goes to the background takes no keyboard from its controls.
 		onBlur: ({ target }: FocusEvent) => void (held.current = target === document.activeElement || !target.isConnected),

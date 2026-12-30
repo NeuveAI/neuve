@@ -13,6 +13,7 @@ import {
 	DropdownMenuItem,
 	DropdownMenuTrigger,
 	Input,
+	pressOnce,
 	ProjectSidebar,
 	PULL_ICONS,
 	PullIcon,
@@ -149,6 +150,7 @@ function Refresh({ loading, onClick }: { loading: boolean; onClick: () => void }
 			aria-label="Refresh from GitHub"
 			disabled={loading}
 			focusableWhenDisabled
+			onKeyDown={pressOnce}
 			onClick={onClick}
 		>
 			{loading ? <Spinner /> : <IconRotate aria-hidden />}
@@ -292,6 +294,7 @@ function ReviewActions({ item, reviews, described, disabled, onReview, onPast }:
 					aria-describedby={described}
 					disabled={disabled}
 					focusableWhenDisabled
+					onKeyDown={pressOnce}
 					onClick={onReview}
 				>
 					<span>Review<span className="hidden @lg:inline"> with Neuve</span></span>
@@ -389,6 +392,7 @@ function Item({ item, busy, onChannel, onPast, project, id }: {
 						aria-describedby={described}
 						disabled={busy}
 						focusableWhenDisabled
+						onKeyDown={pressOnce}
 						onClick={() => onChannel(item)}
 					>
 						<IconHash aria-hidden />

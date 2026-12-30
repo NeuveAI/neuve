@@ -1294,6 +1294,25 @@ describeAce("Ace's layers", (use, ace) => {
 		for (const _ of "abc") await page.key("Backspace");
 	}));
 
+	// A key that opens a menu is often still down once the menu has the keyboard.
+	test("a key held since before a menu opened chooses nothing there, while held arrows go on and a new press chooses", use(async (page) => {
+		await page.focus("button", "Mode: Neuve");
+		await page.hold("Enter", 0, 1000);
+		await page.focuses("menuitemradio", "Chat");
+		await page.key("End");
+		await page.hold("ArrowUp", 0, 100);
+		await page.focuses("menuitemradio", "Chat");
+		await page.key("Space");
+		await page.find("button", "Mode: Chat");
+		await page.focus("button", "Mode: Chat");
+		await page.hold("Enter", 0, 1000);
+		await page.focuses("menuitemradio", "Chat");
+		await page.key("End");
+		await page.key("Enter");
+		await page.find("button", "Mode: Neuve");
+		await page.rest();
+	}));
+
 	// The library reports no press on the checked row, which may not be the row that was checked as the menu opened.
 	test("a mode that moves under its open menu is not chosen in place of the row that is pressed, and a chosen effort shows and gives the keyboard to its own text, which grows as it is written", use(async (page) => {
 		await twoComposers(page);

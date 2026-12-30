@@ -56,6 +56,10 @@ type State = {
 	busy?: boolean;
 	/** Whether the agent of chat 2 works. */
 	other?: boolean;
+	/** That agent has stopped, which a page showing another chat isn't told: its list of chats stays as it was. */
+	unheard?: boolean;
+	/** The chat that is shown, 1 unless given. */
+	chat?: number;
 };
 
 let git: ReturnType<typeof useGit>;
@@ -63,14 +67,14 @@ let id = 0;
 let root: ReturnType<typeof createRoot>;
 const info = (busy: boolean, other = false) => ({ chats: [{ id: 1, busy }, { id: 2, busy: other }] }) as never;
 
-function Offered({ channel, user, chat, state }: { channel: Listing; user: string; chat: number; state: State }) {
-	useAsked(channel.id, state.pull);
-	git = useGit(channel, chat, user);
+function Offered({ channel, user, state }: { channel: Listing; user: string; state: State }) {
+	useAsked(channel, state.pull);
+	git = useGit(channel, state.chat ?? 1, user);
 	return null;
 }
 
 /** Draws a chat's Git actions in a channel nobody has asked anything of. */
-function show(state: State = {}, chat = 1) {
+function show(state: State = {}) {
 	const channel = { id: `c${++id}`, owner: "owner" } as Listing;
 	const started = new Set<number>();
 	const draw = (state: State) => {
@@ -79,8 +83,8 @@ function show(state: State = {}, chat = 1) {
 			// The page hears of an end only after it heard of the start.
 			else if (started.delete(chat)) running.delete(chat);
 		}
-		publish(channel.id, { info: info(!!state.busy, state.other), changes: state.changes, pull: state.pull, shared: state.shared ?? false });
-		root.render(<Offered channel={channel} user={state.user ?? "owner"} chat={chat} state={state} />);
+		publish(channel.id, { info: info(!!state.busy, state.other || state.unheard), changes: state.changes, pull: state.pull, shared: state.shared ?? false });
+		root.render(<Offered channel={{ ...channel, busy: running.size > 0 }} user={state.user ?? "owner"} state={state} />);
 	};
 	act(() => draw({ changes: changes(), pull: null, ...state }));
 	return (patch: State) =>
@@ -194,18 +198,17 @@ test.each([["Commit", { changes: changes({ files: [edited] }) }], ["Fix", { pull
 });
 
 // Why: an agent's chat on the work log says the checks failed too. Were its request timed by another chat, every
-// action in the channel would wait for a run that never comes.
-test("what was asked of one chat is underway until that chat's agent stops", async () => {
-	const draw = show({ pull: pull({ checks: [FAILED] }) }, 2);
+// action in the channel would wait for a run that never comes, or for one that ended while another chat was shown.
+test("what was asked of one chat is underway until that chat's agent stops, whichever chat is shown", async () => {
+	const draw = show({ pull: pull({ checks: [FAILED] }), chat: 2 });
 	const before = offered();
 	await press("Fix");
 	expect(asked).toMatchObject([{ op: "ask", chat: 2 }]);
-	await draw({ busy: true });
-	await draw({ busy: false });
-	expect(offered()).toEqual(["Fixing checks…"]);
-	await draw({ other: true });
-	expect(offered()).toEqual(["Fixing checks…"]);
-	await draw({ busy: true, other: false });
+	for (const state of [{ busy: true, other: true }, { other: true }, { other: true, chat: 1 }]) {
+		await draw(state);
+		expect(offered()).toEqual(["Fixing checks…"]);
+	}
+	await draw({ unheard: true, chat: 1 });
 	expect(offered()).toEqual(before);
 });
 
@@ -214,7 +217,7 @@ test.each([["has finished", false], ["still works", true]])("an action whose cha
 	const draw = show({ pull: pull({ checks: [FAILED] }) });
 	const before = offered();
 	await press("Fix");
-	await act(async () => root.render(<Offered channel={{ id: "elsewhere", owner: "owner" } as Listing} user="owner" chat={1} state={{}} />));
+	await act(async () => root.render(<Offered channel={{ id: "elsewhere", owner: "owner" } as Listing} user="owner" state={{}} />));
 	if (!works) running.clear();
 	await draw({});
 	expect(offered()).toEqual(works ? ["Fixing checks…"] : before);

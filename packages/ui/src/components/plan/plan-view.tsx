@@ -7,6 +7,7 @@ import { useLocalAtom } from "../../hooks/use-local-atom";
 import type { PlanCardView } from "../../types";
 import { controlHeight } from "../../lib/control-height";
 import { leaving } from "../../lib/leaving";
+import { pressOnce } from "../../lib/press-once";
 import { intent } from "../../lib/scroll";
 import { cn } from "../../lib/utils";
 import { Button } from "../../ui/button";
@@ -406,6 +407,7 @@ export function PlanView({ plan, text, error, approve, comments, send, className
 								variant="outline"
 								disabled={send.sending}
 								focusableWhenDisabled
+								onKeyDown={pressOnce}
 								onClick={() => {
 									following.current = true;
 									send.onSend();
@@ -420,6 +422,7 @@ export function PlanView({ plan, text, error, approve, comments, send, className
 								unavailable={approve.blocked ?? null}
 								disabled={approve.approving || text === undefined}
 								focusableWhenDisabled
+								onKeyDown={pressOnce}
 								onClick={approve.onApprove}
 							>
 								{planAction(plan, approve.approving)}

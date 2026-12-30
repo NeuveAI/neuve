@@ -5,7 +5,6 @@ import {
 	BuildActionsProvider,
 	Button,
 	CanvasOpenProvider,
-	type ChatComposerHandle,
 	ChatStatus,
 	PlanActionsProvider,
 	ReviewActionsProvider,
@@ -294,7 +293,17 @@ export const Conversation = memo(function Conversation(
 		],
 	);
 	const timeline = useRef<ScrollViewHandle>(null);
-	const box = useRef<Pick<ChatComposerHandle, "regain">>(null);
+	/** Gives the timeline the keyboard, also where it is too short to scroll; a press on it still gives it none. */
+	const toTimeline = () => {
+		const view = timeline.current?.viewport();
+		if (!view) return;
+		view.tabIndex = -1;
+		view.focus({ preventScroll: true });
+		// A window that goes to the background takes no keyboard from it.
+		view.onblur = () => {
+			if (document.activeElement !== view) view.removeAttribute("tabindex");
+		};
+	};
 	/** Brings the person's own message into view, wherever they had scrolled. */
 	const follow = useCallback(() => timeline.current?.follow(), []);
 	const returnFromPlan = usePlanReturn(channel.id, id);
@@ -566,7 +575,7 @@ export const Conversation = memo(function Conversation(
 									<CanvasOpenProvider value={openCanvas ?? null}>
 										<Timeline
 											ref={timeline}
-											className="h-full min-h-0 contain-paint scroll-fade scroll-pt-12 [--fade:3rem]"
+											className="h-full min-h-0 contain-paint scroll-fade scroll-pt-12 [--fade:3rem] focus-visible:mask-none focus-visible:-outline-offset-2"
 											events={events}
 											working={transcript.busy || undefined}
 											currentUser={{ login: user, own: [user] }}
@@ -724,7 +733,7 @@ export const Conversation = memo(function Conversation(
 								mayAnswer={mayAsk}
 							/>
 						))}
-						{transcript.live && <Checks channel={channel} chat={id} user={user} returnFocus={() => box.current?.regain()} />}
+						{transcript.live && <Checks channel={channel} chat={id} user={user} returnFocus={toTimeline} />}
 						{transcript.live && (
 							<MessageQueue
 								messages={transcript.queue}
@@ -766,7 +775,6 @@ export const Conversation = memo(function Conversation(
 					{!locked && (
 						<div className={edited ? "hidden" : "contents"}>
 							<MessageBox
-								ref={box}
 								channel={channel}
 								chat={id}
 								chatMode={chat && (chat.mode ?? "ace")}

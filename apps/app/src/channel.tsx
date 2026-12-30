@@ -265,7 +265,7 @@ export function ChannelDetails({ channel, user, chat = 1 }: { channel: Listing; 
 		return items && links(items, channel.repo).filter((link) => !known.has(link.url));
 	}, [items, channel.repo, pull?.url, planPulls]);
 	useEffect(() => publish(channel.id, { pull }), [channel.id, pull]);
-	useAsked(channel.id, pull);
+	useAsked(channel, pull);
 	const git = useGit(channel, chat, user);
 	const totals = useMemo(() => {
 		if (!changes) return;

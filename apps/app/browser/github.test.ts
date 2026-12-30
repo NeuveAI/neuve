@@ -4,7 +4,7 @@ import { expect, test } from "bun:test";
 
 import type { GithubItem } from "@ace/channel/protocol";
 
-import { FAILED, onGithub, pull, tell } from "./github";
+import { FAILED, onGithub, pull, sent, tell } from "./github";
 import type { Page } from "./page";
 import { describeAce } from "./setup";
 
@@ -45,7 +45,7 @@ describeAce("Ace on GitHub", (use, ace) => {
 			await page.tab.evaluate("window.__refuse = false");
 
 			// From the menu, whose button goes, to the end of the agent's run.
-			const before = await page.tab.evaluate<number>("__asked");
+			const before = await sent(page, "ask");
 			await go("Merge PR options");
 			await page.key("Space");
 			await page.focuses("menuitem", "Close PR");
@@ -53,7 +53,7 @@ describeAce("Ace on GitHub", (use, ace) => {
 			await on("Closing PR");
 			expect(await page.tab.evaluate<boolean>("getComputedStyle(document.activeElement.lastElementChild).color === getComputedStyle(document.body).color")).toBe(true);
 			await page.key("Space");
-			expect(await page.tab.evaluate<number>("__asked")).toBe(before + 1);
+			expect(await sent(page, "ask")).toBe(before + 1);
 			await page.wait("the agent's reply", async () => {
 				ace().reply(`${place} `);
 				await Bun.sleep(200);
@@ -138,22 +138,77 @@ describeAce("Ace on GitHub", (use, ace) => {
 		await forget(page);
 	}));
 
-	// Enter still held on Dismiss goes on in the message box, where a press of it sends.
-	test("a failed checks notice that goes gives the keyboard to the message box, and nothing written there is sent", use(async (page) => {
+	// Enter goes on where the keyboard went: in the message box, it would send what is written there.
+	test("a failed checks notice that goes gives the keyboard to the chat, where Enter sends nothing and Tab goes on to the message box", use(async (page) => {
 		await onGithub(page, { pull: pull({ checks: [FAILED] }) });
-		await page.press("button", "Channel other");
+		await page.press("button", "Channel short");
 		await page.press("textbox", "Message");
 		await page.type("not yet");
-		const box = () => page.focuses("textbox", "Message");
+		const chat = () => page.wait("the keyboard on the chat", () => page.tab.evaluate<boolean>("document.activeElement.matches('[data-slot=scroll-view]')"));
 		const focus = (name: string) => page.wait(name, () => page.tab.evaluate<boolean>(`(() => { const found = [...document.querySelectorAll("[role=status]:has([data-git-action]) :is(a, button)")].find((each) => (each.ariaLabel || each.textContent) === "${name}"); found?.focus(); return !!found; })()`));
-		await focus("test");
-		await tell(page, { pull: pull() });
-		await box();
-		await tell(page, { pull: pull({ checks: [FAILED] }) });
-		await focus("Dismiss failed checks");
-		await page.hold("Enter", 0, 3000);
-		await box();
-		expect(await page.tab.evaluate<string>(`document.querySelector("[contenteditable]").textContent`)).toEndWith("not yet");
+		for (const go of [() => tell(page, { pull: pull() }), () => page.hold("Enter", 0, 3000)]) {
+			await tell(page, { pull: pull({ checks: [FAILED] }) });
+			await focus("Dismiss failed checks");
+			await go();
+			await chat();
+			await page.hold("Enter", 0, 1);
+			await page.key("ArrowDown");
+			await page.rest();
+			await chat();
+			expect(await sent(page, "ask")).toBe(0);
+			// WebKit types at a caret left in the message box, wherever the keyboard is.
+			expect(await page.tab.evaluate<boolean>("!!getSelection().anchorNode?.parentElement?.closest('[contenteditable]')")).toBe(false);
+			await page.key("Tab");
+			await page.focuses("button", "Bold");
+			await page.key("Tab", 8);
+			await page.wait("the keyboard on a message", () => page.tab.evaluate<boolean>("document.activeElement.matches('[data-row]')"));
+			expect(await page.tab.evaluate<string>(`document.querySelector("[contenteditable]").textContent`)).toEndWith("not yet");
+		}
+		await forget(page);
+	}));
+
+	// The keyboard stays on a button that asked, so a key held there presses it again each time it is offered again.
+	test("an Enter that is held asks once, whether it is refused or its run ends at once, and chooses nothing in the menu it opens", use(async (page) => {
+		await onGithub(page, { pull: pull(), items: [item(407, "CI")] });
+		const focus = (name: string, within = "section") => page.wait(name, () => page.tab.evaluate<boolean>(`(() => { const found = [...document.querySelectorAll("${within} button")].find((each) => (each.ariaLabel || each.textContent.trim()) === "${name}"); found?.focus(); return !!found && document.activeElement === found && found.ariaDisabled !== "true"; })()`));
+		const once = async (name: string, op: string, within?: string) => {
+			await focus(name, within);
+			const before = await sent(page, op);
+			await page.hold("Enter", 0, 1500);
+			await page.rest();
+			expect({ name, sent: await sent(page, op) - before }).toEqual({ name, sent: 1 });
+		};
+		await page.press("link", "PRs");
+		await page.find("button", "Open in a channel");
+		await once("Refresh from GitHub", "github-list");
+		await page.tab.evaluate("window.__refuse = true");
+		for (const name of ["Review with Neuve", "Open in a channel"]) await once(name, "create");
+
+		await page.press("link", "Channels");
+		await page.press("button", "Channel short");
+		await page.press("button", "Toggle details sidebar");
+		await page.find("button", "Close details sidebar");
+		const details = "[aria-label='Channel details']";
+		await once("Merge PR", "ask", details);
+		await page.tab.evaluate("window.__refuse = false");
+
+		const before = await sent(page, "ask");
+		await focus("Merge PR options", details);
+		await page.hold("Enter", 0, 1500);
+		await page.focuses("menuitem", "Close PR");
+		expect(await sent(page, "ask")).toBe(before);
+		ace().play([]);
+		await page.key("Enter");
+		await page.find("button", "Closing PR");
+		expect(await sent(page, "ask")).toBe(before + 1);
+		ace().reply(null);
+		await tell(page, { pull: pull({ state: "closed" }) });
+		await page.gone("button", "Closing PR");
+
+		ace().play(Array.from({ length: 60 }, () => ({ text: "Done" })));
+		await tell(page, { pull: pull({ sha: "b".repeat(40) }) });
+		await once("Update PR", "ask", details);
+		ace().play([]);
 		await forget(page);
 	}));
 

@@ -435,10 +435,10 @@ export function PlanCommentCard(
 	let out = placement.kind === "changed" ? changeOf(placement.removed, placement.added).out : "";
 	let first = comment.messages[0]!.id;
 	let last = comment.messages.at(-1)!;
-	// The last message's Edit and Remove share the row with Reply, and pass to the message before it once it is removed.
+	// The last message's Edit and Remove share the row with Reply; keyed, so that the message before brings its own.
 	let changes = (message: PlanCommentMessageView, className?: string) =>
 		message.kept && message.mine && !open && (actions.edit || actions.remove) && (
-			<div className={cn("flex gap-1", className)}>
+			<div key={message.id} className={cn("flex gap-1", className)}>
 				{actions.edit && (
 					<Button ref={leaving(toCard)} variant="ghost" size="sm" onClick={() => setOpen({ kind: "edit", message: message.id })}>
 						Edit

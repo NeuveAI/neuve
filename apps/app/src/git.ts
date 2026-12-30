@@ -176,9 +176,10 @@ const SETTLE = 15_000;
  * Ends an action's pending state once the run it started ends, or for Create PR once the pull
  * request exists. Called once per shown channel, by its details, which stay mounted while the
  * channel is shown. What a channel last heard of its chats can be from before the run, or from
- * before the channel was left, so the host is asked before anything ends.
+ * before the channel was left, so the host is asked before anything ends. A run's end is heard only
+ * in the chat that is shown, so what was heard says a chat works only while the channel does.
  */
-export function useAsked(channel: string, pull: GithubPull | null | undefined) {
+export function useAsked({ id: channel, busy: working }: Listing, pull: GithubPull | null | undefined) {
 	const { asked, info } = useDetails(channel);
 	const ended = useRef(0);
 	useEffect(() => {
@@ -191,7 +192,7 @@ export function useAsked(channel: string, pull: GithubPull | null | undefined) {
 		// A closed or merged pull request from before isn't the one Create PR asked for.
 		const live = pull?.state === "open" || pull?.state === "draft";
 		if (asked.what === "create" && live) return done();
-		if (info && busy(info)) return;
+		if (working && info && busy(info)) return;
 		let current = true;
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		const settle = async () => {
@@ -210,5 +211,5 @@ export function useAsked(channel: string, pull: GithubPull | null | undefined) {
 			current = false;
 			clearTimeout(timer);
 		};
-	}, [channel, asked, info, pull]);
+	}, [channel, working, asked, info, pull]);
 }

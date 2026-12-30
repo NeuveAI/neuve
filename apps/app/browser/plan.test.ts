@@ -129,9 +129,12 @@ describeAce("The Plan tab", (ace) => {
 		await page.key("Space");
 		await card("five times");
 		await go("Remove");
-		// The message before then has its Remove in the same place, with the keyboard.
+		// The message before then has its Remove in the same place, where a key would remove that one too.
 		await page.hold("Enter", 0, 500);
-		await page.wait("Remove for the message before", () => page.tab.evaluate<boolean>(`document.activeElement.matches("article button:not([aria-disabled])") && document.activeElement.textContent === "Remove"`));
+		await card("five times");
+		await page.hold("Enter", 0, 1);
+		await page.rest();
+		await card("five times");
 		expect([await page.count("Or two."), await page.count("Or one."), await page.count("Unknown reply in this plan comment.")]).toEqual([1, 0, 0]);
 		await go("Send 2 comments", "footer");
 		await page.key("Space");
@@ -145,6 +148,19 @@ describeAce("The Plan tab", (ace) => {
 		await go("Remove");
 		await page.key("Space");
 		await plan();
+	}));
+
+	// A refusal offers the button again under the key that pressed it.
+	test("an Enter held on what the channel refuses asks once", use(async (page) => {
+		await open(page);
+		await revise(page, { comments: [{ ...FAILED_SEND, author: "owner", sent: undefined, state: undefined }] });
+		for (const name of ["Remove", "Send 1 comment", "Approve and implement"]) {
+			await page.wait(name, () => page.tab.evaluate<boolean>(`(() => { const found = [...document.querySelectorAll("[aria-label=Plan] [role=group] button, [aria-label=Plan] [role=group] ~ footer button")].find((each) => each.textContent === "${name}"); found?.focus(); return !!found; })()`));
+			await page.tab.evaluate("window.__refuse = true, window.__refused = 0");
+			await page.hold("Enter", 0, 1000);
+			await page.rest();
+			expect({ name, asked: await page.tab.evaluate<number>("__refused"), on: await page.tab.evaluate<string>("document.activeElement.textContent") }).toEqual({ name, asked: 1, on: name });
+		}
 	}));
 
 	test("why the plan can't be approved is read by keyboard and by finger, on the button that keeps the keyboard as it comes and goes", use(async (page) => {

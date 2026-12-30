@@ -65,12 +65,13 @@ function stillPage(menu: HTMLElement | null) {
 	};
 }
 
-/** Dropdown menu content panel, as wide as its trigger unless its class sets a width. */
+/** Dropdown menu content panel, as wide as its trigger unless its class sets a width. A key still held from the press that opened it chooses nothing. */
 function DropdownMenuContent({ className, ...props }: ComponentProps<typeof MenuContent>) {
 	return (
 		<MenuContent
 			ref={stillPage}
 			container={menuLayer()}
+			onKeyDown={(event) => event.repeat && [" ", "Enter"].includes(event.key) && event.preventDefault()}
 			className={cn(
 				"max-block-(--available-height) inline-(--anchor-width) min-inline-32 origin-(--transform-origin) overflow-x-hidden overflow-y-auto rounded-lg bg-popover p-1 text-popover-foreground shadow-popover outline-none",
 				motion,

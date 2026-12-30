@@ -25,10 +25,11 @@ interface Github {
 export const onGithub = async (page: Page, github: Github) => {
 	await page.tab.send("Page.addScriptToEvaluateOnNewDocument", { source: `(() => {
 		const github = window.__github = ${JSON.stringify(github)}, watches = [], { send, dispatchEvent } = WebSocket.prototype;
-		window.__asked = 0;
+		window.__sent = [];
 		window.__tell = (next) => { Object.assign(github, next); watches.forEach((watch) => watch()); };
 		WebSocket.prototype.send = function (data) {
 			const frame = JSON.parse(data), { id, op, request } = frame;
+			__sent.push(request?.op ?? op);
 			const answer = (value) => setTimeout(() => dispatchEvent.call(this, new MessageEvent("message", { data: JSON.stringify({ id, ...value }) })), window.__late);
 			if (op === "project-repo") return answer({ ok: true, value: "made-up/project" });
 			if (op === "github-list") {
@@ -45,10 +46,7 @@ export const onGithub = async (page: Page, github: Github) => {
 				return void setTimeout(watches.at(-1));
 			}
 			if (op === "github-pull-unwatch") return answer({ ok: true });
-			if (request?.op === "ask") {
-				__asked++;
-				if (window.__refuse) return answer({ ok: false, error: "The channel is restarting" });
-			}
+			if (request?.op === "ask" && window.__refuse) return answer({ ok: false, error: "The channel is restarting" });
 			if (request?.op === "changes") (window.__reads ??= new Set()).add(id);
 			return send.call(this, data);
 		};
@@ -65,5 +63,7 @@ export const onGithub = async (page: Page, github: Github) => {
 	await page.tab.send("Page.reload");
 	await page.find("link", "Issues");
 };
+/** How often the page has sent `op`. */
+export const sent = (page: Page, op: string) => page.tab.evaluate<number>(`__sent.filter((each) => each === "${op}").length`);
 /** Changes what GitHub and the channel's branch say. */
 export const tell = (page: Page, github: Partial<Github>) => page.tab.evaluate(`__tell(${JSON.stringify(github)})`);
