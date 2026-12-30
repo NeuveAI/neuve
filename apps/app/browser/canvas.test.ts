@@ -37,6 +37,8 @@ const click = async (page: Page, x: number, y: number, at = Date.now() / 1000, c
 const activate = (page: Page, title: string, name: string) => page.inside(title, `[...document.querySelectorAll("button")].find((button) => button.textContent === ${JSON.stringify(name)}).click()`);
 /** Presses Compare the same way. */
 const compare = (page: Page) => page.tab.evaluate(`[...document.querySelectorAll("button")].find((button) => button.textContent === "Compare").click()`);
+/** Whether Compare says it is on. */
+const comparing = (page: Page) => page.tab.evaluate<boolean>(`[...document.querySelectorAll("button")].find((button) => button.textContent === "Compare").ariaPressed === "true"`);
 /** Keeps the next question or Start from the host, until `refuse()` answers it. */
 const HOLD = `(() => {
 	const { send } = WebSocket.prototype;
@@ -690,9 +692,14 @@ describeAce("A live canvas", (use, ace) => {
 		const fill = (name: string) => `getComputedStyle([...document.querySelectorAll("button")].find((button) => button.textContent === "${name}")).backgroundColor`;
 		expect(await first.inside("Limits", fill("Saved both"))).toBe(await first.tab.evaluate<string>(fill("Keep")));
 		const { x, y } = await first.find("button", "Compare");
+		await first.focus("button", "Compare");
 		await first.moveTo(x, y);
 		await mouse("mousePressed", x, y);
 		await first.text("16, 4");
+		// WebKit takes the keyboard off a button as it is pressed.
+		await first.tab.evaluate("document.activeElement.blur()");
+		await first.rest();
+		expect(await first.count("16, 4")).toBe(1);
 		expect(await second.count("32, 4")).toBe(1);
 		// Off the button and over the frame, which hears the release in its place.
 		await mouse("mouseMoved", x, y - 200);
@@ -711,7 +718,11 @@ describeAce("A live canvas", (use, ace) => {
 		for (const [on, shown] of [[true, "16, 4"], [false, "32, 4"]] as const) {
 			await compare(first);
 			await first.text(shown);
-			expect(await first.tab.evaluate(`[...document.querySelectorAll("button")].find((button) => button.textContent === "Compare").ariaPressed`)).toBe(`${on}`);
+			// Neither VoiceOver's own keys let go nor a mouse that passes by ends it.
+			for (const key of ["Control", "Alt", "Meta"]) await first.tab.send("Input.dispatchKeyEvent", { type: "keyUp", key });
+			for (const by of [0, -200]) await first.moveTo(x, y + by);
+			await first.rest();
+			expect(await comparing(first)).toBe(on);
 		}
 
 		// What is only suggested is nobody's own answer: not in a field left as it was found, nor on a slider pressed and not moved.
@@ -1083,6 +1094,14 @@ describeAce("A live canvas", (use, ace) => {
 		await asks("kept");
 		await first.key("Escape");
 		await asks();
+		// A label the canvas gives a part meanwhile is its own, though it puts it back whenever it goes.
+		await first.inside(title, `(() => {
+			const part = document.querySelector("[data-part=total]");
+			const keep = () => part.ariaLabel === "All of it" || (part.ariaLabel = "All of it");
+			(globalThis.keeper = new MutationObserver(keep)).observe(part, { attributes: true });
+			keep();
+		})()`);
+		await first.find("generic", "All of it");
 		await first.touch();
 		await first.rest();
 		const slider = await first.find("slider", "Floor");
@@ -1105,7 +1124,8 @@ describeAce("A live canvas", (use, ace) => {
 		await asks();
 		await points(false);
 		expect(await first.inside(title, `[...document.querySelectorAll("[tabindex]")].map((stop) => stop.dataset.part + stop.tabIndex).join()`)).toBe("own-1");
-		expect(await first.inside(title, `[...document.querySelectorAll("[aria-label]")].map((named) => named.ariaLabel).join()`)).toBe("Floor,Note,Space kept");
+		expect(await first.inside(title, `[...document.querySelectorAll("[aria-label]")].map((named) => named.ariaLabel).join()`)).toBe("Floor,Note,All of it,Space kept");
+		await first.inside(title, `(keeper.disconnect(), document.querySelector("[data-part=total]").ariaLabel = null)`);
 		expect(await compose()).toBe("日本");
 		expect(await sent(first, "Why this one?")).toBe(1);
 		await first.text(`floor in ${title}`);
@@ -1333,6 +1353,8 @@ describeAce("A live canvas", (use, ace) => {
 		await page.find("button", "Raise 55");
 		await suggest(page, ace(), id, "Leave a note", [{ path: ["note"], now: "Full" }], "late");
 		await page.find("group", "Suggestion");
+		await compare(page);
+		await page.wait("the comparison", () => comparing(page));
 		await page.press("button", "Channel other", "right");
 		await page.press("menuitem", "Archive channel");
 		await page.text("Archived");
@@ -1349,6 +1371,12 @@ describeAce("A live canvas", (use, ace) => {
 		await page.find("button", "Raise 55");
 		expect(await page.inside<string>("Limit", `document.querySelector("button")?.dataset.same`)).toBe("yes");
 		expect(await page.count("Too high")).toBe(0);
+		// Its suggestion comes back with the channel, but not the look at what was there.
+		await page.press("button", "Archived channel other", "right");
+		await page.press("menuitem", "Unarchive channel");
+		await page.find("group", "Suggestion");
+		await page.rest();
+		expect(await comparing(page)).toBe(false);
 	}));
 
 	test("a second canvas opens in front of the first, beside the chat", use(async (page) => {

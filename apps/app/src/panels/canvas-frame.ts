@@ -282,8 +282,8 @@ function connect(port: MessagePort) {
 			field.readOnly = false;
 		});
 	};
-	/** The parts named for a screen reader because the canvas gives them no label. */
-	const named = new Set<HTMLElement>();
+	/** The parts named for a screen reader because the canvas gives them no label, and the name each was given. */
+	const named = new Map<HTMLElement, string | null>();
 	/** Gives Tab a stop at each part it would pass by, and the stop the part's name, until pointing ends. A tabindex or label of the canvas's own stays as it is. */
 	const reach = () => {
 		if (!pointing) return;
@@ -293,14 +293,19 @@ function connect(port: MessagePort) {
 		for (const part of body.querySelectorAll<HTMLElement>(`${PART}:not([tabindex])`)) {
 			if (reached.has(part)) continue;
 			part.tabIndex = 0;
-			if (!part.matches("[aria-label], [aria-labelledby]")) named.add(part);
+			if (!part.matches("[aria-label], [aria-labelledby]")) named.set(part, null);
 			taking.signal.addEventListener("abort", () => {
 				part.removeAttribute("tabindex");
 				if (named.delete(part)) part.removeAttribute("aria-label");
 			});
 		}
-		// The canvas may have given the element to another part. Setting a name again would be seen as a change.
-		for (const part of named) if (part.ariaLabel !== part.dataset.part) part.ariaLabel = part.dataset.part ?? null;
+		for (const [part, name] of named) {
+			const next = part.dataset.part ?? null;
+			// A label it was not given here is the canvas's own.
+			if (part.ariaLabel !== name) named.delete(part);
+			// The canvas may have given the element to another part. Setting a name again would be seen as a change.
+			else if (name !== next) named.set(part, part.ariaLabel = next);
+		}
 	};
 	const point = (next: ToFrame["pointing"]) => {
 		if (!next !== !pointing) {

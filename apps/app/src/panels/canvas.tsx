@@ -10,7 +10,7 @@ import {
 	takenBack,
 } from "@ace/channel/panel-change";
 import { isAgent } from "@ace/channel/protocol";
-import { Button, CanvasAsk, CanvasBar, type CanvasChangeView, CanvasCompare, CanvasPointer, CanvasStrip, toast } from "@ace/ui";
+import { Button, CanvasAsk, CanvasBar, type CanvasChangeView, CanvasCompare, type CanvasCompareBy, CanvasPointer, CanvasStrip, toast } from "@ace/ui";
 import { useLocalAtom } from "@ace/ui/local-atom";
 import { randomId } from "@ace/ui/random-id";
 import { recordTime } from "@ace/ui/time";
@@ -337,17 +337,17 @@ export function Canvas({ archived, owner, active, ...props }: Props & { archived
 	const frame = useRef<HTMLIFrameElement>(null);
 	const strips = useRef<HTMLDivElement>(null);
 	const startButton = useRef<HTMLButtonElement>(null);
-	/** The suggestion whose values are hidden while Compare is held. */
-	const [comparing, setComparing] = useLocalAtom<string | undefined>(() => undefined);
+	/** The suggestion whose values Compare hides. */
+	const [comparing, setComparing] = useLocalAtom<{ suggestion: string; by: CanvasCompareBy } | undefined>(() => undefined);
 	const [starting, setStarting] = useLocalAtom<{ text: string; sending?: boolean; error?: string } | undefined>(() => undefined);
 	const [choosing, setChoosing] = useLocalAtom(() => false);
 	const [question, setQuestion] = useLocalAtom<Question | undefined>(() => undefined);
 
 	const suggestion = archived ? undefined : panel?.suggestion;
-	const compared = !!suggestion && comparing === suggestion.id;
+	const compared = !!suggestion && comparing?.suggestion === suggestion.id;
 	useEffect(() => {
-		if (!active) setComparing(undefined);
-	}, [active, setComparing]);
+		if (!active || archived) setComparing(undefined);
+	}, [active, archived, setComparing]);
 	const proposed = useMemo(() => panel && (suggestion ? suggestedState(panel) : panel.state), [panel, suggestion]);
 	const state = compared ? panel?.state : proposed;
 	/** What the canvas shows, but for a look at what was there. */
@@ -494,7 +494,7 @@ export function Canvas({ archived, owner, active, ...props }: Props & { archived
 			<div ref={strips} aria-live="polite" className="max-h-3/4 shrink-0 overflow-y-auto">
 				{suggestion && (
 					<CanvasStrip key={suggestion.id} label="Suggestion" above={starting?.text} {...face(suggestion.by)} text={suggestion.text} returnFocus={() => frame.current}>
-						<CanvasCompare held={compared} onHold={(held) => setComparing(held ? suggestion.id : undefined)} />
+						<CanvasCompare by={compared ? comparing.by : undefined} onCompare={(by) => setComparing(by && { suggestion: suggestion.id, by })} />
 						<Button variant="outline" onClick={() => settle(suggestion, false)}>Put back</Button>
 						<Button onClick={() => settle(suggestion, true)}>Keep</Button>
 					</CanvasStrip>

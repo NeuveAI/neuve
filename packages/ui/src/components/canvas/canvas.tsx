@@ -193,9 +193,12 @@ function useReturnFocus(from: { current: HTMLElement | null }, to: () => HTMLEle
 	}, [from]);
 }
 
-/** Shows what was there for as long as it is held, by a pointer or by Space or Enter. A click that comes without either, as a screen reader's can, turns it on, and the next one off. */
-export function CanvasCompare({ held, onHold }: { held: boolean; onHold: (held: boolean) => void }) {
-	const drop = () => onHold(false);
+export type CanvasCompareBy = "pointer" | "key" | "click";
+
+/** Shows what was there for as long as it is held, by a pointer or by Space or Enter. A click that comes without either, as a screen reader's can, turns it on, and the next one off. `by` is what began it. */
+export function CanvasCompare({ by, onCompare }: { by?: CanvasCompareBy; onCompare: (by?: CanvasCompareBy) => void }) {
+	const drop = () => onCompare();
+	const release = () => by === "pointer" && drop();
 	const left = useEffectEvent(drop);
 	// WebKit gives a pressed button no focus, so only the window tells it that the person left.
 	useEffect(() => {
@@ -209,32 +212,33 @@ export function CanvasCompare({ held, onHold }: { held: boolean; onHold: (held: 
 				render={
 					<Button
 						variant="ghost"
-						aria-pressed={held}
+						aria-pressed={!!by}
 						className="touch-none [-webkit-touch-callout:none]"
 						onPointerDown={({ button, currentTarget, pointerId }) => {
 							if (button) return;
 							// A touch keeps its target when the finger leaves it, and leaving ends this.
 							if (currentTarget.hasPointerCapture(pointerId)) currentTarget.releasePointerCapture(pointerId);
-							onHold(true);
+							onCompare("pointer");
 						}}
-						onPointerUp={drop}
-						onPointerLeave={drop}
-						onPointerCancel={drop}
-						onBlur={drop}
+						onPointerUp={release}
+						onPointerLeave={release}
+						onPointerCancel={release}
+						// WebKit takes the keyboard off a button as it is pressed.
+						onBlur={() => by === "pointer" || drop()}
 						onContextMenu={(event) => event.preventDefault()}
 						onKeyDown={(event) => {
 							if (event.key !== " " && event.key !== "Enter") return;
 							event.preventDefault();
-							if (!event.repeat) onHold(true);
+							if (!event.repeat) onCompare("key");
 						}}
 						// Any key: macOS reports no release of a key while Command is held.
 						onKeyUp={(event) => {
 							// Where a pointer pressed here and let go over the canvas, Space would click as well.
 							event.preventDefault();
-							drop();
+							if (by === "key") drop();
 						}}
 						// A pointer's own click has a detail, and the keys above make none.
-						onClick={({ detail }) => detail || onHold(!held)}
+						onClick={({ detail }) => detail || onCompare(by ? undefined : "click")}
 					>
 						Compare
 					</Button>
