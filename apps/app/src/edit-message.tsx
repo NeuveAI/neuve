@@ -44,6 +44,7 @@ export function EditMessage({ channel, chat, user, entry, text, onDone }: Props)
 	return (
 		<ChatComposer
 			ref={composer}
+			className="row-span-4 grid-rows-subgrid"
 			scope={ownScope(`/channels/${channel}/${chat}/edit`)}
 			tools={!phone}
 			placeholder="Edit your message"

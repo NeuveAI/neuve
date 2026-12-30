@@ -48,13 +48,14 @@ const AGENT_MODE = {
 	id: "ace",
 	name: AGENT_ALIAS.label,
 	placeholder: "Ask the agent",
+	color: "var(--accent)",
 	mention: AGENT_ALIAS.name,
 	mentionAliases: ["ace"],
 };
 const MODES = [
 	{ id: "chat", name: "Chat", placeholder: "Mention @neuve to ask the agent" },
 	// No mention marks Plan: its messages are for the agent because of their mode.
-	{ id: "plan", name: "Plan", placeholder: "Plan with the agent", color: "var(--agent-plan)" },
+	{ id: "plan", name: "Plan", placeholder: "Say what to plan", color: "var(--agent-plan)" },
 	AGENT_MODE,
 ];
 // A teammate the owner hasn't let invoke sees no @neuve; the stored mode brings it back with access.
@@ -148,7 +149,7 @@ type Props = {
 	canAttach?: boolean;
 };
 
-/** Below the composer: its attachment tray rises over the space above it and takes clicks there. */
+/** Words under the message box, and what can be done about them. */
 export function Notice({ children, action }: { children: ReactNode; action?: ReactNode }) {
 	return (
 		<div
@@ -242,6 +243,8 @@ export function Composer(
 		const text = doc ? serialize(doc) : "";
 		if (hasAgentMention(text)) composer.current?.set(withoutAgentMentions(text));
 	}, [blocked]);
+	// An edit hides this box and takes the keyboard, which has nowhere else to go when the edit closes.
+	useEffect(() => canAttach === false ? () => composer.current?.regain() : undefined, [canAttach]);
 	// Each withdrawn message returns once, ahead of whatever the user has typed since.
 	const restored = useRef(new Set<number>());
 	useEffect(() => {
@@ -430,6 +433,7 @@ export function Composer(
 			)}
 			<ChatComposer
 				ref={composer}
+				className="row-span-4 grid-rows-subgrid"
 				accessory={accessory}
 				scope={scope}
 				tools={!phone}

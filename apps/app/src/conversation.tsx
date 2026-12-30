@@ -453,7 +453,7 @@ export const Conversation = memo(function Conversation(
 	const roster = useRoster();
 	// Mentions name people by GitHub login. A name still holding @ is a Tailscale login with no
 	// GitHub account, or an agent from another channel (`agent@<prefix>`), and can't be mentioned.
-	const members = useMemo(() => {
+	const memberNames = useMemo(() => {
 		const self = people[user] || user;
 		const names = new Set([
 			...present(presence[channelProject(channel)], self, channel.id).map((value) => value.name),
@@ -463,10 +463,13 @@ export const Conversation = memo(function Conversation(
 			),
 			...(roster || []).map((member) => member.github || member.login),
 		]);
-		return [...names]
-			.filter((name) => name !== self && !isAgentAlias(name) && mentionable(name))
-			.map((name) => ({ name, avatar: avatars[name] }));
-	}, [people, user, presence, channel, transcript.items, roster, avatars]);
+		return [...names].filter((name) => name !== self && !isAgentAlias(name) && mentionable(name)).join("\n");
+	}, [people, user, presence, channel, transcript.items, roster]);
+	// The same list while the names stay the same, however often the transcript grows: the message box redraws with it.
+	const members = useMemo(
+		() => memberNames ? memberNames.split("\n").map((name) => ({ name, avatar: avatars[name] })) : [],
+		[memberNames, avatars],
+	);
 	const usage = useMemo(() => chat?.usage && <Usage value={chat.usage} context={chat.context} />, [chat?.usage, chat?.context]);
 	const typing = useFresh(transcript.typing, (at) => at).map(([author]) => author).filter((author) => author !== user)
 		.map((author) => names[author] || unnamed(author));
@@ -657,126 +660,138 @@ export const Conversation = memo(function Conversation(
 					onCancel={() => setDeleting(undefined)}
 				/>
 			)}
-			<div className="utils:max-width relative z-20 shrink-0 px-3 pb-3">
+			{/* The notes above the column stand on this one, which doesn't clip them. */}
+			<div className="utils:max-width relative z-20 flex min-h-0 flex-col">
 				{typing.length > 0 && (
 					<ChatStatus data-typing className="absolute inset-x-5 bottom-full" typing={typing} disclaimer="" />
 				)}
-				{transcript.live && (notice || changing || transcript.restarting || retrying) && (
-					<p className="pb-2 text-center text-xs text-muted-foreground" role="status">
-						{notice || changing || (transcript.restarting ? "Channel is restarting…" : retrying)}
-					</p>
-				)}
-				{transcript.live && !transcript.left && !beside && (
-					<Announcements
-						who={own ? agentName(own.agent) : AGENT_ALIAS.label}
-						reply={finishedReply(transcript.items, transcript.busy, transcript.turn)}
-						question={question}
-						approvals={approvals}
-					/>
-				)}
-				{transcript.live && question && (
-					<Question
-						key={question.call}
-						channel={channel}
-						chat={id}
-						call={question}
-						user={user}
-						mayAnswer={channel.owner === user || transcript.shared !== false}
-					/>
-				)}
-				{transcript.live && approvals.length > 0 && (
-					<div className="max-h-[60vh] overflow-y-auto">
-						{approvals.map((view) => (
-							<Approval
-								key={view.request}
-								channel={channel.id}
+				{/*
+				 * A card that asks for an answer always keeps some height, and where that leaves the box too little they
+				 * scroll together, with room under the line being written for Send, and over the first thing for its focus
+				 * ring. None of it depends on where the keyboard is: a press moves it, and must move nothing else. The files
+				 * waiting to be sent scroll in a row of their own, which gives up no height.
+				 */}
+				<div className="-mt-1 grid min-h-0 scroll-pb-29 grid-cols-1 grid-rows-[minmax(0,max-content)_max-content_auto_1fr_auto] overflow-y-auto px-3 pt-1 pb-3 has-[[data-slot=request-card]]:grid-rows-[minmax(--spacing(30),max-content)_max-content_auto_1fr_auto]">
+					{/* Scrolls only once the message's text is down to its smallest. */}
+					<div className="overflow-y-auto">
+						{transcript.live && (notice || changing || transcript.restarting || retrying) && (
+							<p className="pb-2 text-center text-xs text-muted-foreground" role="status">
+								{notice || changing || (transcript.restarting ? "Channel is restarting…" : retrying)}
+							</p>
+						)}
+						{transcript.live && !transcript.left && !beside && (
+							<Announcements
+								who={own ? agentName(own.agent) : AGENT_ALIAS.label}
+								reply={finishedReply(transcript.items, transcript.busy, transcript.turn)}
+								question={question}
+								approvals={approvals}
+							/>
+						)}
+						{transcript.live && question && (
+							<Question
+								key={question.call}
+								channel={channel}
 								chat={id}
+								call={question}
 								user={user}
-								view={view}
+								mayAnswer={channel.owner === user || transcript.shared !== false}
+							/>
+						)}
+						{transcript.live && approvals.length > 0 && (
+							<div className="max-h-[60vh] overflow-y-auto">
+								{approvals.map((view) => (
+									<Approval
+										key={view.request}
+										channel={channel.id}
+										chat={id}
+										user={user}
+										view={view}
+										mayAnswer={mayAsk}
+										owner={names[channel.owner] || unnamed(channel.owner)}
+									/>
+								))}
+							</div>
+						)}
+						{transcript.live && asking.map((agent) => (
+							<AgentAsks
+								key={agent.chat}
+								channel={channel}
+								chat={agent.chat}
+								name={agent.name}
+								user={user}
 								mayAnswer={mayAsk}
-								owner={names[channel.owner] || unnamed(channel.owner)}
 							/>
 						))}
+						{transcript.live && <Checks channel={channel} chat={id} user={user} />}
+						{transcript.live && (
+							<MessageQueue
+								messages={transcript.queue}
+								said={sends}
+								people={names}
+								channels={senders}
+								agents={agents}
+								locked={locked}
+							/>
+						)}
 					</div>
-				)}
-				{transcript.live && asking.map((agent) => (
-					<AgentAsks
-						key={agent.chat}
-						channel={channel}
-						chat={agent.chat}
-						name={agent.name}
-						user={user}
-						mayAnswer={mayAsk}
-					/>
-				))}
-				{transcript.live && <Checks channel={channel} chat={id} user={user} />}
-				{transcript.live && (
-					<MessageQueue
-						messages={transcript.queue}
-						said={sends}
-						people={names}
-						channels={senders}
-						agents={agents}
-						locked={locked}
-					/>
-				)}
-				{edited && (
-					<EditMessage
-						key={edited.key}
-						channel={channel.id}
-						chat={id}
-						user={user}
-						entry={edited.entry!}
-						text={edited.text}
-						onDone={() => setEditing(undefined)}
-					/>
-				)}
-				{locked && transcript.live && transcript.busy && (
-					<div className="flex justify-end">
-						<Button
-							size="sm"
-							variant="outline"
-							disabled={!mayAsk}
-							onClick={() =>
-								void host.channel(channel.id, { op: "stop", chat: id, author: user }).catch(
-									(error: Error) => toast.error("Could not stop the agent", { description: error.message }),
-								)}
-						>
-							Stop
-						</Button>
-					</div>
-				)}
-				{/* Hidden rather than unmounted, so its draft and attachments wait out the edit. */}
-				{!locked && (
-					<div className={edited ? "hidden" : "contents"}>
-						<MessageBox
-							channel={channel}
+					{edited && (
+						<EditMessage
+							key={edited.key}
+							channel={channel.id}
 							chat={id}
-							chatMode={chat && (chat.mode ?? "ace")}
 							user={user}
-							current={model}
-							currentEffort={chat?.effort}
-							pending={chat?.pending}
-							automatic={transcript.info?.automatic}
-							busy={transcript.busy}
-							waiting={waiting}
-							shared={transcript.shared}
-							ready={transcript.live && !changing && channel.state !== "archived"}
-							draft={draft}
-							onDraftLoaded={onDraftLoaded}
-							onSent={follow}
-							returned={transcript.returned}
-							failure={failure}
-							onProviders={onProviders}
-							accessory={usage}
-							members={members}
-							builds={transcript.builds}
-							plan={planned}
-							canAttach={!edited}
+							entry={edited.entry!}
+							text={edited.text}
+							onDone={() => setEditing(undefined)}
 						/>
-						{hosted && transcript.live && !transcript.items.length && <TeamNotice what="this channel" host={channel.host} />}
-					</div>
-				)}
+					)}
+					{locked && transcript.live && transcript.busy && (
+						<div className="flex justify-end">
+							<Button
+								size="sm"
+								variant="outline"
+								disabled={!mayAsk}
+								onClick={() =>
+									void host.channel(channel.id, { op: "stop", chat: id, author: user }).catch(
+										(error: Error) => toast.error("Could not stop the agent", { description: error.message }),
+									)}
+							>
+								Stop
+							</Button>
+						</div>
+					)}
+					{/* Hidden rather than unmounted, so its draft and attachments wait out the edit. */}
+					{!locked && (
+						<div className={edited ? "hidden" : "contents"}>
+							<MessageBox
+								channel={channel}
+								chat={id}
+								chatMode={chat && (chat.mode ?? "ace")}
+								user={user}
+								current={model}
+								currentEffort={chat?.effort}
+								pending={chat?.pending}
+								automatic={transcript.info?.automatic}
+								busy={transcript.busy}
+								waiting={waiting}
+								shared={transcript.shared}
+								ready={transcript.live && !changing && channel.state !== "archived"}
+								draft={draft}
+								onDraftLoaded={onDraftLoaded}
+								onSent={follow}
+								returned={transcript.returned}
+								failure={failure}
+								onProviders={onProviders}
+								accessory={usage}
+								members={members}
+								builds={transcript.builds}
+								plan={planned}
+								canAttach={!edited}
+							/>
+							{hosted && transcript.live && !transcript.items.length && <TeamNotice what="this channel" host={channel.host} />}
+						</div>
+					)}
+				</div>
 			</div>
 		</>
 	);

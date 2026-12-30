@@ -14,19 +14,11 @@ import { ToolbarButton } from "@ui-sdk/react/toolbar";
 import * as fuzzysort from "fuzzysort";
 import { type ReactElement, useMemo, useRef } from "react";
 
-import { IconCheck, IconCheckMicro, IconChevronDown, IconChevronDownMicro, IconX } from "../../icons";
+import { IconCheck, IconChevronDownMicro, IconX } from "../../icons";
 import { cn } from "../../lib/utils";
 import { Button } from "../../ui/button";
 import { Input } from "../../ui/input";
-import {
-	DropdownMenu,
-	DropdownMenuContent,
-	DropdownMenuGroup,
-	DropdownMenuItem,
-	DropdownMenuLabel,
-	DropdownMenuTrigger,
-	menuLayer,
-} from "../../ui/dropdown-menu";
+import { CHEVRON, ChoiceItem, ChoiceMenu, menuLayer } from "../../ui/dropdown-menu";
 import { keptOnLeave, motion } from "../../ui/popup";
 
 /** A selectable model (e.g. Opus, Sonnet). */
@@ -44,8 +36,8 @@ type ModelPickerProps = {
 	efforts?: Effort[];
 	effort?: string;
 	onEffortChange?: (effort: string) => void;
-	/** Where a choice returns focus, such as the composer's editor. */
-	onDone?: () => void;
+	/** What a choice gives the keyboard to, such as the composer's editor, instead of the button. */
+	finalFocus?: () => HTMLElement | null | undefined;
 	/** The composer's toolbar holds its triggers; a line's are plain buttons. */
 	toolbar?: boolean;
 	size?: "line";
@@ -56,11 +48,11 @@ function text(model: Model) {
 	return [model.name, model.id, model.vendor].filter(Boolean).join(" ");
 }
 
-const TRIGGER = { composer: "h-6 px-2", line: "h-6 px-1 text-xs" };
+const TRIGGER = { composer: "", line: "h-6 px-1 text-xs" };
 
 /** The one model and effort picker: the composer's, and an agent's line's. */
 export function ModelPicker(
-	{ models, model, onModelChange, efforts, effort, onEffortChange, onDone, toolbar, size, className }: ModelPickerProps,
+	{ models, model, onModelChange, efforts, effort, onEffortChange, finalFocus, toolbar, size, className }: ModelPickerProps,
 ) {
 	let selected = models.find(item => item.id === model) ?? models[0];
 	let level = efforts?.find(item => item.id === effort);
@@ -76,40 +68,31 @@ export function ModelPicker(
 	}
 	return (
 		<span className={cn("flex min-w-0 items-center gap-0.5", className)}>
-			<ModelMenu models={models} selected={selected} onChange={onModelChange} onDone={onDone} wrap={wrap} trigger={trigger} />
+			<ModelMenu models={models} selected={selected} onChange={onModelChange} finalFocus={finalFocus} wrap={wrap} trigger={trigger} />
 			{level && onEffortChange && (
-				<DropdownMenu>
-					<DropdownMenuTrigger
-						render={wrap(
-							<Button
-								variant="ghost"
-								size="sm"
-								aria-label={`Reasoning effort: ${level.name}`}
-								className={cn("shrink-0 text-muted-foreground", trigger)}
-							/>,
-						)}
-					>
-						<span className="truncate">{level.name}</span>
-						<IconChevronDownMicro className="size-3 transition-transform duration-150 motion-reduce:transition-none group-data-open/button:scale-y-[-1]" />
-					</DropdownMenuTrigger>
-					<DropdownMenuContent align="start" sideOffset={6} className="min-w-36">
-						<DropdownMenuGroup>
-							<DropdownMenuLabel>Reasoning effort</DropdownMenuLabel>
-							{efforts?.map(entry => (
-								<DropdownMenuItem
-									key={entry.id}
-									onClick={() => {
-										onEffortChange(entry.id);
-										onDone?.();
-									}}
-								>
-									<span className="min-w-0 flex-1 truncate">{entry.name}</span>
-									{entry.id === effort && <IconCheckMicro className="size-3" />}
-								</DropdownMenuItem>
-							))}
-						</DropdownMenuGroup>
-					</DropdownMenuContent>
-				</DropdownMenu>
+				<ChoiceMenu
+					className="min-w-36"
+					label="Reasoning effort"
+					value={effort}
+					onChoose={onEffortChange}
+					finalFocus={finalFocus}
+					trigger={wrap(
+						<Button
+							variant="ghost"
+							aria-label={`Reasoning effort: ${level.name}`}
+							className={cn("shrink-0 text-muted-foreground", trigger)}
+						>
+							<span className="truncate">{level.name}</span>
+							<IconChevronDownMicro className={CHEVRON} />
+						</Button>,
+					)}
+				>
+					{efforts?.map(entry => (
+						<ChoiceItem key={entry.id} value={entry.id}>
+							<span className="min-w-0 flex-1 truncate">{entry.name}</span>
+						</ChoiceItem>
+					))}
+				</ChoiceMenu>
 			)}
 		</span>
 	);
@@ -124,27 +107,27 @@ function leaveScreen(button: HTMLElement | null) {
 }
 
 function ModelMenu(
-	{ models, selected, onChange, onDone, wrap, trigger }: {
+	{ models, selected, onChange, finalFocus, wrap, trigger }: {
 		models: Model[];
 		selected?: Model;
 		onChange: (model: string) => void;
-		onDone?: () => void;
+		finalFocus?: () => HTMLElement | null | undefined;
 		wrap: (button: ReactElement) => ReactElement;
 		trigger: string;
 	},
 ) {
 	let search = useRef<HTMLInputElement | null>(null);
 	let menu = useMemo(() => createSelectController<string>(), []);
-	// A pick applies once the menu has closed, so the trigger's label doesn't change under the closing menu.
+	// A pick applies once the menu has closed, which would follow a trigger that the change moves. Where
+	// `finalFocus` takes the keyboard it applies just before that, so no Enter there overtakes it.
 	let picked = useRef<string | undefined>(undefined);
 	let tapped = useRef(false);
+	let chose = useRef(false);
 
 	function commit() {
 		let next = picked.current;
 		picked.current = undefined;
-		if (!next) return;
-		onChange(next);
-		onDone?.();
+		if (next) onChange(next);
 	}
 
 	return (
@@ -157,6 +140,7 @@ function ModelMenu(
 			onOpenChange={(next, details) => {
 				if (keptOnLeave(details)) return;
 				tapped.current = details.source === "touch";
+				chose.current = details.reason === "item-press";
 				if (next) commit();
 			}}
 			onOpenChangeComplete={next => next || commit()}
@@ -169,21 +153,26 @@ function ModelMenu(
 		>
 			<SelectTrigger
 				ref={leaveScreen}
+				aria-label={selected && `Model: ${selected.name}`}
 				render={wrap(
 					<Button
 						variant="ghost"
-						size="sm"
 						className={cn("-ml-0.5 min-w-0 shrink text-muted-foreground", trigger)}
 					/>,
 				)}
 			>
 				<span className="truncate max-inline-[13rem]">{selected?.name}</span>
-				<IconChevronDown className="pointer-events-none size-3.5 text-muted-foreground" />
+				<IconChevronDownMicro className={CHEVRON} />
 			</SelectTrigger>
 			<SelectContent
 				container={menuLayer()}
 				// A tap focuses the menu, so no on-screen keyboard appears. Left to its default, a tapped menu doesn't scroll to the selected model.
 				initialFocus={() => tapped.current ? null : search.current}
+				finalFocus={() => {
+					if (!chose.current) return null;
+					if (finalFocus) commit();
+					return finalFocus?.();
+				}}
 				align="start"
 				alignOffset={2}
 				sideOffset={6}

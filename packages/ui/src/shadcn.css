@@ -13,14 +13,6 @@
 	box-shadow: var(--shadow-surface);
 }
 
-@utility shadow-composer {
-	box-shadow: var(--shadow-composer);
-}
-
-@utility shadow-composer-tray {
-	box-shadow: var(--shadow-composer-tray);
-}
-
 @utility shadow-popover {
 	box-shadow: var(--shadow-popover);
 }

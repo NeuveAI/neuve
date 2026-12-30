@@ -1,24 +1,18 @@
-import type { SubmitProps } from "./composer-submit";
-
-type StateOptions = Pick<
-	SubmitProps,
-	"busy" | "busyLabel" | "editing" | "empty" | "plan" | "recording"
->;
-
+/** What the submit button does now, and its one name. `busyLabel` names what submission waits on. */
 export function submitState(
-	{
-		busy = false,
-		busyLabel = "Starting channel",
-		editing = false,
-		empty = true,
-		plan = false,
-		recording = false,
-	}: StateOptions,
+	{ busy, busyLabel = "Starting channel", editing, empty, plan, recording }: {
+		busy: boolean;
+		busyLabel?: string;
+		editing: boolean;
+		empty: boolean;
+		plan: boolean;
+		recording: boolean;
+	},
 ) {
-	let mode: "loading" | "stop" | "edit" | "mic" | "plan" | "send" = busy
-		? "loading"
-		: recording
+	let mode: "loading" | "stop" | "edit" | "mic" | "plan" | "send" = recording
 		? "stop"
+		: busy
+		? "loading"
 		: editing
 		? "edit"
 		: empty
@@ -31,10 +25,10 @@ export function submitState(
 		: mode === "mic"
 		? "Record"
 		: mode === "stop"
-		? "Stop"
+		? "Stop recording"
 		: mode === "edit"
 		? "Save edit"
 		: "Send";
 
-	return { disabled: mode === "loading", label, mode };
+	return { label, mode };
 }

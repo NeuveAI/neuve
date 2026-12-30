@@ -5,7 +5,6 @@ import {
 	ArrowUp,
 	ArrowUpFromLine,
 	ArrowUpRight,
-	Baseline,
 	Bold,
 	Bot,
 	Braces,
@@ -27,7 +26,6 @@ import {
 	Ellipsis,
 	ExternalLink,
 	Eye,
-	FaceGrinning,
 	FaceSlightlySmilingPlus,
 	File,
 	FileArchive,
@@ -87,18 +85,17 @@ import {
 	RotateCw,
 	Rows2,
 	Search,
-	Send,
 	Server,
 	Settings2,
 	Sparkles,
 	Square,
-	SquareCode,
 	SquareTerminal,
 	Strikethrough,
 	Terminal,
 	TextQuote,
 	Trash,
 	TriangleAlert,
+	Type,
 	Underline,
 	Undo2,
 	UnfoldVertical,
@@ -220,10 +217,9 @@ export const IconBulletListMicro = micro(List);
 export const IconCheckMicro = micro(Check);
 export const IconChevronDownMicro = micro(ChevronDown);
 export const IconChevronRightMicro = micro(ChevronRight);
-export const IconCodeBlockMicro = micro(SquareCode);
+export const IconCodeBlockMicro = micro(Braces);
 export const IconCodeMicro = micro(Code);
-export const IconConsoleMicro = micro(SquareTerminal);
-export const IconEmojiMicro = micro(FaceGrinning);
+export const IconEmojiMicro = micro(FaceSlightlySmilingPlus);
 export const IconItalicMicro = micro(Italic);
 export const IconLinkMicro = micro(Link);
 export const IconListTodoMicro = micro(ListTodo);
@@ -231,13 +227,12 @@ export const IconMessageMicro = micro(MessageCircle);
 export const IconMicMicro = micro(Mic);
 export const IconOrderedListMicro = micro(ListOrdered);
 export const IconQuoteMicro = micro(TextQuote);
-export const IconSendMicro = micro(Send);
 export const IconSparkleMicro = micro(Sparkles);
 export const IconStopFilledMicro = (props: IconProps) => (
 	<Square size={20} strokeWidth={2.4} fill="currentColor" {...props} />
 );
 export const IconStrikeMicro = micro(Strikethrough);
-export const IconTextMicro = micro(Baseline);
+export const IconTextMicro = micro(Type);
 export const IconUnderlineMicro = micro(Underline);
 export const IconXMicro = micro(X);
 

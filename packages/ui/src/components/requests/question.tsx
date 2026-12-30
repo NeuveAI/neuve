@@ -9,6 +9,7 @@ import {
 
 import { useLocalAtom } from "../../hooks/use-local-atom";
 import { Button } from "../../ui/button";
+import { pressOnce } from "../../lib/press-once";
 import { cn } from "../../lib/utils";
 
 import { RequestAnswerFooter, RequestCard, RequestCardBody, RequestCardHead } from "./card";
@@ -267,9 +268,14 @@ function QuestionFooter(
 				: (
 					<Button
 						disabled={disabled}
+						onKeyDown={pressOnce}
 						onClick={() => void submit()}
 					>
-						{submitting ? "Submitting…" : (tabs ? "Submit answers" : "Submit answer")}
+						{/* As wide as its usual words, so the footer keeps its rows. */}
+						<span className="grid *:[grid-area:1/1]">
+							<span className={submitting ? "invisible" : undefined}>{tabs ? "Submit answers" : "Submit answer"}</span>
+							{submitting && <span>Submitting…</span>}
+						</span>
 					</Button>
 				)}
 		</RequestAnswerFooter>
@@ -305,11 +311,7 @@ function QuestionAnswer(
 						? !!answer.options?.[option.id]
 						: answer.choice === option.id);
 					return (
-						<label
-							key={option.id}
-							onPointerDown={event => event.currentTarget.querySelector("input")?.focus()}
-							className={OPTION}
-						>
+						<label key={option.id} className={OPTION}>
 							<input
 								type={question.multiple ? "checkbox" : "radio"}
 								name={question.multiple ? undefined : `question-${item}-${question.id}`}
@@ -317,7 +319,7 @@ function QuestionAnswer(
 								onFocus={() => focus?.(question.id, "choices")}
 								onBlur={blur}
 								onChange={(event) => {
-									event.currentTarget.focus();
+									event.currentTarget.focus({ preventScroll: true });
 									choose(
 										question.id,
 										option.id,

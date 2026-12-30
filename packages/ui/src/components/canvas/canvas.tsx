@@ -5,7 +5,7 @@ import { cn } from "../../lib/utils";
 import { Button } from "../../ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "../../ui/popover";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../../ui/tooltip";
-import { ComposerSubmit } from "../composer/composer-submit";
+import { SubmitButton } from "../composer/chat-composer";
 import { Facepile } from "../facepile/facepile";
 
 /** One line of a canvas's changes. */
@@ -305,7 +305,13 @@ export function CanvasAsk({ part, pick, at, text, onText, sending, error, onSend
 							if (!empty && !sending) onSend();
 						}}
 					/>
-					<ComposerSubmit empty={false} busy={sending} busyLabel="Sending" disabled={empty} className="shrink-0 touch:size-touch" onSend={onSend} />
+					<SubmitButton
+						mode={sending ? "loading" : "send"}
+						label={sending ? "Sending" : "Send"}
+						disabled={empty || sending}
+						focusableWhenDisabled
+						onClick={onSend}
+					/>
 				</div>
 				{error && <p role="alert" className="pr-1.5 pb-1 text-xs leading-4 wrap-anywhere text-destructive">{error}</p>}
 			</PopoverContent>

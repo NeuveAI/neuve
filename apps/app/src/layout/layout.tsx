@@ -871,7 +871,7 @@ function Pane(props: PaneProps) {
 							aria-labelledby={`tab-${id}`}
 							tabIndex={active ? 0 : -1}
 							inert={!active}
-							className={`absolute inset-0 flex min-h-0 flex-col overflow-hidden outline-none contain-content ${
+							className={`absolute inset-0 flex min-h-0 flex-col overflow-hidden outline-none contain-content [container-type:size] ${
 								active ? "" : "pointer-events-none invisible"
 							}`}
 							// Escape anywhere in a Review tab's own page; the framed review sends its own.

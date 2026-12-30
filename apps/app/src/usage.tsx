@@ -60,7 +60,7 @@ export function Usage({ value, context }: {
 		<Popover>
 			<PopoverTrigger
 				aria-label={context ? `Context ${percent}% full` : "Chat usage"}
-				render={<Button variant="ghost" size="icon-sm" className="size-6 text-muted-foreground" />}
+				render={<Button variant="ghost" size="icon" className="text-muted-foreground" />}
 			>
 				<Ring fraction={fraction} />
 			</PopoverTrigger>
