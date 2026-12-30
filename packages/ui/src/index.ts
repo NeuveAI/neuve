@@ -2,6 +2,7 @@
 export { Nav } from "./components/app-layout/nav";
 export { NavList } from "./components/app-layout/nav-list";
 export { NavListLink } from "./components/app-layout/nav-list-link";
+export { stepImage } from "./components/blocks/image";
 export { ChatStatus } from "./components/chat-status/chat-status";
 export { Code } from "./components/code/code";
 export { Diff } from "./components/diff/diff";

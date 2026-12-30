@@ -187,7 +187,10 @@ function ownWork({ name, args }: Tool): { name: string; summary?: string; paths?
 }
 
 /** How a call stands. One a person, a restart or a handoff cut short was stopped, unless it was refused first, and one with no result left nothing to tell. */
-export function statusOf({ result, unrun }: Tool, busy: boolean): Event.Message.Content.Tool["status"] {
+export function statusOf(
+	{ result, unrun }: { result?: Pick<NonNullable<Tool["result"]>, "error" | "stopped" | "interrupted" | "handoff">; unrun?: boolean },
+	busy: boolean,
+): Event.Message.Content.Tool["status"] {
 	if (!result) return busy ? "start" : "unknown";
 	if (result.handoff || !unrun && (result.stopped || result.interrupted)) return "stopped";
 	return result.error ? "error" : "success";
@@ -196,6 +199,11 @@ export function statusOf({ result, unrun }: Tool, busy: boolean): Event.Message.
 /** The name, words and result a call's row shows in place of its own. */
 function shownAs(call: Tool, reviews: ReviewCards): { name: string; summary?: string; result?: string; paths?: string[] } | undefined {
 	return reviewTool(call, reviews) ?? planTool(call) ?? panelTool(call) ?? ownWork(call);
+}
+
+/** Where the host at `origin` serves an image of a call's result; `chat` is the one that stored it. */
+export function imageAddress(origin: string, channel: string, chat: number, call: string, index: number): string {
+	return `${origin}/images/${channel}/${chat}/${encodeURIComponent(call)}/${index}`;
 }
 
 function tool(
@@ -286,9 +294,7 @@ export function toEvents(
 	// A run answers the newest message that invoked it, as the channel's run end reports.
 	let asker: string | undefined;
 	const name = (author: string) => authorName(author, people, channels, agents);
-	// Where the host serves a tool result's image, by the chat that stored it.
-	const image = (chat: number, call: string, index: number) =>
-		`${origin}/images/${topic}/${chat}/${encodeURIComponent(call)}/${index}`;
+	const image = (chat: number, call: string, index: number) => imageAddress(origin, topic, chat, call, index);
 	// The parts are the only names drawn as mentions: an agent's name only where `listed`, the
 	// agents the message reached, holds it. The parser decides where a mention sits, so any `@name`,
 	// bold included, is offered here.

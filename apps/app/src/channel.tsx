@@ -29,6 +29,7 @@ import { recordTime } from "@ace/ui/time";
 import { AgentModel } from "./agent-model";
 import { agentName, buildBranches, planDetails } from "./build-card";
 import { ChannelAccess } from "./channel-access";
+import { useChannelRequests, useRequestsOffered } from "./channel-requests";
 import { Conversation } from "./conversation";
 import { forget, publish, useDetail, useDetails, useNewestPlan, useShownReviews } from "./details";
 import { useAsked, useGit } from "./git";
@@ -43,6 +44,7 @@ import { late } from "./panels/late";
 import { Live } from "./panels/live";
 import { Note } from "./panels/note";
 import { Plan } from "./panels/plan";
+import { Requests } from "./panels/requests";
 import { Review } from "./panels/review";
 import { WorkLog } from "./panels/work-log";
 import { placement } from "./placement";
@@ -387,9 +389,16 @@ export function Channel(
 			plan: (plan) => opener.current?.({ type: "plan", plan }),
 			work: (chat) => opener.current?.({ type: "work", chat }),
 			canvas: (panel) => opener.current?.({ type: "canvas", panel }),
+			step: (target) => {
+				const beside = target.chat !== chat;
+				publish(channel.id, { target: { ...target, beside } });
+				opener.current?.(beside ? { type: "work", chat: target.chat } : { type: "chat" });
+			},
 		});
 		return () => forget(channel.id);
 	}, [channel.id, chat]);
+	useChannelRequests(channel);
+	const requests = useRequestsOffered(channel.id);
 	const plan = useNewestPlan(channel.id, chat);
 	const reviews = useShownReviews(channel.id, chat);
 	const canvases = usePanelFacts(channel.id);
@@ -430,6 +439,7 @@ export function Channel(
 			plan={plan}
 			reviews={reviews}
 			work={work}
+			requests={requests}
 			canvases={canvases}
 			canvas={canvas}
 			shells={shells}
@@ -467,6 +477,7 @@ export function Channel(
 						/>
 					);
 				}
+				if (data.type === "requests") return <Requests channel={channel} channels={channels} user={user} />;
 				if (data.type === "canvas") {
 					return (
 						<Canvas

@@ -172,6 +172,8 @@ class Socket extends EventTarget {
 			if (named && !models.some((model) => model.provider === named.provider && model.modelId === named.modelId)) return this.push({ id, ok: false, error: WITHDRAWAL });
 			this.push({ id, ok: true, value: answer(request) });
 			if (request.request?.op !== "watch") return;
+			// The watch for permission requests carries nothing else.
+			if (request.request.channelApprovals) return this.push({ id, event: { kind: "live", chat: 1 } });
 			report = () => this.push({ id, event: {
 				kind: "metadata", chat: 1, name: channels.find(({ id }) => id === request.channel)?.name, summary: "", revision: 1,
 				...(shared !== undefined && { shared }), isolated: false, permissions: { mode: "default", allow: [], ask: [], deny: [] },

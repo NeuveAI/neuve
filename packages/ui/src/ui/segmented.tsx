@@ -19,7 +19,7 @@ function Segmented<T extends string>({ options, onValueChange, className, ...pro
 				<SegmentedControlItem
 					key={value}
 					value={value}
-					className="rounded-sm px-2.5 text-xs text-muted-foreground transition-colors hover:text-foreground aria-checked:bg-background aria-checked:text-foreground aria-checked:shadow-xs motion-reduce:transition-none"
+					className="rounded-sm px-2.5 touch:min-h-touch text-xs text-muted-foreground transition-colors hover:text-foreground aria-checked:bg-background aria-checked:text-foreground aria-checked:shadow-xs motion-reduce:transition-none"
 				>
 					{label}
 				</SegmentedControlItem>

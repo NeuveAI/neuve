@@ -5,7 +5,7 @@ import { AgentLine, RoleAvatar, Timeline } from "@ace/ui";
 import { recordTime } from "@ace/ui/time";
 
 import { useAgentAvatar } from "../agent-avatar";
-import { agentAuthor, lineView, mainLines, workEvents } from "../build-card";
+import { agentAuthor, lineView, mainLines, otherLine, workEvents } from "../build-card";
 import { Conversation } from "../conversation";
 import { useDetails } from "../details";
 
@@ -13,7 +13,7 @@ type Props = {
 	channel: Listing;
 	channels: Listing[];
 	user: string;
-	/** The agent whose own chat is shown; none shows what the agents said to each other. */
+	/** The chat whose own work is shown, any of the channel's; none shows what the agents said to each other. */
 	chat?: number;
 	onChat: (chat?: number) => void;
 	onOpen: (channel: Listing) => void;
@@ -23,14 +23,16 @@ const NOTHING = () => {};
 
 /**
  * The channel's work log: one line for the main agent of each chat that planned, and one for each
- * of its builds' agents, then their conversation or one agent's own work.
+ * of its builds' agents, then their conversation or one agent's own work. Any other chat has a line while it is the one shown.
  */
 export function WorkLog({ channel, channels, user, chat, onChat, onOpen }: Props) {
 	const { builds, info } = useDetails(channel.id);
 	const avatar = useAgentAvatar();
 	const list = builds?.list ?? [];
 	const agents = list.flatMap((build) => build.agents);
-	const lines = mainLines(list, info?.chats ?? [], avatar).concat(agents.map((agent) => lineView(agent, agents)));
+	const working = mainLines(list, info?.chats ?? [], avatar).concat(agents.map((agent) => lineView(agent, agents)));
+	const other = !builds || working.some((line) => line.chat === chat) ? undefined : info?.chats.find((value) => value.id === chat);
+	const lines = other ? [...working, otherLine(other, avatar)] : working;
 	const chosen = lines.find((line) => line.chat === chat);
 	const agent = agents.find((each) => each.chat === chosen?.chat);
 	const events = useMemo(
@@ -43,7 +45,7 @@ export function WorkLog({ channel, channels, user, chat, onChat, onOpen }: Props
 	);
 	return (
 		<section className="flex h-full min-h-0 flex-col bg-background">
-			{agents.length > 0 && (
+			{lines.length > 0 && (
 				<ul aria-label="Agents" className="m-3 flex max-h-1/2 shrink-0 flex-col divide-y divide-border overflow-y-auto rounded-lg border border-edge bg-card">
 					{lines.map((line) => {
 						const on = line.chat === chosen?.chat;
@@ -60,7 +62,11 @@ export function WorkLog({ channel, channels, user, chat, onChat, onOpen }: Props
 									aria-pressed={on}
 									aria-label={line.name}
 									className="absolute inset-0 rounded-[inherit] -outline-offset-2"
-									onClick={() => onChat(on ? undefined : line.chat)}
+									onClick={({ currentTarget }) => {
+										// A line shown only while chosen goes now, and the line above it takes the keyboard.
+										if (on && other) currentTarget.closest("li")?.previousElementSibling?.querySelector("button")?.focus();
+										onChat(on && working.length ? undefined : line.chat);
+									}}
 								/>
 								<AgentLine agent={line} />
 							</li>
