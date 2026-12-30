@@ -2,6 +2,7 @@ import { afterEach, expect, spyOn, test } from "bun:test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall, getCurrentTools, type TranscriptContext } from "@earendil-works/pi-ai";
 import { ROOT_CONVERSATION_ID, type Harness, type JsonObject, type JsonValue } from "@earendil-works/pi-durable";
+import { SqliteStorage } from "@earendil-works/pi-durable/storage/sqlite";
 import { SharedWork } from "@neuve/records-core/shared-work";
 import { errorFrame, frameError, parseFrame } from "@ace/channel/frame";
 import { RequestSchema } from "@ace/channel/parse";
@@ -390,14 +391,15 @@ test("a second Start joins a queued submission, and a stopped Start can be sent 
 	}
 });
 
-test("a Start joins work that ends while the new press is checking the chat", async () => {
+test.each(["while checking the chat", "while settling", "before another press"])("a Start joins work that ends %s", async when => {
 	let harness!: Harness;
 	const { watch, panel } = await open({ extension: { attach: async value => { harness = value; } } });
 	const running = Promise.withResolvers<void>();
 	const finish = Promise.withResolvers<void>();
-	const checking = Promise.withResolvers<void>();
-	const checked = Promise.withResolvers<void>();
+	const held = Promise.withResolvers<void>();
+	const release = Promise.withResolvers<void>();
 	const before = fixture.faux.state.callCount;
+	let restore: (() => void) | undefined;
 	fixture.script(async () => {
 		running.resolve();
 		await finish.promise;
@@ -406,25 +408,73 @@ test("a Start joins work that ends while the new press is checking the chat", as
 	try {
 		const first = await fixture.request<{ submission: number }>(startRequest(panel));
 		await running.promise;
-		const conversation = harness.conversation.bind(harness);
-		spyOn(harness, "conversation").mockImplementationOnce(async (id, scope) => {
-			checking.resolve();
-			await checked.promise;
-			return conversation(id, scope);
-		});
+		if (when === "while settling") {
+			const commit = SqliteStorage.prototype.commit;
+			const spy = spyOn(SqliteStorage.prototype, "commit").mockImplementation(async function (writes, scope) {
+				if (writes.some(write => write.type === "submission" && write.value.id === first.submission && write.value.status === "done")) {
+					held.resolve();
+					await release.promise;
+				}
+				return commit.call(this, writes, scope);
+			});
+			restore = () => spy.mockRestore();
+			finish.resolve();
+			await held.promise;
+		} else {
+			const conversation = harness.conversation.bind(harness);
+			spyOn(harness, "conversation").mockImplementationOnce(async (id, scope) => {
+				held.resolve();
+				await release.promise;
+				return conversation(id, scope);
+			});
+		}
 		const second = fixture.request<{ submission: number }>(startRequest(panel));
-		await checking.promise;
-		finish.resolve();
+		if (when === "while settling") release.resolve();
+		else {
+			await held.promise;
+			finish.resolve();
+		}
 		expect(await fixture.request({ op: "wait", submission: first.submission })).toBe("done");
-		checked.resolve();
+		const next = when === "before another press" ? fixture.request<{ submission: number }>(startRequest(panel)) : undefined;
+		release.resolve();
 		const joined = await second;
 		expect(await fixture.request({ op: "wait", submission: joined.submission })).toBe("done");
 		expect(joined.submission).toBe(first.submission);
-		expect(fixture.faux.state.callCount - before).toBe(1);
+		if (next) {
+			const { submission } = await next;
+			expect(submission).not.toBe(first.submission);
+			expect(await fixture.request({ op: "wait", submission })).toBe("done");
+		}
+		expect(fixture.faux.state.callCount - before).toBe(next ? 2 : 1);
 	} finally {
 		finish.resolve();
-		checked.resolve();
+		release.resolve();
+		restore?.();
 		await watch.stop();
+	}
+});
+
+test("a Start joins a queued submission after restart without scanning on the press", async () => {
+	const { watch, panel } = await open();
+	const running = Promise.withResolvers<void>();
+	fixture.script(async (_request, options) => {
+		running.resolve();
+		await new Promise<void>(resolve => options?.signal?.addEventListener("abort", () => resolve(), { once: true }));
+		return fauxAssistantMessage("Done");
+	});
+	await fixture.request({ op: "ask", author: OWNER, text: "Block the chat" });
+	await running.promise;
+	const first = await fixture.request<{ submission: number; entry?: number }>(startRequest(panel));
+	expect(first.entry).toBeUndefined();
+	await watch.stop();
+	fixture.options.resume = false;
+	await fixture.restart();
+	const scan = spyOn(SqliteStorage.prototype, "scanSubmissions");
+	try {
+		expect(await fixture.request(startRequest(panel))).toEqual(first);
+		expect(scan).not.toHaveBeenCalled();
+	} finally {
+		scan.mockRestore();
 	}
 });
 

@@ -6,7 +6,7 @@ import { type ApprovalAdmission, ApprovalRequestsDoc, Approvals, requirePerson, 
 import { copyJson, type Context } from "@earendil-works/chord";
 import { SharedWork } from "@neuve/records-core/shared-work";
 import { type ChannelExtension, install, observe, chatUsage, toolRefusal, usageReceipt, type UsageReceipt } from "./extensions";
-import { admitted, claim, digest, digestSync } from "./requests";
+import { admitted, claim, digest } from "./requests";
 import { conversationPages, pages } from "./pages";
 import {
 	type AssistantMessage,
@@ -298,7 +298,8 @@ export class Channel {
 	#feed?: Awaited<ReturnType<NonNullable<Options["feed"]>>>;
 	#backgroundTasks = new Set<Promise<unknown>>();
 	#admissions = new Map<ChatId, Promise<unknown>>();
-	#canvasStarts = new SharedWork<MessagePosted>();
+	#canvasStarts = new SharedWork<SubmissionId>();
+	#canvasSubmissions = new Map<string, SubmissionId>();
 	// Only a dormant worker’s checkout can be purged. Check its recovery refs once per opening.
 	#checkedLanes = new Set<string>();
 	#changingModes = new Map<ChatId, Promise<unknown>>();
@@ -584,6 +585,7 @@ export class Channel {
 		channel.#planState = await recoverPlanCommentSends(harness, await harness.snapshot(PlansDoc, context), context);
 		channel.#builds.observe(await harness.snapshot(BuildsDoc, context));
 		await channel.#restoreRunsAndHandoffs(handoffs);
+		for (const submission of (await harness.inspect(context)).submissions) channel.#observeCanvasStart(submission);
 		let opened = false;
 		channel.#unsubscribe = harness.subscribeCommits(({ changes }) => {
 			const commentMessages = channel.#observePlanCommentSends(changes);
@@ -592,6 +594,7 @@ export class Channel {
 				channel.#channelApprovals.changed(change);
 				if (change.type !== "submission") continue;
 				const submission = change.value;
+				channel.#observeCanvasStart(submission);
 				const workMessage = isWorkMessageSubmission(submission);
 				const mention = isMentionSubmission(submission);
 				if (workMessage) handoffs.buildSteer(submission);
@@ -1354,6 +1357,7 @@ export class Channel {
 				}
 			}
 			this.#runs.clear();
+			this.#canvasSubmissions.clear();
 			try {
 				this.#publishBusy();
 			} catch (error) {
@@ -1467,7 +1471,7 @@ export class Channel {
 		const mention = this.#mention(request, conversation.id, label);
 		const requestId = mention?.requestId ?? request.requestId;
 		const { author, text, images, files, agents } = request;
-		const value = requestId && await digest({ op: "say", author, text, images, files, agents });
+		const value = requestId && digest({ op: "say", author, text, images, files, agents });
 		if (mention) {
 			const existing = await this.#checkMessage(conversation.id, mention.requestId, value!, mention);
 			if (existing !== undefined) return this.#messagePosted(existing);
@@ -1538,7 +1542,7 @@ export class Channel {
 
 	async #ask(request: Extract<ChannelRequest, { op: "ask" }>) {
 		this.#clientRequestId(request.requestId);
-		if (!request.canvas) return this.#admitted(request.chat, settled => this.#admit(request, settled));
+		if (!request.canvas) return this.#admitted(request.chat, async settled => this.#messagePosted(await this.#admit(request, settled)));
 		if (room.isAgent(request.author)) throw new ChannelRefusal("person_required", "Only a person can ask from a canvas.");
 		const { id, part } = request.canvas;
 		if (part === undefined) {
@@ -1546,18 +1550,20 @@ export class Channel {
 			const refusal = this.#invokeRefusal(request.author, this.#settings.shared);
 			if (refusal) throw refusal;
 		}
-		const key = part === undefined ? CANVAS_REQUEST_PREFIX + digestSync({ version: 1, canvas: id, text: request.text }) : undefined;
-		// Read queued and running Starts on the same commit line that settles them.
+		const key = part === undefined ? CANVAS_REQUEST_PREFIX + digest({ version: 1, canvas: id, text: request.text }) : undefined;
+		const active = key === undefined ? undefined : this.#canvasSubmissions.get(key);
 		const received = this.#harness.commit(async tx => {
 			const panel = await findPanel(tx, id);
 			if (!panel) throw new Error(unknownCanvas);
-			const chat = panel.chat as ConversationId;
-			const submission = key === undefined ? undefined : await this.#activeCanvasStart(chat, key);
-			return { chat, title: panel.title, suggestionOpen: !!panel.suggestion, submission };
+			return { chat: panel.chat, title: panel.title, suggestionOpen: !!panel.suggestion };
 		}, context);
 		if (key === undefined) {
 			const { chat, title } = await received;
-			return this.#admitted(chat, settled => this.#admit({ ...request, chat }, settled, { point: { id, part: part!, title } }));
+			return this.#admitted(chat, async settled => this.#messagePosted(await this.#admit({ ...request, chat }, settled, { point: { id, part: part!, title } })));
+		}
+		if (active !== undefined) {
+			await this.#writableChat((await received).chat);
+			return this.#messagePosted(active);
 		}
 
 		const work = this.#canvasStarts.run({
@@ -1574,27 +1580,23 @@ export class Channel {
 		});
 		const [{ outcome }] = await Promise.all([work, received]);
 		if (outcome.kind === "failed") throw outcome.error;
-		return outcome.value;
+		return this.#messagePosted(outcome.value);
 	}
 
-	async #activeCanvasStart(conversationId: ConversationId, key: string): Promise<SubmissionId | undefined> {
-		for (const status of ["queued", "placed"] as const) {
-			const query = { conversationId, status };
-			for await (const submissions of pages(cursor => this.#options.storage.scanSubmissions(query, 256, cursor, context))) {
-				const existing = submissions.find(item => item.requestId?.startsWith(key));
-				if (existing) return existing.id;
-			}
-		}
+	#observeCanvasStart({ type, id, requestId, status }: SubmissionRecord) {
+		if (type !== "input" || !requestId?.startsWith(CANVAS_REQUEST_PREFIX)) return;
+		const key = requestId.slice(0, requestId.lastIndexOf(":"));
+		if (status === "queued" || status === "placed") this.#canvasSubmissions.set(key, id);
+		else if (this.#canvasSubmissions.get(key) === id) this.#canvasSubmissions.delete(key);
 	}
 
 	async #startCanvas(request: Extract<ChannelRequest, { op: "ask" }>, key: string,
-		{ chat, suggestionOpen, submission }: { chat: ConversationId; suggestionOpen: boolean; submission: SubmissionId | undefined },
-	) {
+		{ chat, suggestionOpen }: { chat: ChatId; suggestionOpen: boolean },
+	): Promise<SubmissionId> {
 		await this.#writableChat(chat);
-		if (submission !== undefined) return this.#messagePosted(submission);
 		if (suggestionOpen) throw new Error("Keep or put back the suggestion first.");
 		const startRequestId = `${key}:${crypto.randomUUID()}`;
-		return this.#admitted<MessagePosted>(chat, settled => this.#admit({ ...request, chat }, settled, { startRequestId }));
+		return this.#admitted(chat, settled => this.#admit({ ...request, chat }, settled, { startRequestId }));
 	}
 
 	async #recordPlanCommentSend(
@@ -1602,7 +1604,7 @@ export class Channel {
 	): Promise<PlanCommentReceipt> {
 		const chat = conversation.id;
 		const requestId = request.requestId ?? crypto.randomUUID();
-		const value = await digest({ op: request.op, author: request.author, plan: request.plan });
+		const value = digest({ op: request.op, author: request.author, plan: request.plan });
 		const existing = await this.#harness.commit(tx => admitted(tx, chat, requestId, value), context);
 		if (existing !== undefined) {
 			const receipt = planCommentBatch(this.#planState, chat, requestId)?.receipt;
@@ -1766,7 +1768,7 @@ export class Channel {
 
 	async #admit(request: Extract<ChannelRequest, { op: "ask" }>, settled: Promise<unknown>,
 		{ point, startRequestId }: { point?: { id: string; part: string; title: string }; startRequestId?: string } = {},
-	) {
+	): Promise<SubmissionId> {
 		this.#author(request.author);
 		if (request.model !== undefined || request.effort !== undefined || request.automatic !== undefined) {
 			this.#maySelect(request.author);
@@ -1780,10 +1782,10 @@ export class Channel {
 		const { author, text, images, files, model, automatic, effort, mode, attended, agents } = request;
 		let bound: ((tx: Tx) => Promise<void>) | undefined;
 		if (requestId) {
-			const value = await digest({ op: "ask", author, text, images, files, model, automatic, effort, mode, attended, agents });
+			const value = digest({ op: "ask", author, text, images, files, model, automatic, effort, mode, attended, agents });
 			// A retry gets its submission back without selecting again, so it never undoes a later choice.
 			const existing = await this.#checkMessage(conversation.id, requestId, value, mention);
-			if (existing !== undefined) return this.#messagePosted(existing);
+			if (existing !== undefined) return existing;
 			bound = async (tx) => {
 				if (await this.#claimMessage(tx, conversation.id, requestId, value, mention) !== undefined) {
 					throw new Error(`Request ${requestId} was admitted by a concurrent request`);
@@ -1807,11 +1809,10 @@ export class Channel {
 			...(inputRequestId ? { requestId: inputRequestId } : {}),
 		};
 		const ownerText = startRequestId === undefined && author === this.#options.owner ? text : undefined;
-		const submission = await this.#afterMentionStops(() => this.#invoke(conversation, {
+		return this.#afterMentionStops(() => this.#invoke(conversation, {
 			bound, mode, attended, input, settled, selection, ownerText,
 			localOwner: ownerText !== undefined && !!request.localOwner && !!attended && !mention && !agents && conversation.id === ROOT_CONVERSATION_ID,
 		}));
-		return this.#messagePosted(submission);
 	}
 
 	async #pick(request: Extract<Request, { op: "select" }>) {
