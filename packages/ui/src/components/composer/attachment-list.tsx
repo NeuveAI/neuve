@@ -2,6 +2,7 @@ import { Avatar, AvatarFallback, AvatarImage } from "@ui-sdk/react/avatar";
 
 import { IconXMicro } from "../../icons";
 import { iconFor } from "../../lib/file-icon";
+import { pressOnce } from "../../lib/press-once";
 import { Button } from "../../ui/button";
 
 type Attachment = {
@@ -22,7 +23,7 @@ type Attachment = {
 /**
  * The files waiting to be sent, each a chip that shows its picture, or its kind's icon when there is none to show, its whole name, and a button that removes it.
  * They scroll once they take a quarter of the size container the box is in, so that the text and Send stay in it.
- * Removing one with a key moves focus to the next chip's button. `onDone` runs after a press, or when that was the last, to take the focus back.
+ * Removing one with a key moves focus to the next chip's button, or to the one before when it was the last in the row. `onDone` runs after a press, or when no chip is left, to take the focus back.
  */
 function AttachmentList({ attachments, onRemove, onDone }: {
 	attachments: Attachment[];
@@ -46,6 +47,7 @@ function AttachmentList({ attachments, onRemove, onDone }: {
 							variant="ghost"
 							size="icon"
 							aria-label={`Remove ${name}`}
+							onKeyDown={pressOnce}
 							onClick={({ detail, currentTarget }) => {
 								let chip = currentTarget.closest("li")!;
 								// A key's click counts no presses.

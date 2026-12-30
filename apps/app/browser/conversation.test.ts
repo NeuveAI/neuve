@@ -509,7 +509,7 @@ describeAce("Ace's chat", (use, ace) => {
 		ace().reply(null);
 		await page.wait("the end of the second run", async () => (await told(page)).length > 3);
 		await page.rest();
-		ace().play([{ tool: "question", id: "pass", args }, { tool: "bash", id: "push", args: { command: "git push origin main" } }]);
+		ace().play([{ tool: "question", id: "pass", args: { questions: [...args.questions, { ...args.questions[0]!, header: "Order" }] } }, { tool: "bash", id: "push", args: { command: "git push origin main" } }]);
 		await send(page, "push");
 		await page.find("button", "Skip");
 		await page.tab.evaluate(`(() => {
@@ -520,6 +520,14 @@ describeAce("Ace's chat", (use, ace) => {
 				return send.call(this, data);
 			};
 		})()`);
+		// Held on Next, Enter goes to the last question and submits nothing.
+		await page.press("radio", "One");
+		await page.press("button", "Next");
+		await page.press("radio", "One");
+		await page.press("button", "Previous");
+		await page.focus("button", "Next");
+		await page.hold("Enter");
+		await page.focuses("button", "Submit answers");
 		await page.press("button", "Skip");
 		await page.press("button", "Deny");
 		expect(await page.tab.evaluate<object>("answered")).toEqual({ op: "skip", chat: 1, call: "pass", author: "owner" });
@@ -828,6 +836,13 @@ describeAce("Ace's chat", (use, ace) => {
 		await open(page, "wrapped", "quoted");
 		expect(await page.tab.evaluate<unknown[]>("[globalThis.recognizer === undefined, ...microphone.getTracks().map((track) => track.readyState)]")).toEqual([true, "ended"]);
 		await open(page, "short", " Look at the worker");
+		// Held, Enter does what its first press did: Record leads to Stop recording, and that to Send.
+		await page.focus("button", "Record");
+		await page.hold("Enter");
+		await page.focuses("button", "Stop recording");
+		await page.hold("Enter");
+		await page.focuses("button", "Send");
+		await page.text(" Look at the worker");
 		await page.find("button", "Record");
 		expect(await page.all("timer")).toEqual([]);
 		await forget(page);

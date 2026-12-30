@@ -9,6 +9,7 @@ import {
 
 import { useLocalAtom } from "../../hooks/use-local-atom";
 import { Button } from "../../ui/button";
+import { pressOnce } from "../../lib/press-once";
 import { cn } from "../../lib/utils";
 
 import { RequestAnswerFooter, RequestCard, RequestCardBody, RequestCardHead } from "./card";
@@ -267,6 +268,7 @@ function QuestionFooter(
 				: (
 					<Button
 						disabled={disabled}
+						onKeyDown={pressOnce}
 						onClick={() => void submit()}
 					>
 						{/* As wide as its usual words, so the footer keeps its rows. */}

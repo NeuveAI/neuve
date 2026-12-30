@@ -79,6 +79,12 @@ describeAce("Files in the message box", (use, ace) => {
 		// A picture the browser can't show has its file's icon.
 		await page.wait("an icon, an icon and a picture", () => page.tab.evaluate<boolean>(`[...document.querySelectorAll("[aria-label=Attachments] li")]
 			.map((chip) => chip.querySelector("svg:not(button *)") ? "icon" : chip.querySelector("img").clientWidth > 20 ? "picture" : "nothing").join() === "icon,icon,picture"`));
+		// Held, Enter removes one file: the last in the row, which leads to the one before it.
+		await page.focus("button", "Remove picture.png");
+		await page.hold("Enter");
+		await page.focuses("button", `Remove ${LONG}`);
+		expect(await held(page, "body")).toEqual([2]);
+		await drop(page, x, y, ["picture.png"]);
 		await page.press("button", "Remove picture.png");
 		await page.focuses("textbox", "Message");
 		await page.focus("button", "Remove note.txt");

@@ -27,6 +27,7 @@ import { useMic } from "../../hooks/use-mic";
 import { lookupCustomEmoji } from "../../lib/emoji";
 import { touchScreen } from "../../lib/control-height";
 import { parse } from "../../lib/markdown";
+import { pressOnce } from "../../lib/press-once";
 import { cn, isUrl } from "../../lib/utils";
 import { Button } from "../../ui/button";
 import { CHEVRON, ChoiceItem, ChoiceMenu } from "../../ui/dropdown-menu";
@@ -1391,6 +1392,7 @@ export function SubmitButton({ mode, ...props }: ComponentProps<typeof RoundButt
 	return (
 		<RoundButton
 			aria-busy={mode === "loading" || undefined}
+			onKeyDown={pressOnce}
 			className={mode === "stop" ? "bg-destructive text-destructive-foreground hover:bg-destructive" : undefined}
 			{...props}
 		>
