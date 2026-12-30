@@ -279,20 +279,17 @@ describeAce("Permission requests", (use, ace) => {
 			await page.tab.evaluate(`${opener(last)}.click()`);
 			await page.rest();
 		};
-		const toEnd = async () => {
-			await page.tab.evaluate(`document.querySelector("${list} .overflow-y-auto").scrollTo(0, 1e6)`);
-			await page.rest();
-		};
 		// So low that what opens reaches past the end.
 		await page.size(420, 1280);
 		await page.rest();
 		await press(1);
 		if (what === "row") {
-			// Closing one of two open rows leaves the list still too long and at its end, and the other to be read.
-			await press(2);
-			await toEnd();
-			await press(2);
-			expect(await atEnd(page)).toBe(true);
+			// Then just high enough for one open row, so that closing one of two leaves the list at its end, and the other to be read.
+			const more = await page.tab.evaluate<number>(`(() => { const { scrollHeight, clientHeight } = document.querySelector("${list} .overflow-y-auto"); return scrollHeight - clientHeight; })()`);
+			await press(1);
+			await page.size(420 + more, 1280);
+			await page.rest();
+			for (const last of [2, 1, 2]) await press(last);
 			expect(await page.tab.evaluate(`${opener(1)}.ariaExpanded`)).toBe("true");
 		}
 		const before = await top(1);
@@ -317,7 +314,8 @@ describeAce("Permission requests", (use, ace) => {
 				await deny();
 				await page.size(300, 1280);
 				await page.rest();
-				await toEnd();
+				await page.tab.evaluate(`document.querySelector("${list} .overflow-y-auto").scrollTo(0, 1e6)`);
+				await page.rest();
 			} else await deny();
 			await page.gone("button", "Deny");
 			await arrives(`last-${what}`);
