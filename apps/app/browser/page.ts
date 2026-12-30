@@ -394,6 +394,8 @@ export class Page {
 				const y = /auto|scroll/.test(overflowY) && viewBottom - viewTop >= FINGER && (reaches(box.scrollTop, viewTop - top) || reaches(box.scrollHeight - box.clientHeight - box.scrollTop, bottom - viewBottom));
 				return (x || y) && { left: x ? midX - (view.left + view.right) / 2 : 0, top: y ? midY - (viewTop + viewBottom) / 2 : 0, behavior: "instant" };
 			};
+			// What sticks out may be only the room a finger takes round a small control.
+			const bring = (box, at) => toMiddle(box, at) || toMiddle(box, { ...at, left: Math.min(at.left, at.midX - FINGER / 2), right: Math.max(at.right, at.midX + FINGER / 2), top: Math.min(at.top, at.midY - FINGER / 2), bottom: Math.max(at.bottom, at.midY + FINGER / 2) });
 			let judged = 0;
 			const covered = (name, pressed, seen) => {
 				judged++;
@@ -412,7 +414,7 @@ export class Page {
 				if (!seen.length || each.closest("[inert], [class*='--button-touch:0px']") || inSentence(each)) return [];
 				const at = measure(seen);
 				const name = (each.ariaLabel || each.ariaLabelledByElements?.[0]?.textContent || seen.at(-1).innerText || "").trim().slice(0, 40) || each.localName;
-				if (!holders(each).some((box) => toMiddle(box, at))) return covered(name, pressed, seen);
+				if (!holders(each).some((box) => bring(box, at))) return covered(name, pressed, seen);
 				scrolledOut.push([each, name, pressed, seen]);
 				return [];
 			};
@@ -420,7 +422,7 @@ export class Page {
 				const moved = [];
 				try {
 					for (const box of holders(each)) {
-						const by = toMiddle(box, measure(seen));
+						const by = bring(box, measure(seen));
 						if (!by) continue;
 						moved.push([box, box.style.scrollbarWidth, { left: box.scrollLeft, top: box.scrollTop, behavior: "instant" }]);
 						// Once scrolled, a desktop's scrollbar shows for a moment and takes the presses under it. A phone's takes none.

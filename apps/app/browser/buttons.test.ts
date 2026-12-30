@@ -441,6 +441,7 @@ describeAce("Ace's buttons", (use, ace) => {
 			box.innerHTML = row(button("alone", 36, 20), area("alone, widened"), button("nearly", 43, 43), button("large", 44, 44))
 				+ row('<div style="display:flex;align-items:center">' + button("beside", 36, 20) + button("neighbour", 60, 44) + "</div>")
 				+ scroller("", button("at the edge", 36, 20, "display:block") + '<div style="height:130px"></div>' + row(button("scrolled out", 36, 20), area("scrolled out, widened")) + '<div style="height:60px"></div>')
+				+ scroller("", '<div style="height:96px"></div>' + area("4px inside the edge, widened").replace("position:relative", "position:relative;display:block;margin-left:20px") + '<div style="height:60px"></div>')
 				+ scroller("scroll-padding-bottom:50px", '<div style="height:60px"></div>' + row(button("under a bar", 60, 44), button("small under a bar", 36, 20)) + '<div style="height:120px"></div><div style="position:sticky;bottom:0;height:50px;background:gray"></div>');
 			document.body.append(box);
 		})()`);
