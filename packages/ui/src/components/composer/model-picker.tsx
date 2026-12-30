@@ -36,8 +36,8 @@ type ModelPickerProps = {
 	efforts?: Effort[];
 	effort?: string;
 	onEffortChange?: (effort: string) => void;
-	/** Where a choice returns focus, such as the composer's editor. */
-	onDone?: () => void;
+	/** What a choice gives the keyboard to, such as the composer's editor, instead of the button. */
+	finalFocus?: () => HTMLElement | null | undefined;
 	/** The composer's toolbar holds its triggers; a line's are plain buttons. */
 	toolbar?: boolean;
 	size?: "line";
@@ -52,7 +52,7 @@ const TRIGGER = { composer: "", line: "h-6 px-1 text-xs" };
 
 /** The one model and effort picker: the composer's, and an agent's line's. */
 export function ModelPicker(
-	{ models, model, onModelChange, efforts, effort, onEffortChange, onDone, toolbar, size, className }: ModelPickerProps,
+	{ models, model, onModelChange, efforts, effort, onEffortChange, finalFocus, toolbar, size, className }: ModelPickerProps,
 ) {
 	let selected = models.find(item => item.id === model) ?? models[0];
 	let level = efforts?.find(item => item.id === effort);
@@ -68,16 +68,14 @@ export function ModelPicker(
 	}
 	return (
 		<span className={cn("flex min-w-0 items-center gap-0.5", className)}>
-			<ModelMenu models={models} selected={selected} onChange={onModelChange} onDone={onDone} wrap={wrap} trigger={trigger} />
+			<ModelMenu models={models} selected={selected} onChange={onModelChange} finalFocus={finalFocus} wrap={wrap} trigger={trigger} />
 			{level && onEffortChange && (
 				<ChoiceMenu
 					className="min-w-36"
 					label="Reasoning effort"
 					value={effort}
-					onChoose={(next) => {
-						onEffortChange(next);
-						onDone?.();
-					}}
+					onChoose={onEffortChange}
+					finalFocus={finalFocus}
 					trigger={wrap(
 						<Button
 							variant="ghost"
@@ -109,11 +107,11 @@ function leaveScreen(button: HTMLElement | null) {
 }
 
 function ModelMenu(
-	{ models, selected, onChange, onDone, wrap, trigger }: {
+	{ models, selected, onChange, finalFocus, wrap, trigger }: {
 		models: Model[];
 		selected?: Model;
 		onChange: (model: string) => void;
-		onDone?: () => void;
+		finalFocus?: () => HTMLElement | null | undefined;
 		wrap: (button: ReactElement) => ReactElement;
 		trigger: string;
 	},
@@ -123,13 +121,12 @@ function ModelMenu(
 	// A pick applies once the menu has closed, so the trigger's label doesn't change under the closing menu.
 	let picked = useRef<string | undefined>(undefined);
 	let tapped = useRef(false);
+	let chose = useRef(false);
 
 	function commit() {
 		let next = picked.current;
 		picked.current = undefined;
-		if (!next) return;
-		if (next !== selected?.id) onChange(next);
-		onDone?.();
+		if (next) onChange(next);
 	}
 
 	return (
@@ -142,9 +139,8 @@ function ModelMenu(
 			onOpenChange={(next, details) => {
 				if (keptOnLeave(details)) return;
 				tapped.current = details.source === "touch";
+				chose.current = details.reason === "item-press";
 				if (next) commit();
-				// The library says nothing of a press on the row that is already chosen.
-				else if (details.reason === "item-press") picked.current ??= selected?.id;
 			}}
 			onOpenChangeComplete={next => next || commit()}
 			onValueChange={(next, { reason }) => {
@@ -171,6 +167,7 @@ function ModelMenu(
 				container={menuLayer()}
 				// A tap focuses the menu, so no on-screen keyboard appears. Left to its default, a tapped menu doesn't scroll to the selected model.
 				initialFocus={() => tapped.current ? null : search.current}
+				finalFocus={() => chose.current ? finalFocus?.() : null}
 				align="start"
 				alignOffset={2}
 				sideOffset={6}

@@ -736,6 +736,12 @@ function useComposer({
 		});
 	}
 
+	// Until the person places the caret in a restored draft, what is added goes after its words.
+	useEffect(() => {
+		let v = view.current;
+		if (v && draft.defaultValue) v.dispatch(v.state.tr.setSelection(TextSelection.atEnd(v.state.doc)));
+	}, []);
+
 	// Sync mention-modes: keep the doc in sync with the active mode.
 	let synced = useRef<string | undefined>(undefined);
 	useEffect(() => {
@@ -782,9 +788,21 @@ function useComposer({
 		setEmoji(EMPTY_EMOJI);
 	}
 
+	/** Gives the keyboard to the text with its caret where it was, which focusing the element alone can lose. */
+	function focusText() {
+		view.current?.focus();
+		return view.current?.dom;
+	}
+
+	/** Readies the text for a popup, which gives the keyboard back to what had it: the text, unless a key pressed the button. */
+	function lend(anchor: HTMLElement | { getBoundingClientRect: () => DOMRect }) {
+		if (document.activeElement !== anchor) focusText();
+	}
+
 	function openEmoji(anchor: HTMLElement | { getBoundingClientRect: () => DOMRect }) {
 		closeLink();
-		setEmoji(prev => prev.open && prev.anchor === anchor ? EMPTY_EMOJI : { open: true, anchor });
+		lend(anchor);
+		setEmoji(emoji.open && emoji.anchor === anchor ? EMPTY_EMOJI : { open: true, anchor });
 	}
 
 	function insertEmoji(item: Emoji) {
@@ -808,8 +826,7 @@ function useComposer({
 		closeEmoji();
 		let v = view.current;
 		if (!v) return;
-		// The form gives the keyboard back to what had it, so the text has it first, unless a key pressed the button.
-		if (document.activeElement !== anchor) v.focus();
+		lend(anchor);
 		let current = getLinkInfo(v.state);
 		let { from, to, empty } = v.state.selection;
 		let text = empty ? "" : v.state.doc.textBetween(from, to, " ");
@@ -1035,6 +1052,7 @@ function useComposer({
 		picker,
 		view,
 		draft,
+		focusText,
 		change,
 		keydown,
 		update,
@@ -1083,8 +1101,6 @@ function ChatComposer(props: Props) {
 		className,
 		curAttach,
 		removeAttach,
-		mic,
-		analyser,
 		recording,
 		ace,
 		planning,
@@ -1096,6 +1112,7 @@ function ChatComposer(props: Props) {
 		action,
 		view,
 		draft,
+		focusText,
 		mentions,
 		plan,
 		openLink,
@@ -1105,18 +1122,16 @@ function ChatComposer(props: Props) {
 		update,
 		placeholder,
 		current,
+		editing,
 	} = state;
 	return (
 		<Composer className={className}>
-			<Composer.Attachments open={curAttach.length > 0}>
-				<AttachmentList attachments={curAttach} onRemove={removeAttach} />
-			</Composer.Attachments>
-			{mic && <Composer.Glow analyser={analyser} active={recording} />}
 			<Composer.Body
 				className={recording ? "border-destructive" : ace ? "border-accent" : planning ? "border-(--agent-plan)" : undefined}
 				picker={picker}
 				onFiles={attachable ? addFiles : undefined}
 			>
+				<AttachmentList attachments={curAttach} onRemove={removeAttach} onEmptied={focusText} />
 				<Composer.Header open={toolbar}>
 					<ComposerToolbar disabled={{ attach: !attachable }} value={active} onAction={action} />
 				</Composer.Header>
@@ -1137,6 +1152,7 @@ function ChatComposer(props: Props) {
 					/>
 				</Composer.Input>
 				<Composer.Footer>
+					{editing && <span className="px-1.5 text-xs font-medium">Editing a message</span>}
 					<ComposerOptions state={state} />
 					<ComposerButtons state={state} />
 				</Composer.Footer>
@@ -1148,15 +1164,13 @@ function ChatComposer(props: Props) {
 }
 
 function ComposerMode({ state }: { state: ComposerState }) {
-	let { editing, current, modes, updateMode, view } = state;
+	let { editing, current, modes, updateMode, focusText } = state;
 	return (
 		<ChoiceMenu
 			className="min-inline-52"
 			value={current?.id}
-			onChoose={(mode) => {
-				updateMode({ kind: "menu", mode });
-				view.current?.focus();
-			}}
+			onChoose={(mode) => updateMode({ kind: "menu", mode })}
+			finalFocus={focusText}
 			trigger={
 				<ToolbarButton
 					disabled={editing}
@@ -1182,16 +1196,14 @@ function ComposerMode({ state }: { state: ComposerState }) {
 }
 
 function ComposerAgent({ state }: { state: ComposerState }) {
-	let { AgentIcon, selectedAgent, agents, updateAgent, view } = state;
+	let { AgentIcon, selectedAgent, agents, updateAgent, focusText } = state;
 	if (!selectedAgent) return null;
 	return (
 		<ChoiceMenu
 			className="inline-auto min-inline-56"
 			value={selectedAgent.id}
-			onChoose={(agent) => {
-				updateAgent(agent);
-				view.current?.focus();
-			}}
+			onChoose={updateAgent}
+			finalFocus={focusText}
 			trigger={
 				<ToolbarButton render={<Button variant="ghost" className="text-muted-foreground" />}>
 					<AgentIcon className="size-3" style={{ color: selectedAgent.color }} />
@@ -1222,7 +1234,7 @@ function ComposerAgent({ state }: { state: ComposerState }) {
 }
 
 function ComposerModel({ state }: { state: ComposerState }) {
-	let { models, curModel, updateModel, onModelChange, efforts, effort, onEffortChange, view } = state;
+	let { models, curModel, updateModel, onModelChange, efforts, effort, onEffortChange, focusText } = state;
 	return (
 		<ModelPicker
 			toolbar
@@ -1232,9 +1244,20 @@ function ComposerModel({ state }: { state: ComposerState }) {
 			efforts={efforts}
 			effort={effort}
 			onEffortChange={onEffortChange}
-			onDone={() => view.current?.focus()}
+			finalFocus={focusText}
 		/>
 	);
+}
+
+/** How long the microphone has been on, in minutes and seconds. */
+function RecordingTime() {
+	let [seconds, setSeconds] = useLocalAtom(() => 0);
+	useEffect(() => {
+		let start = performance.now();
+		let timer = setInterval(() => setSeconds(Math.round((performance.now() - start) / 1000)), 1000);
+		return () => clearInterval(timer);
+	}, []);
+	return <span role="timer" className="text-xs tabular-nums">{`${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`}</span>;
 }
 
 function ComposerOptions({ state }: { state: ComposerState }) {
@@ -1265,8 +1288,9 @@ function ComposerOptions({ state }: { state: ComposerState }) {
 			)}
 			{recording
 				? (
-					<div className="flex size-7 items-center justify-center">
-						<Waveform analyser={analyser} className="text-muted-foreground" />
+					<div className="flex h-7 items-center gap-1.5 px-1.5">
+						<Waveform analyser={analyser} />
+						{analyser && <RecordingTime />}
 					</div>
 				)
 				: (
@@ -1432,7 +1456,12 @@ function ComposerLink({ state }: { state: ComposerState }) {
 function ComposerEmoji({ state }: { state: ComposerState }) {
 	let { emoji, closeEmoji, insertEmoji } = state;
 	return (
-		<Popover open={emoji.open} onOpenChange={(open) => !open && closeEmoji()}>
+		<Popover
+			open={emoji.open}
+			// A press on its own button is that button's to answer, which closes it.
+			onOpenChange={(open, { reason, event }) =>
+				open || (reason === "outside-press" && event?.composedPath().includes(emoji.anchor as HTMLElement)) || closeEmoji()}
+		>
 			<PopoverContent
 				anchor={emoji.anchor || undefined}
 				side="bottom"

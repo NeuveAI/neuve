@@ -214,15 +214,15 @@ export function RequestDetails(
 	);
 }
 
-/** The rows `buttonRows` counted, at the end of a card's footer. */
+/** The rows `buttonRows` counted, at the end of a card's footer. A button that changes rows keeps its element, and with it the focus. */
 export function ButtonRows({ children }: { children: ReactNode[][] }) {
 	return (
-		<div className="ml-auto flex min-w-0 flex-col" style={{ gap: CARD.buttonGap }}>
-			{children.map((row, index) => (
-				<div key={index} className="flex min-w-0 items-center justify-end *:max-w-full *:min-w-0 *:truncate" style={{ gap: CARD.buttonGap }}>
-					{row}
-				</div>
-			))}
+		<div
+			className="ml-auto flex min-w-0 flex-wrap justify-end *:max-w-full *:min-w-0 *:truncate"
+			// The empty line that ends a row has a gap on both sides.
+			style={{ columnGap: CARD.buttonGap, rowGap: CARD.buttonGap / 2 }}
+		>
+			{children.flatMap((row, index) => index ? [<span key={index} className="basis-full" />, ...row] : row)}
 		</div>
 	);
 }

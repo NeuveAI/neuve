@@ -447,4 +447,34 @@ describeAce("Ace's buttons", (use, ace) => {
 		}
 		await forget(page);
 	}));
+
+	// Stop response and Cancel edit show only while an agent answers or a message is edited, right beside the button that sends.
+	test("a finger reaches Stop response, Cancel edit and the button beside them in the narrowest window", use(async (page) => {
+		await page.press("button", "Channel short");
+		ace().play([]);
+		await page.press("textbox", "Message");
+		await page.type("go");
+		await page.press("button", "Send");
+		await page.touch();
+		await page.size(HEIGHT, 320);
+		await page.find("button", "Stop response");
+		await page.tap(await page.find("textbox", "Message"));
+		await page.type("next");
+		await page.find("button", "Send");
+		await page.rest();
+		const footer = "[class*='composer:footer']";
+		expect(await missed(page, footer)).toEqual([]);
+		ace().reply(null);
+		await page.gone("button", "Stop response");
+		await page.tap(await page.find("StaticText", " go"));
+		await page.tap(await page.find("button", "More"));
+		await page.tap(await page.find("menuitem", "Edit"));
+		await page.find("button", "Cancel edit");
+		await page.find("button", "Save edit");
+		await page.rest();
+		expect(await missed(page, footer)).toEqual([]);
+		await page.tap(await page.find("button", "Cancel edit"));
+		await page.gone("button", "Cancel edit");
+		await forget(page);
+	}));
 });

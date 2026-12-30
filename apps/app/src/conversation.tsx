@@ -439,7 +439,7 @@ export const Conversation = memo(function Conversation(
 	const roster = useRoster();
 	// Mentions name people by GitHub login. A name still holding @ is a Tailscale login with no
 	// GitHub account, or an agent from another channel (`agent@<prefix>`), and can't be mentioned.
-	const members = useMemo(() => {
+	const memberNames = useMemo(() => {
 		const self = people[user] || user;
 		const names = new Set([
 			...present(presence[channelProject(channel)], self, channel.id).map((value) => value.name),
@@ -449,10 +449,13 @@ export const Conversation = memo(function Conversation(
 			),
 			...(roster || []).map((member) => member.github || member.login),
 		]);
-		return [...names]
-			.filter((name) => name !== self && !isAgentAlias(name) && mentionable(name))
-			.map((name) => ({ name, avatar: avatars[name] }));
-	}, [people, user, presence, channel, transcript.items, roster, avatars]);
+		return [...names].filter((name) => name !== self && !isAgentAlias(name) && mentionable(name)).join("\n");
+	}, [people, user, presence, channel, transcript.items, roster]);
+	// The same list while the names stay the same, however often the transcript grows: the message box redraws with it.
+	const members = useMemo(
+		() => memberNames ? memberNames.split("\n").map((name) => ({ name, avatar: avatars[name] })) : [],
+		[memberNames, avatars],
+	);
 	const usage = useMemo(() => chat?.usage && <Usage value={chat.usage} context={chat.context} />, [chat?.usage, chat?.context]);
 	const typing = useFresh(transcript.typing, (at) => at).map(([author]) => author).filter((author) => author !== user)
 		.map((author) => names[author] || unnamed(author));

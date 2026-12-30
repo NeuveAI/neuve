@@ -149,7 +149,7 @@ type Props = {
 	canAttach?: boolean;
 };
 
-/** Below the composer: its attachment tray rises over the space above it and takes clicks there. */
+/** Words under the message box, and what can be done about them. */
 export function Notice({ children, action }: { children: ReactNode; action?: ReactNode }) {
 	return (
 		<div

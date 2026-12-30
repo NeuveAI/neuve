@@ -142,26 +142,32 @@ const CHEVRON = "size-3 transition-transform duration-150 motion-reduce:transiti
  * A menu of choices, of which the row for `value` is checked. Choosing a row closes the menu and runs `onChoose`, for the
  * checked row too, which the library's radio group doesn't report. `trigger` is the menu's button.
  */
-function ChoiceMenu({ value, onChoose, trigger, label, className, children }: {
+function ChoiceMenu({ value, onChoose, finalFocus, trigger, label, className, children }: {
 	value?: string;
 	onChoose: (value: string) => void;
+	/** What a choice gives the keyboard to, instead of the button. */
+	finalFocus?: () => HTMLElement | null | undefined;
 	trigger: ReactElement;
 	/** A heading over the choices, which also names them. */
 	label?: string;
 	className?: string;
 	children: ReactNode;
 }) {
-	const chosen = useRef(value);
+	const chosen = useRef<string>(undefined);
 	return (
 		<DropdownMenu
 			onOpenChange={(open, { reason }) => {
-				if (open) chosen.current = value;
-				// Nothing behind the menu takes focus until it has let go of the page, which is once this returns.
-				else if (reason === "item-press") queueMicrotask(() => chosen.current !== undefined && onChoose(chosen.current));
+				if (open) chosen.current = undefined;
+				else if (reason === "item-press" && (chosen.current ??= value) !== undefined) onChoose(chosen.current);
 			}}
 		>
 			<DropdownMenuTrigger render={trigger} />
-			<DropdownMenuContent align="start" sideOffset={6} className={className}>
+			<DropdownMenuContent
+				align="start"
+				sideOffset={6}
+				className={className}
+				finalFocus={() => chosen.current === undefined ? null : finalFocus?.()}
+			>
 				<MenuRadioGroup value={value} onValueChange={(next) => void (chosen.current = next)}>
 					{label && <DropdownMenuLabel>{label}</DropdownMenuLabel>}
 					{children}

@@ -76,10 +76,6 @@
 	--shadow-popover: var(--nv-shadow-card);
 	--shadow-modal: var(--nv-shadow-dock);
 	--shadow-surface: 0 0 0 1px rgb(28 26 22 / 0.07), 0 1px 2px rgb(28 26 22 / 0.06);
-	--shadow-composer:
-		0 0 0 1px rgb(28 26 22 / 0.08), 0 1px 2px rgb(28 26 22 / 0.06),
-		0 -4px 8px -2px rgb(28 26 22 / 0.05);
-	--shadow-composer-tray: 0 0 0 1px rgb(28 26 22 / 0.06), 0 -2px 4px rgb(28 26 22 / 0.04);
 	--shadow-button-primary: 0 0 0 0.5px rgb(28 26 22 / 0.7), 0 1px 2px rgb(28 26 22 / 0.2);
 	--shadow-button-neutral: 0 0 0 1px rgb(28 26 22 / 0.08), 0 1px 2px rgb(28 26 22 / 0.06);
 }
@@ -87,10 +83,6 @@
 /* A shadow's dark mode differs in size as well as colour, which light-dark() cannot carry. */
 .dark {
 	--shadow-surface: 0 0 0 1px rgb(255 255 255 / 0.08);
-	--shadow-composer:
-		0 0 0 1px rgb(255 255 255 / 0.08), 0 1px 2px rgb(0 0 0 / 0.3),
-		0 -4px 8px -2px rgb(0 0 0 / 0.2);
-	--shadow-composer-tray: 0 0 0 1px rgb(255 255 255 / 0.06);
 	--shadow-button-primary: 0 0 0 0.5px rgb(255 255 255 / 0.2), 0 1px 2px rgb(0 0 0 / 0.3);
 	--shadow-button-neutral: 0 0 0 0.5px rgb(255 255 255 / 0.14), 0 1px 2px rgb(0 0 0 / 0.24);
 }
@@ -116,13 +108,13 @@
 }
 
 /* A chosen row (the composer's menus and model picker) takes Neuve's select tone. */
-:root [data-slot$="-item"]:is([data-selected], [aria-checked="true"]) {
+:root :is([data-slot$="-item"][data-selected], [data-slot="menu-radio-item"][aria-checked="true"]) {
 	background-color: var(--nv-select);
 	color: var(--foreground);
-}
 
-:root [data-slot$="-item"]:is([data-selected], [aria-checked="true"]) * {
-	color: inherit;
+	& * {
+		color: inherit;
+	}
 }
 
 /* ─────────────────────────────────────────────────────────
@@ -390,7 +382,6 @@
 			[class*="shadow-surface"],
 			[class*="shadow-popover"],
 			[class*="shadow-modal"],
-			[class*="shadow-composer"],
 			[class*="shadow-button"]
 		):not(:focus-visible) {
 		outline: 1px solid;

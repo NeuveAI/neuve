@@ -269,7 +269,11 @@ function QuestionFooter(
 						disabled={disabled}
 						onClick={() => void submit()}
 					>
-						{submitting ? "Submitting…" : (tabs ? "Submit answers" : "Submit answer")}
+						{/* As wide as its usual words, so the footer keeps its rows. */}
+						<span className="grid *:[grid-area:1/1]">
+							<span className={submitting ? "invisible" : undefined}>{tabs ? "Submit answers" : "Submit answer"}</span>
+							{submitting && <span>Submitting…</span>}
+						</span>
 					</Button>
 				)}
 		</RequestAnswerFooter>

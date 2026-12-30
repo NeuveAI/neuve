@@ -8,6 +8,7 @@ import { dirname, join } from "node:path";
 
 import { GatewayClient } from "@ace/host/gateway-client";
 
+import { twoComposers } from "./composers";
 import type { Found, Page } from "./page";
 import { describeAce } from "./setup";
 
@@ -52,6 +53,9 @@ const openPermissions = async (page: Page) => {
 	await page.press("button", "Permissions: Default");
 	await page.find("dialog", "Permissions");
 };
+
+/** The text in the message box, with its mode's mention. */
+const written = (page: Page) => page.tab.evaluate<string>(`document.querySelector("[aria-label=Message]")?.textContent`);
 
 describeAce("Ace's layers", (use, ace) => {
 	// The confirmation is a dialog inside a dialog: one Escape reaching both would drop the edit.
@@ -534,6 +538,27 @@ describeAce("Ace's layers", (use, ace) => {
 		await page.gone("StaticText", "docs");
 	}));
 
+	test("what is added to a restored draft goes after its words, and Emoji's picker gives the keyboard to the text however it closes", use(async (page) => {
+		await page.press("textbox", "Message");
+		await page.type("kept");
+		await page.tab.send("Page.reload");
+		await page.wait("the draft", async () => (await written(page))?.endsWith("kept"));
+		await page.rest();
+		for (const close of ["Escape", "Emoji"]) {
+			await page.tab.evaluate("document.activeElement.blur()");
+			await page.press("button", "Emoji");
+			await page.find("button", "Dark skin tone");
+			await page.rest();
+			if (close === "Emoji") await page.press("button", "Emoji");
+			else for (const _ of ["the search field's", "the picker's"]) await page.key("Escape");
+			await page.gone("button", "Dark skin tone");
+			await page.focuses("textbox", "Message");
+		}
+		await page.type(" words");
+		await page.wait("the words behind", async () => (await written(page)).endsWith("kept words"));
+		for (const _ of "kept words") await page.key("Backspace");
+	}));
+
 	test("a dialog opened from the command palette gives focus back to where the palette was opened", use(async (page) => {
 		for (const command of ["Settings", "Clone from URL"]) {
 			await page.focus("button", "New tab");
@@ -808,7 +833,7 @@ describeAce("Ace's layers", (use, ace) => {
 	}));
 
 	// A choice menu that stayed open, or kept the keyboard, would take the first words of the message; the checked row says which mode it goes in.
-	test("the mode menu checks the chosen mode, and a choice there or of the same model closes the list and gives the keyboard to the text", use(async (page) => {
+	test("the mode menu checks the chosen mode, and a choice there or of the same model closes the list and gives the keyboard to the text where its caret was", use(async (page) => {
 		const checked = () => page.tab.evaluate<string[]>(`[...document.querySelectorAll("[role=menuitemradio][aria-checked=true]")].map((each) => each.textContent)`);
 		const choose = async (now: string, next: string, keys: ("ArrowUp" | "ArrowDown")[]) => {
 			await page.focus("button", now);
@@ -823,7 +848,13 @@ describeAce("Ace's layers", (use, ace) => {
 			await page.focuses("textbox", "Message");
 			await page.find("button", next);
 		};
+		await page.press("textbox", "Message");
+		await page.type("ac");
+		await page.key("ArrowLeft");
+		await page.rest();
 		await choose("Neuve", "Plan", ["ArrowDown"]);
+		await page.type("b");
+		await page.wait("the letter between", async () => (await written(page)) === "abc");
 		// The library says nothing of a press on the row that is already chosen, here and in the list of models.
 		await choose("Plan", "Plan", ["ArrowDown"]);
 		await choose("Plan", "Neuve", ["ArrowDown", "ArrowDown"]);
@@ -831,6 +862,23 @@ describeAce("Ace's layers", (use, ace) => {
 		await page.press("option", "coder");
 		await page.gone("listbox");
 		await page.focuses("textbox", "Message");
+		await page.key("End");
+		for (const _ of "abc") await page.key("Backspace");
+	}));
+
+	// The library reports no press on the checked row, which may not be the row that was checked as the menu opened.
+	test("a mode that moves under its open menu is not chosen in place of the row that is pressed", use(async (page) => {
+		await twoComposers(page);
+		const move = (to: string) => page.tab.evaluate(`void dispatchEvent(new Event("${to}"))`);
+		await move("Plan");
+		await page.press("button", "Plan");
+		await page.find("menuitemradio", "Plan");
+		await page.rest();
+		await move("Chat");
+		await page.wait("the mode to move", () => page.tab.evaluate<boolean>(`document.querySelector("[role=menuitemradio][aria-checked=true]").textContent === "Chat"`));
+		await page.press("menuitemradio", "Chat");
+		await page.gone("menuitemradio", "Chat");
+		expect(await page.tab.evaluate<string>("chosen")).toBe("Chat");
 	}));
 
 	// The list is a layer that never takes focus, so Escape reaches it from the message box.
@@ -875,6 +923,13 @@ describeAce("Ace's layers", (use, ace) => {
 		};
 		await page.press("button", "Open account menu");
 		await page.press("menuitem", "Settings");
+		// A tone meant for a menu's chosen row would hide which option of a control is chosen.
+		expect(await page.tab.evaluate<string[]>(`(() => {
+			const chosen = document.querySelector("[role=radiogroup] [aria-checked=true]"), page = document.createElement("i");
+			page.style.background = "var(--background)";
+			document.body.append(page);
+			return [chosen, page].map((each) => getComputedStyle(each).backgroundColor);
+		})()`).then(([chosen, page]) => chosen === page)).toBe(true);
 		await page.press("button", "Plugins");
 		await page.find("switch", "Linear");
 		await page.tab.evaluate(`${linear}.focus()`);

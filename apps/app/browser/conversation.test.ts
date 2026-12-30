@@ -231,6 +231,14 @@ const misdrawn = (page: Page) =>
 		return Math.abs(height - counted) < 1 ? wrong : [...wrong, card + ", needs " + height + " and has " + counted];
 	})`);
 
+/** Whether the message box was drawn since this was last asked: React hands its elements new props each time it draws them. */
+const redrawn = (page: Page) =>
+	page.tab.evaluate<boolean>(`(() => {
+		const bar = document.querySelector("[aria-label='Composer options']"), before = globalThis.drawn;
+		globalThis.drawn = bar[Object.keys(bar).find((key) => key.startsWith("__reactProps"))];
+		return drawn !== before;
+	})()`);
+
 describeAce("Ace's chat", (use, ace) => {
 	const open = async (page: Page, channel: string, text: string) => {
 		await page.press("button", `Channel ${channel}`);
@@ -636,7 +644,7 @@ describeAce("Ace's chat", (use, ace) => {
 		await forget(page);
 	}));
 
-	test("a reply being written leaves the message box alone", use(async (page) => {
+	test("a reply being written and a step's output leave the message box alone", use(async (page) => {
 		await open(page, "short", "Answer 2");
 		ace().play([]);
 		await send(page, "stream");
@@ -648,6 +656,76 @@ describeAce("Ace's chat", (use, ace) => {
 		ace().reply(null);
 		console.log(`[counts] piece ${JSON.stringify(cost)}`);
 		expect(cost.parts).toBeLessThan(400);
+		await page.gone("button", "Stop response");
+		// Every test starts at the last answer of the channel above, which more messages would scroll away.
+		await open(page, "helped", "End missing");
+		await page.tab.evaluate(`(() => {
+			globalThis.outputs = 0;
+			const { dispatchEvent } = WebSocket.prototype;
+			WebSocket.prototype.dispatchEvent = function (event) {
+				if (event.data?.includes('"kind":"progress"')) outputs++;
+				return dispatchEvent.call(this, event);
+			};
+		})()`);
+		const outputs = (least: number) => page.wait(`${least} pieces of output`, () => page.tab.evaluate<boolean>(`outputs >= ${least}`));
+		ace().play([{ tool: "bash", id: "count", args: { command: "for each in 1 2 3 4 5 6 7 8 9; do echo $each; sleep 0.4; done" } }]);
+		await send(page, "count");
+		await outputs(2);
+		await redrawn(page);
+		await outputs(5);
+		expect(await redrawn(page)).toBe(false);
+		ace().reply(null);
+		await page.gone("button", "Stop response");
+	}));
+
+	// Chrome hears nobody here, so the test stands in for its microphone and its recognizer.
+	test("a recording says how long it has run without drawing the box again, and another channel ends it and keeps what was said", use(async (page) => {
+		await open(page, "short", "Answer 2");
+		await page.tab.evaluate(`(() => {
+			const { prototype } = webkitSpeechRecognition, audio = new AudioContext();
+			prototype.start = function () { globalThis.recognizer = this; };
+			prototype.abort = () => void (globalThis.recognizer = undefined);
+			navigator.mediaDevices.getUserMedia = async () => globalThis.microphone = audio.createMediaStreamDestination().stream;
+		})()`);
+		await page.press("textbox", "Message");
+		await page.type("Look");
+		await page.press("button", "Record");
+		await page.find("button", "Stop recording");
+		await page.find("timer");
+		const time = () => page.tab.evaluate<string>(`document.querySelector("[role=timer]").textContent`);
+		const later = async (than: string) => {
+			await page.wait(`a time after ${than}`, async () => (await time()) !== than);
+			return time();
+		};
+		const first = await later("0:00");
+		await redrawn(page);
+		expect([first, await later(first)]).toEqual([expect.stringMatching(/^0:0\d$/), expect.stringMatching(/^0:0\d$/)]);
+		expect(await redrawn(page)).toBe(false);
+		await page.tab.evaluate(`recognizer.onresult({ results: [[{ transcript: "at the worker" }]] })`);
+		await page.text(" Look at the worker");
+		await open(page, "wrapped", "quoted");
+		expect(await page.tab.evaluate<unknown[]>("[globalThis.recognizer === undefined, ...microphone.getTracks().map((track) => track.readyState)]")).toEqual([true, "ended"]);
+		await open(page, "short", " Look at the worker");
+		await page.find("button", "Record");
+		expect(await page.all("timer")).toEqual([]);
+		await forget(page);
+	}));
+
+	test("a card's button keeps the keyboard as the card narrows, and a question its height while its answer is on its way", use(async (page) => {
+		await drawAlone(page, "cards.tsx");
+		await page.wait("the cards", () => page.tab.evaluate<boolean>("!!document.querySelector('[data-card]')"));
+		await page.tab.evaluate("for (const last of document.querySelectorAll('[role=tab]:last-child')) last.click()");
+		await page.rest();
+		const height = (card: string) => page.tab.evaluate<number>(`document.querySelector("[data-card='question, ${card}, at 345']").getBoundingClientRect().height`);
+		expect(await height("on its way")).toBe(await height("one of several"));
+		const rows = () => page.tab.evaluate<number>(`new Set([...document.activeElement.closest("footer").querySelectorAll("a, button")].map((each) => each.getBoundingClientRect().top)).size`);
+		await page.tab.evaluate(`document.querySelector("[data-card='build, paused, at 600'] footer button:last-child").focus()`);
+		expect(await rows()).toBe(1);
+		const focused = await at(page);
+		await page.tab.evaluate(`dispatchEvent(new Event("narrow"))`);
+		await page.rest();
+		expect(await at(page)).toBe(focused);
+		expect(await rows()).toBeGreaterThan(1);
 	}));
 
 	test("a message's reactions fit under it for a finger when the browser's text is twice as large", use(async (page) => {

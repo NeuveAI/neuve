@@ -8,11 +8,14 @@ import { twoComposers } from "./composers";
 import type { Page } from "./page";
 import { describeAce } from "./setup";
 
+/** A picture of the screen, as a Mac names it: the time at its end tells it from the next one. */
+const LONG = "Screenshot 2026-12-29 at 11.27.15 PM.png";
+
 describeAce("Files in the message box", (use, ace) => {
 	/** Drops these from the project, where `notes` is a folder that holds a file. */
 	const drop = async (page: Page, x: number, y: number, names = ["note.txt"]) => {
 		mkdirSync(join(ace().project, "notes"), { recursive: true });
-		for (const file of ["note.txt", "notes/inside.txt"]) writeFileSync(join(ace().project, file), "hello");
+		for (const file of ["note.txt", LONG, "notes/inside.txt"]) writeFileSync(join(ace().project, file), "hello");
 		const files = names.map((name) => join(ace().project, name));
 		for (const type of ["dragEnter", "dragOver", "drop"])
 			await page.tab.send("Input.dispatchDragEvent", { type, x, y, data: { items: [], files, dragOperationsMask: 1 } });
@@ -20,7 +23,7 @@ describeAce("Files in the message box", (use, ace) => {
 	};
 	/** How many files each message box holds. */
 	const held = (page: Page, box = "section") =>
-		page.tab.evaluate<number[]>(`[...document.querySelectorAll(${JSON.stringify(box)})].map((box) => box.querySelectorAll('[aria-label="Remove attachment"]').length)`);
+		page.tab.evaluate<number[]>(`[...document.querySelectorAll(${JSON.stringify(box)})].map((box) => box.querySelectorAll('[aria-label^="Remove "]').length)`);
 	/** Pastes into the box in this section, and answers its text. */
 	const paste = (page: Page, box: string, data: Record<string, string>, picture: boolean) =>
 		page.tab.evaluate<string>(`(async () => {
@@ -56,6 +59,30 @@ describeAce("Files in the message box", (use, ace) => {
 		expect(await held(page)).toEqual([0, 0]);
 	}));
 
+	// Which file is which is only in its name, and a key that removes one leaves the keyboard with nothing under it.
+	test("on a phone's width each waiting file shows its whole name, and the keyboard removes one after another and ends in the text", use(async (page) => {
+		await page.size(800, 320);
+		const { x, y } = await page.find("textbox", "Message");
+		await drop(page, x, y, ["note.txt", LONG]);
+		const cut = () => page.tab.evaluate<string[]>(`(() => {
+			const box = document.querySelector("[aria-label=Message]").closest("[data-slot=file-input-dropzone]").getBoundingClientRect();
+			return ["note.txt", ${JSON.stringify(LONG)}].filter((name) => {
+				const words = [...document.querySelectorAll("[aria-label=Attachments] span")].find((each) => each.textContent === name);
+				const { left, right, top, bottom } = words.getBoundingClientRect();
+				return words.scrollWidth > words.clientWidth || left < box.left || right > box.right || top < box.top || bottom > box.bottom;
+			});
+		})()`);
+		expect(await cut()).toEqual([]);
+		await page.focus("button", "Remove note.txt");
+		await page.key("Space");
+		await page.focuses("button", `Remove ${LONG}`);
+		await page.key("Space");
+		await page.focuses("textbox", "Message");
+		expect(await held(page, "body")).toEqual([0]);
+		// A window as narrow as a phone closes the sidebar for the next one too.
+		await page.tab.evaluate("localStorage.clear()");
+	}));
+
 	test("a dropped folder is refused by name, and only a file dropped beside it is attached", use(async (page) => {
 		const { x, y } = await page.find("textbox", "Message");
 		await drop(page, x, y, ["notes"]);
@@ -70,6 +97,7 @@ describeAce("Files in the message box", (use, ace) => {
 		await page.press("button", "More");
 		await page.press("menuitem", "Edit");
 		await page.find("button", "Cancel edit");
+		await page.text("Editing a message");
 		const { x, y } = await page.find("textbox", "Message");
 		await drop(page, x, y);
 		await drop(page, 700, 200, ["notes", "note.txt"]);
