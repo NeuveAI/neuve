@@ -10,7 +10,7 @@ import { describeAce } from "./setup";
 
 const AT = Date.UTC(2026, 0, 1);
 const MINUTE = 60_000;
-const say = (at: number, content: object[]): SeedItem => ({
+const say = (at: number, content: object[], end?: { stopReason: "error"; errorMessage: string }): SeedItem => ({
 	agent: {
 		kind: "pi.assistant",
 		model: [{
@@ -21,6 +21,7 @@ const say = (at: number, content: object[]): SeedItem => ({
 			model: "coder",
 			usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
 			stopReason: "stop",
+			...end,
 			timestamp: at,
 		}],
 	},
@@ -96,6 +97,17 @@ const ended: Seed = {
 				say(at + 3000, [{ type: "text", text: `End ${code}` }]),
 			];
 		}),
+	}],
+};
+
+/** A chat whose last run failed, so it offers Retry. */
+const refused: Seed = {
+	format: "ace-seed",
+	version: 1,
+	name: "refused",
+	chats: [{
+		model: { provider: "faux", modelId: "coder" },
+		items: [{ author: "owner", text: "Go", at: new Date(AT).toISOString(), invoke: true }, say(AT + 1000, [], { stopReason: "error", errorMessage: "Overloaded" })],
 	}],
 };
 
@@ -543,6 +555,24 @@ describeAce("Ace's chat", (use, ace) => {
 		await send(page, "go");
 		await page.find("button", "Skip");
 		await page.type("next");
+		await page.size(220, 844);
+		// An answer at the card's end is still under the pointer when the button is let go.
+		const { x, y } = await page.wait("an answer at the card's end", () => page.tab.evaluate<{ x: number; y: number }>(`(() => {
+			const label = [...document.querySelectorAll("label")].find((each) => each.checkVisibility() && each.textContent === "Two");
+			const area = label.closest("[data-slot=request-card]").closest(".overflow-y-auto");
+			area.scrollTop += label.getBoundingClientRect().bottom - area.getBoundingClientRect().bottom;
+			area.parentElement.scrollTop = 0;
+			const { x, width, bottom } = label.getBoundingClientRect(), at = { x: x + width / 2, y: bottom - 6 };
+			return label.contains(document.elementFromPoint(at.x, at.y)) && at;
+		})()`));
+		const chosen = () => page.tab.evaluate<string>(`document.querySelector("[data-slot=request-card] input:checked")?.closest("label").textContent ?? ""`);
+		expect(await chosen()).toBe("");
+		const mouse = (type: string) => page.tab.send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
+		await mouse("mousePressed");
+		await page.rest();
+		await mouse("mouseReleased");
+		await page.wait("the answer", async () => (await chosen()) === "Two");
+		await page.press("textbox", "Message");
 		await page.size(320, 360);
 		const skip = await shown("Skip");
 		await page.focuses("textbox", "Message");
@@ -790,17 +820,20 @@ describeAce("Ace's chat", (use, ace) => {
 		await page.find("button", "Record");
 		expect(await page.all("timer")).toEqual([]);
 		await forget(page);
-		// A person can stop a microphone that has heard nothing yet, with no connection too.
+		// A person can stop a microphone that has heard nothing yet, while a retry is on its way and with no connection too.
 		await page.tab.evaluate(`(() => {
 			const { send } = WebSocket.prototype;
 			WebSocket.prototype.send = function (data) {
 				globalThis.socket = this;
-				return send.call(this, data);
+				if (JSON.parse(data).request?.op !== "ask") return send.call(this, data);
 			};
 		})()`);
-		await open(page, "wrapped", "quoted");
+		await open(page, "refused", "The last run failed.");
 		await page.press("button", "Record");
 		await page.focuses("button", "Stop recording");
+		await page.press("button", "Retry");
+		await page.wait("the retry on its way", () => page.tab.evaluate<boolean>("[...document.querySelectorAll('button')].some((each) => each.textContent === 'Retry' && each.disabled)"));
+		await page.find("button", "Stop recording");
 		await page.tab.evaluate("WebSocket = class extends WebSocket { constructor() { super('ws://127.0.0.1:9') } }, socket.close()");
 		await page.wait("the lost connection", () => page.tab.evaluate<boolean>("document.body.textContent.includes('Disconnected from')"));
 		await page.press("button", "Stop recording");
@@ -855,4 +888,4 @@ describeAce("Ace's chat", (use, ace) => {
 		}
 		await forget(page);
 	}));
-}, [wrapped, ended, helped, { ...wrapped, name: "blank", chats: [{ ...wrapped.chats[0]!, items: [], captions: undefined }] }]);
+}, [wrapped, ended, refused, helped, { ...wrapped, name: "blank", chats: [{ ...wrapped.chats[0]!, items: [], captions: undefined }] }]);

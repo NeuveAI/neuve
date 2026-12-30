@@ -246,6 +246,20 @@ describeAce("Permission requests", (use, ace) => {
 		await page.rest();
 		expect(await on(page, log)).toBe(false);
 		expect(await page.tab.evaluate(`document.querySelectorAll("${log} [data-step=twice]").length`)).toBe(0);
+		// Nothing is above Stop in a chat that is only read, and the keyboard's ring on it still shows whole.
+		ace().play([]);
+		await page.press("textbox", "Message");
+		await page.type("again");
+		await page.key("Enter");
+		await page.find("button", "Stop");
+		await page.focus("button", "Stop");
+		expect(await page.tab.evaluate<number>(`(() => {
+			const stop = document.activeElement, { outlineOffset, outlineWidth } = getComputedStyle(stop);
+			const room = stop.getBoundingClientRect().top - stop.closest(".overflow-y-auto").getBoundingClientRect().top;
+			return room - parseFloat(outlineOffset) - parseFloat(outlineWidth);
+		})()`)).toBeGreaterThanOrEqual(0);
+		ace().reply(null);
+		await page.gone("button", "Stop");
 	}));
 
 	// What opens makes the list taller without a scroll, so the list still counted as at its end.

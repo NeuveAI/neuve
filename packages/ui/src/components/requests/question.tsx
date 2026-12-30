@@ -309,11 +309,7 @@ function QuestionAnswer(
 						? !!answer.options?.[option.id]
 						: answer.choice === option.id);
 					return (
-						<label
-							key={option.id}
-							onPointerDown={event => event.currentTarget.querySelector("input")?.focus()}
-							className={OPTION}
-						>
+						<label key={option.id} className={OPTION}>
 							<input
 								type={question.multiple ? "checkbox" : "radio"}
 								name={question.multiple ? undefined : `question-${item}-${question.id}`}
@@ -321,7 +317,7 @@ function QuestionAnswer(
 								onFocus={() => focus?.(question.id, "choices")}
 								onBlur={blur}
 								onChange={(event) => {
-									event.currentTarget.focus();
+									event.currentTarget.focus({ preventScroll: true });
 									choose(
 										question.id,
 										option.id,

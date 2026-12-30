@@ -29,10 +29,7 @@ export function QuestionInput({
 }: Props) {
 	return (
 		<div className="mt-0.5">
-			<label
-				onPointerDown={event => event.currentTarget.querySelector("input")?.focus()}
-				className={OPTION}
-			>
+			<label className={OPTION}>
 				<input
 					type="radio"
 					name={name}
