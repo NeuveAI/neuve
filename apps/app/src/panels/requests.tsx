@@ -333,8 +333,11 @@ export function Requests({ channel, channels, user }: { channel: Listing; channe
 				<div
 					ref={view}
 					className="min-h-0 flex-1 overflow-y-auto"
-					onScroll={({ currentTarget: { scrollHeight, scrollTop, clientHeight } }) => {
+					onScroll={({ currentTarget }) => {
+						const { scrollHeight, scrollTop, clientHeight } = currentTarget;
 						atEnd.current = scrollHeight - scrollTop - clientHeight < 1;
+						// At the end the list follows by itself, and Chrome's own anchoring would move an open row when more arrives.
+						currentTarget.style.overflowAnchor = atEnd.current ? "none" : "";
 					}}
 				>
 					<ul className="flex flex-col gap-5 p-4">
