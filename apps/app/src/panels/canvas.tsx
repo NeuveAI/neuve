@@ -152,8 +152,8 @@ function sharePointer({ channel, id, user }: Props): (part?: string) => void {
 	};
 }
 
-/** A question about a part, from the press that picked it until it is sent. */
-type Question = { place: Place; text: string; sending?: boolean; error?: string };
+/** A question about a part, from the press that picked it until it is sent. Without a part, its words wait for the next one picked. */
+type Question = { place?: Place; text: string; sending?: boolean; error?: string };
 
 type DrawingProps = Props & Pick<Panel, "title" | "source" | "state"> & {
 	/** The values without the open suggestion, while there is one. */
@@ -186,7 +186,8 @@ function Drawing({
 	const [answer, setAnswer] = useLocalAtom<object>(() => ({}));
 	const stopped = error !== undefined;
 	const others = usePointers(id);
-	const picked = question?.place.part;
+	const place = question?.place;
+	const picked = place?.part;
 	const parts = JSON.stringify([...new Set([...others.map(([, { part }]) => part), ...(picked ? [picked] : [])])]);
 
 	const hear = useEffectEvent((data: string, point: (part?: string) => void) => {
@@ -207,6 +208,8 @@ function Drawing({
 			const [place] = readPlace(message);
 			// Words already typed stay for the part picked instead.
 			if (place && pointing && !question?.sending) onQuestion({ place, text: question?.text ?? "" });
+		} else if (kind === "gone") {
+			if (question && part === picked) onQuestion({ ...question, place: undefined });
 		} else if (kind === "escape") {
 			onEscape();
 		} else if (kind === "start") {
@@ -251,10 +254,10 @@ function Drawing({
 	useEffect(() => {
 		tell(port, { state, stored, archived });
 	}, [port, state, stored, archived, answer]);
-	const point = pointing ? question ? "asking" : "choosing" : null;
+	const point = pointing ? picked === undefined ? "choosing" : "asking" : null;
 	useEffect(() => {
-		tell(port, { pointing: point });
-	}, [port, point]);
+		tell(port, { pointing: point, ...(point === "asking" && { picked }) });
+	}, [port, point, picked]);
 	useEffect(() => {
 		tell(port, { parts: JSON.parse(parts) });
 	}, [port, parts]);
@@ -283,12 +286,12 @@ function Drawing({
 					);
 				})}
 			</div>
-			{pointing && question && (
+			{pointing && question && place && (
 				<CanvasAsk
-					part={question.place.part}
-					pick={question.place}
+					part={place.part}
+					pick={place}
 					at={() => {
-						const { x, y, width, height } = points.get(question.place.part) ?? question.place;
+						const { x, y, width, height } = points.get(place.part) ?? place;
 						const { left, top, right, bottom } = frame.current!.getBoundingClientRect();
 						// A part scrolled out of the canvas keeps its box at the edge it left by.
 						const [x1, x2] = [left + x, left + x + width].map((x) => Math.min(Math.max(x, left), right)) as [number, number];
@@ -353,23 +356,24 @@ export function Canvas({ archived, owner, active, ...props }: Props & { archived
 	const cancel = () => {
 		if (!starting?.sending) setStarting(undefined);
 	};
-	const togglePointing = useCallback((byKeyboard: boolean) => {
+	const togglePointing = useCallback((enter: boolean) => {
 		setChoosing((on) => !on);
 		// One being sent comes back if it is refused.
 		setQuestion((question) => question?.sending ? question : undefined);
-		if (byKeyboard) frame.current?.focus();
+		if (enter) frame.current?.focus();
 	}, [setChoosing, setQuestion]);
 	const sendQuestion = async () => {
-		if (!question || question.sending) return;
+		if (!question?.place || question.sending) return;
 		setQuestion({ ...question, sending: true, error: undefined });
 		// The person is here, as when they write in the message box.
 		const error = await send({ text: question.text.trim(), part: question.place.part, attended: true });
-		setQuestion(error === undefined ? undefined : { ...question, error });
+		setQuestion((question) => error === undefined ? undefined : question && { ...question, sending: false, error });
 		setChoosing(error !== undefined);
 	};
 	const escape = () => {
-		if (!question) setChoosing(false);
-		else if (!question.sending) setQuestion(undefined);
+		if (question?.sending) return;
+		if (!question?.place) setChoosing(false);
+		setQuestion(undefined);
 	};
 	const escaped = useEffectEvent((event: KeyboardEvent) => {
 		if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;

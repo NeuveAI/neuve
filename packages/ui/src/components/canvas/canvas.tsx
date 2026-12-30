@@ -1,6 +1,7 @@
 import { type ComponentPropsWithRef, type ReactNode, memo, useEffect, useEffectEvent, useLayoutEffect, useRef } from "react";
 
 import { IconHistory, IconPoint, IconPointer, IconRedo, IconUndo } from "../../icons";
+import { useLocalAtom } from "../../hooks/use-local-atom";
 import { cn } from "../../lib/utils";
 import { Button } from "../../ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "../../ui/popover";
@@ -43,8 +44,8 @@ type PointToggleProps = {
 	/** Whether the next press picks a part to ask about. */
 	on: boolean;
 	unavailable: string | null;
-	/** Turns it on or off, told whether by keyboard. The same function each time, so that a change to the canvas draws nothing here. */
-	onToggle: (byKeyboard: boolean) => void;
+	/** Turns it on or off, told whether the keyboard turned it on and so goes to the canvas. The same function each time, so that a change to the canvas draws nothing here. */
+	onToggle: (enter: boolean) => void;
 };
 
 function Tip({ tip, disabled, children }: { tip: string; disabled?: boolean; children: ReactNode }) {
@@ -75,7 +76,7 @@ const PointToggle = memo(function PointToggle({ on, unavailable, onToggle }: Poi
 				unavailable={unavailable}
 				className="aria-pressed:bg-foreground! aria-pressed:text-background! [&_svg]:size-3.5!"
 				// A press from the keyboard is a click that no pointer made.
-				onClick={({ detail }) => onToggle(!detail)}
+				onClick={({ detail }) => onToggle(!detail && !on)}
 			>
 				<IconPoint aria-hidden />
 				<span className="@max-md/bar:hidden">Point</span>
@@ -137,9 +138,13 @@ type CanvasStripProps = {
 	children: ReactNode;
 };
 
-/** Words under a live canvas that wait for a person's press. Where the words are longer than there is room for, they scroll and the buttons stay in view. */
+/** The time most systems allow between a double-click's presses, in milliseconds. A page cannot read the person's own. */
+const DOUBLE_CLICK = 500;
+
+/** Words under a live canvas that wait for a person's press, and take none from a pointer until they have been there for longer than a double-click. Where the words are longer than there is room for, they scroll and the buttons stay in view. */
 export function CanvasStrip({ label, name, avatar, text, error, onEscape, returnFocus, children }: CanvasStripProps) {
 	const strip = useRef<HTMLDivElement>(null);
+	const [shown] = useLocalAtom(() => performance.now());
 	useReturnFocus(strip, returnFocus);
 	return (
 		<div
@@ -147,6 +152,10 @@ export function CanvasStrip({ label, name, avatar, text, error, onEscape, return
 			role="group"
 			aria-label={label}
 			className="flex flex-wrap items-center justify-end gap-x-3 border-t border-(--edge) bg-(--nv-agt-tint) pr-3 pl-4 text-sm leading-5 text-foreground"
+			// It can open under a pointer already pressing. A click from the keyboard has no detail.
+			onClickCapture={(event) => {
+				if (event.detail && event.timeStamp - shown < DOUBLE_CLICK) event.stopPropagation();
+			}}
 			onKeyDown={(event) => {
 				if (event.key !== "Escape" || event.defaultPrevented || !onEscape) return;
 				event.preventDefault();
@@ -238,14 +247,19 @@ type CanvasAskProps = {
 	returnFocus: () => HTMLElement | null;
 };
 
-/** The box beside a part of a live canvas that asks about it. Only Escape and sending close it, so a press elsewhere loses no words. */
+/** The box beside a part of a live canvas that asks about it. A press elsewhere does not close it, so it loses no words. */
 export function CanvasAsk({ part, pick, at, text, onText, sending, error, onSend, onClose, returnFocus }: CanvasAskProps) {
 	const box = useRef<HTMLDivElement>(null);
 	const field = useRef<HTMLTextAreaElement>(null);
 	const label = `Ask about ${part}`;
 	const empty = !text.trim();
 	useReturnFocus(box, returnFocus);
-	useEffect(() => field.current?.focus({ preventScroll: true }), [pick]);
+	useEffect(() => {
+		const element = field.current;
+		element?.focus({ preventScroll: true });
+		// Words kept from another part are written on from their end.
+		element?.setSelectionRange(element.value.length, element.value.length);
+	}, [pick]);
 	return (
 		<Popover open dismissible={false} onDismissAttempt={({ reason }) => reason === "escape-key" && onClose()}>
 			<PopoverContent

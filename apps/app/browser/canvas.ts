@@ -39,11 +39,15 @@ export async function makeCanvas(page: Page, ace: Ace, source = FLOOR, title = "
 	return page.wait("the new canvas, remembered", async () => (await open()).find((id) => !before.includes(id)));
 }
 
-/** Has the agent suggest values for a canvas, and waits until it has finished. */
-export async function suggest(page: Page, ace: Ace, id: string, text: string, ops: object[], turn: string): Promise<void> {
-	ace.play([{ tool: "live_canvas", args: { id, change: { suggest: true, text, ops } }, id: `suggest-${turn}` }, { text: `Suggested ${turn}` }]);
+/** Has the agent change a canvas, and waits until it has finished and said `done`, which no other turn may say. */
+export async function edit(page: Page, ace: Ace, args: { id: string; version?: string; source?: string; change: object }, done: string): Promise<void> {
+	ace.play([{ tool: "live_canvas", args, id: done }, { text: done }]);
 	await page.press("textbox", "Message");
 	await page.type("go");
 	await page.press("button", "Send");
-	await page.text(`Suggested ${turn}`);
+	await page.text(done);
 }
+
+/** Has the agent suggest values for a canvas, and waits until it has finished. */
+export const suggest = (page: Page, ace: Ace, id: string, text: string, ops: object[], turn: string): Promise<void> =>
+	edit(page, ace, { id, change: { suggest: true, text, ops } }, `Suggested ${turn}`);

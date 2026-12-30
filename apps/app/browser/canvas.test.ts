@@ -1,10 +1,12 @@
 // Why: a canvas runs a module its agent wrote, in a sandboxed frame with a React of its own, and
 // shows one window's changes and pointer in another. The frame's isolation, real pointers and a
 // crash that stays in its tab exist only in a browser.
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { expect, test } from "bun:test";
 
 import { canvasTool } from "../../../packages/channel/src/panels";
-import { makeCanvas, suggest } from "./canvas";
+import { edit, makeCanvas, suggest } from "./canvas";
 import type { Page } from "./page";
 import { describeAce } from "./setup";
 
@@ -20,6 +22,9 @@ const changes = async (page: Page): Promise<string[]> => {
 	await page.gone("dialog", "Changes");
 	return lines;
 };
+
+/** Longer than a strip takes no press for, once it has opened. */
+const settled = () => Bun.sleep(600);
 
 describeAce("A live canvas", (use, ace) => {
 	test("a title too long for its tab draws no scrollbar, and offers the menu of tabs again after a reload", use(async (page) => {
@@ -590,14 +595,20 @@ describeAce("A live canvas", (use, ace) => {
 		const title = "Limits";
 		await first.press("button", "Channel other");
 		await first.rest();
-		const id = await makeCanvas(first, ace(), `export default ({ React, Button }) => function Limits({ state: { lane }, change, preview }) {
+		const id = await makeCanvas(first, ace(), `export default ({ React, Button }) => function Limits({ state: { lane, jobs }, change, preview }) {
 			const h = React.createElement;
 			const size = ({ currentTarget: { value } }) => [{ path: ["lane", "size"], now: Number(value) }];
 			return h("div", null,
 				h("input", { "aria-label": "Cache size", type: "range", max: 64, value: lane.size, style: { display: "block", width: "100%" }, onChange: (event) => preview(size(event)), onPointerUp: (event) => change("Set the cache size to " + event.currentTarget.value + " GB", size(event)) }),
 				h(Button, { onClick: () => change("Raised the floor", [{ path: ["lane"], now: { ...lane, floor: lane.floor + 1 } }]) }, "Raise the floor"),
-				h("output", null, lane.size + ", " + lane.floor));
-		}`, title, { lane: { size: 16, floor: 4 } });
+				h("output", null, lane.size + ", " + lane.floor),
+				h("input", { "aria-label": "Size on leaving", value: lane.size, readOnly: true, onBlur: () => change("Named the size", [{ path: ["lane", "size"], now: lane.size }]) }),
+				h("input", { "aria-label": "Floor", type: "range", max: 64, value: lane.floor, onChange: (event) => preview([{ path: ["lane", "floor"], now: Number(event.currentTarget.value) }]), onPointerUp: (event) => change("Set the floor", [{ path: ["lane"], now: { ...lane, floor: Number(event.currentTarget.value) } }]) }),
+				Object.entries(jobs).map(([id, { size }]) => {
+					const now = ({ currentTarget: { value } }) => [{ path: ["jobs", id, "size"], now: Number(value) }];
+					return h("label", { key: id }, id + " takes " + size, h("input", { "aria-label": id, type: "range", max: 64, value: size, onChange: (event) => preview(now(event)), onPointerUp: (event) => change("Resized " + id, now(event)) }));
+				}));
+		}`, title, { lane: { size: 16, floor: 4 }, jobs: {} });
 		const offer = async (turn: string) => {
 			await first.tab.front();
 			await suggest(first, ace(), id, text, [{ path: ["lane", "size"], now: 32 }], turn);
@@ -633,9 +644,17 @@ describeAce("A live canvas", (use, ace) => {
 			await first.tab.send("Input.dispatchKeyEvent", { type: "keyUp", ...space });
 			await first.text("32, 4");
 
+			// A field that records what it holds when it is left, left as it was found.
+			await first.press("textbox", "Size on leaving");
+			await first.key("Tab");
+			await first.rest();
+			await both("32, 4", 1);
+			await first.tab.front();
+
 			// The record is written whole, with the suggested size in it.
 			await first.press("button", "Raise the floor");
 			await both("32, 5", 1);
+			await settled();
 			await second.press("button", "Put back");
 			await both("16, 5", 0);
 			await first.tab.front();
@@ -647,6 +666,7 @@ describeAce("A live canvas", (use, ace) => {
 
 			await offer("two");
 			await both("32, 5", 1);
+			await settled();
 			await second.press("button", "Keep");
 			await both("32, 5", 0);
 			await first.tab.front();
@@ -674,6 +694,58 @@ describeAce("A live canvas", (use, ace) => {
 			}
 			await first.tab.front();
 			expect((await changes(first))[0]).toBe("Set the cache size to 32 GB");
+
+			// One that comes during a drag is no part of the record the drag ends in.
+			const letGo = join(ace().project, "..", "let-go");
+			ace().play([
+				{ tool: "bash", args: { command: `until [ -e "${letGo}" ]; do sleep 0.1; done` }, id: "wait" },
+				{ tool: "live_canvas", args: { id, change: { suggest: true, text, ops: [{ path: ["lane", "size"], now: 48 }] } }, id: "during" },
+				{ text: "Suggested during" },
+			]);
+			await first.press("textbox", "Message");
+			await first.type("go");
+			await first.press("button", "Send");
+			await first.rest();
+			const floor = await first.find("slider", "Floor");
+			await first.moveTo(floor.x, floor.y);
+			await mouse("mousePressed", floor.x, floor.y);
+			await mouse("mouseMoved", floor.x + 70, floor.y);
+			await first.text("32, 64");
+			writeFileSync(letGo, "");
+			await first.text("48, 64");
+			await mouse("mouseReleased", floor.x + 70, floor.y);
+			await both("48, 64", 1);
+			await settled();
+			await second.press("button", "Put back");
+			await both("32, 64", 0);
+			await first.tab.front();
+			await first.text("Suggested during");
+
+			// A record that only the suggestion adds takes no edit until it is kept.
+			await suggest(first, ace(), id, "Add a nightly job", [{ path: ["jobs", "nightly"], now: { size: 32 } }], "five");
+			await both("nightly takes 32", 1);
+			await first.tab.front();
+			const drag = async (during: string) => {
+				await first.rest();
+				const { x, y } = await first.find("slider", "nightly");
+				await first.moveTo(x, y);
+				await mouse("mousePressed", x, y);
+				await mouse("mouseMoved", x + 70, y);
+				await first.rest();
+				await first.text(during);
+				await mouse("mouseReleased", x + 70, y);
+				await first.rest();
+			};
+			await drag("nightly takes 32");
+			await both("nightly takes 32", 1);
+			expect(await first.count("Could not make the change")).toBe(0);
+			await first.tab.front();
+			await settled();
+			await first.press("button", "Keep");
+			await both("nightly takes 32", 0);
+			await first.tab.front();
+			await drag("nightly takes 64");
+			await both("nightly takes 64", 0);
 		})();
 	}));
 
@@ -683,7 +755,7 @@ describeAce("A live canvas", (use, ace) => {
 		const title = "Queue rules";
 		await first.press("button", "Channel other");
 		await first.rest();
-		await makeCanvas(first, ace(), `export default ({ React, Button }) => {
+		const source = `export default ({ React, Button }) => {
 			let offered = false;
 			return function Rules({ state, change, start }) {
 				const h = React.createElement;
@@ -692,11 +764,14 @@ describeAce("A live canvas", (use, ace) => {
 				offered = true;
 				return h("div", { style: { display: "grid", gap: 120 } },
 					h("div", { "data-part": "order" }, h(Button, { onClick: () => change("Raised the floor", floor(60)) }, "Raise")),
-					h("input", { "aria-label": "Floor", "data-part": "floor", type: "range", max: 100, value: state.floor, style: { width: 400 }, onChange: ({ target }) => change("Set the floor", floor(Number(target.value))) }),
+					h("input", { "aria-label": "Floor", "data-part": state.floor < 60 ? "floor" : undefined, type: "range", max: 100, value: state.floor, style: { width: 400 }, onChange: ({ target }) => change("Set the floor", floor(Number(target.value))) }),
 					h(Button, { onClick: () => start(${JSON.stringify(words)}) }, "Run more"),
+					h("input", { "aria-label": "Note", "data-part": "note", style: { position: "fixed", left: 12, bottom: 10 } }),
+					h("div", { style: { position: "fixed", right: 12, bottom: 10 } }, h(Button, { onClick: () => start("Clean up the queue") }, "Clean up")),
 					h("output", null, state.floor + " GB kept"));
 			};
-		}`, title, { floor: 50 });
+		}`;
+		const id = await makeCanvas(first, ace(), source, title, { floor: 50 });
 		const sent = (page: Page, text: string) => page.tab.evaluate<number>(`document.body.innerText.split(${JSON.stringify(text)}).length - 1`);
 		await first.find("group", "Start");
 		await first.rest();
@@ -708,14 +783,34 @@ describeAce("A live canvas", (use, ace) => {
 		await first.focus("button", "Cancel");
 		await first.key("Escape");
 		await first.gone("group", "Start");
+		await first.rest();
+		// The strip opens under the pointer, and the second press of a double-click lands on its Start.
+		const offer = await first.find("button", "Clean up");
+		await first.moveTo(offer.x, offer.y);
+		const at = Date.now() / 1000;
+		for (const clickCount of [1, 2]) {
+			for (const type of ["mousePressed", "mouseReleased"]) await first.tab.send("Input.dispatchMouseEvent", { type, x: offer.x, y: offer.y, button: "left", buttons: type === "mousePressed" ? 1 : 0, clickCount, timestamp: at + clickCount / 10 });
+			await first.find("group", "Start");
+		}
+		expect(await first.tab.evaluate(`document.elementFromPoint(${offer.x}, ${offer.y})?.textContent`)).toBe("Start");
+		await first.rest();
+		await first.find("group", "Start");
+		await first.focus("button", "Cancel");
+		await first.key("Escape");
+		await first.gone("group", "Start");
 		await use(async (second) => {
 			await second.press("button", "Channel other");
+			await second.find("group", "Start");
+			await settled();
 			await second.press("button", "Cancel");
+			await second.gone("group", "Start");
 			// Pressed in both windows while the first run goes on, it is still one.
 			for (const page of [second, first]) {
 				await page.tab.front();
 				await page.press("button", "Run more");
+				await page.find("group", "Start");
 			}
+			await settled();
 			for (const page of [first, second]) {
 				await page.tab.front();
 				await page.press("button", "Start");
@@ -753,6 +848,14 @@ describeAce("A live canvas", (use, ace) => {
 		await first.key("Escape");
 		await points(false);
 
+		// Only turned on does Point send the keyboard to the canvas.
+		for (const on of [true, false]) {
+			await first.focus("button", "Point");
+			await first.key("Space");
+			await points(on);
+			await first.wait("the keyboard's place", () => first.tab.evaluate<boolean>(`(document.activeElement.getAttribute("aria-label") ?? document.activeElement.title) === ${JSON.stringify(on ? title : "Point")}`));
+		}
+
 		// The pointer is on a part already when pointing begins.
 		const { x, y } = await first.find("button", "Raise");
 		await first.moveTo(x, y);
@@ -767,6 +870,17 @@ describeAce("A live canvas", (use, ace) => {
 			const [name, part] = ["#pointed", "[data-pointed]"].map((each) => document.querySelector(each).getBoundingClientRect());
 			return name.height > 0 && name.left === part.left && Math.min(Math.abs(part.top - name.bottom), Math.abs(name.top - part.bottom)) < 10;
 		})()`));
+
+		// An input method's keys cannot be stopped.
+		const note = `document.querySelector("input[aria-label=Note]")`;
+		const compose = async () => {
+			await first.inside(title, `${note}.focus()`);
+			await first.tab.send("Input.imeSetComposition", { text: "に", selectionStart: 1, selectionEnd: 1 });
+			await first.tab.send("Input.insertText", { text: "日本" });
+			return first.inside<string>(title, `${note}.value`);
+		};
+		expect(await compose()).toBe("");
+		await first.inside(title, `document.querySelector("input[type=range]").focus()`);
 		for (const key of ["ArrowRight", "Space"] as const) await first.key(key);
 		await first.key("Enter");
 		await asks("floor");
@@ -793,17 +907,75 @@ describeAce("A live canvas", (use, ace) => {
 		await first.text("Oldest first");
 		await asks();
 		await points(false);
+		expect(await compose()).toBe("日本");
 		expect(await sent(first, "Why this one?")).toBe(1);
 		await first.text(`floor in ${title}`);
 		await first.text("50 GB kept");
 		expect(await first.all("group", "Start")).toEqual([]);
 		expect(await changes(first)).toEqual(["Built it"]);
+
+		// A canvas drawn anew keeps the box of a part it still has. The words of one it lost wait for the next part.
+		const typed = () => first.tab.evaluate<string>(`document.activeElement.value`);
+		await first.press("button", "Point");
+		await first.press("slider", "Floor");
+		await asks("floor");
+		await first.type("Why keep it?");
+		await edit(first, ace(), { id, version: id, source: `${source} // Again`, change: { text: "Built it again" } }, "Drew it again");
+		await first.wait("the part marked anew", async () => await first.inside(title, `document.querySelector("[data-pointed]")?.dataset.part`) === "floor");
+		await asks("floor");
+		await first.type(" Or not?");
+		expect(await typed()).toBe("Why keep it? Or not?");
+		await edit(first, ace(), { id, change: { text: "Raised the floor", ops: [{ path: ["floor"], now: 60 }] } }, "Raised it");
+		await first.text("60 GB kept");
+		await asks();
+		await points(true);
+		await first.press("button", "Raise");
+		await asks("order");
+		expect(await typed()).toBe("Why keep it? Or not?");
+	}));
+
+	// Each reason hides the next one, so only the whole order shows that none is lost.
+	test("Start says why it cannot send, and Point is not in a canvas of an agent's own chat", use(async (page) => {
+		await page.press("button", "Channel other");
+		await page.rest();
+		const id = await makeCanvas(page, ace(), `export default ({ React, Button }) => function Clean({ start }) {
+			return React.createElement(Button, { onClick: () => start("Clean up") }, "Offer");
+		}`, "Clean");
+		await suggest(page, ace(), id, "Raise the floor", [{ path: ["floor"], now: 60 }], "a floor");
+		// Someone else's channel, that this person may not ask in until it says so.
+		await page.tab.send("Page.addScriptToEvaluateOnNewDocument", { source: `(() => {
+			const dispatch = WebSocket.prototype.dispatchEvent;
+			WebSocket.prototype.dispatchEvent = function (event) {
+				if (event.type !== "message") return dispatch.call(this, event);
+				const send = (data) => dispatch.call(this, new MessageEvent("message", { data }));
+				const { id, event: { kind, chat } = {} } = JSON.parse(event.data);
+				if (kind === "live") window.__say = (event) => send(JSON.stringify({ id, event: { chat, ...event } }));
+				return send(event.data.replaceAll('"owner":"owner"', '"owner":"ines"'));
+			};
+		})()` });
+		await page.tab.send("Page.reload");
+		await page.press("button", "Offer");
+		const says = async (name: string, reason: string) => {
+			await page.hover("button", "Changes");
+			await page.hover("button", name);
+			await page.find("tooltip", reason);
+		};
+		const say = (event: object) => page.tab.evaluate(`__say(${JSON.stringify(event)}), 1`);
+		await says("Point", "Agent access is off");
+		await says("Start", "Agent access is off");
+		await say({ kind: "metadata", shared: true, name: "other", summary: "Work", revision: 1 });
+		await says("Start", "Keep or put back the suggestion first");
+		await page.find("button", "Point");
+		const at = Date.now(), hash = "a".repeat(64);
+		await say({ kind: "builds", messages: [], builds: [{ id: `9:${hash}`, chat: 9, plan: { id: "plan", hash, title: "Clean", call: "none" }, approved: { by: "owner", at }, state: { kind: "started" }, agents: [{ chat: 1, role: "implementer", started: at, state: "running", caption: "" }] }] });
+		await says("Start", "An agent's chat is read-only");
+		await page.gone("button", "Point");
 	}));
 
 	test("a canvas that stopped on a value draws again once it is undone, and an archived one offers no Undo and takes no change", use(async (page) => {
 		await page.press("button", "Channel other");
 		await page.rest();
-		await makeCanvas(page, ace(), `export default ({ React }) => function Limit({ state, change }) {
+		const id = await makeCanvas(page, ace(), `export default ({ React }) => function Limit({ state, change }) {
 			if (state.floor > 55) throw new Error("Too high");
 			return React.createElement("button", { onClick: () => change("Raised the floor by 5 GB", [{ path: ["floor"], now: state.floor + 5 }]) }, "Raise " + state.floor);
 		}`, "Limit");
@@ -815,6 +987,8 @@ describeAce("A live canvas", (use, ace) => {
 		await page.text("Too high");
 		await page.press("button", "Undo");
 		await page.find("button", "Raise 55");
+		await suggest(page, ace(), id, "Leave a note", [{ path: ["note"], now: "Full" }], "late");
+		await page.find("group", "Suggestion");
 		await page.press("button", "Channel other", "right");
 		await page.press("menuitem", "Archive channel");
 		await page.text("Archived");
@@ -823,6 +997,7 @@ describeAce("A live canvas", (use, ace) => {
 		await page.find("tab", "Limit");
 		await page.wait("no Undo", () => page.tab.evaluate<boolean>(`document.querySelector("section[aria-label=Limit] button[aria-label=Undo]")?.disabled`));
 		await page.find("button", "Raise 55");
+		await page.gone("group", "Suggestion");
 		// Even a brief draw above the limit would replace the marked button.
 		await page.inside("Limit", `document.querySelector("button").dataset.same = "yes"`);
 		await page.press("button", "Raise 55");

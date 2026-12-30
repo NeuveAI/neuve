@@ -23,7 +23,7 @@ export type Place = { part: string; x: number; y: number; width: number; height:
  * What the app sends the frame. A null theme attribute is absent; while `archived`, the state cannot
  * be changed; `parts` are the named parts to locate. `state` is what to draw, and `stored`, sent with
  * it while a suggestion is open, the values without that suggestion. While `pointing`, a press or
- * Enter picks a part and nothing reaches the canvas; the ring stays on the part being asked about.
+ * Enter picks a part and nothing reaches the canvas; the ring stays on `picked`, the part being asked about.
  */
 export type ToFrame = {
 	theme?: Record<string, string | null>;
@@ -32,6 +32,7 @@ export type ToFrame = {
 	archived?: boolean;
 	parts?: string[];
 	pointing?: "choosing" | "asking" | null;
+	picked?: string;
 	source?: string;
 };
 /** What the frame sends the app, as JSON text. The app treats it as untrusted. */
@@ -41,6 +42,8 @@ export type FromFrame =
 	| { kind: "part"; part?: string }
 	| { kind: "points"; points: Place[] }
 	| ({ kind: "pick" } & Place)
+	/** The canvas has drawn without the part being asked about. */
+	| { kind: "gone"; part: string }
 	| { kind: "escape" }
 	| { kind: "error"; text: string };
 
@@ -60,21 +63,28 @@ const TOOLS = {
 	...controls,
 };
 
-/** The state with `ops` made on it; ops that cannot be made show nothing. */
-function applied(state: Panel["state"], ops: RequestedOp[]): Panel["state"] {
+/** The state with `ops` made on it, or undefined when they cannot be made. */
+function made(state: Panel["state"], ops: RequestedOp[]): Panel["state"] | undefined {
 	if (!ops.length) return state;
 	try {
 		return applyOps({ source: "", state }, stateOps(ops)).state;
 	} catch {
-		return state;
+		return undefined;
 	}
 }
 
-/** `op` as only the fields it changes in `state`, where it writes a whole record. */
-function changed(state: Panel["state"], op: RequestedOp): RequestedOp[] {
-	const was = op.path.reduce<RequestedOp["now"]>((value, key) => isRecord(value) ? value[key] : undefined, state);
+/** The state with `ops` made on it; ops that cannot be made show nothing. */
+const applied = (state: Panel["state"], ops: RequestedOp[]) => made(state, ops) ?? state;
+
+/** `op` as only the fields it changes, where it writes a whole record. One that is as in `from` or as in `held` is not its own. */
+function changed(from: Panel["state"], held: Panel["state"], op: RequestedOp): RequestedOp[] {
+	const at = (state: Panel["state"], path: string[]) =>
+		path.reduce<RequestedOp["now"]>((value, key) => isRecord(value) ? value[key] : undefined, state);
+	const was = at(from, op.path);
 	if (!isRecord(was) || !isRecord(op.now)) return [op];
-	return difference(was, op.now).map(({ path, now }) => ({ path: [...op.path, ...path], now }));
+	return difference(was, op.now)
+		.map(({ path, now }) => ({ path: [...op.path, ...path], now }))
+		.filter(({ path, now }) => !equal(at(held, path), now));
 }
 
 /** The named part that holds `target`. */
@@ -120,19 +130,23 @@ function connect(port: MessagePort) {
 		began = ops.length ? began ?? { state: store.get(held), stored } : undefined;
 		store.set(tried, ops);
 	};
+	/** A record written whole must not carry the suggested fields beside the one that was changed, though the suggestion came during the trial. */
+	const edits = (from: { state: Panel["state"]; stored?: Panel["state"] }, ops: RequestedOp[]) =>
+		stored || from.stored ? ops.flatMap((op) => changed(from.state, store.get(held), op)) : ops;
+	/** What only the open suggestion adds takes no edit until it is kept. */
+	const takes = (edit: RequestedOp[]) => !stored || !!made(stored, edit);
 	const preview = (ops: RequestedOp[]) => {
-		if (!archived && !givenUp) show(ops);
+		if (!archived && !givenUp) show(takes(edits(began ?? { state: store.get(held) }, ops)) ? ops : []);
 	};
 	const change = (text: string, ops: RequestedOp[]) => {
 		if (archived || givenUp) return;
 		const from = began ?? { state: store.get(held), stored };
 		// A field left as it was found is no edit, and must not take a suggestion nobody kept.
 		const untouched = !began && /^(blur|focusout)$/.test(window.event?.type ?? "");
-		// Nor does a record written whole carry the suggested fields beside the one that was changed.
-		const edit = stored || from.stored ? ops.flatMap((op) => changed(from.state, op)) : ops;
+		const edit = edits(from, ops);
 		const same = (state: Panel["state"]) => equal(applied(state, edit), state);
 		// An edit brought back to where it began is no change, though someone else may have changed the value since.
-		if (!(untouched && same(from.state)) && !(began && [from.state, store.get(shown), from.stored ?? from.state].every(same))) {
+		if (takes(edit) && !(untouched && same(from.state)) && !(began && [from.state, store.get(shown), from.stored ?? from.state].every(same))) {
 			tell({ kind: "change", text, ops: edit });
 			store.set(held, (state) => applied(state, edit));
 		}
@@ -176,6 +190,7 @@ function connect(port: MessagePort) {
 
 	let pointing: ToFrame["pointing"];
 	let pointed: HTMLElement | null = null;
+	let picked: string | undefined;
 	const ring = (part: HTMLElement | null) => {
 		if (part === pointed) return;
 		pointed?.removeAttribute("data-pointed");
@@ -188,6 +203,7 @@ function connect(port: MessagePort) {
 		ring(part);
 		// A finger leaves the part as it lifts, before the app has answered.
 		pointing = "asking";
+		picked = part.dataset.part;
 		tell({ kind: "pick", ...place(part) });
 	};
 	/** Takes a press or key for picking a part, so that the canvas hears nothing of it. Tab and the browser's shortcuts still work. */
@@ -212,6 +228,14 @@ function connect(port: MessagePort) {
 		event.preventDefault();
 	};
 	let taking = new AbortController();
+	/** An input method's keys cannot be stopped, but it writes nothing in a read-only field. */
+	const still = (field: EventTarget | null) => {
+		if (!(field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) || field.readOnly) return;
+		field.readOnly = true;
+		taking.signal.addEventListener("abort", () => {
+			field.readOnly = false;
+		});
+	};
 	const point = (next: ToFrame["pointing"]) => {
 		if (!next !== !pointing) {
 			taking.abort();
@@ -272,6 +296,7 @@ function connect(port: MessagePort) {
 		tell({ kind: "part" });
 		if (pointing === "choosing") ring(null);
 	});
+	body.addEventListener("focusin", ({ target }) => pointing && still(target));
 	for (const type of ["focusin", "focusout"] as const)
 		body.addEventListener(type, ({ target }) => pointing === "choosing" && ring(type === "focusin" ? partOf(target) : null));
 
@@ -279,8 +304,14 @@ function connect(port: MessagePort) {
 	let told = "[]";
 	const find = (part: string) => body.querySelector<HTMLElement>(`[data-part="${CSS.escape(part)}"]`);
 	const locate = () => {
-		// The canvas may have drawn the part anew.
-		if (pointed && !pointed.isConnected) ring(find(pointed.dataset.part!));
+		// The canvas may have drawn the part anew, or given its element to another.
+		const name = picked ?? tag.textContent;
+		if (name && !(pointed?.isConnected && pointed.dataset.part === name)) ring(find(name));
+		// One that has drawn nothing yet may still have it.
+		if (picked !== undefined && !pointed && box.hasChildNodes()) {
+			tell({ kind: "gone", part: picked });
+			picked = undefined;
+		}
 		const points = parts.flatMap((part) => {
 			const target = pointed?.dataset.part === part ? pointed : find(part);
 			return target ? [place(target)] : [];
@@ -304,7 +335,11 @@ function connect(port: MessagePort) {
 			stored = data.stored;
 			document.documentElement.toggleAttribute("data-suggested", !!stored);
 		}
-		if (data.pointing !== undefined) point(data.pointing);
+		if (data.pointing !== undefined) {
+			point(data.pointing);
+			picked = data.picked;
+			locate();
+		}
 		if (data.archived !== undefined) archived = data.archived;
 		if (archived) show([]);
 		if (data.parts) {
