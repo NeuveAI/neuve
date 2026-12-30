@@ -14,6 +14,8 @@ import {
 	DropdownMenuTrigger,
 	Input,
 	ProjectSidebar,
+	PULL_ICONS,
+	PullIcon,
 	reviewPath,
 	type SessionSidebarRepo,
 	useLayoutLeft,
@@ -28,9 +30,6 @@ import {
 	IconHash,
 	IconIssue,
 	IconListTree,
-	IconMerge,
-	IconPullRequest,
-	IconPullRequestClosed,
 	IconRotate,
 	IconSearch,
 	IconSidebar,
@@ -52,29 +51,10 @@ const NAMES = { issues: "Issues", prs: "Pull requests" };
 type Filter = { state: GithubFilter; search: string; limit: number };
 const DEFAULT_FILTER: Filter = { state: "open", search: "", limit: 50 };
 
-const ICONS = {
-	issues: { open: IconIssue, closed: IconCircleCheck, merged: IconMerge, draft: IconIssue },
-	prs: {
-		open: IconPullRequest,
-		closed: IconPullRequestClosed,
-		merged: IconMerge,
-		draft: IconPullRequest,
-	},
-};
-const COLORS = {
-	issues: {
-		open: "text-accent",
-		closed: "text-merged",
-		merged: "text-merged",
-		draft: "text-muted-foreground",
-	},
-	prs: {
-		open: "text-accent",
-		closed: "text-destructive",
-		merged: "text-merged",
-		draft: "text-muted-foreground",
-	},
-};
+const ISSUE_ICONS = {
+	open: [IconIssue, "text-accent"],
+	closed: [IconCircleCheck, "text-merged"],
+} as const;
 
 function useGithubFilter(kind: GithubKind, project: AppProject) {
 	return useLocalStorage<Filter>(
@@ -113,7 +93,7 @@ export function GithubSidebar(
 			<h2 className="px-3 pt-2 pb-1.5 text-xs font-medium text-muted-foreground">{NAMES[kind]}</h2>
 			<nav className="flex flex-col gap-0.5 px-1.5" aria-label={`${NAMES[kind]} state`}>
 				{(["open", "closed", "all"] as const).map((state) => {
-					const Icon = state === "all" ? IconListTree : ICONS[kind][state];
+					const Icon = state === "all" ? IconListTree : (kind === "prs" ? PULL_ICONS : ISSUE_ICONS)[state][0];
 					return (
 						<Button
 							key={state}
@@ -138,8 +118,8 @@ export function GithubSidebar(
 }
 
 export function StateIcon({ item }: { item: Pick<GithubItem, "kind" | "state"> }) {
-	const Icon = ICONS[item.kind][item.state];
-	const color = COLORS[item.kind][item.state];
+	if (item.kind === "prs") return <PullIcon state={item.state} />;
+	const [Icon, color] = ISSUE_ICONS[item.state === "closed" ? "closed" : "open"];
 	return <Icon className={`size-4 shrink-0 ${color}`} aria-hidden />;
 }
 

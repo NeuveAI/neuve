@@ -43,6 +43,7 @@ import {
 	GitMerge,
 	GitPullRequest,
 	GitPullRequestClosed,
+	GitPullRequestDraft,
 	Globe,
 	Hand,
 	Hash,
@@ -190,6 +191,7 @@ export const IconPlus = outline(Plus);
 export const IconPointer = outline(MousePointer2);
 export const IconPullRequest = outline(GitPullRequest);
 export const IconPullRequestClosed = outline(GitPullRequestClosed);
+export const IconPullRequestDraft = outline(GitPullRequestDraft);
 export const IconPush = outline(ArrowUpFromLine);
 export const IconRedo = outline(Redo2);
 export const IconReact = outline(FaceSlightlySmilingPlus);

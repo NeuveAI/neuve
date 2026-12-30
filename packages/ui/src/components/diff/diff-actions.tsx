@@ -7,21 +7,8 @@ import { buttonVariants } from "../../lib/button-variants";
 import { SplitButton } from "../../ui/split-button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../../ui/tooltip";
 
+import { PullIcon, pullName } from "../pull-state";
 import type { DiffViewPr } from "./types";
-import { IconMerge, IconPullRequest, IconPullRequestClosed } from "../../icons";
-
-function PrIcon({ state }: { state: DiffViewPr["state"] }) {
-	if (state === "closed") {
-		return <IconPullRequestClosed className="size-4 text-destructive" aria-hidden />;
-	}
-	if (state === "merged") {
-		return <IconMerge className="size-4 text-merged" aria-hidden />;
-	}
-	if (state === "draft") {
-		return <IconPullRequest className="size-4 text-muted-foreground" aria-hidden />;
-	}
-	return <IconPullRequest className="size-4 text-accent" aria-hidden />;
-}
 
 function PrAction({
 	pr,
@@ -35,37 +22,18 @@ function PrAction({
 	onCreateDraftPr?: () => void;
 }) {
 	if (pr) {
-		let content = (
-			<>
-				<PrIcon state={pr.state} />
-				<span>{pr.number}</span>
-			</>
-		);
-
-		if (pr.url) {
-			return (
-				<a
-					href={pr.url}
-					target="_blank"
-					rel="noreferrer"
-					title={pr.title}
-					className={buttonVariants({ variant: "outline", size: "sm" })}
-				>
-					{content}
-				</a>
-			);
-		}
-
 		return (
-			<Button
-				type="button"
-				variant="outline"
-				size="sm"
+			<a
+				href={pr.url}
+				target="_blank"
+				rel="noreferrer"
 				title={pr.title}
-				disabled
+				aria-label={pullName(pr)}
+				className={buttonVariants({ variant: "outline", size: "sm" })}
 			>
-				{content}
-			</Button>
+				<PullIcon state={pr.state} />
+				<span>{pr.number}</span>
+			</a>
 		);
 	}
 

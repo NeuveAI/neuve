@@ -1,4 +1,5 @@
 import type { GitAction } from "../git-action";
+import type { PullState } from "../pull-state";
 
 type DiffViewFile = {
 	file: string;
@@ -20,10 +21,10 @@ type DiffViewFile = {
 type DiffViewMode = "unified" | "split";
 
 type DiffViewPr = {
-	state: "open" | "draft" | "closed" | "merged";
-	number: string;
-	url?: string;
-	title?: string;
+	state: PullState;
+	number: number;
+	url: string;
+	title: string;
 };
 
 type DiffViewProps = {

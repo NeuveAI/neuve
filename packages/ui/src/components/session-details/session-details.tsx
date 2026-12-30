@@ -15,9 +15,7 @@ import {
 	IconFileDiff,
 	IconGlobe,
 	IconIssue,
-	IconMerge,
 	IconPullRequest,
-	IconPullRequestClosed,
 	IconX,
 } from "../../icons";
 import { reviewPath, useReviewOpen } from "../../lib/review-link";
@@ -27,17 +25,17 @@ import { SplitButton } from "../../ui/split-button";
 import { type Check, CHECK_ICONS, checkSummary, sortChecks } from "../checks/checks";
 import { CreatePrMenu } from "../create-pr-menu";
 import { type GitAction, GitActionButton } from "../git-action";
+import { PullIcon, pullName, type PullState } from "../pull-state";
 import { Spinner } from "../../ui/spinner";
 import { AGENT_STATE_ICONS, SUBAGENT_STATE_ICONS } from "../agents/agents";
 import { LaneGlyph, REVIEW_LANE_COLORS } from "../requests/review";
 
-type DetailsPullState = "open" | "draft" | "closed" | "merged";
 type DetailsCheck = Check;
 type DetailsPull = {
 	number: number;
 	title: string;
 	url: string;
-	state: DetailsPullState;
+	state: PullState;
 	checks: DetailsCheck[];
 };
 export type DetailsSubagent = {
@@ -102,13 +100,6 @@ const ROW =
 	"-mx-2 flex min-w-0 items-center gap-2 rounded-md px-2 py-1 text-left text-xs text-foreground -outline-offset-2 transition-colors";
 const ACTIVE = "touch:min-h-touch hover:bg-muted/60 focus-visible:bg-muted/60";
 const GLYPH = "size-4 shrink-0";
-
-export const PULL_ICONS: Record<DetailsPullState, [Icon, string]> = {
-	open: [IconPullRequest, "text-success"],
-	draft: [IconPullRequest, "text-muted-foreground"],
-	closed: [IconPullRequestClosed, "text-destructive"],
-	merged: [IconMerge, "text-merged"],
-};
 
 const LINK_ICONS: Record<DetailsLink["kind"], Icon> = {
 	issue: IconIssue,
@@ -348,7 +339,6 @@ function Summary({ text }: { text: string }) {
 
 /** A pull request and its checks; under its plan's title, by its number alone. */
 function Pull({ pull, titled = true }: { pull: DetailsPull; titled?: boolean }) {
-	const [Icon, color] = PULL_ICONS[pull.state];
 	const failed = pull.checks.some((check) => check.state === "failed");
 	// A closed pull request's checks are history; only live ones say anything about the branch.
 	const summary = pull.state === "open" || pull.state === "draft"
@@ -356,11 +346,8 @@ function Pull({ pull, titled = true }: { pull: DetailsPull; titled?: boolean }) 
 		: undefined;
 	return (
 		<>
-			<External
-				href={pull.url}
-				label={`Pull request #${pull.number}, ${pull.state}${titled ? `: ${pull.title}` : ""}`}
-			>
-				<Icon className={cn(GLYPH, color)} aria-hidden />
+			<External href={pull.url} label={pullName({ ...pull, title: titled ? pull.title : undefined })}>
+				<PullIcon state={pull.state} />
 				{titled && <span className="min-w-0 truncate">{pull.title}</span>}
 				<span className={cn("shrink-0 tabular-nums", titled && "text-muted-foreground")}>#{pull.number}</span>
 			</External>

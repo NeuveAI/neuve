@@ -23,6 +23,7 @@ export { ModelPicker } from "./components/composer/model-picker";
 export { DiffView, type DiffViewFile } from "./components/diff/diff-view";
 export { Facepile } from "./components/facepile/facepile";
 export { type GitAction } from "./components/git-action";
+export { PULL_ICONS, PullIcon } from "./components/pull-state";
 export {
 	Layout,
 	Main,
