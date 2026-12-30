@@ -627,69 +627,72 @@ export const Conversation = memo(function Conversation(
 					onCancel={() => setDeleting(undefined)}
 				/>
 			)}
-			<div className="utils:max-width relative z-20 shrink-0 px-3 pb-3">
+			<div className="utils:max-width relative z-20 grid min-h-0 grid-cols-1 grid-rows-[minmax(0,max-content)_auto_auto_1fr_auto] px-3 pb-3">
 				{typing.length > 0 && (
 					<ChatStatus data-typing className="absolute inset-x-5 bottom-full" typing={typing} disclaimer="" />
 				)}
-				{transcript.live && (notice || transition || transcript.restarting || retrying) && (
-					<p className="pb-2 text-center text-xs text-muted-foreground" role="status">
-						{notice || transition || (transcript.restarting ? "Channel is restarting…" : retrying)}
-					</p>
-				)}
-				{transcript.live && !transcript.left && !beside && (
-					<Announcements
-						who={own ? agentName(own.agent) : AGENT_ALIAS.label}
-						reply={finishedReply(transcript.items, transcript.busy, transcript.turn)}
-						question={question}
-						approvals={approvals}
-					/>
-				)}
-				{transcript.live && question && (
-					<Question
-						key={question.call}
-						channel={channel}
-						chat={id}
-						call={question}
-						user={user}
-						mayAnswer={channel.owner === user || transcript.shared !== false}
-					/>
-				)}
-				{transcript.live && approvals.length > 0 && (
-					<div className="max-h-[60vh] overflow-y-auto">
-						{approvals.map((view) => (
-							<Approval
-								key={view.request}
-								channel={channel.id}
-								chat={id}
-								user={user}
-								view={view}
-								mayAnswer={mayAsk}
-								owner={names[channel.owner] || unnamed(channel.owner)}
-							/>
-						))}
-					</div>
-				)}
-				{transcript.live && asking.map((agent) => (
-					<AgentAsks
-						key={agent.chat}
-						channel={channel}
-						chat={agent.chat}
-						name={agent.name}
-						user={user}
-						mayAnswer={mayAsk}
-					/>
-				))}
-				{transcript.live && <Checks channel={channel} chat={id} user={user} />}
-				{transcript.live && (
-					<MessageQueue
-						messages={transcript.queue}
-						said={sends}
-						people={names}
-						channels={senders}
-						agents={agents}
-						locked={locked}
-					/>
-				)}
+				{/* Scrolls only once the message's text is down to its smallest. */}
+				<div className="overflow-y-auto">
+					{transcript.live && (notice || transition || transcript.restarting || retrying) && (
+						<p className="pb-2 text-center text-xs text-muted-foreground" role="status">
+							{notice || transition || (transcript.restarting ? "Channel is restarting…" : retrying)}
+						</p>
+					)}
+					{transcript.live && !transcript.left && !beside && (
+						<Announcements
+							who={own ? agentName(own.agent) : AGENT_ALIAS.label}
+							reply={finishedReply(transcript.items, transcript.busy, transcript.turn)}
+							question={question}
+							approvals={approvals}
+						/>
+					)}
+					{transcript.live && question && (
+						<Question
+							key={question.call}
+							channel={channel}
+							chat={id}
+							call={question}
+							user={user}
+							mayAnswer={channel.owner === user || transcript.shared !== false}
+						/>
+					)}
+					{transcript.live && approvals.length > 0 && (
+						<div className="max-h-[60vh] overflow-y-auto">
+							{approvals.map((view) => (
+								<Approval
+									key={view.request}
+									channel={channel.id}
+									chat={id}
+									user={user}
+									view={view}
+									mayAnswer={mayAsk}
+									owner={names[channel.owner] || unnamed(channel.owner)}
+								/>
+							))}
+						</div>
+					)}
+					{transcript.live && asking.map((agent) => (
+						<AgentAsks
+							key={agent.chat}
+							channel={channel}
+							chat={agent.chat}
+							name={agent.name}
+							user={user}
+							mayAnswer={mayAsk}
+						/>
+					))}
+					{transcript.live && <Checks channel={channel} chat={id} user={user} />}
+					{transcript.live && (
+						<MessageQueue
+							messages={transcript.queue}
+							said={sends}
+							people={names}
+							channels={senders}
+							agents={agents}
+							locked={locked}
+						/>
+					)}
+				</div>
 				{edited && (
 					<EditMessage
 						key={edited.key}

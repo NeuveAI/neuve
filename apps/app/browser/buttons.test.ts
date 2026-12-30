@@ -460,6 +460,18 @@ describeAce("Ace's buttons", (use, ace) => {
 		expect(await page.missed(footer)).toEqual([]);
 		await page.tap(await page.find("button", "Cancel edit"));
 		await page.gone("button", "Cancel edit");
+		// A queued message above a long draft, over a phone's keyboard.
+		ace().play([]);
+		await page.tap(await page.find("button", "Send"));
+		await page.find("button", "Stop response");
+		await page.tap(await page.find("textbox", "Message"));
+		await page.type("then");
+		await page.tap(await page.find("button", "Send"));
+		await page.find("region", "Queued messages");
+		await page.type("some words that wrap ".repeat(24));
+		await page.size(360, 320);
+		await page.rest();
+		expect(await page.missed(footer)).toEqual([]);
 		await forget(page);
 	}));
 });

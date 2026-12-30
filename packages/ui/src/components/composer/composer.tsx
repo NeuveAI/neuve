@@ -13,7 +13,7 @@ function Input({ className, ref, ...props }: DivProps) {
 	return (
 		<div
 			ref={ref}
-			className={cn("composer:input flex min-h-13 flex-col contain-content", className)}
+			className={cn("composer:input row-start-3 flex min-h-13 flex-col contain-content", className)}
 			data-slot="input"
 			{...props}
 		/>
@@ -26,7 +26,7 @@ function Footer({ className, ref, ...props }: DivProps) {
 		<div
 			ref={ref}
 			className={cn(
-				"composer:footer flex flex-wrap items-center gap-0.5 px-2 pt-1 pb-2",
+				"composer:footer row-start-4 flex flex-wrap items-center gap-0.5 px-2 pt-1 pb-2",
 				className,
 			)}
 			{...props}
@@ -45,7 +45,7 @@ function Header({ className, ref, open = true, children, ...props }: HeaderProps
 		<div
 			ref={ref}
 			className={cn(
-				"composer:header grid transition-[grid-template-rows] duration-100 ease-out motion-reduce:transition-none",
+				"composer:header row-start-2 grid transition-[grid-template-rows] duration-100 ease-out motion-reduce:transition-none",
 				open ? "grid-rows-[1fr]" : "grid-rows-[0fr]",
 			)}
 			inert={open ? undefined : true}
@@ -68,7 +68,7 @@ type BodyProps = Omit<DivProps, "ref"> & {
 /** The picked files live in the caller's attachments, so the file input itself holds none. */
 const NO_FILES: File[] = [];
 
-/** Bordered wrapper grouping Header, Input, and Footer that takes files. No taller than its size container less the space under it, where the Input gives way first. */
+/** Bordered wrapper grouping Header, Input, and Footer that takes files. */
 function Body({ className, picker, onFiles, children, ...props }: BodyProps) {
 	let body = useRef<HTMLDivElement>(null);
 
@@ -107,7 +107,7 @@ function Body({ className, picker, onFiles, children, ...props }: BodyProps) {
 			<FileInputDropzone
 				ref={body}
 				className={cn(
-					"composer:body peer flex max-h-[calc(100cqh-0.75rem)] min-w-0 flex-col overflow-clip rounded-xl border border-edge bg-card transition-colors duration-300 [grid-area:composer]",
+					"composer:body peer grid min-w-0 grid-cols-1 grid-rows-subgrid overflow-clip rounded-xl border border-edge bg-card transition-colors duration-300 [grid-area:1/1/span_4]",
 					className,
 				)}
 				{...props}
@@ -117,7 +117,7 @@ function Body({ className, picker, onFiles, children, ...props }: BodyProps) {
 			{/* Beside the body, as a drop inside nested zones belongs to neither. */}
 			<FileInputDropzone
 				target="document"
-				className="pointer-events-none z-20 hidden [grid-area:composer] *:[grid-area:1/1] data-dragging:grid"
+				className="pointer-events-none z-20 hidden [grid-area:1/1/span_4] *:[grid-area:1/1] data-dragging:grid"
 			>
 				{({ dragging }) => dragging && (
 					<>
@@ -133,13 +133,16 @@ function Body({ className, picker, onFiles, children, ...props }: BodyProps) {
 	);
 }
 
-/** Chat message composer with text input and actions. */
+/**
+ * Chat message composer with text input and actions. Its four rows are the files, Header, Input and Footer. A grid
+ * around it lends it four of its own through `row-span-4 grid-rows-subgrid`, so that what stands beside it shares their height.
+ */
 function Root({ className, ref, ...props }: DivProps) {
 	return (
 		<div
 			ref={ref}
 			className={cn(
-				"composer:root grid [grid-template-areas:'composer'] contain-layout contain-style",
+				"composer:root grid grid-cols-1 grid-rows-[auto_auto_1fr_auto] contain-style",
 				className,
 			)}
 			{...props}

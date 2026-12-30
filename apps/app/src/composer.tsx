@@ -431,6 +431,7 @@ export function Composer(
 			)}
 			<ChatComposer
 				ref={composer}
+				className="row-span-4 grid-rows-subgrid"
 				accessory={accessory}
 				scope={scope}
 				tools={!phone}

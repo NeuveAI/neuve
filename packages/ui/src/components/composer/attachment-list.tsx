@@ -32,7 +32,7 @@ function AttachmentList({ attachments, onRemove, onDone }: {
 	if (!attachments.length) return null;
 
 	return (
-		<ul aria-label="Attachments" className="flex max-h-[min(--spacing(44),25cqh)] shrink-0 flex-wrap gap-1.5 overflow-y-auto px-2 pt-2 pb-1">
+		<ul aria-label="Attachments" className="row-start-1 flex max-h-[min(--spacing(44),25cqh)] shrink-0 flex-wrap gap-1.5 overflow-y-auto px-2 pt-2 pb-1">
 			{attachments.map(({ id, name, preview }) => {
 				let Icon = iconFor(name);
 				return (

@@ -867,7 +867,7 @@ describeAce("Ace's layers", (use, ace) => {
 	}));
 
 	// The library reports no press on the checked row, which may not be the row that was checked as the menu opened.
-	test("a mode that moves under its open menu is not chosen in place of the row that is pressed", use(async (page) => {
+	test("a mode that moves under its open menu is not chosen in place of the row that is pressed, and a chosen effort shows and gives the keyboard to its own text, which grows as it is written", use(async (page) => {
 		await twoComposers(page);
 		const move = (to: string) => page.tab.evaluate(`void dispatchEvent(new Event("${to}"))`);
 		await move("Plan");
@@ -879,6 +879,15 @@ describeAce("Ace's layers", (use, ace) => {
 		await page.press("menuitemradio", "Chat");
 		await page.gone("menuitemradio", "Chat");
 		expect(await page.tab.evaluate<string>("chosen")).toBe("Chat");
+		await move("effort");
+		await page.press("button", "Reasoning effort: Off");
+		await page.press("menuitemradio", "Low");
+		await page.gone("menuitemradio", "Low");
+		await page.find("button", "Reasoning effort: Low");
+		await page.focuses("textbox", "Message");
+		expect(await page.tab.evaluate<string>("document.activeElement.closest('section').ariaLabel")).toBe("First");
+		await page.type("some words that wrap ".repeat(24));
+		expect(await page.tab.evaluate<number>("document.activeElement.scrollHeight - document.activeElement.clientHeight")).toBe(0);
 	}));
 
 	// The list is a layer that never takes focus, so Escape reaches it from the message box.

@@ -673,7 +673,7 @@ describeAce("Ace's chat", (use, ace) => {
 		ace().play([{ tool: "bash", id: "count", args: { command: "for each in 1 2 3 4 5 6 7 8 9; do echo $each; sleep 0.4; done" } }]);
 		await send(page, "count");
 		await outputs(2);
-		await redrawn(page);
+		expect(await redrawn(page)).toBe(true);
 		await outputs(5);
 		expect(await redrawn(page)).toBe(false);
 		ace().reply(null);
@@ -700,7 +700,7 @@ describeAce("Ace's chat", (use, ace) => {
 			return time();
 		};
 		const first = await later("0:00");
-		await redrawn(page);
+		expect(await redrawn(page)).toBe(true);
 		expect([first, await later(first)]).toEqual([expect.stringMatching(/^0:0\d$/), expect.stringMatching(/^0:0\d$/)]);
 		expect(await redrawn(page)).toBe(false);
 		await page.tab.evaluate(`recognizer.onresult({ results: [[{ transcript: "at the worker" }]] })`);
