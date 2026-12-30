@@ -239,7 +239,7 @@ type Props =
 		onUpdate?: (view: EditorView) => void;
 		/** Called before internal key handling. Return true to consume the event. */
 		onKeyDown?: (view: EditorView, event: KeyboardEvent) => boolean;
-		/** Called on Enter (without Shift). Use for send. */
+		/** Called on a press of Enter (without Shift), not as it repeats. Use for send. */
 		onSubmit?: (view: EditorView) => void;
 		/** Called when the editor wants the parent to edit a link. */
 		onLink?: (anchor: { getBoundingClientRect: () => DOMRect }) => void;
@@ -335,8 +335,9 @@ function useEditor(
 			&& !touchOnly()
 		) {
 			e.preventDefault();
-			// The menu leaves Option+Enter alone, and a list that is open still comes before sending.
-			if (!editor?.pick()) onSubmit(v);
+			// The menu leaves Option+Enter alone, and a list that is open still comes before sending. Held, the
+			// key may have been pressed elsewhere, on what then gave this text the keyboard.
+			if (!editor?.pick() && !e.repeat) onSubmit(v);
 			return true;
 		}
 		return false;

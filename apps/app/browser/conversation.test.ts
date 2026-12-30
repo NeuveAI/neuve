@@ -518,6 +518,61 @@ describeAce("Ace's chat", (use, ace) => {
 		expect(await told(page)).toEqual(["Neuve replied", "Neuve needs your input", "Neuve needs your input", "Neuve replied", "Neuve needs your input", "Neuve needs permission: Asked to run a command", "Neuve stopped"]);
 	}));
 
+	test("on a short screen nothing moves under a press that answers a card or sends, though it moves the keyboard", use(async (page) => {
+		await page.tab.evaluate(`(() => {
+			globalThis.messageTop = () => [...document.querySelectorAll("[aria-label=Message]")].find((each) => each.checkVisibility()).getBoundingClientRect().top;
+			addEventListener("click", () => globalThis.clicked = messageTop(), true);
+		})()`);
+		/** Brings a button into view and notes where the message box is, as a press can move it before the page hears of the press. */
+		const shown = async (name: string) => {
+			await page.rest();
+			await page.wait(`${name} in view`, () => page.tab.evaluate<boolean>(`(() => {
+				const button = [...document.querySelectorAll("button")].find((each) => each.checkVisibility() && (each.ariaLabel ?? each.textContent) === "${name}");
+				button.scrollIntoView({ block: "nearest" });
+				const { x, y, width, height } = button.getBoundingClientRect();
+				return button.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+			})()`));
+			await page.tab.evaluate("void (globalThis.before = messageTop(), globalThis.clicked = undefined)");
+			return page.find("button", name);
+		};
+		/** How far the message box had moved when the press became a click. */
+		const moved = () => page.wait("a click", () => page.tab.evaluate<number[]>("clicked !== undefined && [clicked - before]"));
+		const args = { questions: [{ header: "Scope", question: "Which part?", options: [{ label: "One", description: "" }, { label: "Two", description: "" }], multiple: false }] };
+		await open(page, "other", "Answer 2");
+		ace().play([{ tool: "question", id: "first", args }, { tool: "bash", id: "command", args: { command: "git push origin main" } }, { tool: "question", id: "second", args }]);
+		await send(page, "go");
+		await page.find("button", "Skip");
+		await page.type("next");
+		await page.size(320, 360);
+		const skip = await shown("Skip");
+		await page.focuses("textbox", "Message");
+		await page.pressAt(skip.x, skip.y);
+		expect(await moved()).toEqual([0]);
+		await page.find("button", "Deny");
+		await page.press("textbox", "Message");
+		await page.touch();
+		await page.size(331, 667);
+		const deny = await shown("Deny");
+		await page.focuses("textbox", "Message");
+		await page.tap(deny);
+		expect(await moved()).toEqual([0]);
+		await page.gone("button", "Deny");
+		await page.find("button", "Submit answer");
+		await page.size(400, 360);
+		await page.focus("textbox", "Custom answer for Scope");
+		await page.type("Both");
+		const button = await shown("Send");
+		await page.focuses("textbox", "Custom answer for Scope");
+		await page.tap(button);
+		expect(await moved()).toEqual([0]);
+		await page.wait("an empty message box", () => page.tab.evaluate<boolean>("![...document.querySelectorAll('[aria-label=Message]')].some((each) => each.textContent.includes('next'))"));
+		await page.size(800);
+		await page.press("button", "Stop response");
+		await page.gone("button", "Submit answer");
+		// A window as narrow as a phone closes the sidebar for the next one too.
+		await page.tab.evaluate("localStorage.clear()");
+	}));
+
 	test("a reply that ended while the person was in another chat is not told when they come back", use(async (page) => {
 		await page.size(4000);
 		await open(page, "ended", "End missing");

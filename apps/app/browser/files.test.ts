@@ -121,6 +121,7 @@ describeAce("Files in the message box", (use, ace) => {
 		await page.gone("button", "Cancel edit");
 		await page.focuses("textbox", "Message");
 		expect(await held(page, "body")).toEqual([0]);
+		await page.type("waiting");
 		await page.hover("StaticText", " Question 2");
 		await page.press("button", "More");
 		await page.press("menuitem", "Edit");
@@ -130,6 +131,16 @@ describeAce("Files in the message box", (use, ace) => {
 		await page.find("StaticText", " Question 2!");
 		await page.gone("button", "Save edit");
 		await page.focuses("textbox", "Message");
+		// Held, Enter saves the edit and goes on repeating in the box behind it.
+		await page.hover("StaticText", " Question 2!");
+		await page.press("button", "More");
+		await page.press("menuitem", "Edit");
+		await page.find("button", "Save edit");
+		await page.type("!");
+		await page.hold("Enter", 0, () => page.focuses("textbox", "Message").then(() => page.gone("button", "Save edit")));
+		await page.find("StaticText", " Question 2!!");
+		await page.rest();
+		expect(await page.tab.evaluate<string>("document.activeElement.innerText.trim()")).toEndWith("waiting");
 	}));
 
 	test("a link dropped on the page is refused, and Ace stays in front", use(async (page) => {

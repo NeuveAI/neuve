@@ -466,9 +466,11 @@ export class Page {
 		for (const type of ["rawKeyDown", "keyUp"]) await this.tab.send("Input.dispatchKeyEvent", { type, modifiers, ...KEYS[name] });
 	}
 
-	/** Holds a key until it has repeated three times, then lifts it. */
-	async hold(name: keyof typeof KEYS, modifiers = 0): Promise<void> {
-		for (const autoRepeat of [false, true, true, true]) await this.tab.send("Input.dispatchKeyEvent", { type: "rawKeyDown", modifiers, autoRepeat, ...KEYS[name] });
+	/** Holds a key until it has repeated three times, then lifts it. `pressed` is waited for before the first repeat. */
+	async hold(name: keyof typeof KEYS, modifiers = 0, pressed?: () => Promise<unknown>): Promise<void> {
+		await this.tab.send("Input.dispatchKeyEvent", { type: "rawKeyDown", modifiers, ...KEYS[name] });
+		await pressed?.();
+		for (const autoRepeat of [true, true, true]) await this.tab.send("Input.dispatchKeyEvent", { type: "rawKeyDown", modifiers, autoRepeat, ...KEYS[name] });
 		await this.tab.send("Input.dispatchKeyEvent", { type: "keyUp", modifiers, ...KEYS[name] });
 	}
 
