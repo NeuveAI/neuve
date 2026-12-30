@@ -1131,7 +1131,7 @@ function ChatComposer(props: Props) {
 				picker={picker}
 				onFiles={attachable ? addFiles : undefined}
 			>
-				<AttachmentList attachments={curAttach} onRemove={removeAttach} onEmptied={focusText} />
+				<AttachmentList attachments={curAttach} onRemove={removeAttach} onDone={focusText} />
 				<Composer.Header open={toolbar}>
 					<ComposerToolbar disabled={{ attach: !attachable }} value={active} onAction={action} />
 				</Composer.Header>

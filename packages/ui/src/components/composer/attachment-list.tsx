@@ -1,3 +1,5 @@
+import { Avatar, AvatarFallback, AvatarImage } from "@ui-sdk/react/avatar";
+
 import { IconXMicro } from "../../icons";
 import { iconFor } from "../../lib/file-icon";
 import { Button } from "../../ui/button";
@@ -18,13 +20,13 @@ type Attachment = {
 };
 
 /**
- * The files waiting to be sent, each a chip that shows a picture or its kind's icon, its whole name, and a button that removes it.
- * Removing one with the keyboard moves focus to the next chip's button. `onEmptied` runs when that was the last.
+ * The files waiting to be sent, each a chip that shows its picture, or its kind's icon when there is none to show, its whole name, and a button that removes it.
+ * Removing one with a key moves focus to the next chip's button. `onDone` runs after a press, or when that was the last, to take the focus back.
  */
-function AttachmentList({ attachments, onRemove, onEmptied }: {
+function AttachmentList({ attachments, onRemove, onDone }: {
 	attachments: Attachment[];
 	onRemove: (id: string) => void;
-	onEmptied?: () => void;
+	onDone?: () => void;
 }) {
 	if (!attachments.length) return null;
 
@@ -34,9 +36,10 @@ function AttachmentList({ attachments, onRemove, onEmptied }: {
 				let Icon = iconFor(name);
 				return (
 					<li key={id} className="flex min-h-8 max-w-full items-center rounded-lg border border-edge text-xs font-medium">
-						{preview
-							? <img src={preview} alt="" className="size-7.5 shrink-0 rounded-[7px] object-cover touch:ml-1.5" />
-							: <Icon className="ml-2 size-3.5 shrink-0" aria-hidden />}
+						<Avatar className="relative shrink-0">
+							{preview && <AvatarImage src={preview} alt="" className="size-7.5 rounded-[7px] object-cover touch:ml-1.5" />}
+							<AvatarFallback aria-hidden><Icon className="ml-2 size-3.5" /></AvatarFallback>
+						</Avatar>
 						<span className="min-w-0 py-1 pl-2 [overflow-wrap:anywhere]">{name}</span>
 						<Button
 							variant="ghost"
@@ -44,12 +47,11 @@ function AttachmentList({ attachments, onRemove, onEmptied }: {
 							aria-label={`Remove ${name}`}
 							onClick={({ detail, currentTarget }) => {
 								let chip = currentTarget.closest("li")!;
-								let next = chip.nextElementSibling ?? chip.previousElementSibling;
-								onRemove(id);
 								// A key's click counts no presses.
-								if (detail) return;
+								let next = detail ? null : chip.nextElementSibling ?? chip.previousElementSibling;
+								onRemove(id);
 								if (next) next.querySelector("button")!.focus();
-								else onEmptied?.();
+								else onDone?.();
 							}}
 						>
 							<IconXMicro />

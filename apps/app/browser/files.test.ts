@@ -10,12 +10,15 @@ import { describeAce } from "./setup";
 
 /** A picture of the screen, as a Mac names it: the time at its end tells it from the next one. */
 const LONG = "Screenshot 2026-12-29 at 11.27.15 PM.png";
+/** One point of colour: the only picture here that is one, whatever the others are called. */
+const PICTURE = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
 
 describeAce("Files in the message box", (use, ace) => {
 	/** Drops these from the project, where `notes` is a folder that holds a file. */
 	const drop = async (page: Page, x: number, y: number, names = ["note.txt"]) => {
 		mkdirSync(join(ace().project, "notes"), { recursive: true });
 		for (const file of ["note.txt", LONG, "notes/inside.txt"]) writeFileSync(join(ace().project, file), "hello");
+		writeFileSync(join(ace().project, "picture.png"), PICTURE);
 		const files = names.map((name) => join(ace().project, name));
 		for (const type of ["dragEnter", "dragOver", "drop"])
 			await page.tab.send("Input.dispatchDragEvent", { type, x, y, data: { items: [], files, dragOperationsMask: 1 } });
@@ -59,11 +62,11 @@ describeAce("Files in the message box", (use, ace) => {
 		expect(await held(page)).toEqual([0, 0]);
 	}));
 
-	// Which file is which is only in its name, and a key that removes one leaves the keyboard with nothing under it.
-	test("on a phone's width each waiting file shows its whole name, and the keyboard removes one after another and ends in the text", use(async (page) => {
+	// Which file is which is only in its name, and removing one leaves the keyboard with nothing under it: a Space typed on another's button removes that too.
+	test("on a phone's width each waiting file shows its whole name, a press that removes one leads to the text, and the keyboard removes one after another and ends there", use(async (page) => {
 		await page.size(800, 320);
 		const { x, y } = await page.find("textbox", "Message");
-		await drop(page, x, y, ["note.txt", LONG]);
+		await drop(page, x, y, ["note.txt", LONG, "picture.png"]);
 		const cut = () => page.tab.evaluate<string[]>(`(() => {
 			const box = document.querySelector("[aria-label=Message]").closest("[data-slot=file-input-dropzone]").getBoundingClientRect();
 			return ["note.txt", ${JSON.stringify(LONG)}].filter((name) => {
@@ -73,6 +76,11 @@ describeAce("Files in the message box", (use, ace) => {
 			});
 		})()`);
 		expect(await cut()).toEqual([]);
+		// A picture the browser can't show has its file's icon.
+		await page.wait("an icon, an icon and a picture", () => page.tab.evaluate<boolean>(`[...document.querySelectorAll("[aria-label=Attachments] li")]
+			.map((chip) => chip.querySelector("svg:not(button *)") ? "icon" : chip.querySelector("img").clientWidth > 20 ? "picture" : "nothing").join() === "icon,icon,picture"`));
+		await page.press("button", "Remove picture.png");
+		await page.focuses("textbox", "Message");
 		await page.focus("button", "Remove note.txt");
 		await page.key("Space");
 		await page.focuses("button", `Remove ${LONG}`);
