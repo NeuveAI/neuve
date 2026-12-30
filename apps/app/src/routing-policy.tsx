@@ -522,8 +522,7 @@ export function PolicyEditor({ view, onView, disabled, override, live }: {
 				>
 					<RouteSelect
 						label="Default model"
-						className="w-60 max-w-full touch:w-72"
-						empty={policy.enabled && policy.automatic.length ? "None, Automatic models decide" : "Host default"}
+						empty={policy.enabled && policy.automatic.length ? "None" : "Host default"}
 						models={models}
 						policy={policy}
 						disabled={locked}

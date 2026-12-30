@@ -89,8 +89,6 @@ export class Page {
 		});
 		await page.motion("no-preference");
 		await page.size(800);
-		// What an earlier page kept, such as a sidebar that a narrow window closed.
-		await tab.send("Storage.clearDataForOrigin", { origin: new URL(url).origin, storageTypes: "local_storage" });
 		await tab.navigate(url);
 		await page.press("link", "Channels");
 		await page.press("button", "Channel short");

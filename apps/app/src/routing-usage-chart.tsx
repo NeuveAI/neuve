@@ -16,7 +16,8 @@ type Bars = ReturnType<typeof daily>;
  * space the chart keeps for it, so it covers no control, and is scrolled into view once. A panel too
  * short to show the plot and that space together keeps it in view over the plot, never above the plot
  * while it fits there. A detail over the plot lets the pointer through to the days beneath, and one
- * taller than the panel scrolls.
+ * taller than the panel scrolls. A title that stays over the panel's top takes its scroll padding, which
+ * no detail covers.
  */
 function placeDetails(detail: HTMLDivElement | null, pinned: boolean) {
 	const plot = detail?.parentElement;
@@ -27,7 +28,7 @@ function placeDetails(detail: HTMLDivElement | null, pinned: boolean) {
 	const place = () => {
 		const bounds = frame.getBoundingClientRect();
 		const bar = plot.getBoundingClientRect();
-		const top = Math.max(0, bounds.top);
+		const top = Math.max(0, bounds.top + (parseFloat(getComputedStyle(frame).scrollPaddingTop) || 0));
 		const bottom = Math.min(window.innerHeight, bounds.bottom);
 		const room = Math.max(0, bottom - top);
 		const height = Math.min(detail.scrollHeight, room);
@@ -43,7 +44,7 @@ function placeDetails(detail: HTMLDivElement | null, pinned: boolean) {
 		detail.style.top = `${y - bar.top}px`;
 		detail.style.bottom = "auto";
 		detail.style.pointerEvents = y + height > bar.top && y < bar.bottom && detail.scrollHeight <= room ? "none" : "";
-		detail.style.visibility = !kept && (bar.bottom <= bounds.top || bar.top >= bounds.bottom) ? "hidden" : "";
+		detail.style.visibility = !kept && (bar.bottom <= top || bar.top >= bounds.bottom) ? "hidden" : "";
 		return kept;
 	};
 	if (place()) detail.scrollIntoView({ block: "nearest" });

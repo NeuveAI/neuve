@@ -52,6 +52,15 @@ const openSettings = async (page: Page, section?: string) => {
 	if (section) await page.press("button", section);
 };
 
+/** Runs a case in a narrow window, then clears what Ace kept of it, such as a closed sidebar, also when the case fails. */
+const narrow = (body: (page: Page) => Promise<void>) => async (page: Page) => {
+	try {
+		await body(page);
+	} finally {
+		await page.tab.evaluate("localStorage.clear()");
+	}
+};
+
 /** What in a dialog holds more than its width shows, apart from text cut on purpose and fields, which scroll their own text. */
 const wide = (page: Page) =>
 	page.tab.evaluate<string[]>(`[...document.querySelectorAll("[role=dialog], [role=dialog] *")].filter((each) => {
@@ -271,7 +280,7 @@ describeAce("Ace's choices and questions", (use) => {
 		await page.find("button", "Channel other");
 	}));
 
-	test("every section of Settings fits a narrow phone with large text", use(async (page) => {
+	test("every section of Settings fits a narrow phone with large text", use(narrow(async (page) => {
 		await page.touch();
 		await page.size(800, 320);
 		await intercept(page, { routing: ROUTING, "routing-usage": { rows: [], gaps: [] } });
@@ -290,9 +299,9 @@ describeAce("Ace's choices and questions", (use) => {
 				expect({ section, tab, wide: await wide(page) }).toEqual({ section, tab, wide: [] });
 			}
 		}
-	}));
+	})));
 
-	test("a finger reaches every section of Settings on a short phone, upright or sideways, and Tab brings the list back", use(async (page) => {
+	test("a finger reaches every section of Settings on a short phone, upright or sideways, and Tab brings the list back", use(narrow(async (page) => {
 		await page.touch();
 		for (const [height, width] of [[390, 844], [568, 320]] as const) {
 			await page.size(height, width);
@@ -300,33 +309,72 @@ describeAce("Ace's choices and questions", (use) => {
 			if (width < height) await largeText(page);
 			await page.rest();
 			const { y, bottom } = await page.tab.evaluate<{ y: number; bottom: number }>(`document.querySelector("[role=dialog]").getBoundingClientRect().toJSON()`);
-			const pan = async (x: number, yDistance: number) => {
-				await page.tab.send("Input.synthesizeScrollGesture", { x, y: y + 200, yDistance, gestureSourceType: "touch" });
+			/** Drags a finger from the dialog's bottom to its top, and holds it there so that nothing glides on. */
+			const pan = async (x: number) => {
+				const touch = (type: string, ...at: number[]) => page.tab.send("Input.dispatchTouchEvent", { type, touchPoints: at.map((y) => ({ x, y })) });
+				const from = bottom - 20, by = (from - y - 20) / 10;
+				await touch("touchStart", from);
+				for (let move = 1; move <= 10; move++) await touch("touchMove", from - move * by);
+				await Bun.sleep(100);
+				await touch("touchMove", from - 10 * by);
+				await touch("touchEnd");
 				await page.rest();
 			};
+			const list = () => page.tab.evaluate<string>(`(() => {
+				let box = document.querySelector("nav[aria-label='Settings sections']");
+				while (!/auto|scroll/.test(getComputedStyle(box).overflowY)) box = box.parentElement;
+				return "the list at " + box.scrollTop + " of " + (box.scrollHeight - box.clientHeight) + ", " + box.clientHeight + " high";
+			})()`);
 			for (const section of await sectionNames(page)) {
-				if ((await page.find("button", section)).bottom > bottom) await pan(100, -200);
+				if ((await page.find("button", section)).bottom > bottom) await pan(100);
 				await page.tap(await page.find("button", section));
-				await page.wait(`${section} shown at ${width}`, () => page.tab.evaluate<boolean>(`document.querySelector("[role=dialog] header h2").textContent === ${JSON.stringify(section)}`));
+				await page.wait(`${section} shown at ${width}, ${await list()}`, () => page.tab.evaluate<boolean>(`document.querySelector("[role=dialog] header h2").textContent === ${JSON.stringify(section)}`));
 			}
 			await page.tap(await page.find("button", "General"));
 			if (width < height) {
-				await pan(160, -400);
+				await pan(160);
 				// The list has left with the scroll, so the section has the room.
-				expect((await page.find("button", "Host")).bottom).toBeLessThan(y);
+				expect((await page.find("button", "Host")).bottom, await list()).toBeLessThan(y);
 				await page.focus("button", "Close");
 				await page.key("Tab");
 				await page.focuses("button", "General");
 				await page.rest();
-				const general = await page.find("button", "General");
-				expect(2 * general.y - general.bottom).toBeGreaterThan(y);
+				expect((await page.find("button", "General")).top).toBeGreaterThanOrEqual((await page.find("heading", "Settings")).bottom);
 			}
 			await page.tap(await page.find("button", "Close"));
 			await page.gone("dialog", "Settings");
 		}
-	}));
+	})));
 
-	test("a dialog's header leaves Close its room on a narrow phone with large text, and nothing runs past the edge", use(async (page) => {
+	test("a day's detail in the usage chart leaves the title of Settings clear on a narrow phone", use(narrow(async (page) => {
+		await page.size(568, 320);
+		const rows = Array.from({ length: 150 }, (_, at) => {
+			const model = { provider: "claude-code", modelId: `made-up-${at % 5}` };
+			return { at: new Date(Date.now() - Math.floor(at / 5) * 86_400_000).toISOString(), calls: 1, workspace: "made-up", work: "chat", label: "made-up", model, input: 1000, output: 100, cacheRead: 0, cacheWrite: 0, costUsd: null, pricing: "unknown", decision: { model, reason: "Made up.", task: { purpose: "chat", complexity: "unknown" }, source: "default", excluded: [], policyVersion: "v1" } };
+		});
+		await intercept(page, { routing: ROUTING, "routing-usage": { rows, gaps: [] } });
+		await openSettings(page, "Usage & routing");
+		const { bottom } = await page.find("heading", "Settings");
+		/** Scrolls the plot to this far under the title and points at it, and answers where the detail is. */
+		const point = async (room: number) => {
+			const by = (await page.find("slider", "Tokens per day")).top - bottom - room;
+			await page.tab.evaluate(`(() => {
+				let box = document.querySelector("[role=slider]");
+				while (!/auto|scroll/.test(getComputedStyle(box).overflowY)) box = box.parentElement;
+				box.scrollTop += ${by};
+			})()`);
+			await page.rest();
+			expect((await page.find("slider", "Tokens per day")).top - bottom).toBeCloseTo(room, 0);
+			await page.hover("slider", "Tokens per day");
+			await page.rest();
+			return page.wait("the day's detail", () => page.tab.evaluate<{ top: number; height: number } | undefined>(`document.querySelector("[role=slider] time")?.parentElement.parentElement.getBoundingClientRect().toJSON()`));
+		};
+		const { height } = await point(200);
+		// Above the plot the detail now has room only over the title.
+		expect((await point(height - 20)).top).toBeGreaterThanOrEqual(bottom);
+	})));
+
+	test("a dialog's header leaves Close its room on a narrow phone with large text, and nothing runs past the edge", use(narrow(async (page) => {
 		await page.touch();
 		await page.size(800, 320);
 		await largeText(page);
@@ -347,9 +395,9 @@ describeAce("Ace's choices and questions", (use) => {
 			await page.key("Escape");
 			await page.gone("dialog", name);
 		}
-	}));
+	})));
 
-	test("Permissions keeps Cancel and Save in view on a phone, and the line being written above them", use(async (page) => {
+	test("Permissions keeps Cancel and Save in view on a phone, and the line being written above them", use(narrow(async (page) => {
 		await page.touch();
 		await page.size(640, 320);
 		await page.press("button", "Permissions: Default");
@@ -370,5 +418,5 @@ describeAce("Ace's choices and questions", (use) => {
 			};
 		})()`);
 		expect(line).toBeLessThanOrEqual(bar);
-	}));
+	})));
 });
