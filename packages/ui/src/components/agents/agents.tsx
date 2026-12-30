@@ -34,8 +34,8 @@ export const AGENT_STATE_ICONS: Record<AgentLineView["state"] | "not run", [Icon
 	"not run": [IconCircleDashed, "text-muted-foreground"],
 };
 
-/** A subagent's `done` is the answer its call returned, so it keeps the success tone. None is ever held, so one in the queue takes that shape, and only one not run is dashed. */
-export const SUBAGENT_STATE_ICONS = { ...AGENT_STATE_ICONS, queued: AGENT_STATE_ICONS.held, done: [IconCircleCheck, "text-success"] } satisfies typeof AGENT_STATE_ICONS;
+/** A subagent's `done` is the answer its call returned, so it keeps the success tone. */
+export const SUBAGENT_STATE_ICONS = { ...AGENT_STATE_ICONS, done: [IconCircleCheck, "text-success"] } satisfies typeof AGENT_STATE_ICONS;
 
 /** A state's icon and its word, which a `plain` line only reads out. */
 function AgentState({ state, plain }: { state: AgentLineView["state"]; plain?: boolean }) {

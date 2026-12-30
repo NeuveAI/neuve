@@ -20,7 +20,6 @@ export function row(
 	online: SidebarRow["online"],
 	attention?: Attention,
 ): SidebarRow {
-	const outcome = attention?.mark;
 	const { waiting, failed } = wants(channel, attention);
 	const { plans } = channel;
 	const place = placement(channel);
@@ -56,7 +55,7 @@ export function row(
 		...(plans?.ready || plans?.humanRequired
 			? { plans: { ready: !!plans.ready, humanRequired: plans.humanRequired ?? 0 } }
 			: {}),
-		unreadCount: outcome === "done" || outcome === "message" ? 1 : 0,
+		unreadCount: attention?.unread ? 1 : 0,
 		waiting,
 		failed,
 		mentionCount: attention?.mentions || 0,

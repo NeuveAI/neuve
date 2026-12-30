@@ -275,7 +275,8 @@ describeAce("Ace's layers", (use, ace) => {
 				...channels.map((channel) => channel.name === "other" ? { ...channel, ...other } : channel),
 				made("made-both", needy),
 				made("made-while-working", { busy: true, mentions: { owner: 12 }, said: { at, author: "teammate" } }),
-				made("made-offline", { state: "offline", ran: { ...failed, outcome: "question" } }),
+				made("made-failed-and-unread", { ran: failed, said: { at, author: "teammate" } }),
+				made("made-offline", { state: "offline", ran: { ...failed, outcome: "question" }, said: { at, author: "teammate" } }),
 				made("made-stopped-in-the-cloud", { ...cloud, mentions: { owner: 1 }, plans: { ready: true } }),
 				made("made-starting", { ...cloud, computing: "starting" }),
 				made("made-stopping", { ...cloud, computing: "stopping" }),
@@ -288,6 +289,7 @@ describeAce("Ace's layers", (use, ace) => {
 			end: [...row.querySelector("[data-row-end]").childNodes].map(({ textContent }) => textContent),
 			says: row.getAttribute("aria-description"),
 		}]).sort())`);
+		const bold = (place: "aside" | "main") => page.tab.evaluate<string[]>(`[...document.querySelectorAll("${place} button[aria-label*='hannel made-']")].filter((row) => getComputedStyle(row.querySelector("[data-row-line]").firstElementChild).fontWeight > getComputedStyle(row).fontWeight).map((row) => row.ariaLabel).sort()`);
 		await page.find("button", "Channel made-both");
 		const { ["Channel other"]: open, ...listed } = await rows("aside");
 		// The open channel leaves out what only asks the person to open it.
@@ -302,8 +304,9 @@ describeAce("Ace's layers", (use, ace) => {
 				end: ["2"],
 				says: "Waiting on you. A run you started failed. 3 units need a person. 2 direct mentions.",
 			},
-			"Channel made-offline": { lines: ["Waiting on you"], end: ["Offline"], says: `Offline: ${channels[0]!.host} is unreachable. Waiting on you.` },
 			// The spinner and the dot of an unread channel have no text.
+			"Channel made-failed-and-unread": { lines: ["A run you started failed"], end: [""], says: "A run you started failed. Unread." },
+			"Channel made-offline": { lines: ["Waiting on you"], end: ["Offline", ""], says: `Offline: ${channels[0]!.host} is unreachable. Waiting on you. Unread.` },
 			"Channel made-while-working": { lines: [], end: ["", "12", ""], says: "Working. 12 direct mentions. Unread." },
 			"Cloud channel made-stopped-in-the-cloud": {
 				lines: ["Pull request ready to merge"],
@@ -313,6 +316,8 @@ describeAce("Ace's layers", (use, ace) => {
 			"Cloud channel made-starting": { lines: [], end: ["Starting"], says: "Starting its cloud workspace." },
 			"Cloud channel made-stopping": { lines: [], end: ["Stopping"], says: "Stopping its cloud workspace." },
 		});
+		const news = ["Channel made-both", "Channel made-failed-and-unread", "Channel made-offline", "Channel made-while-working", "Cloud channel made-stopped-in-the-cloud"];
+		expect(await bold("aside")).toEqual(news);
 		await page.focus("button", "Channel made-both");
 		await page.key("Tab");
 		await page.key("Tab", SHIFT);
@@ -331,6 +336,7 @@ describeAce("Ace's layers", (use, ace) => {
 		await page.press("link", "Dashboard");
 		await page.find("button", "New channel");
 		expect(await rows("main")).toEqual(listed);
+		expect(await bold("main")).toEqual(news);
 		// A row there is as wide as the page, and its card would lie over what it repeats.
 		await page.hover("button", "Channel made-offline");
 		await page.wait("why it is offline", async () => (await card()) === `Offline: ${channels[0]!.host} is unreachable`);
