@@ -6,6 +6,7 @@ import {join} from "node:path";
 import {configure, bindConfiguredCatalog} from "../src/host-config";
 import {configureRuntime} from "../src/runtime-hooks";
 import {dispatchGateway} from "../src/gateway-extensions";
+import {parseHostFrame} from "../src/host-frame";
 import * as catalog from "../src/catalog";
 import {open as openLog} from "../src/log";
 import type {HostRequest} from "../src/protocol";
@@ -50,15 +51,30 @@ for (const [branch, prefix] of [["neuve/release", "neuve/release-2"], ["neuve/re
 }
 
 for (const configured of [false, true]) {
-	test(`GitHub cloud create returns native compute admission with provenance configured=${configured}`, async () => {
+	test(`GitHub cloud create passes creation items without opening a local worker with provenance configured=${configured}`, async () => {
 		const project = await setup(configured);
 		const record = {nativeCloud: true};
 		const calls: HostRequest[] = [];
 		const value = await dispatchGateway({user: "owner", local: true, peer: false}, {op: "create", project, cloud: true, items: [item]}, "cloud", async () => {throw new Error("cloud must not contact a local worker");}, async request => {calls.push(request); return record;});
 		expect(value).toBe(record);
-		expect(calls).toEqual([{op: "create", project, cloud: true}]);
+		expect(calls).toEqual([{op: "create", project, cloud: true, items: [item]}]);
 	});
 }
+
+test("the catalog keeps creation items for a reopened channel and its fork", async () => {
+	const project = await setup(false);
+	const record = catalog.create(project, undefined, "origin", undefined, [item]);
+	await bindConfiguredCatalog();
+	const reopened = catalog.read(record.id);
+	expect(reopened.items).toEqual([item]);
+	expect(catalog.fork(reopened, undefined).items).toEqual([item]);
+});
+
+test("the channel listing frame keeps creation items from a newer host and accepts listings without them", () => {
+	const listing = {id: "channel", host: "host", name: "work", owner: "owner", project: "/project", created: 1, state: "dormant"};
+	const channels = [{...listing, items: [item]}, {...listing, id: "older"}];
+	expect(parseHostFrame(JSON.stringify({channels}))).toEqual({channels});
+});
 
 test("plain Ace GitHub create has no worker extension or worktree prerequisite and the ask follows", async () => {
 	const project = await setup(false);

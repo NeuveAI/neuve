@@ -338,7 +338,9 @@ async function toLocal(auth: Auth, record: catalog.Listing): Promise<void> {
 		catalog.unlock(id);
 		throw stranded(error, `The channel is still on ${new URL(url).host}.`);
 	}
-	catalog.write({ ...catalog.read(id), hosted: undefined, moving: undefined, busy: false });
+	const current = catalog.read(id);
+	const plans = current.plans && { ...current.plans, drafts: undefined };
+	catalog.write({ ...current, hosted: undefined, moving: undefined, busy: false, plans });
 	catalog.unlock(id);
 }
 
