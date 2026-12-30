@@ -499,7 +499,8 @@ describeAce("Ace's chat", (use, ace) => {
 		await page.type("Both");
 		await page.rest();
 		expect(await page.tab.evaluate<number>(`(({ x, top, bottom }) => Array.from({ length: bottom - top }, (_, y) => document.elementFromPoint(x + 20, top + y)).filter((each) => each?.matches("${field}")).length)(document.querySelector("${field}").getBoundingClientRect())`)).toBeGreaterThan(20);
-		for (const _ of ["the question", "the card"]) await page.tab.send("Input.synthesizeScrollGesture", { x: 400, y: 80, yDistance: -300, speed: 1000, gestureSourceType: "touch" });
+		// A drag up on the card goes to its end, and one down on the message box then shows that end whole.
+		for (const [y, yDistance] of [[80, -300], [80, -300], [170, 300]]) await page.tab.send("Input.synthesizeScrollGesture", { x: 400, y, yDistance, speed: 1000, gestureSourceType: "touch" });
 		await page.rest();
 		await page.tap(await page.find("button", "Submit answer"));
 		await page.gone("button", "Submit answer");

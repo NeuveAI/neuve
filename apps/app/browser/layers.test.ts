@@ -1582,14 +1582,16 @@ describeAce("Ace's layers", (use, ace) => {
 		await page.rest();
 	}));
 
-	/** Makes the window a short phone's and shows the channel's first message, which has the least room above it. */
+	/** Opens Ace on a short phone and shows the channel's first message, which has the least room above it. */
 	const shortPhone = async (page: Page) => {
 		await page.size(400, 375);
+		await page.tab.send("Page.reload");
+		await page.text("Answer 2");
 		await page.rest();
 		await page.wheel(150, 100, -10_000);
 		await page.rest();
 		return {
-			message: { x: 150, y: 130 },
+			message: await page.find("StaticText", " Question 1"),
 			// The skin tones are the picker's last row, under the list that gives up its height.
 			fits: async () => inside(await page.find("button", "Dark skin tone"), 400),
 			reacted: (emoji: string) =>
@@ -1614,6 +1616,8 @@ describeAce("Ace's layers", (use, ace) => {
 
 	// The menu gives focus back to its button as the picker opens, which must not close the picker.
 	test("the reaction picker stays inside a short phone's window and reacts by touch", use(async (page) => {
+		// Controls grow for a finger, so the page is a touch screen's before anything is looked for.
+		await page.touch();
 		const { message, fits, reacted } = await shortPhone(page);
 		await page.tap(message);
 		await page.tap(await page.find("button", "More"));
