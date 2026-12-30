@@ -812,18 +812,18 @@ test("live_canvas gives agents the visual, suggestion and Start guidance in the 
 	expect(tool?.description).toBe([
 		"Use a live canvas over prose or HTML to show visuals, try behaviours, or build and explore interfaces. Use it when people want to see or try values before choosing. Not for code questions or project changes. Create with title, source and state. People and agents edit shared values. A person's edit sends no chat message. Read by id before answering about a canvas or suggesting. Edit with id, change.text and change.ops. In preview(), change() and change.ops, write to the paths of the fields that changed. Replace with id, version from a read, source and change.text. Reply with canvas title and model assumptions.",
 		"When asked what to choose on a canvas, use change.suggest: true. The person chooses Keep or Put back. Suggest values in records keyed by id.",
-		"Call start(text) in a button's click handler to show the exact words in Ace. A person presses Start to send them.",
+		"Call start(text) in a button's click handler, in the same turn as any change(). A later call from a timer or after a request can offer words for a refused edit. Ace shows the exact words for the person to send with Start.",
 	].join("\n"));
 	expect(tool?.parameters).toHaveProperty(
 		"properties.change.properties.text.description",
 		"Past-tense edit with new values. For suggestions, name each field and its proposed value.",
 	);
 	expect(tool?.parameters).toHaveProperty("properties.source.description", expect.stringContaining(
-		"Ace controls outside named parts use their own names. Give other targets plain `data-part` names. Keep part names unique.",
+		"Use unique plain `data-part` names. Ace controls outside a named part default to `label`, `aria-label`, then child text. Give repeated controls distinct `data-part` names.",
 	));
 	expect(tool?.parameters).toHaveProperty(
 		"properties.change.properties.part.description",
-		"A displayed data-part or an Ace control's name to point at.",
+		"A `data-part` set by the canvas or an Ace control's own name outside a named part.",
 	);
 });
 
