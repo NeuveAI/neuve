@@ -16,7 +16,7 @@ import {
 } from "@earendil-works/pi-durable";
 import { z } from "zod";
 
-import type { Delivery, ModelRef } from "./protocol";
+import { SUBAGENT_REQUEST_PREFIX, type Delivery, type ModelRef } from "./protocol";
 import type { Channel } from "./channel";
 import { channelNameFromPrefix, MetadataExtension } from "./metadata";
 import { PendingModelDoc } from "./model-settings";
@@ -35,8 +35,6 @@ const subagentArguments = toolArguments("subagent", z.strictObject({
 	task: z.string().describe("What the subagent should do"),
 	model: SubagentModel.optional(),
 }), { model: "a model in provider/model-id form named by the owner's latest message, or omit model to use the channel's selection" }, { coerce: true });
-
-export const SUBAGENT_REQUEST_PREFIX = "subagent:";
 
 /**
  * A subagent works in a child chat owned by this tool call's task, so stopping or killing the parent

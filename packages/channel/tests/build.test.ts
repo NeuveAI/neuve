@@ -693,16 +693,19 @@ test("approval steers a live implementer and a later plan starts a new one after
 	expect(run.worktrees).toHaveLength(2);
 });
 
-// A forged host request could look identical to a brief or claim a revision's retry key.
-test("direct channel routes refuse client use of build request IDs", async () => {
+// Direct channel routes also check request IDs when the parser is bypassed.
+test("direct channel routes refuse reserved client request IDs", async () => {
 	const run = await setup();
-	const requests: Request[] = [
-		{ op: "say", author: OWNER, text: "Brief", requestId: "neuve.build:forged" },
-		{ op: "ask", author: OWNER, text: "Brief", requestId: "neuve.build:forged" },
-		{ op: "plan-comments-send", author: OWNER, plan: "plan", requestId: "neuve.build:forged" },
-	];
+	const requests = [
+		{ op: "say", author: OWNER, text: "Brief" },
+		{ op: "ask", author: OWNER, text: "Brief" },
+		{ op: "plan-comments-send", author: OWNER, plan: "plan" },
+	] as const;
 	for (const request of requests) {
-		await expect(run.fixture.channel.handle(request, () => {})).rejects.toThrow("The neuve.build: request-ID namespace is reserved for the host.");
+		for (const prefix of ["neuve.build:", "subagent:"]) {
+			await expect(run.fixture.channel.handle({ ...request, requestId: `${prefix}1` }, () => {}))
+				.rejects.toThrow(`The ${prefix} request-ID namespace is reserved for the host.`);
+		}
 	}
 });
 

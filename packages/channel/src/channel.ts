@@ -56,7 +56,7 @@ import { type ExecutionEnv, FileError, getOrThrow } from "@earendil-works/pi-dur
 import { FileReadError, readThrough } from "./workspace";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
 
-import { type Directory, messaging, subagent, SUBAGENT_REQUEST_PREFIX } from "./agents";
+import { type Directory, messaging, subagent } from "./agents";
 import { type Browser, browser } from "./browser";
 import { Builds, BuildsDoc, buildSummary, buildTools, isMentionSubmission, isWorkMessageSubmission, MentionStopping, waitForBrief, workLog, type BuildHost, type BuildsState, type Mention } from "./build";
 import {
@@ -131,7 +131,7 @@ import type {
 	QueuedMessage,
 	Said,
 } from "./protocol";
-import { buildId, ChannelRefusal, MENTION, reservedBuildRequestId, reservedPlanRequestId, reservedReviewRequestId, ReviewFeedDefinition, STORAGE_TOOL } from "./protocol";
+import { buildId, ChannelRefusal, MENTION, reservedBuildRequestId, reservedPlanRequestId, reservedReviewRequestId, reservedSubagentRequestId, ReviewFeedDefinition, STORAGE_TOOL } from "./protocol";
 import { queue, withdrawn } from "./queue";
 import * as room from "./room";
 import { exportSeed, importSeed, type Seed } from "./seed";
@@ -592,7 +592,7 @@ export class Channel {
 				const submission = change.value;
 				const workMessage = isWorkMessageSubmission(submission);
 				const mention = isMentionSubmission(submission);
-				const subagentTask = submission.type === "input" && submission.requestId?.startsWith(SUBAGENT_REQUEST_PREFIX);
+				const subagentTask = submission.type === "input" && reservedSubagentRequestId(submission.requestId);
 				if (workMessage) handoffs.buildSteer(submission);
 				if (submission.entry !== undefined && (workMessage || mention || subagentTask || channel.#builds.isBrief(submission))) {
 					unannouncedEntries.add(submission.entry);
@@ -1608,6 +1608,7 @@ export class Channel {
 		if (reservedReviewRequestId(requestId)) throw new Error("The neuve.review: request-ID namespace is reserved for the host");
 		if (reservedBuildRequestId(requestId)) throw new Error("The neuve.build: request-ID namespace is reserved for the host.");
 		if (reservedPlanRequestId(requestId)) throw new Error("The neuve.plan:enter: request-ID namespace is reserved for the host.");
+		if (reservedSubagentRequestId(requestId)) throw new Error("The subagent: request-ID namespace is reserved for the host.");
 	}
 
 	async #admitted<T>(id: ChatId | undefined, admit: (settled: Promise<T>) => Promise<T>): Promise<T> {
