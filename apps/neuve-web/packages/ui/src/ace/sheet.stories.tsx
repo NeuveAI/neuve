@@ -22,7 +22,11 @@ import { RowMenu } from "../../../../../../packages/ui/src/components/session-it
 import {
   Button,
   buttonVariants,
+  Checkbox,
+  ChoiceCards,
   CommandPalette,
+  ConfirmDialog,
+  CopyField,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -30,10 +34,15 @@ import {
   Input,
   Layout,
   type LayoutEdge,
+  OPTION,
+  Segmented,
+  Select,
   SessionDetailsView,
   Spinner,
+  Textarea,
   ThemeProvider,
 } from "../../../../../../packages/ui/src/index"
+import { useLocalAtom } from "../../../../../../packages/ui/src/hooks/use-local-atom"
 import { Waveform } from "../../../../../../packages/ui/src/ui/waveform"
 
 type RowMenuData = Parameters<typeof RowMenu>[0]["data"]
@@ -163,6 +172,129 @@ export const Buttons: Story = {
 }
 
 export const ButtonsDark: Story = { ...Buttons, globals: { theme: "dark" } }
+
+const PLACES = [
+  {
+    value: "here",
+    title: "This Mac",
+    detail: "Nothing to deploy. Pauses while this Mac is offline.",
+  },
+  { value: "server", title: "A machine that stays on" },
+]
+const THEMES = [
+  { value: "system", label: "System" },
+  { value: "light", label: "Light" },
+  { value: "dark", label: "Dark" },
+]
+
+/** One choice among a few: short names side by side, and cards where each needs a sentence. */
+export const Choices: Story = {
+  render: function Chosen() {
+    const [theme, setTheme] = useLocalAtom<string>(() => "light")
+    const [place, setPlace] = useLocalAtom<string>(() => "here")
+    return (
+      <div className="flex max-w-sm flex-col items-start gap-6">
+        <Segmented
+          aria-label="Theme"
+          value={theme}
+          options={THEMES}
+          onValueChange={setTheme}
+        />
+        <ChoiceCards
+          label="Where it runs"
+          value={place}
+          choices={PLACES}
+          onValueChange={setPlace}
+        />
+        <ChoiceCards
+          label="Where it runs, while it can't change"
+          value="here"
+          choices={PLACES}
+          disabled
+          onValueChange={() => {}}
+        />
+      </div>
+    )
+  },
+}
+
+export const ChoicesDark: Story = { ...Choices, globals: { theme: "dark" } }
+
+/** The browser's own controls in Ace's look: at rest, refused, and unavailable. */
+export const Controls: Story = {
+  render: () => (
+    <div className="grid max-w-xl grid-cols-3 items-start gap-4">
+      {[
+        { state: "at rest" },
+        { state: "refused", "aria-invalid": true },
+        { state: "unavailable", disabled: true },
+      ].map(({ state, ...props }) => (
+        <div key={state} className="flex flex-col gap-3">
+          <Input
+            aria-label={`Field, ${state}`}
+            defaultValue="neuve"
+            {...props}
+          />
+          <Select aria-label={`Select, ${state}`} {...props}>
+            <option>Automatic</option>
+          </Select>
+          <Textarea
+            aria-label={`Text area, ${state}`}
+            defaultValue={"git status *\nbun test *"}
+            {...props}
+          />
+          <label className={OPTION}>
+            <Checkbox className="mt-0.5" defaultChecked {...props} /> A row to
+            tick, {state}
+          </label>
+        </div>
+      ))}
+    </div>
+  ),
+}
+
+export const ControlsDark: Story = { ...Controls, globals: { theme: "dark" } }
+
+/** Values to take elsewhere: one shown whole, and what stands in for a secret. */
+export const Copying: Story = {
+  render: () => (
+    <div className="flex w-72 flex-col gap-3">
+      <CopyField value="https://studio-of-ana.tailnet-example.ts.test" />
+      <CopyField value="made-up" shown={"•".repeat(12)} name="Copy secret" />
+    </div>
+  ),
+}
+
+export const CopyingDark: Story = { ...Copying, globals: { theme: "dark" } }
+
+/** What Ace asks before an action that can't be undone. */
+export const Question: Story = {
+  render: () => (
+    <ConfirmDialog
+      title="Delete #checkout?"
+      description="This permanently removes the channel's messages, runs, chats, and tool results."
+      action="Delete channel"
+      variant="destructive"
+      onCancel={() => {}}
+    />
+  ),
+}
+
+export const QuestionDark: Story = { ...Question, globals: { theme: "dark" } }
+
+/** The same question while its action runs. */
+export const QuestionBusy: Story = {
+  render: () => (
+    <ConfirmDialog
+      title="Delete #checkout?"
+      description="This permanently removes the channel's messages, runs, chats, and tool results."
+      action="Delete channel"
+      variant="destructive"
+      busy="Deleting…"
+      onCancel={() => {}}
+    />
+  ),
+}
 
 /** The one mark for what the keyboard is on. */
 export const Focus: Story = {
@@ -303,11 +435,15 @@ const reaches = async (parts: () => Iterable<HTMLElement>) => {
     await expect(part.offsetHeight).toBeGreaterThanOrEqual(44)
 }
 
-/** A field and a menu's rows as a finger meets them. */
+/** Fields, a row to tick and a menu's rows as a finger meets them. */
 export const Touch: Story = {
   render: () => (
     <div className="flex flex-col gap-4">
       <Input aria-label="Field" />
+      <Select aria-label="Select" />
+      <label className={OPTION}>
+        <Checkbox /> Tick
+      </label>
       <DropdownMenu defaultOpen>
         <DropdownMenuTrigger>Menu</DropdownMenuTrigger>
         <DropdownMenuContent>
@@ -317,7 +453,11 @@ export const Touch: Story = {
     </div>
   ),
   play: async () => {
-    await reaches(() => [screen.getByLabelText("Field")])
+    await reaches(() => [
+      screen.getByLabelText("Field"),
+      screen.getByLabelText("Select"),
+      screen.getByText("Tick"),
+    ])
     await reaches(() => screen.getAllByRole("menuitem"))
   },
 }
@@ -368,9 +508,7 @@ export const TouchPalette: Story = {
 
 /** The rename field as a finger meets it. */
 export const TouchRename: Story = {
-  render: () => (
-    <Rename name="port" onSave={() => {}} onCancel={() => {}} />
-  ),
+  render: () => <Rename name="port" onSave={() => {}} onCancel={() => {}} />,
   play: async () => {
     await reaches(() => [screen.getByLabelText("Tab name")])
   },

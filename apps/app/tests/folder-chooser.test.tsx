@@ -150,7 +150,7 @@ const dialogs = () => [...document.querySelectorAll("[role=dialog]")].filter((va
 const settings = () => show(<ThemeProvider><Settings initialSection="general" onClose={() => {}} /></ThemeProvider>);
 
 const PROJECTS = "Choose projects folder…";
-const LANES = "Choose lanes folder…";
+const LANES = "Choose work lanes folder…";
 const USE = "Current: Use this folder";
 
 test("a browser asks the host for its system dialog, and only a chosen folder is saved", async () => {
@@ -271,9 +271,9 @@ test("a missing folder starts from home, and a host that can't list says why", a
 	expect(saves()).toEqual([]);
 });
 
-test("clearing Lanes folder still returns it to the default", async () => {
+test("clearing Work lanes folder still returns it to the default", async () => {
 	await settings();
-	await type(document.querySelector<HTMLInputElement>("input[aria-label='Lanes folder']")!, "");
+	await type(document.querySelector<HTMLInputElement>("input[aria-label='Work lanes folder']")!, "");
 	await click("Save");
 	expect(saves()).toEqual([{ op: "preferences", lanesFolder: "" }]);
 });

@@ -943,6 +943,7 @@ describeAce("Ace's layers", (use, ace) => {
 			await page.key("Space");
 			await page.rest();
 			expect(await isOn()).toBe(!to);
+			await page.text("Saving…");
 			await page.focuses("switch", "Linear");
 			expect(await page.tab.evaluate<number>("release()")).toBe(1);
 			await page.wait(`the switch ${to ? "on" : "off"}`, async () => (await isOn()) === to);
@@ -1107,22 +1108,30 @@ describeAce("Ace's layers", (use, ace) => {
 		await page.type("go");
 		await page.press("button", "Send");
 		await page.find("button", "Close toast");
-		await page.press("button", "Channel other", "right");
-		await page.press("menuitem", "Rename channel");
-		await page.find("dialog");
-		for (const width of [1280, 900, 375]) {
-			await page.size(HEIGHT, width);
+		for (const open of [
+			async () => {
+				await page.press("button", "Channel other", "right");
+				await page.press("menuitem", "Rename channel");
+			},
+			() => page.press("button", "Agent access"),
+		]) {
+			await open();
+			await page.find("dialog");
+			for (const width of [1280, 900, 375, 320]) {
+				await page.size(HEIGHT, width);
+				await page.rest();
+				expect(await page.tab.evaluate<number>(`document.querySelector("[role=dialog]").getBoundingClientRect().top - document.querySelector("[data-slot=toast]").getBoundingClientRect().bottom`)).toBeGreaterThan(0);
+			}
+			await page.key("Escape");
+			await page.gone("dialog");
+			await page.size(HEIGHT);
 			await page.rest();
-			expect(await page.tab.evaluate<number>(`document.querySelector("[role=dialog]").getBoundingClientRect().top - document.querySelector("[data-slot=toast]").getBoundingClientRect().bottom`)).toBeGreaterThan(0);
 		}
-		await page.key("Escape");
-		await page.gone("dialog");
 		await page.press("button", "Close toast");
 		await page.gone("button", "Close toast");
 		await page.press("textbox", "Message");
 		for (let letter = 0; letter < 2; letter++) await page.key("Backspace");
 		// Ace remembers for the tabs after it that so narrow a window closed the sidebar.
-		await page.size(HEIGHT);
 		await page.press("button", "Toggle channels sidebar");
 		await page.find("button", "Channel short");
 		await page.rest();

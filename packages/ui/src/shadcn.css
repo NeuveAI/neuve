@@ -240,8 +240,8 @@
 	}
 
 	/* What went wrong, and a value a person may need elsewhere, can be selected and copied. */
-	:is([role="alert"], dd),
-	:is([role="alert"], dd) * {
+	:is([role="alert"], [data-slot="value"], dd),
+	:is([role="alert"], [data-slot="value"], dd) * {
 		user-select: text;
 	}
 

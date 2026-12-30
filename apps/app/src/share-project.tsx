@@ -1,12 +1,12 @@
-import { useEffect } from "react";
+import { useEffect, useId } from "react";
 
 import { type Listing, type Person, type ProjectAccess, TEAM } from "@ace/host/protocol";
 import {
 	Button,
+	ConfirmDialog,
 	Dialog,
 	DialogContent,
 	DialogDescription,
-	DialogFooter,
 	DialogHeader,
 	DialogTitle,
 	Switch,
@@ -15,6 +15,7 @@ import {
 import { useLocalAtom } from "@ace/ui/local-atom";
 
 import { host } from "./host";
+import { Status } from "./settings-layout";
 
 /** Whether this host's owner can share `project`, which only direct access allows. */
 export function useCanShare(project: string | undefined, connected: boolean): boolean {
@@ -62,7 +63,9 @@ type Props = {
 export function ShareProject({ project, name, user, channels, onClose }: Props) {
 	const [access, setAccess] = useLocalAtom<ProjectAccess | undefined>(() => undefined);
 	const [pending, setPending] = useLocalAtom<{ person: string; name: string } | undefined>(() => undefined);
-	const [busy, setBusy] = useLocalAtom(() => false);
+	/** Whose access is being changed. */
+	const [busy, setBusy] = useLocalAtom(() => "");
+	const everyone = useId();
 
 	async function load() {
 		try {
@@ -80,17 +83,18 @@ export function ShareProject({ project, name, user, channels, onClose }: Props) 
 	}, [project]);
 
 	async function change(person: string, shared: boolean) {
-		setBusy(true);
+		setBusy(person);
 		try {
 			await host.request({ op: "project-share", project, person, shared });
-			setPending(undefined);
 			await load();
+			// Closes as the buttons come back on, so the one that asked can take the keyboard.
+			setPending(undefined);
 		} catch (error) {
 			toast.error(shared ? "Could not share the project" : "Could not unshare the project", {
 				description: (error as Error).message,
 			});
 		} finally {
-			setBusy(false);
+			setBusy("");
 		}
 	}
 
@@ -109,44 +113,6 @@ export function ShareProject({ project, name, user, channels, onClose }: Props) 
 		return names.length ? `, including ${list(names)},` : "";
 	}
 
-	if (pending) {
-		const team = pending.person === TEAM;
-		return (
-			<Dialog open onOpenChange={(next) => next || busy ? undefined : setPending(undefined)}>
-				<DialogContent className="gap-3 sm:max-w-96" showCloseButton={false}>
-					<DialogHeader>
-						<DialogTitle className="break-all">
-							Share {name} with {team ? "the whole team" : pending.name}?
-						</DialogTitle>
-						<DialogDescription>
-							{team ? "Everyone on the team" : pending.name} will see every channel in it
-							{exposed(pending.person)}{" "}
-							and any created later, and can post in them. Whether they can invoke a channel's agent
-							stays that channel's agent access setting.
-						</DialogDescription>
-					</DialogHeader>
-					<DialogFooter>
-						<Button
-							type="button"
-							variant="outline"
-							disabled={busy}
-							onClick={() => setPending(undefined)}
-						>
-							Cancel
-						</Button>
-						<Button
-							type="button"
-							disabled={busy}
-							onClick={() => void change(pending.person, true)}
-						>
-							{busy ? "Sharing…" : "Share"}
-						</Button>
-					</DialogFooter>
-				</DialogContent>
-			</Dialog>
-		);
-	}
-
 	return (
 		<Dialog open onOpenChange={(next) => next || busy ? undefined : onClose()}>
 			<DialogContent className="gap-4 sm:max-w-md">
@@ -160,24 +126,26 @@ export function ShareProject({ project, name, user, channels, onClose }: Props) 
 				{!access
 					? <p className="text-sm text-muted-foreground">Checking who can see it…</p>
 					: (
-						<div className="flex flex-col gap-3 text-sm">
+						<div className="flex min-w-0 flex-col gap-3 text-sm">
 							{!access.direct && (
 								<p className="text-muted-foreground">
 									Only people who can read it on GitHub, or whose folder it is, can share it.
 								</p>
 							)}
-							<label className="flex items-center justify-between gap-3">
-								<span>Everyone on the team</span>
+							<div className="flex items-center gap-3">
+								<label htmlFor={everyone} className="flex-1">Everyone on the team</label>
+								{busy === TEAM && <Status>Saving…</Status>}
 								<Switch
+									id={everyone}
 									checked={shared.has(TEAM)}
 									disabled={!access.direct}
-									readOnly={busy}
+									readOnly={!!busy}
 									onCheckedChange={(next) =>
 										next
 											? setPending({ person: TEAM, name: "the team" })
 											: void change(TEAM, false)}
 								/>
-							</label>
+							</div>
 							<ul className="flex flex-col gap-2">
 								{others.map((value) => {
 									const login = value.github || value.person;
@@ -197,7 +165,7 @@ export function ShareProject({ project, name, user, channels, onClose }: Props) 
 													type="button"
 													size="sm"
 													variant="outline"
-													disabled={busy}
+													disabled={!!busy}
 													onClick={() =>
 														value.via
 															? void change(value.person, false)
@@ -217,6 +185,25 @@ export function ShareProject({ project, name, user, channels, onClose }: Props) 
 							)}
 						</div>
 					)}
+				{/* Inside this dialog, so the keyboard returns to what asked, and then to what opened this. */}
+				{pending && (
+					<ConfirmDialog
+						className="sm:max-w-96"
+						title={`Share ${name} with ${pending.person === TEAM ? "the whole team" : pending.name}?`}
+						description={
+							<>
+								{pending.person === TEAM ? "Everyone on the team" : pending.name} will see every channel in it
+								{exposed(pending.person)}{" "}
+								and any created later, and can post in them. Whether they can invoke a channel's agent
+								stays that channel's agent access setting.
+							</>
+						}
+						action="Share"
+						busy={!!busy && "Sharing…"}
+						onConfirm={() => change(pending.person, true)}
+						onCancel={() => setPending(undefined)}
+					/>
+				)}
 			</DialogContent>
 		</Dialog>
 	);

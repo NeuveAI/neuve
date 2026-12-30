@@ -478,6 +478,11 @@ describeAce("Permission requests", (use, ace) => {
 		await page.touch();
 		await page.size(700, 320);
 		await requests(page);
+		// The filters keep to one line, which scrolls sideways.
+		expect(await page.tab.evaluate(`(() => {
+			const filters = document.querySelector("[role=radiogroup][aria-label='Permission requests']"), { scrollWidth, clientWidth } = filters.parentElement;
+			return { lines: new Set([...filters.querySelectorAll("[role=radio]")].map((each) => each.getBoundingClientRect().top)).size, scrolls: scrollWidth > clientWidth };
+		})()`)).toEqual({ lines: 1, scrolls: true });
 		expect(await page.missed("[role=tabpanel]:has([role=radiogroup])")).toEqual([]);
 		await page.press("button", "Deny");
 		await page.gone("button", "Deny");

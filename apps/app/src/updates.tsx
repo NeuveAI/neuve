@@ -73,18 +73,18 @@ const labels: Record<UpdateState["phase"], string> = {
 export function UpdateSettings() {
 	const update = useUpdates();
 	const [error, setError] = useLocalAtom<string | undefined>(() => undefined);
-	const [acting, setActing] = useLocalAtom(() => false);
+	const [acting, setActing] = useLocalAtom<UpdateAction["op"] | undefined>(() => undefined);
 
 	async function act(action: UpdateAction) {
 		if (!desktop) return;
-		setActing(true);
+		setActing(action.op);
 		setError(undefined);
 		try {
 			publish(await desktop.updates(action));
 		} catch (reason) {
 			setError((reason as Error).message);
 		} finally {
-			setActing(false);
+			setActing(undefined);
 		}
 	}
 
@@ -127,7 +127,7 @@ export function UpdateSettings() {
 							{update.canCancel && (
 								<Button
 									variant="ghost"
-									disabled={acting}
+									disabled={!!acting}
 									onClick={() => void act({ op: "cancel" })}
 								>
 									Cancel
@@ -135,20 +135,20 @@ export function UpdateSettings() {
 							)}
 							{update.needsRecovery
 								? (
-									<Button disabled={acting} onClick={() => void act({ op: "recover" })}>
+									<Button disabled={!!acting} onClick={() => void act({ op: "recover" })}>
 										Resume Neuve Helper
 									</Button>
 								)
 								: update.phase === "available"
 								? (
-									<Button disabled={acting} onClick={() => void act({ op: "install" })}>
+									<Button disabled={!!acting} onClick={() => void act({ op: "install" })}>
 										Install and Restart
 									</Button>
 								)
 								: (
 									<Button
 										variant="outline"
-										disabled={acting || !["idle", "error"].includes(update.phase)}
+										disabled={!!acting || !["idle", "error"].includes(update.phase)}
 										onClick={() => void act({ op: "check" })}
 									>
 										Check for Updates
@@ -161,12 +161,13 @@ export function UpdateSettings() {
 					<Row
 						id="automatic-updates-label"
 						label="Check automatically"
+						busy={acting === "automatic" && "Saving…"}
 					>
 						<Switch
 							aria-labelledby="automatic-updates-label"
 							checked={update.automatic}
 							disabled={update.needsRecovery}
-							readOnly={acting}
+							readOnly={!!acting}
 							onCheckedChange={(value) => void act({ op: "automatic", value })}
 						/>
 					</Row>
