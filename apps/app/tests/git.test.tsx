@@ -65,7 +65,9 @@ type State = {
 let git: ReturnType<typeof useGit>;
 let id = 0;
 let root: ReturnType<typeof createRoot>;
-const info = (busy: boolean, other = false) => ({ chats: [{ id: 1, busy }, { id: 2, busy: other }] }) as never;
+const lists: Record<string, object> = {};
+/** The same list while nothing in it changed, as the page keeps it. */
+const info = (busy: boolean, other = false) => (lists[`${busy} ${other}`] ??= { chats: [{ id: 1, busy }, { id: 2, busy: other }] }) as never;
 
 function Offered({ channel, user, state }: { channel: Listing; user: string; state: State }) {
 	useAsked(channel, state.pull);

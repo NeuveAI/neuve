@@ -160,6 +160,8 @@ describeAce("Ace on GitHub", (use, ace) => {
 			expect(await page.tab.evaluate<boolean>("!!getSelection().anchorNode?.parentElement?.closest('[contenteditable]')")).toBe(false);
 			await page.key("Tab");
 			await page.focuses("button", "Bold");
+			// Kept, it would let a press on the chat take the keyboard.
+			expect(await page.tab.evaluate<number>("document.querySelectorAll('[data-slot=scroll-view][tabindex]').length")).toBe(0);
 			await page.key("Tab", 8);
 			await page.wait("the keyboard on a message", () => page.tab.evaluate<boolean>("document.activeElement.matches('[data-row]')"));
 			expect(await page.tab.evaluate<string>(`document.querySelector("[contenteditable]").textContent`)).toEndWith("not yet");
