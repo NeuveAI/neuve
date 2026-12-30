@@ -52,7 +52,7 @@ export function isPlaced(cwd: string, project: string): boolean {
 }
 
 export function missingLanesFolder(root: string) {
-	return new Error(`Reconnect the lanes folder at ${root} and retry.`);
+	return new Error(`Reconnect the work lanes folder at ${root} and retry.`);
 }
 
 /** Check the selected root and reject redirected channel folders before Git creates the worktree. */
