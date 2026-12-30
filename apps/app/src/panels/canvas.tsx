@@ -345,6 +345,9 @@ export function Canvas({ archived, owner, active, ...props }: Props & { archived
 
 	const suggestion = archived ? undefined : panel?.suggestion;
 	const compared = !!suggestion && comparing === suggestion.id;
+	useEffect(() => {
+		if (!active) setComparing(undefined);
+	}, [active, setComparing]);
 	const proposed = useMemo(() => panel && (suggestion ? suggestedState(panel) : panel.state), [panel, suggestion]);
 	const state = compared ? panel?.state : proposed;
 	/** What the canvas shows, but for a look at what was there. */
@@ -482,7 +485,8 @@ export function Canvas({ archived, owner, active, ...props }: Props & { archived
 						onQuestion={setQuestion}
 						onSend={sendQuestion}
 						onEscape={escape}
-						onStart={(text) => setStarting((starting) => starting?.sending ? starting : { text })}
+						// Words offered during a look at what was there would name values that go when it ends.
+						onStart={(text) => compared || setStarting((starting) => starting?.sending ? starting : { text })}
 						onTried={dropWords}
 					/>
 				)}
@@ -497,6 +501,7 @@ export function Canvas({ archived, owner, active, ...props }: Props & { archived
 				)}
 				{starting && !archived && (
 					<CanvasStrip
+						key={starting.text}
 						label="Start"
 						{...face(user)}
 						text={starting.text}

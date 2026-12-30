@@ -134,6 +134,8 @@ function connect(port: MessagePort) {
 	let givenUp = false;
 	/** The key last pressed, whose release alone ends what keys try. None once Escape or another window has ended it. */
 	let keyHeld: string | undefined;
+	/** A key is held, or was just released, that can still press something. */
+	let keying = false;
 	/** The values without the open suggestion, while there is one. */
 	let stored: Panel["state"] | undefined;
 	/** What everyone had when this window began trying. */
@@ -143,7 +145,7 @@ function connect(port: MessagePort) {
 		began = ops.length ? began ?? { state: store.get(held), stored } : undefined;
 		store.set(tried, ops);
 	};
-	/** The person was told that what they are trying waits for the suggestion. It waits until the next press or key begins, even if the suggestion goes first. */
+	/** The person was told that what they are trying waits for the suggestion. It waits until the next press, key or input begins, even if the suggestion goes first. */
 	let refused = false;
 	/**
 	 * Whether `ops` could store what nobody kept. Where the open suggestion changes something, only a plain value
@@ -201,7 +203,7 @@ function connect(port: MessagePort) {
 	const lifted = () => {
 		if (!lifting) return;
 		if (givenUp) keyHeld = undefined;
-		lifting = pressed = givenUp = false;
+		lifting = pressed = keying = givenUp = false;
 		if (!writing()) show([]);
 	};
 	/** Ends what is tried with its press or key, once all that hears the release has run and before the next one starts. */
@@ -280,7 +282,9 @@ function connect(port: MessagePort) {
 			field.readOnly = false;
 		});
 	};
-	/** Gives Tab a stop at each part it would pass by, until pointing ends. A tabindex of the canvas's own stays as it is. */
+	/** The parts named for a screen reader because the canvas gives them no label. */
+	const named = new Set<HTMLElement>();
+	/** Gives Tab a stop at each part it would pass by, and the stop the part's name, until pointing ends. A tabindex or label of the canvas's own stays as it is. */
 	const reach = () => {
 		if (!pointing) return;
 		const stops = [...body.querySelectorAll<HTMLElement>("*")].filter((element) =>
@@ -289,8 +293,14 @@ function connect(port: MessagePort) {
 		for (const part of body.querySelectorAll<HTMLElement>(`${PART}:not([tabindex])`)) {
 			if (reached.has(part)) continue;
 			part.tabIndex = 0;
-			taking.signal.addEventListener("abort", () => part.removeAttribute("tabindex"));
+			if (!part.matches("[aria-label], [aria-labelledby]")) named.add(part);
+			taking.signal.addEventListener("abort", () => {
+				part.removeAttribute("tabindex");
+				if (named.delete(part)) part.removeAttribute("aria-label");
+			});
 		}
+		// The canvas may have given the element to another part. Setting a name again would be seen as a change.
+		for (const part of named) if (part.ariaLabel !== part.dataset.part) part.ariaLabel = part.dataset.part ?? null;
 	};
 	const point = (next: ToFrame["pointing"]) => {
 		if (!next !== !pointing) {
@@ -345,8 +355,15 @@ function connect(port: MessagePort) {
 			show([]);
 		} else if (!/^(Shift|Alt|Control|Meta)/.test(key)) {
 			keyHeld = code;
+			keying = true;
 			givenUp &&= pressed || repeat;
 		}
+	}, true);
+	// A screen reader's press can be only a click, and its step of a slider only an input. So are the values of the system's colour picker, which stay on trial until the canvas records them.
+	for (const type of ["click", "input"]) addEventListener(type, () => {
+		if (pressed || keying) return;
+		refused = false;
+		if (type === "click") lift();
 	}, true);
 	document.addEventListener("dragover", refuseLink);
 	body.addEventListener("pointerover", ({ target }) => tell({ kind: "part", part: partOf(target)?.dataset.part }));

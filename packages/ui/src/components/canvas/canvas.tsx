@@ -142,14 +142,14 @@ type CanvasStripProps = {
 /** The time most systems allow between a double-click's presses, in milliseconds. A page cannot read the person's own. */
 const DOUBLE_CLICK = 500;
 
-/** Words under a live canvas that wait for a person's press, and take none from a pointer until longer than a double-click after they opened, changed or moved, or after the last press they did not take. Where they are longer than there is room for, they scroll and the buttons stay in view. */
+/** Words under a live canvas that wait for a person's press, and take none from a pointer until longer than a double-click after they opened or moved, or after the last press they did not take. Where they are longer than there is room for, they scroll and the buttons stay in view. Key it by what it says, so that no key pressed for other words reaches these. */
 export function CanvasStrip({ label, name, avatar, text, above, error, onEscape, returnFocus, children }: CanvasStripProps) {
 	const strip = useRef<HTMLDivElement>(null);
-	/** When it last opened, changed or moved, or kept a press from its buttons. */
+	/** When it last opened or moved, or kept a press from its buttons. */
 	const since = useRef(0);
 	useLayoutEffect(() => {
 		since.current = performance.now();
-	}, [text, above]);
+	}, [above]);
 	useReturnFocus(strip, returnFocus);
 	return (
 		<div
@@ -193,7 +193,7 @@ function useReturnFocus(from: { current: HTMLElement | null }, to: () => HTMLEle
 	}, [from]);
 }
 
-/** Shows what was there for as long as it is held, by a pointer or by Space or Enter. */
+/** Shows what was there for as long as it is held, by a pointer or by Space or Enter. A click that comes without either, as a screen reader's can, turns it on, and the next one off. */
 export function CanvasCompare({ held, onHold }: { held: boolean; onHold: (held: boolean) => void }) {
 	const drop = () => onHold(false);
 	const left = useEffectEvent(drop);
@@ -228,7 +228,13 @@ export function CanvasCompare({ held, onHold }: { held: boolean; onHold: (held: 
 							if (!event.repeat) onHold(true);
 						}}
 						// Any key: macOS reports no release of a key while Command is held.
-						onKeyUp={drop}
+						onKeyUp={(event) => {
+							// Where a pointer pressed here and let go over the canvas, Space would click as well.
+							event.preventDefault();
+							drop();
+						}}
+						// A pointer's own click has a detail, and the keys above make none.
+						onClick={({ detail }) => detail || onHold(!held)}
 					>
 						Compare
 					</Button>

@@ -33,6 +33,10 @@ const settled = () => Bun.sleep(600);
 const click = async (page: Page, x: number, y: number, at = Date.now() / 1000, clickCount = 1) => {
 	for (const type of ["mousePressed", "mouseReleased"]) await page.tab.send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mousePressed" ? 1 : 0, clickCount, timestamp: at + clickCount / 10 });
 };
+/** Presses a button of the canvas `title` as a screen reader can, with a click that no pointer or key began. */
+const activate = (page: Page, title: string, name: string) => page.inside(title, `[...document.querySelectorAll("button")].find((button) => button.textContent === ${JSON.stringify(name)}).click()`);
+/** Presses Compare the same way. */
+const compare = (page: Page) => page.tab.evaluate(`[...document.querySelectorAll("button")].find((button) => button.textContent === "Compare").click()`);
 /** Keeps the next question or Start from the host, until `refuse()` answers it. */
 const HOLD = `(() => {
 	const { send } = WebSocket.prototype;
@@ -700,6 +704,15 @@ describeAce("A live canvas", (use, ace) => {
 		await first.text("16, 4");
 		await first.tab.send("Input.dispatchKeyEvent", { type: "keyUp", ...space });
 		await first.text("32, 4");
+		// A click alone turns it on, and the next one off. The click of a press that held it does not.
+		await first.press("button", "Compare");
+		await first.rest();
+		expect(await first.count("32, 4")).toBe(1);
+		for (const [on, shown] of [[true, "16, 4"], [false, "32, 4"]] as const) {
+			await compare(first);
+			await first.text(shown);
+			expect(await first.tab.evaluate(`[...document.querySelectorAll("button")].find((button) => button.textContent === "Compare").ariaPressed`)).toBe(`${on}`);
+		}
 
 		// What is only suggested is nobody's own answer: not in a field left as it was found, nor on a slider pressed and not moved.
 		await first.press("textbox", "Size on leaving");
@@ -832,20 +845,36 @@ describeAce("A live canvas", (use, ace) => {
 			await offer(`Raise it after ${name}`, [{ path: ["lane", "size"], now: 48 }], `after ${name}`);
 			await both("48, 64", 1);
 		}
+		// A screen reader's press is only a click, and its step of a slider only an input. Each begins again.
+		const step = () => first.inside("Limits", `(() => {
+			const slider = document.querySelector("[aria-label='the record']");
+			slider.stepDown();
+			slider.dispatchEvent(new Event("input", { bubbles: true }));
+		})()`);
+		for (const act of [step, () => activate(first, "Limits", "Raised the record"), step]) {
+			await act();
+			await told(WAITS);
+		}
 		// Nor does a key that repeats begin again.
 		await first.focus("slider", "the record");
 		const left = (type: string, autoRepeat = false) => first.tab.send("Input.dispatchKeyEvent", { type, autoRepeat, key: "ArrowLeft", code: "ArrowLeft", windowsVirtualKeyCode: 37 });
 		await left("rawKeyDown");
 		await told(WAITS);
+		await left("rawKeyDown", true);
+		await first.rest();
+		expect(await first.count("Could not make the change")).toBe(0);
 		await first.tab.evaluate(`[...document.querySelectorAll("button")].find((button) => button.textContent === "Put back").click()`);
 		await first.text("32, 64");
 		await left("rawKeyDown", true);
 		await first.rest();
 		expect(await first.count("32, 64")).toBe(1);
 		await left("keyUp");
-		await first.press("button", "Lowered it from 64");
+		await activate(first, "Limits", "Lowered it from 64");
 		await both("32, 8", 0);
 		expect(await first.count("Could not make the change")).toBe(0);
+		// An input can be one of many from the system's colour picker, so what it tries stays.
+		await step();
+		await first.text("32, 7");
 	}));
 
 	// What only the suggestion adds has nowhere to be stored, which only the frame can tell before the channel does.
@@ -900,7 +929,7 @@ describeAce("A live canvas", (use, ace) => {
 					h(Button, { onClick: () => start(${JSON.stringify(words)}) }, "Run more"),
 					h("input", { "aria-label": "Note", "data-part": "note", style: { position: "fixed", left: 12, bottom: 10 } }),
 					h("div", { style: { position: "fixed", right: 12, bottom: 10 } }, h(Button, { onClick: () => start("Clean up the queue") }, "Clean up")),
-					h("div", { "data-part": "total" }, h("a"), h("input", { type: "hidden" }), h("p", { "data-part": "kept" }, h("output", { "data-part": "own", tabIndex: -1 }, state.floor + " GB kept"), h(Button, { disabled: true }, "Off"))));
+					h("div", { "data-part": state.floor < 60 ? "total" : "sum" }, h("a"), h("input", { type: "hidden" }), h("p", { "data-part": "kept", "aria-label": "Space kept" }, h("output", { "data-part": "own", tabIndex: -1 }, state.floor + " GB kept"), h(Button, { disabled: true }, "Off"))));
 			};
 		}`;
 		const id = await makeCanvas(first, ace(), source, title, { floor: 50 });
@@ -917,6 +946,17 @@ describeAce("A live canvas", (use, ace) => {
 		await click(first, starts.x, starts.y, pressed + 0.1);
 		await first.rest();
 		expect([await sent(first, "Words from drawing"), await sent(first, words)]).toEqual([0, 1]);
+		// Nor does a key. The same words leave the keyboard on Start, and others send it back to the canvas.
+		await first.focus("button", "Start");
+		await activate(first, title, "Run more");
+		await first.rest();
+		await first.focuses("button", "Start");
+		await activate(first, title, "Clean up");
+		await first.text("Clean up the queue");
+		await first.key("Space");
+		await first.rest();
+		await first.find("group", "Start");
+		expect(await first.tab.evaluate(`document.activeElement.title`)).toBe(title);
 		await first.focus("button", "Cancel");
 		await first.key("Escape");
 		await first.gone("group", "Start");
@@ -1033,9 +1073,12 @@ describeAce("A live canvas", (use, ace) => {
 		const ringed = [];
 		for (let tab = 0; tab < 5; tab++) {
 			await first.key("Tab");
+			// A stop that pointing gave has the part's name.
+			if (tab === 3) await first.focuses("generic", "total");
 			ringed.push(await first.inside(title, `document.querySelector("[data-pointed]")?.dataset.part ?? document.activeElement.textContent`));
 		}
 		expect(ringed).toEqual(["Run more", "note", "Clean up", "total", "kept"]);
+		await first.focuses("paragraph", "Space kept");
 		await first.key("Enter");
 		await asks("kept");
 		await first.key("Escape");
@@ -1062,6 +1105,7 @@ describeAce("A live canvas", (use, ace) => {
 		await asks();
 		await points(false);
 		expect(await first.inside(title, `[...document.querySelectorAll("[tabindex]")].map((stop) => stop.dataset.part + stop.tabIndex).join()`)).toBe("own-1");
+		expect(await first.inside(title, `[...document.querySelectorAll("[aria-label]")].map((named) => named.ariaLabel).join()`)).toBe("Floor,Note,Space kept");
 		expect(await compose()).toBe("日本");
 		expect(await sent(first, "Why this one?")).toBe(1);
 		await first.text(`floor in ${title}`);
@@ -1085,6 +1129,7 @@ describeAce("A live canvas", (use, ace) => {
 		await first.text("60 GB kept");
 		await asks();
 		await points(true);
+		await first.find("generic", "sum");
 		await first.press("button", "Raise");
 		await asks("order");
 		expect(await typed()).toBe("Why keep it? Or not?");
@@ -1144,6 +1189,9 @@ describeAce("A live canvas", (use, ace) => {
 		expect(await page.tab.evaluate(`document.elementFromPoint(${x}, ${y})?.textContent`)).toBe("Put back");
 		await page.rest();
 		await page.find("group", "Suggestion");
+		// A try that no press or key began ends as it is made.
+		await activate(page, "Clean", "Offer, then try");
+		await page.text("60 kept");
 		// Words name what the canvas shows. None wait for a try that ended with its press, or for a change given up, refused or impossible.
 		await page.press("button", "Offer, then try");
 		await page.drag("button", "Raise, then offer", 0, 0, () => page.key("Escape"));
@@ -1247,13 +1295,21 @@ describeAce("A live canvas", (use, ace) => {
 		await page.text("Clean up more");
 		await click(page, back.x, back.y, pressed + 0.1);
 		// A look at what was there keeps the words. Putting it back does not.
-		const compare = await page.find("button", "Compare");
-		await page.moveTo(compare.x, compare.y);
-		const hold = (type: string) => page.tab.send("Input.dispatchMouseEvent", { type, x: compare.x, y: compare.y, button: "left", buttons: type === "mousePressed" ? 1 : 0, clickCount: 1 });
+		const look = await page.find("button", "Compare");
+		await page.moveTo(look.x, look.y);
+		const hold = (type: string) => page.tab.send("Input.dispatchMouseEvent", { type, x: look.x, y: look.y, button: "left", buttons: type === "mousePressed" ? 1 : 0, clickCount: 1 });
 		await hold("mousePressed");
 		await page.text("90 kept");
 		await hold("mouseReleased");
 		await page.text("100 kept");
+		// Words offered during one would name what it shows.
+		await compare(page);
+		await page.text("90 kept");
+		await activate(page, "Clean", "Offer");
+		await page.rest();
+		await compare(page);
+		await page.text("100 kept");
+		await page.text("Clean up more");
 		await page.find("group", "Start");
 		await page.focus("button", "Put back");
 		await page.key("Space");
@@ -1297,13 +1353,18 @@ describeAce("A live canvas", (use, ace) => {
 
 	test("a second canvas opens in front of the first, beside the chat", use(async (page) => {
 		const shown = () => page.tab.evaluate<string[]>(`[...document.querySelectorAll("[role=tab][aria-selected=true]")].map((tab) => tab.textContent)`);
-		await makeCanvas(page, ace());
+		await suggest(page, ace(), await makeCanvas(page, ace()), "Raise the floor", [{ path: ["floor"], now: 60 }], "a floor");
+		await page.text("60 GB kept free");
+		await compare(page);
+		await page.text("50 GB kept free");
 		await makeCanvas(page, ace(), undefined, "Cache");
 		expect(await shown()).toEqual(["short", "Cache"]);
 		await page.focuses("textbox", "Message");
 		await page.press("button", "Open Floor");
 		await page.focuses("tab", "Floor");
 		expect(await shown()).toEqual(["short", "Floor"]);
+		// A look at what was there ends as its tab is left.
+		await page.text("60 GB kept free");
 	}));
 
 	test("a canvas that throws says so in its tab, and the chat goes on", use(async (page) => {
