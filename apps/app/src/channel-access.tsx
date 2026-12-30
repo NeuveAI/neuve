@@ -119,7 +119,7 @@ function Machine({ channel }: { channel: Listing }) {
 		<Tooltip>
 			<TooltipTrigger
 				render={
-					<span className="mr-3 inline-flex min-w-0 items-center gap-1 text-xs text-muted-foreground" />
+					<span className="mr-3 inline-flex min-w-4.5 shrink-[999] items-center gap-1 text-xs text-muted-foreground" />
 				}
 			>
 				<Icon className="size-3.5 shrink-0" aria-hidden />
@@ -251,11 +251,6 @@ export function useHere(channel: Listing, user: string): SidebarRow["online"] {
 	const presence = useSyncExternalStore(host.subscribe, () => host.presence);
 	const people = useSyncExternalStore(host.subscribe, () => host.people);
 	return present(presence[channelProject(channel)], people[user], channel.id);
-}
-
-/** The least width of `ChannelAccess`, in heights of the bar: 1 for each of its three buttons, a half for the machine's icon, and 2 for the faces while anyone else is here. */
-export function useAccessRoom(channel: Listing, user: string): number {
-	return useSyncExternalStore(host.subscribe, () => present(host.presence[channelProject(channel)], host.people[user], channel.id).length > 0 ? 5.5 : 3.5);
 }
 
 /** One button in place of the access controls, tinted as they are and named for what is on; its menu says what each says beside the tabs. */
@@ -416,7 +411,12 @@ export function ChannelAccess({ channel, user, tight }: { channel: Listing; user
 				)
 				: (
 					<>
-						<Presence members={here} className="mr-1.5" />
+						{/* The faces wrap out of sight where they don't fit, so nobody's arrival takes a button away. */}
+						{here.length > 0 && (
+							<span className="flex h-[20px] min-w-0 flex-wrap overflow-hidden before:h-full after:w-1.5">
+								<Presence members={here} />
+							</span>
+						)}
 						<Machine channel={channel} />
 						{hosted && <CopyLink channel={channel.id} />}
 						{toggles.map((toggle) => <AccessToggle key={toggle.label} toggle={toggle} />)}

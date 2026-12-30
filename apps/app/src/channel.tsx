@@ -30,7 +30,7 @@ import { recordTime } from "@ace/ui/time";
 
 import { AgentModel } from "./agent-model";
 import { agentName, buildBranches, planDetails } from "./build-card";
-import { ChannelAccess, useAccessRoom, useHere } from "./channel-access";
+import { ChannelAccess, useHere } from "./channel-access";
 import { useChannelRequests, useRequestsOffered } from "./channel-requests";
 import { Conversation } from "./conversation";
 import { forget, publish, useDetail, useDetails, useNewestPlan, useShownReviews } from "./details";
@@ -403,7 +403,6 @@ export function Channel(
 	}, [channel.id, chat]);
 	useChannelRequests(channel);
 	const requests = useRequestsOffered(channel.id);
-	const room = useAccessRoom(channel, user);
 	const plan = useNewestPlan(channel.id, chat);
 	const reviews = useShownReviews(channel.id, chat);
 	const canvases = usePanelFacts(channel.id);
@@ -449,7 +448,7 @@ export function Channel(
 			canvas={canvas}
 			shells={shells}
 			terminals={!elsewhere}
-			actions={{ room, render: (tight) => <ChannelAccess channel={channel} user={user} tight={tight} /> }}
+			actions={(tight) => <ChannelAccess channel={channel} user={user} tight={tight} />}
 			render={(data, uid, active, update) => {
 				if (uid === CHAT) {
 					return (

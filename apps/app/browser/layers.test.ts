@@ -497,17 +497,18 @@ describeAce("Ace's layers", (use, ace) => {
 		try {
 			await page.focus("separator", "Resize sidebar");
 			await page.key("End");
-			// As the window narrows, first the machine's name shortens, then the menus take the controls. The tabs always have room for a whole one.
-			const bar = () => page.tab.evaluate<{ tabs: number; over: string[] }>(`(() => {
+			// As the window narrows, first the machine's name shortens, then the faces go, then the menus take the controls. The tabs always have room for a whole one.
+			const bar = () => page.tab.evaluate<{ tabs: number; over: string[]; early: boolean }>(`(() => {
 				const strip = document.querySelector("[data-layout-tabs]"), boxes = [strip, ...[...strip.parentElement.querySelectorAll("button, .truncate")].filter((each) => !strip.contains(each))].map((each) => [each.ariaLabel ?? "Machine", each.getBoundingClientRect()]);
-				return { tabs: strip.clientWidth, over: boxes.filter(([, { right }], index) => right > (boxes[index + 1]?.[1].left ?? innerWidth) + 1).map(([name]) => name) };
+				const access = strip.parentElement.querySelector("[role=group][aria-label='Channel access']"), name = access?.querySelector(".truncate"), faces = access?.querySelector("[role=img]");
+				return { early: !!faces && name.clientWidth > 0 && faces.getBoundingClientRect().top >= faces.parentElement.getBoundingClientRect().bottom, tabs: strip.clientWidth, over: boxes.filter(([, { right }], index) => right > (boxes[index + 1]?.[1].left ?? innerWidth) + 1).map(([name]) => name) };
 			})()`);
 			await page.tab.evaluate("document.querySelector('[role=group][aria-label=\"Channel access\"] .truncate').firstChild.data = 'a-machine-with-a-very-long-name'");
-			for (const width of [1100, 1080, 1010, 700]) {
+			for (const width of [1100, 1080, 1010, 956, 700]) {
 				await page.size(HEIGHT, width);
 				await page.rest();
-				const { tabs, over } = await bar();
-				expect({ width, room: tabs >= 160, over }).toEqual({ width, room: true, over: [] });
+				const { tabs, over, early } = await bar();
+				expect({ width, room: tabs >= 160, over, early }).toEqual({ width, room: true, over: [], early: false });
 			}
 			await page.find("button", "Tabs");
 			await page.size(HEIGHT, 320);
@@ -545,6 +546,33 @@ describeAce("Ace's layers", (use, ace) => {
 			// A window as narrow as a phone closes the channel list for the cases after this one too.
 			await page.tab.evaluate("localStorage.clear()");
 		}
+	}));
+
+	// Presence changes while a person works, and a title bar that folded for it would take the open menu and the keyboard away.
+	test("someone arriving in half a laptop's window takes no button, menu or keyboard from the title bar", use(async (page) => {
+		const client = await connect(ace().url);
+		const channel = (await client.request<Listing[]>({ op: "channels" }).finally(() => client.close())).find(({ name }) => name === "other")!;
+		const here = async (...names: string[]) => {
+			await tell(page, [{ presence: { [channelProject(channel)]: names.map((name) => ({ host: "theirs", channels: [channel.id], login: `made-up-${name}`, away: false })) } }]);
+			await page.wait("who is here", () => page.tab.evaluate<boolean>(`!!document.querySelector("[role=img][aria-label^='Here: made-up-ana']") === ${names.length > 0}`));
+			await page.rest();
+		};
+		await page.press("button", "Channel other");
+		await page.size(HEIGHT, 756);
+		await page.press("button", "New tab");
+		await page.find("menuitem", "Plan");
+		await here("ana", "ben", "cy", "dee");
+		await page.find("menuitem", "Plan");
+		await page.key("Escape");
+		await page.focuses("button", "New tab");
+		await here();
+		await page.focus("button", "Agent access");
+		await here("ana", "ben", "cy", "dee");
+		await page.focuses("button", "Agent access");
+		// A window too narrow for two panes has no buttons to split one, so the bar keeps its own for longer.
+		await page.size(HEIGHT, 680);
+		await page.rest();
+		await page.focuses("button", "Agent access");
 	}));
 
 	// Opening a tab moves the keyboard a frame later, once the tab is drawn.

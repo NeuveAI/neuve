@@ -118,9 +118,6 @@ export type Render = (
 	update: (patch: Partial<Content>) => void,
 ) => ReactNode;
 
-/** What a bar shows beside its tabs: the least width that takes, in heights of the bar, and how it draws, `tight` where it has room for one button. */
-type Actions = { room: number; render: (tight: boolean) => ReactNode };
-
 type Props = {
 	/** Where the layout persists: one per channel. */
 	id: string;
@@ -132,8 +129,8 @@ type Props = {
 	/** Whether the chat's lane has changes, once known. */
 	changed?: boolean;
 	render: Render;
-	/** Channel controls immediately before the header's new-tab button. */
-	actions?: Actions;
+	/** Channel controls immediately before the header's new-tab button; `tight` where they have room for one button. */
+	actions?: (tight: boolean) => ReactNode;
 	/** Notified when a tab is closed, so owners can release its resources. */
 	onTabClose?: (uid: string, data: Content) => void;
 	/** Receives the function that shows the tab asked for, opening one if needed. */
@@ -678,7 +675,7 @@ function Tab({
 }
 
 type BarProps = {
-	actions?: Actions;
+	actions?: (tight: boolean) => ReactNode;
 	pane: Split.Pane;
 	items: Map<string, Item>;
 	flat: boolean;
@@ -727,9 +724,9 @@ function Bar({
 	const [more, setMore] = useNow(useMemo(() => atom(false), []));
 	const [tight, setTight] = useNow(useMemo(() => atom(false), []));
 	const names = pane.tabs.map((id) => items.get(id)?.name).join();
-	// The width that holds a whole tab and all that stands beside it, in bar heights: the tab 5, the menu of tabs,
-	// New tab and the two splits 1 each, and a button over an end of the bar 1.
-	const room = 9 + (actions?.room ?? 0) + (start ? 1 : 0) + (end ? 1 : 0);
+	// The width that holds a whole tab and the buttons beside it, in bar heights: the tab 5, the menu of tabs and New tab
+	// 1 each, the two splits 2, the channel's access buttons and its machine's icon 3.5, and a button over an end of the bar 1.
+	const room = 7 + (flat ? 0 : 2) + (actions ? 3.5 : 0) + (start ? 1 : 0) + (end ? 1 : 0);
 
 	// Keep the active tab in view, offer every tab in a menu once the strip overflows, and put what stands
 	// beside the tabs in menus where the bar has no room for it.
@@ -808,7 +805,7 @@ function Bar({
 				)}
 			</div>
 			{(more || tight) && <More pane={pane} items={items} onSelect={onSelect} add={tight ? { choices, onAdd } : undefined} />}
-			{actions?.render(tight)}
+			{actions?.(tight)}
 			{!tight && <Add choices={choices} onAdd={onAdd} />}
 			{!flat && <Tools split={onFork} can={can} />}
 		</div>
