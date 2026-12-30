@@ -20,7 +20,7 @@ function Segmented<T extends string>({ options, onValueChange, className, ...pro
 					key={value}
 					value={value}
 					// The chosen option's outline is drawn inside it, so no option changes size. High contrast draws no shadow, so there it is a real outline, which focus takes over.
-					className="rounded-sm px-2.5 text-xs text-(--nv-ink-2) transition-colors hover:text-foreground aria-checked:bg-background aria-checked:text-foreground aria-checked:shadow-xs aria-checked:inset-ring aria-checked:inset-ring-input touch:min-h-touch forced-colors:not-focus-visible:aria-checked:outline forced-colors:not-focus-visible:aria-checked:-outline-offset-1 motion-reduce:transition-none"
+					className="min-h-6 rounded-sm px-2.5 text-xs text-(--nv-ink-2) transition-colors hover:text-foreground aria-checked:bg-background aria-checked:text-foreground aria-checked:shadow-xs aria-checked:inset-ring aria-checked:inset-ring-input touch:min-h-touch forced-colors:not-focus-visible:aria-checked:outline forced-colors:not-focus-visible:aria-checked:-outline-offset-1 motion-reduce:transition-none"
 				>
 					{label}
 				</SegmentedControlItem>
