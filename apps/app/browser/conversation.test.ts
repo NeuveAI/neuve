@@ -583,6 +583,16 @@ describeAce("Ace's chat", (use, ace) => {
 		await page.press("textbox", "Message");
 		await page.touch();
 		await page.size(331, 667);
+		// A person sees what they are about to send, and can take it out again, while a card waits.
+		await page.tab.evaluate(`(() => {
+			const clipboardData = new DataTransfer();
+			clipboardData.items.add(new File(["x"], "note.txt", { type: "text/plain" }));
+			document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+		})()`);
+		await page.find("button", "Remove note.txt");
+		await page.tap(await shown("Remove note.txt"));
+		expect(await moved()).toEqual([0]);
+		await page.gone("button", "Remove note.txt");
 		const deny = await shown("Deny");
 		await page.focuses("textbox", "Message");
 		await page.tap(deny);

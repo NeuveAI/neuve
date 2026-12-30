@@ -668,9 +668,10 @@ export const Conversation = memo(function Conversation(
 				{/*
 				 * A card that asks for an answer always keeps some height, and where that leaves the box too little they
 				 * scroll together, with room under the line being written for Send, and over the first thing for its focus
-				 * ring. None of it depends on where the keyboard is: a press moves it, and must move nothing else.
+				 * ring. None of it depends on where the keyboard is: a press moves it, and must move nothing else. The files
+				 * waiting to be sent scroll in a row of their own, which gives up no height.
 				 */}
-				<div className="-mt-1 grid min-h-0 scroll-pb-29 grid-cols-1 grid-rows-[minmax(0,max-content)_auto_auto_1fr_auto] overflow-y-auto px-3 pt-1 pb-3 has-[[data-slot=request-card]]:grid-rows-[minmax(--spacing(30),max-content)_auto_auto_1fr_auto]">
+				<div className="-mt-1 grid min-h-0 scroll-pb-29 grid-cols-1 grid-rows-[minmax(0,max-content)_max-content_auto_1fr_auto] overflow-y-auto px-3 pt-1 pb-3 has-[[data-slot=request-card]]:grid-rows-[minmax(--spacing(30),max-content)_max-content_auto_1fr_auto]">
 					{/* Scrolls only once the message's text is down to its smallest. */}
 					<div className="overflow-y-auto">
 						{transcript.live && (notice || changing || transcript.restarting || retrying) && (
