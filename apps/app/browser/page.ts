@@ -353,9 +353,10 @@ export class Page {
 
 	/**
 	 * What is wrong for a finger with each button, link, summary, select, switch, radio, checkbox, tab,
-	 * menu item and option shown `within` an element: under 44px, or something else where a finger lands
-	 * on it or at the middle of an edge of the 44px around that. A label that presses its control is part
-	 * of it. What a scroller can bring into view is judged there, and every scroll place is put back; a
+	 * menu item and option shown `within` an element: something else where a finger lands on it or at the
+	 * middle of an edge of the 44px around that. One drawn under 44px may take the presses round it, and is
+	 * named by its size when it doesn't. A label that presses its control is part of it. What a scroller can
+	 * bring into view, clear of its scroll padding, is judged there, and every scroll place is put back; a
 	 * picker that closes on a scroll closes. Not judged: a link in a sentence, what is inert, a container
 	 * that asks for a mouse's sizes, and a row the browser skips drawing while it is out of view. Never
 	 * looked at: text fields, sliders, separators that resize, and anything in a frame, as in a live
@@ -379,35 +380,41 @@ export class Page {
 				const left = Math.min(...boxes.map((box) => box.left)), right = Math.max(...boxes.map((box) => box.right));
 				const top = Math.min(...boxes.map((box) => box.top)), bottom = Math.max(...boxes.map((box) => box.bottom));
 				// A small control by the end of its label takes the finger further in.
-				const midX = Math.min(Math.max(x, left + FINGER / 2), right - FINGER / 2), midY = Math.min(Math.max(y, top + FINGER / 2), bottom - FINGER / 2);
+				const land = (at, from, to) => to - from < FINGER ? (from + to) / 2 : Math.min(Math.max(at, from + FINGER / 2), to - FINGER / 2);
+				const midX = land(x, left, right), midY = land(y, top, bottom);
 				return { left, right, top, bottom, x, y, midX, midY };
 			};
 			// How far a box scrolls to bring where a finger lands to its middle, as a header can stick to its edge. Nothing if no scroll brings in all that sticks out.
 			const toMiddle = (box, { left, right, top, bottom, midX, midY }) => {
-				const { overflowX, overflowY } = getComputedStyle(box), view = box.getBoundingClientRect();
+				const { overflowX, overflowY, scrollPaddingTop, scrollPaddingBottom } = getComputedStyle(box), view = box.getBoundingClientRect();
+				// A bar that stays over the box's top or bottom takes its scroll padding.
+				const viewTop = view.top + (parseFloat(scrollPaddingTop) || 0), viewBottom = view.bottom - (parseFloat(scrollPaddingBottom) || 0);
 				// Scrolling never makes room for a finger in a view smaller than one.
 				const x = /auto|scroll/.test(overflowX) && view.width >= FINGER && (reaches(box.scrollLeft, view.left - left) || reaches(box.scrollWidth - box.clientWidth - box.scrollLeft, right - view.right));
-				const y = /auto|scroll/.test(overflowY) && view.height >= FINGER && (reaches(box.scrollTop, view.top - top) || reaches(box.scrollHeight - box.clientHeight - box.scrollTop, bottom - view.bottom));
-				return (x || y) && { left: x ? midX - (view.left + view.right) / 2 : 0, top: y ? midY - (view.top + view.bottom) / 2 : 0, behavior: "instant" };
+				const y = /auto|scroll/.test(overflowY) && viewBottom - viewTop >= FINGER && (reaches(box.scrollTop, viewTop - top) || reaches(box.scrollHeight - box.clientHeight - box.scrollTop, bottom - viewBottom));
+				return (x || y) && { left: x ? midX - (view.left + view.right) / 2 : 0, top: y ? midY - (viewTop + viewBottom) / 2 : 0, behavior: "instant" };
 			};
+			// What sticks out may be only the room a finger takes round a small control.
+			const bring = (box, at) => toMiddle(box, at) || toMiddle(box, { ...at, left: Math.min(at.left, at.midX - FINGER / 2), right: Math.max(at.right, at.midX + FINGER / 2), top: Math.min(at.top, at.midY - FINGER / 2), bottom: Math.max(at.bottom, at.midY + FINGER / 2) });
 			let judged = 0;
 			const covered = (name, pressed, seen) => {
 				judged++;
-				const { x, y, midX, midY } = measure(seen), reach = FINGER / 2 - 1;
-				return [[x, y], [midX - reach, midY], [midX + reach, midY], [midX, midY - reach], [midX, midY + reach]].flatMap(([atX, atY]) => {
+				const { left, right, top, bottom, x, y, midX, midY } = measure(seen), width = right - left, height = bottom - top;
+				const small = width < FINGER || height < FINGER, reach = FINGER / 2 - (small ? 0.5 : 1);
+				const missed = [[x, y], [midX - reach, midY], [midX + reach, midY], [midX, midY - reach], [midX, midY + reach]].flatMap(([atX, atY]) => {
 					const hit = document.elementFromPoint(atX, atY);
 					return pressed.includes(hit?.closest(controls + ", label")) ? [] : [name + " is covered at " + Math.round(atX - x) + "," + Math.round(atY - y) + " by " + (hit ? hit.closest("button, a, [data-slot]")?.ariaLabel || hit.className || hit.localName : "the window's edge")];
 				});
+				return small && missed.length ? [name + " is " + Math.floor(width) + "×" + Math.floor(height)] : missed;
 			};
 			const scrolledOut = [];
 			const faults = (each) => {
 				// A press on a select's label only moves the keyboard to it.
 				const pressed = [each, ...(each.localName === "select" ? [] : each.labels ?? [])], seen = pressed.filter(shown);
 				if (!seen.length || each.closest("[inert], [class*='--button-touch:0px']") || inSentence(each)) return [];
-				const at = measure(seen), width = at.right - at.left, height = at.bottom - at.top;
+				const at = measure(seen);
 				const name = (each.ariaLabel || each.ariaLabelledByElements?.[0]?.textContent || seen.at(-1).innerText || "").trim().slice(0, 40) || each.localName;
-				if (width < FINGER || height < FINGER) return [name + " is " + Math.floor(width) + "×" + Math.floor(height)];
-				if (!holders(each).some((box) => toMiddle(box, at))) return covered(name, pressed, seen);
+				if (!holders(each).some((box) => bring(box, at))) return covered(name, pressed, seen);
 				scrolledOut.push([each, name, pressed, seen]);
 				return [];
 			};
@@ -415,7 +422,7 @@ export class Page {
 				const moved = [];
 				try {
 					for (const box of holders(each)) {
-						const by = toMiddle(box, measure(seen));
+						const by = bring(box, measure(seen));
 						if (!by) continue;
 						moved.push([box, box.style.scrollbarWidth, { left: box.scrollLeft, top: box.scrollTop, behavior: "instant" }]);
 						// Once scrolled, a desktop's scrollbar shows for a moment and takes the presses under it. A phone's takes none.

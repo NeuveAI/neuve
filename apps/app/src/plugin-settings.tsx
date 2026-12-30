@@ -62,6 +62,7 @@ export function Plugin({ plugin, disabled, request }: {
 			<Row
 				label={plugin.displayName}
 				description={plugin.description}
+				busy={action.busy && "Saving…"}
 				footer={action.error && <Problem>{action.error}</Problem>}
 			>
 				<Switch

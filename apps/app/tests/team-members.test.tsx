@@ -167,10 +167,8 @@ test("with no channel open and a browser that won't copy, the workspace's link i
 	Object.defineProperty(window.navigator, "clipboard", { value: undefined, configurable: true });
 	await invite();
 	await press("Copy link");
-	await says("didn't allow copying");
-	const link = document.querySelector<HTMLInputElement>("input[readonly]")!;
-	expect(link.value).toBe(`${ORIGIN}/`);
-	expect([link.selectionStart, link.selectionEnd]).toEqual([0, link.value.length]);
+	await says("Your browser didn't allow copying. Copy the selected link yourself.");
+	expect(String(document.getSelection())).toBe(`${ORIGIN}/`);
 });
 
 test("an email address is never sent, and the owner and people already here can't be added", async () => {

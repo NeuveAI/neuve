@@ -15,7 +15,7 @@ test("the worktree the channel was given moves when the host sends it, and only 
 	expect(placeLanes([{ path: given, branch: "person/given" }], folder, given, workspace))
 		.toEqual([{ lane: { path: given, branch: "person/given" }, at: "/workspace/lanes/given" }]);
 	expect(() => placeLanes([{ path: given, branch: "person/given" }], folder, undefined, workspace))
-		.toThrow("Each lane must be in the channel's lanes folder or be the worktree it was given");
+		.toThrow("Each lane must be in the channel's work lanes folder or be the worktree it was given");
 });
 
 for (const path of [
@@ -27,12 +27,12 @@ for (const path of [
 	"/project/.lane/trees/demo/chat-1",
 ]) test(`a lane outside the channel's lanes folder is refused: ${path}`, () => {
 	expect(() => placeLanes([{ path, branch: "neuve/demo/chat-1" }], folder, undefined, workspace))
-		.toThrow("Each lane must be in the channel's lanes folder or be the worktree it was given");
+		.toThrow("Each lane must be in the channel's work lanes folder or be the worktree it was given");
 });
 
 test("a lanes folder or given worktree inside the workspace, or relative, is refused", () => {
 	for (const [lanes, given] of [["/workspace/lanes", undefined], ["relative", undefined], [folder, "/workspace/x"], ["/", undefined]] as const) {
-		expect(() => placeLanes([], lanes, given, workspace)).toThrow("must be an absolute path outside the workspace");
+		expect(() => placeLanes([], lanes, given, workspace)).toThrow("A work lanes folder or given worktree must be an absolute path outside the workspace");
 	}
 });
 

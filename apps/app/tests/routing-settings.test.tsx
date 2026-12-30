@@ -199,11 +199,11 @@ async function type(input: HTMLInputElement, value: string) {
 /** A listed model's choice, found by its exact served name. */
 const radio = (modelId: string) =>
 	[...document.querySelectorAll("[aria-label='Served models'] label")]
-		.find((value) => value.querySelector("span")?.textContent === modelId)!
+		.find((value) => value.querySelector("span > span")?.textContent === modelId)!
 		.querySelector("input")!;
 const choose = (modelId: string) => act(async () => radio(modelId).click());
 const served = () =>
-	[...document.querySelectorAll("[aria-label='Served models'] label span:first-of-type")].map((value) => value.textContent);
+	[...document.querySelectorAll("[aria-label='Served models'] label span > span:first-of-type")].map((value) => value.textContent);
 const limits = () => [field("Model").value, field("Context window").value, field("Output cap").value];
 /** Dispatches a key on `target` and says whether the page kept its default action, such as submitting. */
 async function press(target: Element, key: string) {

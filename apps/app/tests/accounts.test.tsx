@@ -120,3 +120,17 @@ test("an added account that needs signing in again keeps its own row; built-ins 
 	expect(builtInRefused).toContain("neuve auth login chatgpt");
 	expect(builtInRefused).toContain("Signed in as alex@example.com");
 });
+
+// Why: a sign-in command is how a person gets an account back, so a browser that won't copy it must not go unsaid.
+test("a sign-in command the browser won't copy is left selected, and says so", async () => {
+	const element = document.body.appendChild(document.createElement("div"));
+	const root = createRoot(element);
+	await act(async () => root.render(<Accounts accounts={accountFixtures.rejected} />));
+	const button = element.querySelector("button")!;
+	const command = button.parentElement!.querySelector("[data-slot=value]")!.textContent!;
+	await act(async () => button.click());
+	expect(element.querySelector("[role=alert]")!.textContent).toBe("Couldn't copy the command");
+	expect(String(document.getSelection())).toBe(command);
+	await act(async () => root.unmount());
+	element.remove();
+});

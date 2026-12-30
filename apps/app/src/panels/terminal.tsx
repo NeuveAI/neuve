@@ -10,13 +10,7 @@ import { type ITheme, Terminal as Xterm } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 
 import {
-	Button,
-	Dialog,
-	DialogContent,
-	DialogDescription,
-	DialogFooter,
-	DialogHeader,
-	DialogTitle,
+	ConfirmDialog,
 	readColors,
 	useResolvedTheme,
 } from "@ace/ui";
@@ -320,33 +314,16 @@ export function Terminal({ channel, chat, active, terminal, onTerminal }: Props)
 				</div>
 			)}
 			{pasting !== undefined && (
-				<Dialog
-					open
-					onOpenChange={next => next || setPasting(undefined)}
-				>
-					<DialogContent className="gap-3 sm:max-w-80" showCloseButton={false}>
-						<DialogHeader>
-							<DialogTitle>Paste {lines(pasting)} lines?</DialogTitle>
-							<DialogDescription>
-								The shell runs each line as a command as soon as it's pasted.
-							</DialogDescription>
-						</DialogHeader>
-						<DialogFooter>
-							<Button type="button" variant="outline" onClick={() => setPasting(undefined)}>
-								Cancel
-							</Button>
-							<Button
-								type="button"
-								onClick={() => {
-									shell.current?.paste(pasting);
-									setPasting(undefined);
-								}}
-							>
-								Paste
-							</Button>
-						</DialogFooter>
-					</DialogContent>
-				</Dialog>
+				<ConfirmDialog
+					title={`Paste ${lines(pasting)} lines?`}
+					description="The shell runs each line as a command as soon as it's pasted."
+					action="Paste"
+					onConfirm={() => {
+						shell.current?.paste(pasting);
+						setPasting(undefined);
+					}}
+					onCancel={() => setPasting(undefined)}
+				/>
 			)}
 			<div className="min-h-0 flex-1 p-3">
 				<div
