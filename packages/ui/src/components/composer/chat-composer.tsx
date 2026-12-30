@@ -1148,7 +1148,7 @@ function ChatComposer(props: Props) {
 						onSubmit={send}
 						onUpdate={update}
 						placeholder={placeholder ?? current?.placeholder}
-						className="text-sm text-foreground"
+						className="flex min-h-0 flex-col text-sm text-foreground"
 					/>
 				</Composer.Input>
 				<Composer.Footer>

@@ -13,7 +13,7 @@ function Input({ className, ref, ...props }: DivProps) {
 	return (
 		<div
 			ref={ref}
-			className={cn("composer:input contain-content", className)}
+			className={cn("composer:input flex min-h-13 flex-col contain-content", className)}
 			data-slot="input"
 			{...props}
 		/>
@@ -68,7 +68,7 @@ type BodyProps = Omit<DivProps, "ref"> & {
 /** The picked files live in the caller's attachments, so the file input itself holds none. */
 const NO_FILES: File[] = [];
 
-/** Bordered wrapper grouping Header, Input, and Footer that takes files. */
+/** Bordered wrapper grouping Header, Input, and Footer that takes files. No taller than its size container less the space under it, where the Input gives way first. */
 function Body({ className, picker, onFiles, children, ...props }: BodyProps) {
 	let body = useRef<HTMLDivElement>(null);
 
@@ -107,7 +107,7 @@ function Body({ className, picker, onFiles, children, ...props }: BodyProps) {
 			<FileInputDropzone
 				ref={body}
 				className={cn(
-					"composer:body peer min-w-0 overflow-clip rounded-xl border border-edge bg-card transition-colors duration-300 [grid-area:composer]",
+					"composer:body peer flex max-h-[calc(100cqh-0.75rem)] min-w-0 flex-col overflow-clip rounded-xl border border-edge bg-card transition-colors duration-300 [grid-area:composer]",
 					className,
 				)}
 				{...props}

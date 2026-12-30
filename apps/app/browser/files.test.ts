@@ -63,7 +63,7 @@ describeAce("Files in the message box", (use, ace) => {
 	}));
 
 	// Which file is which is only in its name, and removing one leaves the keyboard with nothing under it: a Space typed on another's button removes that too.
-	test("on a phone's width each waiting file shows its whole name, a press that removes one leads to the text, and the keyboard removes one after another and ends there, and many leave Send in reach", use(async (page) => {
+	test("on a phone's width each waiting file shows its whole name, a press that removes one leads to the text, and the keyboard removes one after another and ends there, and many under a long draft leave Send in reach", use(async (page) => {
 		await page.size(800, 320);
 		const { x, y } = await page.find("textbox", "Message");
 		await drop(page, x, y, ["note.txt", LONG, "picture.png"]);
@@ -91,6 +91,7 @@ describeAce("Files in the message box", (use, ace) => {
 		await drop(page, x, y, Array.from({ length: 5 }, () => "note.txt"));
 		await page.touch();
 		await page.size(360, 320);
+		await page.type("some words that wrap ".repeat(24));
 		await page.rest();
 		expect(await held(page, "body")).toEqual([5]);
 		expect(await page.missed("[class*='composer:footer']")).toEqual([]);
