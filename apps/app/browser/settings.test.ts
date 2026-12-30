@@ -85,6 +85,12 @@ const ROUTING = {
 	version: "v1",
 };
 
+/** Thirty days of use, of five models each. */
+const usage = () => Array.from({ length: 150 }, (_, at) => {
+	const model = { provider: "claude-code", modelId: `made-up-${at % 5}` };
+	return { at: new Date(Date.now() - Math.floor(at / 5) * 86_400_000).toISOString(), calls: 1, workspace: "made-up", work: "chat", label: "made-up", model, input: 1000, output: 100, cacheRead: 0, cacheWrite: 0, costUsd: null, pricing: "unknown", decision: { model, reason: "Made up.", task: { purpose: "chat", complexity: "unknown" }, source: "default", excluded: [], policyVersion: "v1" } };
+});
+
 describeAce("Ace's choices and questions", (use) => {
 	test("an arrow changes the theme, whose chosen option is outlined without moving its neighbours", use(async (page) => {
 		const options = () => page.tab.evaluate<{ chosen: string; boxes: string; dark: boolean }>(`(() => {
@@ -303,6 +309,7 @@ describeAce("Ace's choices and questions", (use) => {
 
 	test("a finger reaches every section of Settings on a short phone, upright or sideways, and Tab brings the list back", use(narrow(async (page) => {
 		await page.touch();
+		await intercept(page, { routing: ROUTING, "routing-usage": { rows: usage(), gaps: [] } });
 		for (const [height, width] of [[390, 844], [568, 320]] as const) {
 			await page.size(height, width);
 			await openSettings(page);
@@ -329,6 +336,11 @@ describeAce("Ace's choices and questions", (use) => {
 				if ((await page.find("button", section)).bottom > bottom) await pan(100);
 				await page.tap(await page.find("button", section));
 				await page.wait(`${section} shown at ${width}, ${await list()}`, () => page.tab.evaluate<boolean>(`document.querySelector("[role=dialog] header h2").textContent === ${JSON.stringify(section)}`));
+				for (const tab of width < height ? [] : section === "Usage & routing" ? ["Usage", "Limits", "Routing", "Servers"] : [undefined]) {
+					if (tab) await page.press("radio", tab);
+					await page.rest();
+					expect({ section, tab, missed: await page.missed("[role=dialog]") }).toEqual({ section, tab, missed: [] });
+				}
 			}
 			await page.tap(await page.find("button", "General"));
 			if (width < height) {
@@ -348,11 +360,7 @@ describeAce("Ace's choices and questions", (use) => {
 
 	test("a day's detail in the usage chart leaves the title of Settings clear on a narrow phone", use(narrow(async (page) => {
 		await page.size(568, 320);
-		const rows = Array.from({ length: 150 }, (_, at) => {
-			const model = { provider: "claude-code", modelId: `made-up-${at % 5}` };
-			return { at: new Date(Date.now() - Math.floor(at / 5) * 86_400_000).toISOString(), calls: 1, workspace: "made-up", work: "chat", label: "made-up", model, input: 1000, output: 100, cacheRead: 0, cacheWrite: 0, costUsd: null, pricing: "unknown", decision: { model, reason: "Made up.", task: { purpose: "chat", complexity: "unknown" }, source: "default", excluded: [], policyVersion: "v1" } };
-		});
-		await intercept(page, { routing: ROUTING, "routing-usage": { rows, gaps: [] } });
+		await intercept(page, { routing: ROUTING, "routing-usage": { rows: usage(), gaps: [] } });
 		await openSettings(page, "Usage & routing");
 		const { bottom } = await page.find("heading", "Settings");
 		/** Scrolls the plot to this far under the title and points at it, and answers where the detail is. */

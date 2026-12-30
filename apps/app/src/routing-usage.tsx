@@ -393,7 +393,7 @@ function Ledgers({ lines, count, all, setAll, series, measure, open, setOpen, se
 							onPointerLeave={() => setFocus()}
 							onFocus={(event) => { if (event.target.matches(":focus-visible")) setFocus(key); }}
 							onBlur={() => setFocus()}
-							className={`${COLUMNS} group min-h-11 w-full py-1 text-left hover:bg-muted/50 @md:min-h-[35px] -outline-offset-2`}
+							className={`${COLUMNS} group min-h-11 w-full py-1 text-left hover:bg-muted/50 @md:min-h-[35px] touch:min-h-touch -outline-offset-2`}
 						>
 							<span className="row-span-2 flex min-w-0 items-center gap-2 @md:row-span-1">
 								<IconChevronRight aria-hidden className={`size-3 shrink-0 text-muted-foreground group-hover:text-foreground ${expanded ? "rotate-90" : ""}`} />
