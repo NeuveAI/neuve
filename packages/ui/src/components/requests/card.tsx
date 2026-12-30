@@ -198,15 +198,16 @@ export function RequestDetails(
 	{ open, onToggle, children }: { open: boolean; onToggle?: () => void; children: ReactNode },
 ) {
 	return (
-		// Without `onToggle` only a person's press changes it, so `open` then means that it opened by itself.
+		// Without `onToggle` only a person's press changes it, so `open` then means that it opened by itself, until the first press.
 		<details className="text-xs" open={open || undefined} data-default-open={(open && !onToggle) || undefined}>
 			<summary
 				className="cursor-pointer text-muted-foreground select-none"
 				style={{ lineHeight: `${detailsLine()}px` }}
-				onClick={onToggle && ((event) => {
+				onClick={(event) => {
+					if (!onToggle) return event.currentTarget.parentElement!.removeAttribute("data-default-open");
 					event.preventDefault();
 					onToggle();
-				})}
+				}}
 			>
 				Details
 			</summary>

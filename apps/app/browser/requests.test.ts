@@ -42,8 +42,8 @@ const onScreen = (page: Page, step: string) =>
 	page.wait("the step on screen", () => page.tab.evaluate<boolean>(`(() => {
 		const step = document.querySelector("[data-step=${step}] > *");
 		if (!step?.checkVisibility({ visibilityProperty: true })) return false;
-		const { top, bottom } = step.getBoundingClientRect();
-		return top >= 0 && bottom <= innerHeight;
+		const { top, bottom } = step.getBoundingClientRect(), chat = step.closest("[data-slot=scroll-view]").getBoundingClientRect();
+		return top >= Math.max(0, chat.top) && bottom <= Math.min(innerHeight, chat.bottom);
 	})()`));
 
 /** What the keyboard is on, as a person reads it. */
@@ -347,7 +347,7 @@ describeAce("Permission requests", (use, ace) => {
 		await page.size(320, 1280);
 		await page.rest();
 		const push = (id: string) => ({ tool: "bash", args: { command: `git push origin ${id}` }, id });
-		ace().play([push("unreadable"), push("readable"), { text: "Done" }, { text: "Done" }]);
+		ace().play([push("unreadable"), push("readable"), { text: "Done" }, push("last"), { text: "Done" }, { text: "Done" }]);
 		const list = "[role=tabpanel]:has([role=radiogroup])";
 		const first = await elsewhere(page, "long");
 		const next = await elsewhere(page, "long");
@@ -364,6 +364,25 @@ describeAce("Permission requests", (use, ace) => {
 			await page.wait("the list again", () => page.tab.evaluate<boolean>(`!!document.querySelector("${list} details[open]")`));
 			await page.rest();
 			expect(await atEnd(page)).toBe(true);
+			// Whoever closes such Details and opens them again is reading them.
+			await page.tab.evaluate(`[...document.querySelectorAll("${list} button")].findLast((each) => each.textContent === "Deny").click()`);
+			await page.rest();
+			await page.tab.evaluate(`document.querySelector("${list} details[open] > summary").focus()`);
+			for (const open of [false, true]) {
+				await page.key("Space");
+				await page.rest();
+				expect(await page.tab.evaluate("document.activeElement.parentElement.open")).toBe(open);
+			}
+			// The keyboard brought its line into view, away from the end.
+			await page.tab.evaluate(`document.querySelector("${list} .overflow-y-auto").scrollTo(0, 1e6)`);
+			await page.rest();
+			expect(await atEnd(page)).toBe(true);
+			const top = () => page.tab.evaluate<number>("Math.round(document.activeElement.getBoundingClientRect().top)");
+			const before = await top();
+			await next.ask("Push last");
+			await page.wait("the last request", () => page.tab.evaluate<boolean>(`document.querySelector("${list}").textContent.includes("git push origin last")`));
+			await page.rest();
+			expect(await top()).toBe(before);
 			for (const _ of [1, 2]) {
 				await page.tab.evaluate(`[...document.querySelectorAll("${list} button")].find((each) => each.textContent === "Deny").click()`);
 				await page.rest();
@@ -450,18 +469,11 @@ describeAce("Permission requests", (use, ace) => {
 		await page.tab.send("Page.removeScriptToEvaluateOnNewDocument", { identifier });
 	}));
 
-	test("on a narrow touch screen every filter can be reached and is as tall as a finger", use(async (page) => {
+	test("on a narrow touch screen a finger can press everything in the tab", use(async (page) => {
 		await page.touch();
 		await page.size(700, 320);
 		await requests(page);
-		const wrong = await page.tab.evaluate<string[]>(`(() => {
-			const bar = document.querySelector("[role=radiogroup][aria-label='Permission requests']").parentElement;
-			return [...bar.querySelectorAll("[role=radio]")].flatMap((each) => {
-				each.scrollIntoView({ inline: "nearest" });
-				const { left, right, height } = each.getBoundingClientRect();
-				return height >= 44 && left >= 0 && right <= innerWidth ? [] : [each.textContent + " " + [left, right, height]];
-			}).concat(document.documentElement.scrollWidth > innerWidth ? ["the page scrolls sideways"] : []);
-		})()`);
-		expect(wrong).toEqual([]);
+		expect(await page.missed("[role=tabpanel]:has([role=radiogroup])")).toEqual([]);
+		expect(await page.tab.evaluate("document.documentElement.scrollWidth <= innerWidth")).toBe(true);
 	}));
 }, [{ format: "ace-seed", version: 1, name: "empty", chats: [{ model: { provider: "faux", modelId: "coder" }, items: [{ author: "owner", text: "Start", at: "2026-01-01T00:00:00.000Z" }] }] }]);
