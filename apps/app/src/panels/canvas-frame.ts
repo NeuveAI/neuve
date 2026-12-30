@@ -38,6 +38,8 @@ export type ToFrame = {
 /** What the frame sends the app, as JSON text. The app treats it as untrusted. */
 export type FromFrame =
 	| { kind: "change"; text: string; ops: RequestedOp[] }
+	/** An edit was not made, as it needs the open suggestion kept or put back. */
+	| { kind: "refused" }
 	| { kind: "start"; text: string }
 	| { kind: "part"; part?: string }
 	| { kind: "points"; points: Place[] }
@@ -63,28 +65,28 @@ const TOOLS = {
 	...controls,
 };
 
-/** The state with `ops` made on it, or undefined when they cannot be made. */
-function made(state: Panel["state"], ops: RequestedOp[]): Panel["state"] | undefined {
+/** The state with `ops` made on it; ops that cannot be made show nothing. */
+function applied(state: Panel["state"], ops: RequestedOp[]): Panel["state"] {
 	if (!ops.length) return state;
 	try {
 		return applyOps({ source: "", state }, stateOps(ops)).state;
 	} catch {
-		return undefined;
+		return state;
 	}
 }
 
-/** The state with `ops` made on it; ops that cannot be made show nothing. */
-const applied = (state: Panel["state"], ops: RequestedOp[]) => made(state, ops) ?? state;
+const at = (state: Panel["state"], path: string[]) =>
+	path.reduce<RequestedOp["now"]>((value, key) => isRecord(value) ? value[key] : undefined, state);
 
 /** `op` as only the fields it changes, where it writes a whole record. One that is as in `from` or as in `held` is not its own. */
-function changed(from: Panel["state"], held: Panel["state"], op: RequestedOp): RequestedOp[] {
-	const at = (state: Panel["state"], path: string[]) =>
-		path.reduce<RequestedOp["now"]>((value, key) => isRecord(value) ? value[key] : undefined, state);
+function changed(from: Panel["state"], held: Panel["state"], stored: Panel["state"], op: RequestedOp): RequestedOp[] {
 	const was = at(from, op.path);
 	if (!isRecord(was) || !isRecord(op.now)) return [op];
-	return difference(was, op.now)
+	const fields = difference(was, op.now)
 		.map(({ path, now }) => ({ path: [...op.path, ...path], now }))
 		.filter(({ path, now }) => !equal(at(held, path), now));
+	// A condition is on the record as a whole, so only the whole record can keep it.
+	return op.if && fields.length ? [{ ...op, now: at(applied(stored, fields), op.path) }] : fields;
 }
 
 /** The named part that holds `target`. */
@@ -109,7 +111,9 @@ const held = atom<Panel["state"]>({});
 const tried = atom<RequestedOp[]>([]);
 const shown = atom((get) => applied(get(held), get(tried)));
 
-function Live({ component, ...actions }: Omit<Drawn, "state"> & { component: ComponentType<Drawn> }) {
+/** Runs the canvas's component, and `onDrawn` once it has drawn, though it be nothing. */
+function Live({ component, onDrawn, ...actions }: Omit<Drawn, "state"> & { component: ComponentType<Drawn>; onDrawn: () => void }) {
+	useLayoutEffect(onDrawn, [onDrawn]);
 	return createElement(component, { ...actions, state: useAtomValueRawSync(shown, { store }) });
 }
 
@@ -132,11 +136,31 @@ function connect(port: MessagePort) {
 	};
 	/** A record written whole must not carry the suggested fields beside the one that was changed, though the suggestion came during the trial. */
 	const edits = (from: { state: Panel["state"]; stored?: Panel["state"] }, ops: RequestedOp[]) =>
-		stored || from.stored ? ops.flatMap((op) => changed(from.state, store.get(held), op)) : ops;
-	/** What only the open suggestion adds takes no edit until it is kept. */
-	const takes = (edit: RequestedOp[]) => !stored || !!made(stored, edit);
+		stored || from.stored ? ops.flatMap((op) => changed(from.state, store.get(held), stored ?? store.get(held), op)) : ops;
+	/** Whether `op` asks for the value the canvas was given at its path. */
+	const asGiven = (op: RequestedOp) => !op.if || equal(op.if.value, at(store.get(held), op.path));
+	/** `op` for the channel, where "as the canvas was given it" is what is stored without the suggestion. */
+	const sent = (op: RequestedOp) => stored && op.if && asGiven(op) ? { ...op, if: { value: at(stored, op.path) } } : op;
+	/** The person knows that what they are doing makes no change. */
+	let refused = false;
+	/**
+	 * Until the open suggestion is settled, a record that only it adds takes no edit, in it or of it, and neither
+	 * does a value on a condition that is true only without it. Says so once for each try.
+	 */
+	const refuses = (edit: RequestedOp[]) => {
+		const state = store.get(held);
+		const refuse = !!stored && edit.some((op) => !asGiven(op) && equal(op.if?.value, at(stored!, op.path)) || op.path.some((_, end) => {
+			const record = op.path.slice(0, end + 1);
+			return isRecord(at(state, record)) && !isRecord(at(stored!, record));
+		}));
+		if (refuse && !refused && !edit.every(({ path, now }) => equal(at(state, path), now))) {
+			refused = true;
+			tell({ kind: "refused" });
+		}
+		return refuse;
+	};
 	const preview = (ops: RequestedOp[]) => {
-		if (!archived && !givenUp) show(takes(edits(began ?? { state: store.get(held) }, ops)) ? ops : []);
+		if (!archived && !givenUp) show(refuses(edits(began ?? { state: store.get(held) }, ops)) ? [] : ops);
 	};
 	const change = (text: string, ops: RequestedOp[]) => {
 		if (archived || givenUp) return;
@@ -146,9 +170,11 @@ function connect(port: MessagePort) {
 		const edit = edits(from, ops);
 		const same = (state: Panel["state"]) => equal(applied(state, edit), state);
 		// An edit brought back to where it began is no change, though someone else may have changed the value since.
-		if (takes(edit) && !(untouched && same(from.state)) && !(began && [from.state, store.get(shown), from.stored ?? from.state].every(same))) {
-			tell({ kind: "change", text, ops: edit });
+		if (!(untouched && same(from.state)) && !(began && [from.state, store.get(shown), from.stored ?? from.state].every(same)) && !refuses(edit)) {
+			const ops = edit.map(sent);
+			tell({ kind: "change", text, ops });
 			store.set(held, (state) => applied(state, edit));
+			stored &&= applied(stored, ops);
 		}
 		show([]);
 	};
@@ -159,7 +185,9 @@ function connect(port: MessagePort) {
 		if (!lifting) return;
 		if (givenUp) keyHeld = undefined;
 		lifting = pressed = givenUp = false;
-		if (!writing()) show([]);
+		if (writing()) return;
+		refused = false;
+		show([]);
 	};
 	/** Ends what is tried with its press or key, once all that hears the release has run and before the next one starts. */
 	const lift = () => {
@@ -252,7 +280,7 @@ function connect(port: MessagePort) {
 		const url = URL.createObjectURL(new Blob([source], { type: "text/javascript" }));
 		try {
 			const component: ComponentType<Drawn> = (await import(/* @vite-ignore */ url)).default(TOOLS);
-			root.render(createElement(Live, { component, change, preview, start }));
+			root.render(createElement(Live, { component, onDrawn, change, preview, start }));
 		} finally {
 			URL.revokeObjectURL(url);
 		}
@@ -297,18 +325,22 @@ function connect(port: MessagePort) {
 		if (pointing === "choosing") ring(null);
 	});
 	body.addEventListener("focusin", ({ target }) => pointing && still(target));
+	body.addEventListener("focusout", () => {
+		refused = false;
+	});
 	for (const type of ["focusin", "focusout"] as const)
 		body.addEventListener(type, ({ target }) => pointing === "choosing" && ring(type === "focusin" ? partOf(target) : null));
 
 	let parts: string[] = [];
 	let told = "[]";
+	let drawn = false;
 	const find = (part: string) => body.querySelector<HTMLElement>(`[data-part="${CSS.escape(part)}"]`);
 	const locate = () => {
 		// The canvas may have drawn the part anew, or given its element to another.
 		const name = picked ?? tag.textContent;
 		if (name && !(pointed?.isConnected && pointed.dataset.part === name)) ring(find(name));
 		// One that has drawn nothing yet may still have it.
-		if (picked !== undefined && !pointed && box.hasChildNodes()) {
+		if (picked !== undefined && !pointed && drawn) {
 			tell({ kind: "gone", part: picked });
 			picked = undefined;
 		}
@@ -320,6 +352,10 @@ function connect(port: MessagePort) {
 		if (next === told) return;
 		told = next;
 		tell({ kind: "points", points });
+	};
+	const onDrawn = () => {
+		drawn = true;
+		locate();
 	};
 	new MutationObserver(locate).observe(body, { subtree: true, childList: true, attributes: true, characterData: true });
 	new ResizeObserver(locate).observe(body);

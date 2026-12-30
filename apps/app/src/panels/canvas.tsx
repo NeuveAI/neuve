@@ -10,7 +10,7 @@ import {
 	takenBack,
 } from "@ace/channel/panel-change";
 import { isAgent } from "@ace/channel/protocol";
-import { Button, CanvasAsk, CanvasBar, type CanvasChangeView, CanvasCompare, CanvasPointer, CanvasStrip, toast } from "@ace/ui";
+import { Button, CanvasAsk, CanvasBar, type CanvasChangeView, CanvasCompare, CanvasPointer, CanvasStrip, CanvasStrips, toast } from "@ace/ui";
 import { useLocalAtom } from "@ace/ui/local-atom";
 import { randomId } from "@ace/ui/random-id";
 import { recordTime } from "@ace/ui/time";
@@ -113,6 +113,9 @@ function readPlace(value: Value): Place[] {
 		: [];
 }
 
+/** What an open suggestion holds up asks this of the person. */
+const SETTLE_FIRST = "Keep or put back the suggestion first";
+
 /**
  * Shows the change here at once and asks the channel to keep it; a refusal takes it away again.
  * `line` is what its line says of who made it, when that is not only this person.
@@ -200,6 +203,8 @@ function Drawing({
 				[state, stored ?? state].every((state) => equal(path.reduce<Value>((value, key) => isRecord(value) ? value[key] : undefined, state), now));
 			if (!archived && typeof text === "string" && ops && !ops.every(same)) ask({ channel, id, user }, { text, ops: stateOps(ops) });
 			setAnswer({});
+		} else if (kind === "refused") {
+			toast.error("Could not make the change", { description: SETTLE_FIRST });
 		} else if (kind === "part") {
 			point(typeof part === "string" ? part : undefined);
 		} else if (kind === "points") {
@@ -209,7 +214,8 @@ function Drawing({
 			// Words already typed stay for the part picked instead.
 			if (place && pointing && !question?.sending) onQuestion({ place, text: question?.text ?? "" });
 		} else if (kind === "gone") {
-			if (question && part === picked) onQuestion({ ...question, place: undefined });
+			// One being sent waits for its answer, which may say why it was refused.
+			if (question && !question.sending && part === picked) onQuestion({ ...question, place: undefined });
 		} else if (kind === "escape") {
 			onEscape();
 		} else if (kind === "start") {
@@ -462,7 +468,7 @@ export function Canvas({ archived, owner, active, ...props }: Props & { archived
 					/>
 				)}
 			</div>
-			<div aria-live="polite" className="max-h-3/4 shrink-0 overflow-y-auto">
+			<CanvasStrips>
 				{suggestion && (
 					<CanvasStrip key={suggestion.id} label="Suggestion" {...face(suggestion.by)} text={suggestion.text} returnFocus={() => frame.current}>
 						<CanvasCompare held={compared} onHold={(held) => setComparing(held ? suggestion.id : undefined)} />
@@ -472,6 +478,7 @@ export function Canvas({ archived, owner, active, ...props }: Props & { archived
 				)}
 				{starting && !archived && (
 					<CanvasStrip
+						key="start"
 						label="Start"
 						{...face(user)}
 						text={starting.text}
@@ -482,14 +489,14 @@ export function Canvas({ archived, owner, active, ...props }: Props & { archived
 						<Button variant="outline" aria-disabled={starting.sending} onClick={cancel}>Cancel</Button>
 						<Button
 							aria-disabled={starting.sending}
-							unavailable={agentChat ? "An agent's chat is read-only" : blocked ?? (suggestion ? "Keep or put back the suggestion first" : null)}
+							unavailable={agentChat ? "An agent's chat is read-only" : blocked ?? (suggestion ? SETTLE_FIRST : null)}
 							onClick={start}
 						>
 							Start
 						</Button>
 					</CanvasStrip>
 				)}
-			</div>
+			</CanvasStrips>
 		</section>
 	);
 }

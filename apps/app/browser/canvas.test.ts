@@ -601,12 +601,18 @@ describeAce("A live canvas", (use, ace) => {
 			return h("div", null,
 				h("input", { "aria-label": "Cache size", type: "range", max: 64, value: lane.size, style: { display: "block", width: "100%" }, onChange: (event) => preview(size(event)), onPointerUp: (event) => change("Set the cache size to " + event.currentTarget.value + " GB", size(event)) }),
 				h(Button, { onClick: () => change("Raised the floor", [{ path: ["lane"], now: { ...lane, floor: lane.floor + 1 } }]) }, "Raise the floor"),
+				h(Button, { onClick: () => change("Lowered the floor", [{ path: ["lane"], now: { ...lane, floor: 8 }, if: { value: { size: 32, floor: 64 } } }]) }, "Lower it from 64"),
+				h(Button, { onClick: () => change("Lowered the floor", [{ path: ["lane"], now: { ...lane, floor: 8 }, if: { value: lane } }]) }, "Lower it as shown"),
+				h(Button, { onClick: () => {
+					change("Added a weekly job", [{ path: ["jobs", "weekly"], now: { size: 1 } }]);
+					change("Resized weekly", [{ path: ["jobs", "weekly", "size"], now: 2 }]);
+				} }, "Add weekly"),
 				h("output", null, lane.size + ", " + lane.floor),
 				h("input", { "aria-label": "Size on leaving", value: lane.size, readOnly: true, onBlur: () => change("Named the size", [{ path: ["lane", "size"], now: lane.size }]) }),
 				h("input", { "aria-label": "Floor", type: "range", max: 64, value: lane.floor, onChange: (event) => preview([{ path: ["lane", "floor"], now: Number(event.currentTarget.value) }]), onPointerUp: (event) => change("Set the floor", [{ path: ["lane"], now: { ...lane, floor: Number(event.currentTarget.value) } }]) }),
 				Object.entries(jobs).map(([id, { size }]) => {
 					const now = ({ currentTarget: { value } }) => [{ path: ["jobs", id, "size"], now: Number(value) }];
-					return h("label", { key: id }, id + " takes " + size, h("input", { "aria-label": id, type: "range", max: 64, value: size, onChange: (event) => preview(now(event)), onPointerUp: (event) => change("Resized " + id, now(event)) }));
+					return h("div", { key: id }, ["note", "owner"].map((name) => h("input", { key: name, "aria-label": name + " of " + id, value: "", onChange: (event) => preview([{ path: ["jobs", id, name], now: event.currentTarget.value }]) })), h(Button, { onClick: () => change("Dropped " + id, [{ path: ["jobs", id] }]) }, "Drop " + id), h("label", null, id + " takes " + size, h("input", { "aria-label": id, type: "range", max: 64, value: size, onChange: (event) => preview(now(event)), onPointerUp: (event) => change("Resized " + id, now(event)) })));
 				}));
 		}`, title, { lane: { size: 16, floor: 4 }, jobs: {} });
 		const offer = async (turn: string) => {
@@ -627,6 +633,12 @@ describeAce("A live canvas", (use, ace) => {
 			};
 			await both("32, 4", 1);
 			await first.tab.front();
+			const waits = "Keep or put back the suggestion first";
+			const told = async (reason: string) => {
+				await first.text(reason);
+				expect(await first.count("Could not make the change")).toBe(1);
+				await first.wait("the toast to go", async () => await first.count("Could not make the change") === 0);
+			};
 			const { x, y } = await first.find("button", "Compare");
 			const mouse = (type: string, x: number, y: number) => first.tab.send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1 });
 			await first.moveTo(x, y);
@@ -648,6 +660,12 @@ describeAce("A live canvas", (use, ace) => {
 			await first.press("textbox", "Size on leaving");
 			await first.key("Tab");
 			await first.rest();
+			await both("32, 4", 1);
+			await first.tab.front();
+
+			// The floor is 4, so an edit on the condition that it is 64 changes nothing.
+			await first.press("button", "Lower it from 64");
+			await told("Someone changed it first.");
 			await both("32, 4", 1);
 			await first.tab.front();
 
@@ -718,6 +736,39 @@ describeAce("A live canvas", (use, ace) => {
 			await settled();
 			await second.press("button", "Put back");
 			await both("32, 64", 0);
+
+			await first.tab.front();
+			await suggest(first, ace(), id, "Raise it once more", [{ path: ["lane", "size"], now: 48 }], "once more");
+			await both("48, 64", 1);
+			await first.tab.front();
+			// This holds only without the suggestion, which is not what the person sees.
+			await first.press("button", "Lower it from 64");
+			await told(waits);
+			await both("48, 64", 1);
+			// Someone changes the record while an edit on the condition that it is as shown is on its way.
+			await first.tab.front();
+			await first.tab.evaluate(`(() => {
+				const { send } = WebSocket.prototype;
+				WebSocket.prototype.send = function (data) {
+					if (JSON.parse(data).request?.op !== "panel-change") return send.call(this, data);
+					WebSocket.prototype.send = send;
+					globalThis.release = () => send.call(this, data);
+				};
+			})()`);
+			await first.press("button", "Lower it as shown");
+			await first.wait("the edit on its way", () => first.tab.evaluate<boolean>("!!globalThis.release"));
+			await second.tab.front();
+			await second.press("button", "Raise the floor");
+			await second.text("48, 65");
+			await first.tab.front();
+			await first.tab.evaluate("release()");
+			await told("Someone changed it first.");
+			await both("48, 65", 1);
+			// With nobody in between it is made, and still without the suggested size.
+			await first.tab.front();
+			await first.press("button", "Lower it as shown");
+			await both("32, 8", 0);
+			expect(await first.count("Could not make the change")).toBe(0);
 			await first.tab.front();
 			await first.text("Suggested during");
 
@@ -730,15 +781,32 @@ describeAce("A live canvas", (use, ace) => {
 				const { x, y } = await first.find("slider", "nightly");
 				await first.moveTo(x, y);
 				await mouse("mousePressed", x, y);
+				await mouse("mouseMoved", x + 35, y);
+				await first.rest();
 				await mouse("mouseMoved", x + 70, y);
 				await first.rest();
 				await first.text(during);
 				await mouse("mouseReleased", x + 70, y);
 				await first.rest();
 			};
-			await drag("nightly takes 32");
+			// It says so once for each try: while the slider is still held, and at the first letter in a field.
+			for (const _ of [1, 2]) {
+				await drag(waits);
+				await told(waits);
+			}
+			await first.press("textbox", "note of nightly");
+			await first.type("At");
+			await told(waits);
+			await first.key("Tab");
+			await first.type("Jo");
+			await told(waits);
+			await first.press("button", "Drop nightly");
+			await told(waits);
 			await both("nightly takes 32", 1);
-			expect(await first.count("Could not make the change")).toBe(0);
+			await first.tab.front();
+			// One the person adds takes the next edit at once.
+			await first.press("button", "Add weekly");
+			await both("weekly takes 2", 1);
 			await first.tab.front();
 			await settled();
 			await first.press("button", "Keep");
@@ -762,6 +830,7 @@ describeAce("A live canvas", (use, ace) => {
 				const floor = (now) => [{ path: ["floor"], now }];
 				if (!offered) start("Words from drawing");
 				offered = true;
+				if (state.floor > 90) return null;
 				return h("div", { style: { display: "grid", gap: 120 } },
 					h("div", { "data-part": "order" }, h(Button, { onClick: () => change("Raised the floor", floor(60)) }, "Raise")),
 					h("input", { "aria-label": "Floor", "data-part": state.floor < 60 ? "floor" : undefined, type: "range", max: 100, value: state.floor, style: { width: 400 }, onChange: ({ target }) => change("Set the floor", floor(Number(target.value))) }),
@@ -932,6 +1001,35 @@ describeAce("A live canvas", (use, ace) => {
 		await first.press("button", "Raise");
 		await asks("order");
 		expect(await typed()).toBe("Why keep it? Or not?");
+		// One that draws nothing has lost the part too, whether it had drawn before or takes a while to.
+		await edit(first, ace(), { id, change: { text: "Filled the disk", ops: [{ path: ["floor"], now: 100 }] } }, "Filled it");
+		await asks();
+		await points(true);
+		// A question on its way stays though its part goes, and says why it was refused.
+		await edit(first, ace(), { id, change: { text: "Lowered the floor", ops: [{ path: ["floor"], now: 20 }] } }, "Lowered it");
+		await first.press("button", "Raise");
+		await asks("order");
+		await first.tab.evaluate(`(() => {
+			const { send } = WebSocket.prototype;
+			WebSocket.prototype.send = function (data) {
+				const { id, request } = JSON.parse(data);
+				if (request?.op !== "ask") return send.call(this, data);
+				WebSocket.prototype.send = send;
+				globalThis.refuse = () => this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ id, ok: false, error: "The lane is gone" }) }));
+			};
+		})()`);
+		await first.key("Enter");
+		await edit(first, ace(), { id, change: { text: "Filled it again", ops: [{ path: ["floor"], now: 100 }] } }, "Filled the rest");
+		await first.tab.evaluate("refuse()");
+		await first.text("The lane is gone");
+		await first.press("button", "Point");
+		await asks();
+		const empty = await makeCanvas(first, ace(), `export default ({ React, Button }) => () => React.createElement("div", { "data-part": "order" }, React.createElement(Button, null, "Sort"))`, "Sorting");
+		await first.press("button", "Point");
+		await first.press("button", "Sort");
+		await asks("order");
+		await edit(first, ace(), { id: empty, version: empty, source: "await new Promise((drawn) => setTimeout(drawn, 500)); export default () => () => null", change: { text: "Emptied it" } }, "Emptied it all");
+		await asks();
 	}));
 
 	// Each reason hides the next one, so only the whole order shows that none is lost.
@@ -942,6 +1040,20 @@ describeAce("A live canvas", (use, ace) => {
 			return React.createElement(Button, { onClick: () => start("Clean up") }, "Offer");
 		}`, "Clean");
 		await suggest(page, ace(), id, "Raise the floor", [{ path: ["floor"], now: 60 }], "a floor");
+		await page.press("button", "Offer");
+		await page.find("group", "Start");
+		await settled();
+		// The suggestion's strip drops under the pointer, and the second press of a double-click lands on its Put back.
+		const { x, y } = await page.find("button", "Cancel");
+		await page.moveTo(x, y);
+		const at = Date.now() / 1000;
+		for (const clickCount of [1, 2]) {
+			for (const type of ["mousePressed", "mouseReleased"]) await page.tab.send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mousePressed" ? 1 : 0, clickCount, timestamp: at + clickCount / 10 });
+			await page.gone("group", "Start");
+		}
+		expect(await page.tab.evaluate(`document.elementFromPoint(${x}, ${y})?.textContent`)).toBe("Put back");
+		await page.rest();
+		await page.find("group", "Suggestion");
 		// Someone else's channel, that this person may not ask in until it says so.
 		await page.tab.send("Page.addScriptToEvaluateOnNewDocument", { source: `(() => {
 			const dispatch = WebSocket.prototype.dispatchEvent;
@@ -966,8 +1078,8 @@ describeAce("A live canvas", (use, ace) => {
 		await say({ kind: "metadata", shared: true, name: "other", summary: "Work", revision: 1 });
 		await says("Start", "Keep or put back the suggestion first");
 		await page.find("button", "Point");
-		const at = Date.now(), hash = "a".repeat(64);
-		await say({ kind: "builds", messages: [], builds: [{ id: `9:${hash}`, chat: 9, plan: { id: "plan", hash, title: "Clean", call: "none" }, approved: { by: "owner", at }, state: { kind: "started" }, agents: [{ chat: 1, role: "implementer", started: at, state: "running", caption: "" }] }] });
+		const now = Date.now(), hash = "a".repeat(64);
+		await say({ kind: "builds", messages: [], builds: [{ id: `9:${hash}`, chat: 9, plan: { id: "plan", hash, title: "Clean", call: "none" }, approved: { by: "owner", at: now }, state: { kind: "started" }, agents: [{ chat: 1, role: "implementer", started: at, state: "running", caption: "" }] }] });
 		await says("Start", "An agent's chat is read-only");
 		await page.gone("button", "Point");
 	}));
