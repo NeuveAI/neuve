@@ -2,7 +2,6 @@ import type { ComponentPropsWithRef, ReactNode } from "react";
 import { formatShortcut } from "@ui-sdk/react/shortcuts";
 import { ToolbarLink } from "@ui-sdk/react/toolbar";
 import { cn } from "../../lib/utils";
-import { Badge } from "../../ui/badge";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../../ui/tooltip";
 import { useLayoutNavOptional } from "../layout/layout";
 
@@ -14,8 +13,6 @@ type Props = Omit<ComponentPropsWithRef<typeof ToolbarLink>, "children"> & {
 	children?: ReactNode;
 	icon?: ReactNode;
 	hover?: boolean;
-	/** Show a notification badge on the icon */
-	badge?: boolean;
 	/** The link's keys, as `mod+1`, shown for the person's own system when nav is expanded. */
 	shortcut?: string;
 	/** Marks the link as the current page. */
@@ -27,7 +24,6 @@ function NavListLink(
 	{
 		icon,
 		hover,
-		badge = false,
 		shortcut,
 		className,
 		ref,
@@ -49,12 +45,13 @@ function NavListLink(
 					<ToolbarLink
 						ref={ref}
 						data-hover={hover || undefined}
-						{...(active && { "data-status": "active" })}
+						{...(active && { "data-status": "active", "aria-current": "page" })}
 						className={cn(
 							// layout
 							"group relative inline-flex items-center gap-0.5 whitespace-nowrap contain-layout cursor-default",
 							// sizing
 							"max-sm:h-8 max-sm:px-1 sm:m-px sm:h-[calc(var(--spacing)*8-2px)] sm:w-[calc(var(--spacing)*8-2px)] sm:@min-[5rem]/nav:w-[calc(100%-2px)]",
+							"touch:m-0 touch:h-touch touch:min-w-touch touch:px-0",
 							// appearance
 							"rounded-lg border border-transparent bg-clip-padding select-none",
 							// color
@@ -68,8 +65,6 @@ function NavListLink(
 							"data-[status=active]:text-accent-text",
 							// focus is drawn inside: nav's contain:paint would clip it
 							"-outline-offset-2",
-							// disabled
-							"disabled:pointer-events-none disabled:opacity-50",
 							// transition
 							"transition-[color,box-shadow] duration-150",
 							className,
@@ -78,15 +73,17 @@ function NavListLink(
 					/>
 				}
 			>
-				<span className="relative z-1 @container grid h-full aspect-square place-items-center shrink-0 text-muted-foreground group-data-[status=active]:text-current/80 [&>svg]:size-4.5 [&_svg]:pointer-events-none [&_svg]:shrink-0">
-					<Badge show={badge}>{icon}</Badge>
+				<span className="relative z-1 @container grid h-full aspect-square place-items-center shrink-0 text-muted-foreground group-data-[status=active]:text-current [&>svg]:size-4.5 [&_svg]:pointer-events-none [&_svg]:shrink-0">
+					{icon}
 				</span>
 				{children && (
 					<span
 						className={cn(
 							"relative z-1 text-xs font-medium pr-2 sm:opacity-0 sm:@min-[5rem]/nav:opacity-100 sm:text-sm",
 							// A phone's tab bar fits every icon and the account button by naming only the current page.
-							"max-[26rem]:sr-only max-[26rem]:group-data-[status=active]:not-sr-only",
+							"max-sm:@max-[28rem]/nav:sr-only max-sm:@max-[28rem]/nav:group-data-[status=active]:not-sr-only max-sm:@max-[28rem]/nav:group-data-[status=active]:pr-2",
+							// With larger text not even that name fits.
+							"max-sm:@max-[18.5rem]/nav:sr-only!",
 							"transition-opacity duration-200 ease-in-out",
 						)}
 					>

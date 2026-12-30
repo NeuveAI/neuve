@@ -11,12 +11,15 @@ import {
 	ContextMenuSeparator,
 	ContextMenuTrigger,
 } from "../../ui/context-menu";
+import { Button } from "../../ui/button";
 
+import { cn } from "../../lib/utils";
 import type { MoveTarget, SidebarRow } from "./session-item.types";
 import {
 	IconArchive as ArchiveContent2,
 	IconArchiveRestore as Unarchive,
 	IconCloud as Cloud,
+	IconDots as Dots,
 	IconExit as Leave,
 	IconFork as Fork,
 	IconHash as Hash,
@@ -42,7 +45,7 @@ type RowMenuProps = ActionProps & {
 	onMoveTargets?: (data: SidebarRow) => Promise<MoveTarget[]>;
 	onMove?: (data: SidebarRow, target: MoveTarget) => Promise<void>;
 	onCompute?: (data: SidebarRow, action: "start" | "stop") => void;
-	children: ReactNode;
+	children: (open: boolean) => ReactNode;
 };
 
 const PLACES = { local: Hash, hosted: Cloud, cloud: Cloud };
@@ -119,6 +122,10 @@ function MoveSection(
 	);
 }
 
+/**
+ * A channel's menu, opened on its row by a right-click, a long press or the menu key, and by the button a
+ * resting pointer shows at the row's end.
+ */
 export function RowMenu(
 	{
 		data,
@@ -237,11 +244,41 @@ export function RowMenu(
 						data-primary={primary}
 						onPointerDownCapture={event => setPrimary(event.button === 0 && !event.ctrlKey)}
 						onKeyDownCapture={() => setPrimary(true)}
-						className="group/menu"
+						className={cn(
+							"group/menu relative",
+							// The button takes the end of the row's first line. What is going on is as tall as that line beside
+							// the name and 1rem under it, so the clip hides it only beside the name. Clipped at rest too, since
+							// gaining a clip costs a layout.
+							offered && [
+								"**:data-row-line:[clip-path:inset(0)] **:data-row-end:[clip-path:inset(0)]",
+								"notouch:hover:**:data-row-end:[clip-path:inset(calc((100%-1rem)*10)_0_0)] notouch:data-menu-open:**:data-row-end:[clip-path:inset(calc((100%-1rem)*10)_0_0)]",
+								"notouch:hover:**:data-row-line:[clip-path:polygon(0_0,calc(100%-1.5rem)_0,calc(100%-1.5rem)_1.25rem,100%_1.25rem,100%_100%,0_100%)] notouch:data-menu-open:**:data-row-line:[clip-path:polygon(0_0,calc(100%-1.5rem)_0,calc(100%-1.5rem)_1.25rem,100%_1.25rem,100%_100%,0_100%)]",
+							],
+						)}
 					/>
 				}
 			>
-				{children}
+				{children(open)}
+				{offered && (
+					<Button
+						type="button"
+						variant="ghost"
+						size="icon-sm"
+						// The menu key opens the same menu from the row itself.
+						tabIndex={-1}
+						// As a right-click on the row does, so that focus goes to the row, not to a button that goes with
+						// the pointer.
+						onMouseDown={(event) => event.preventDefault()}
+						onClick={() =>
+							anchor.current?.querySelector("button")?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }))}
+						aria-label={`Options for ${data.name}`}
+						aria-haspopup="menu"
+						aria-expanded={open}
+						className="absolute top-0.5 right-1 z-2 hidden opacity-0 notouch:inline-flex focus-visible:opacity-100 group-hover/menu:opacity-100 group-data-menu-open/menu:opacity-100"
+					>
+						<Dots className="size-3.5" aria-hidden />
+					</Button>
+				)}
 			</ContextMenuTrigger>
 			<ContextMenuContent>
 				{!lobby && !archived && (

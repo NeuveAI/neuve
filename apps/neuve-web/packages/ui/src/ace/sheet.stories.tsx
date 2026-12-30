@@ -470,7 +470,7 @@ export const TouchChannelMenu: Story = {
       onRename={() => {}}
       onArchive={() => {}}
     >
-      <p>port</p>
+      {() => <p>port</p>}
     </RowMenu>
   ),
   play: async ({ canvas }) => {

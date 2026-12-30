@@ -15,8 +15,8 @@ const LATER = 14;
 const row = (page: Page, command: string) =>
 	page.tab.evaluate(`[...document.querySelectorAll("li > button[aria-expanded=false]")].find((each) => each.textContent.startsWith(${JSON.stringify(command)})).click()`);
 
-const requests = async (page: Page) => {
-	await page.press("button", "New tab");
+const requests = async (page: Page, menu = "New tab") => {
+	await page.press("button", menu);
 	await page.press("menuitem", "Permission requests");
 	await page.find("radiogroup", "Permission requests");
 };
@@ -491,7 +491,7 @@ describeAce("Permission requests", (use, ace) => {
 		await page.find("button", "Deny");
 		await page.touch();
 		await page.size(700, 320);
-		await requests(page);
+		await requests(page, "Tabs");
 		// The filters keep to one line, which scrolls sideways.
 		expect(await page.tab.evaluate(`(() => {
 			const filters = document.querySelector("[role=radiogroup][aria-label='Permission requests']"), { scrollWidth, clientWidth } = filters.parentElement;

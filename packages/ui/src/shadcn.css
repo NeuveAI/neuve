@@ -63,6 +63,17 @@
 	}
 }
 
+/* Keeps back for a moment what would only flash when all goes well. */
+@utility appear-late {
+	animation: appear-late 0s 600ms both;
+}
+
+@keyframes appear-late {
+	from {
+		visibility: hidden;
+	}
+}
+
 @utility selected-surface {
 	border-color: var(--edge);
 	--tw-shadow: 0 1px 2px rgb(0 0 0 / 0.08);
@@ -94,6 +105,10 @@
 	@media (prefers-reduced-motion: reduce) {
 		--panel-move: 0s;
 	}
+
+	@media (pointer: coarse) {
+		--spacing-bar: calc(var(--spacing-touch) + 1px);
+	}
 }
 
 /*
@@ -109,7 +124,8 @@
 	/* The least height of a button, a field, a select or a menu row on a touch screen, and a button's
 	   least width, but where `--button-touch` gives another. lib/control-height.ts has it in px. */
 	--spacing-touch: 2.75rem;
-	/* The title bar across the top of a page or channel. */
+	/* The title bar across the top of a page or channel, and the square controls along it and down the
+	   navigation. On a touch screen it holds `--spacing-touch` over its line. */
 	--spacing-bar: 2rem;
 
 	--text-*: initial;
@@ -373,13 +389,15 @@
 	.layout\:shell {
 		/* Settings */
 		--panel-nav-expanded: 9.375rem;
-		--panel-nav-collapsed: calc(2rem + 0.5rem);
+		--panel-nav-collapsed: calc(var(--spacing-bar) + 0.5rem);
 		--panel-left-width: 12.5rem;
 		--panel-right-width: 16rem;
 		/* Computed */
 		--_panel-nav: var(--panel-nav-collapsed);
 		--_panel-left: var(--panel-left-width);
 		--_panel-right: 0rem;
+		/* Beside the channel list, what a phone shows of a channel; the list gives way first, down to its own least width. */
+		--_panel-main: min(350px, 100% - var(--_panel-nav) - var(--_panel-right) - 200px);
 
 		display: grid;
 		min-block-size: 100%;
@@ -402,7 +420,7 @@
 				"nav main";
 
 			&:has(.layout\:left) {
-				grid-template-columns: var(--_panel-nav) minmax(0, var(--_panel-left)) minmax(0, 1fr);
+				grid-template-columns: var(--_panel-nav) minmax(0, var(--_panel-left)) minmax(var(--_panel-main), 1fr);
 				grid-template-areas:
 					"nav left main"
 					"nav left main"
@@ -424,7 +442,7 @@
 
 		@media (width >= 64rem) {
 			&:has(.layout\:left) {
-				grid-template-columns: var(--_panel-nav) minmax(0, var(--_panel-left)) minmax(0, 1fr);
+				grid-template-columns: var(--_panel-nav) minmax(0, var(--_panel-left)) minmax(var(--_panel-main), 1fr);
 				grid-template-areas:
 					"nav left main"
 					"nav left main"
@@ -441,10 +459,8 @@
 
 			&:has(.layout\:left):has(.layout\:right) {
 				grid-template-columns:
-					var(--_panel-nav) minmax(0, var(--_panel-left)) minmax(0, 1fr) minmax(
-						0,
-						var(--_panel-right)
-					);
+					var(--_panel-nav) minmax(0, var(--_panel-left)) minmax(var(--_panel-main), 1fr)
+					var(--_panel-right);
 				grid-template-areas:
 					"nav left main right"
 					"nav left main right"
@@ -557,7 +573,7 @@
 				background: none;
 
 				.layout\:left-inner {
-					min-inline-size: 12.5rem;
+					min-inline-size: 200px;
 				}
 			}
 		}

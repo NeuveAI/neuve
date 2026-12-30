@@ -94,6 +94,12 @@ export function reservedBuildRequestId(requestId: string | undefined): boolean {
 	return requestId?.startsWith("neuve.build:") ?? false;
 }
 
+export const SUBAGENT_REQUEST_PREFIX = "subagent:";
+
+export function reservedSubagentRequestId(requestId: string | undefined): boolean {
+	return requestId?.startsWith(SUBAGENT_REQUEST_PREFIX) ?? false;
+}
+
 /** Host-only delivery state. Clients receive the system marker, never this document. */
 export type ReviewFeedState = {
 	positions: Record<string, number>;

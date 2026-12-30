@@ -13,11 +13,6 @@ const FINGER = 44;
 /** The space the chat leaves under each row. */
 const GAP = 4;
 
-const small = (...names: string[]) => names.map((name) => expect.stringMatching(new RegExp(`^${name} is \\d+×\\d+$`)));
-/** What Ace keeps under 44px today, by name: beside the channel list, and in a window so narrow that it hides the list. */
-const SMALL = small("Channels", "Dashboard", "Dismiss", "Open account menu", "Team setup", "long", "other", "short");
-const SMALL_NARROW = small("Channels", "Dashboard", "Open account menu");
-
 /** Every shown button that is taller than the row it is in: a bar, a form or a file's own header. */
 const outgrown = (page: Page) =>
 	page.tab.evaluate<string[]>(`[...document.querySelectorAll("[data-slot=button]")].filter((each) => each.checkVisibility() && !each.closest("[inert]")).flatMap((each) => {
@@ -114,7 +109,7 @@ const plan = (page: Page) =>
 /** Shows this person a plan's agents, an implementer for each of `parts` and a reviewer the first one wrote `text` to: Ace opens the work log behind the chat. */
 const agents = async (page: Page, text: string, parts: (string | undefined)[] = [undefined]) => {
 	const hash = "a".repeat(64), at = Date.now();
-	const agent = { started: at, state: "done", caption: "" };
+	const agent = { started: at, state: "done", caption: "Reading the worker's retry limits" };
 	const builds = {
 		builds: [{
 			id: `1:${hash}`,
@@ -284,10 +279,15 @@ describeAce("Ace's buttons", (use, ace) => {
 			const messages = await page.tab.evaluate<{ id: string; x: number; y: number }[]>(`[...document.querySelectorAll("[data-message-id]")].map((each) => { const { left, top } = each.getBoundingClientRect(); return { id: each.dataset.messageId, x: left + 6, y: top + 17 }; })`);
 			expect(messages).toHaveLength(7);
 			for (const { id, x, y } of messages) {
-				await page.tap({ x, y });
-				await page.wait("its More button", () => page.tab.evaluate<boolean>(`!!document.querySelector('[data-message-id="${id}"] [aria-label=More]')`));
-				await page.rest();
-				expect({ width, id, missed: (await page.missed()).sort() }).toEqual({ width, id, missed: width === 320 ? SMALL_NARROW : SMALL });
+				// The button goes once anything scrolls, as the check for a finger may do.
+				const tap = async () => {
+					await page.tap({ x, y });
+					await page.wait("its More button", () => page.tab.evaluate<boolean>(`!!document.querySelector('[data-message-id="${id}"] [aria-label=More]')`));
+					await page.rest();
+				};
+				await tap();
+				expect({ width, id, missed: (await page.missed()).sort() }).toEqual({ width, id, missed: [] });
+				await tap();
 				expect(await page.tab.evaluate<boolean>(`(() => {
 					const message = document.querySelector('[data-message-id="${id}"]'), bar = message.querySelector("[aria-label=More]").parentElement.getBoundingClientRect();
 					const words = document.createTreeWalker(message, NodeFilter.SHOW_TEXT), range = document.createRange();
@@ -364,7 +364,7 @@ describeAce("Ace's buttons", (use, ace) => {
 		await page.key("Enter");
 		await page.wait("the reply", async () => (await heights()).length === 1);
 		await page.rest();
-		await agents(page, text);
+		await agents(page, text, ["src/queue.ts"]);
 		await page.tab.send("Page.reload");
 		const right = await settled();
 		const held: string[] = [];
@@ -381,6 +381,13 @@ describeAce("Ace's buttons", (use, ace) => {
 			if (away) await page.press("link", "Channels");
 			expect({ away, heights: await settled() }).toEqual({ away, heights: right });
 		}
+		// In a phone's card what an agent is doing would shrink to a letter beside its name, so it is only read out.
+		await page.size(HEIGHT, 320);
+		await page.rest();
+		expect(await page.tab.evaluate<string[]>(`[...document.querySelectorAll("bdi + bdi")].filter((each) => each.textContent.startsWith("Reading")).flatMap((note) => {
+			const line = note.parentElement.getBoundingClientRect(), { top, width } = note.getBoundingClientRect();
+			return top < line.bottom && width < 64 ? [note.previousElementSibling.textContent + "'s has " + width] : [];
+		})`)).toEqual([]);
 		await forget(page);
 	}));
 
@@ -409,7 +416,68 @@ describeAce("Ace's buttons", (use, ace) => {
 		await forget(page);
 	}));
 
-	// The narrowest chat is beside a channel list dragged wide, not in the narrowest window, which hides that list. The bar over that chat cuts its own buttons off.
+	// What stands beside the tabs, the pages and the channels gives up room in turn as the window narrows and the text grows.
+	test("on a touch screen every control around the chat takes a finger, wide and narrow, also with larger text", use(async (page) => {
+		await page.press("button", "Channel other");
+		await page.press("button", "New tab");
+		await page.press("menuitem", "Review");
+		await page.find("tab", "Review");
+		// A project on GitHub, for the most pages, with an archived channel.
+		await page.tab.send("Page.addScriptToEvaluateOnNewDocument", { source: `(() => {
+			const { send, dispatchEvent } = WebSocket.prototype;
+			WebSocket.prototype.send = function (data) {
+				const { id, op } = JSON.parse(data);
+				if (op !== "project-repo") return send.call(this, data);
+				setTimeout(() => dispatchEvent.call(this, new MessageEvent("message", { data: JSON.stringify({ id, ok: true, value: "made-up/project" }) })));
+			};
+			WebSocket.prototype.dispatchEvent = function (event) {
+				const archive = (value) => Array.isArray(value) ? value.map((each) => each?.name === "short" ? { ...each, state: "archived" } : each) : value;
+				if (event.type !== "message") return dispatchEvent.call(this, event);
+				const frame = JSON.parse(event.data);
+				return dispatchEvent.call(this, new MessageEvent("message", { data: JSON.stringify({ ...frame, value: archive(frame.value), channels: archive(frame.channels) }) }));
+			};
+		})()` });
+		await page.tab.send("Page.reload");
+		await page.touch();
+		await page.find("link", "Issues");
+		await page.find("button", "Show archived channels");
+		const tap = async (role: string, name: string) => page.tap(await page.find(role, name));
+		for (const [width, text] of [[1280, 16], [900, 20], [430, 16], [360, 20], [320, 16], [320, 20]] as const) {
+			await page.size(700, width);
+			await page.tab.evaluate(`document.documentElement.style.fontSize = "${text}px"`);
+			await page.rest();
+			const look = async (what: string, within?: string) => {
+				await page.rest();
+				// A phone's pages scroll sideways, which would hide the account button until they are scrolled.
+				const cut = await page.tab.evaluate<string[]>("[...document.querySelectorAll('nav, [data-group-header] .truncate')].filter((each) => each.scrollWidth > each.clientWidth).map((each) => each.textContent)");
+				expect({ width, text, what, cut, missed: await page.missed(within), wide: await page.tab.evaluate("document.documentElement.scrollWidth") }).toEqual({ width, text, what, cut: [], missed: [], wide: width });
+			};
+			await look("a channel");
+			if (width < 640) {
+				for (const menu of ["Tabs", "Channel access"]) {
+					await tap("button", menu);
+					await page.find("menu");
+					await look(`${menu}'s menu`, "[role=menu]");
+					await page.key("Escape");
+					await page.gone("menu");
+				}
+				await tap("button", "Toggle channels sidebar");
+				await look("the channel list", ".layout\\:left");
+				await tap("button", "Channel other");
+			}
+			await tap("button", "Toggle details sidebar");
+			await look("the details", ".layout\\:right");
+			await tap("button", "Close details sidebar");
+			await tap("link", "Dashboard");
+			await page.find("button", "New channel");
+			await look("the Dashboard");
+			await tap("link", "Channels");
+			await page.find("tab", "Review");
+		}
+		await forget(page);
+	}));
+
+	// The narrowest chat beside the channel list is not as narrow as the one in the narrowest window, which hides that list.
 	test("every button in a chat shows its whole focus ring, and on a touch screen takes a finger, wide and narrow", use(async (page) => {
 		await guest(page);
 		await page.press("button", "Channel other");
@@ -424,13 +492,12 @@ describeAce("Ace's buttons", (use, ace) => {
 				await page.press("button", "Toggle channels sidebar");
 				await page.find("separator", "Resize sidebar");
 			}
-			for (const [width, within, missed] of [[1280, "body", SMALL], [780, "[data-slot=scroll-view]", []], [700, REVIEW_ROW, []], [320, "body", SMALL_NARROW]] as const) {
+			for (const [width, within] of [[1280, "body"], [780, "[data-slot=scroll-view]"], [700, REVIEW_ROW], [320, "body"]] as const) {
 				await page.size(HEIGHT, width);
 				await page.rest();
 				await tabToReview(page);
-				expect({ touch, width, cut: await cutRings(page, within), missed: touch ? (await page.missed(within)).sort() : [] }).toEqual({ touch, width, cut: [], missed: touch ? [...missed] : [] });
-				// Beside the widest channel list the row is narrower than the button.
-				expect({ touch, width, words: await cutWords(page) }).toEqual({ touch, width, words: width === 700 ? ["end"] : [] });
+				expect({ touch, width, cut: await cutRings(page, within), missed: touch ? (await page.missed(within)).sort() : [] }).toEqual({ touch, width, cut: [], missed: [] });
+				expect({ touch, width, words: await cutWords(page) }).toEqual({ touch, width, words: [] });
 			}
 		}
 		await forget(page);

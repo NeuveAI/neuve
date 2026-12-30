@@ -19,8 +19,8 @@ export function Bar({ children }: { children?: ReactNode }) {
 	const right = useLayoutRight();
 
 	return (
-		<header className="[--button-touch:0px] [--focus-offset:-2px] relative col-[1/-1] grid h-bar shrink-0 items-center overflow-hidden border-b border-border text-sm font-medium text-foreground contain-style [grid-template-columns:subgrid] electrobun-webkit-app-region-drag">
-			<div className="absolute inset-y-0 left-0 z-20 flex w-8 shrink-0 items-center justify-center border-r border-border bg-background contain-strict">
+		<header className="[--focus-offset:-2px] relative col-[1/-1] grid h-bar shrink-0 items-center overflow-hidden border-b border-border text-sm font-medium text-foreground contain-style [grid-template-columns:subgrid] electrobun-webkit-app-region-drag">
+			<div className="absolute inset-y-0 left-0 z-20 flex w-bar shrink-0 items-center justify-center border-r border-border bg-background contain-strict">
 				<Button
 					type="button"
 					variant="ghost"
@@ -35,7 +35,7 @@ export function Bar({ children }: { children?: ReactNode }) {
 				</Button>
 			</div>
 			{children}
-			<div className="absolute inset-y-0 right-0 z-20 flex w-8 shrink-0 items-center justify-center border-l border-border bg-background contain-strict">
+			<div className="absolute inset-y-0 right-0 z-20 flex w-bar shrink-0 items-center justify-center border-l border-border bg-background contain-strict">
 				<Tooltip>
 					<TooltipTrigger
 						render={

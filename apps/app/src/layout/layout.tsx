@@ -30,6 +30,8 @@ import {
 	DropdownMenuContent,
 	DropdownMenuGroup,
 	DropdownMenuItem,
+	DropdownMenuLabel,
+	DropdownMenuSeparator,
 	DropdownMenuTrigger,
 	ResizeGrip,
 	ReviewLinkProvider,
@@ -127,8 +129,8 @@ type Props = {
 	/** Whether the chat's lane has changes, once known. */
 	changed?: boolean;
 	render: Render;
-	/** Channel controls immediately before the header's new-tab button. */
-	actions?: ReactNode;
+	/** Channel controls immediately before the header's new-tab button; `tight` where they have room for one button. */
+	actions?: (tight: boolean) => ReactNode;
 	/** Notified when a tab is closed, so owners can release its resources. */
 	onTabClose?: (uid: string, data: Content) => void;
 	/** Receives the function that shows the tab asked for, opening one if needed. */
@@ -281,6 +283,12 @@ function focus(uid: string, ring = false) {
 	tab.focus();
 }
 
+/** Moves the keyboard once what it goes to is drawn, unless the person presses somewhere first. */
+function soon(move: () => void) {
+	const frame = requestAnimationFrame(move);
+	document.addEventListener("pointerdown", () => cancelAnimationFrame(frame), { capture: true, once: true });
+}
+
 /** Whether the keyboard is inside a Review tab's embedded review. */
 const isReviewing = () => !!document.activeElement?.hasAttribute("data-review-frame");
 
@@ -318,7 +326,24 @@ function Blank({ choices, onChoose }: { choices: Offer[]; onChoose: (choice: Off
 	);
 }
 
-function Add({ choices, onAdd }: { choices: Offer[]; onAdd: (choice: Offer) => void }) {
+type AddProps = { choices: Offer[]; onAdd: (choice: Offer) => void };
+
+function Choices({ choices, onAdd }: AddProps) {
+	return choices.map((choice) => {
+		const Icon = ICONS[choice.type];
+		return (
+			<DropdownMenuItem key={offerKey(choice)} onClick={() => onAdd(choice)}>
+				<Icon
+					aria-hidden
+					className="size-3.5 text-muted-foreground group-focus/dropdown-menu-item:text-popover-foreground"
+				/>
+				<span className="min-w-0 flex-1 truncate">{choice.title}</span>
+			</DropdownMenuItem>
+		);
+	});
+}
+
+function Add(props: AddProps) {
 	return (
 		<DropdownMenu>
 			<DropdownMenuTrigger
@@ -340,32 +365,24 @@ function Add({ choices, onAdd }: { choices: Offer[]; onAdd: (choice: Offer) => v
 				className="max-h-80 inline-auto max-inline-80 overflow-y-auto"
 			>
 				<DropdownMenuGroup>
-					{choices.map((choice) => {
-						const Icon = ICONS[choice.type];
-						return (
-							<DropdownMenuItem key={offerKey(choice)} onClick={() => onAdd(choice)}>
-								<Icon
-									aria-hidden
-									className="size-3.5 text-muted-foreground group-focus/dropdown-menu-item:text-popover-foreground"
-								/>
-								<span className="min-w-0 flex-1 truncate">{choice.title}</span>
-							</DropdownMenuItem>
-						);
-					})}
+					<Choices {...props} />
 				</DropdownMenuGroup>
 			</DropdownMenuContent>
 		</DropdownMenu>
 	);
 }
 
+/** Every tab of a pane, and, given `add`, the tabs it can open. */
 function More({
 	pane,
 	items,
 	onSelect,
+	add,
 }: {
 	pane: Split.Pane;
 	items: Map<string, Item>;
 	onSelect: (id: string) => void;
+	add?: AddProps;
 }) {
 	return (
 		<DropdownMenu>
@@ -375,7 +392,7 @@ function More({
 						type="button"
 						variant="ghost"
 						size="icon-sm"
-						aria-label={`All ${pane.tabs.length} tabs`}
+						aria-label={add ? "Tabs" : `All ${pane.tabs.length} tabs`}
 						className="ml-0.5 shrink-0 text-muted-foreground electrobun-webkit-app-region-no-drag"
 					/>
 				}
@@ -408,6 +425,15 @@ function More({
 						);
 					})}
 				</DropdownMenuGroup>
+				{add && (
+					<>
+						<DropdownMenuSeparator />
+						<DropdownMenuGroup>
+							<DropdownMenuLabel>New tab</DropdownMenuLabel>
+							<Choices {...add} />
+						</DropdownMenuGroup>
+					</>
+				)}
 			</DropdownMenuContent>
 		</DropdownMenu>
 	);
@@ -543,7 +569,7 @@ function Tab({
 
 	function cancel() {
 		setOpen(false);
-		requestAnimationFrame(() => focus(id));
+		soon(() => focus(id));
 	}
 
 	function save(name: string) {
@@ -563,7 +589,9 @@ function Tab({
 			data-layout-pane={pane}
 			data-active={selected || undefined}
 			data-dragging={dragging || undefined}
-			className={`relative flex h-8 max-w-40 shrink-0 touch-none items-center gap-1.5 border-r border-border pr-3 pl-3 text-xs font-medium text-muted-foreground contain-style touch:pr-1 data-active:bg-background data-active:text-foreground -outline-offset-2 outline-ring data-focus-ring:outline-2 data-focus-ring:outline-solid ${
+			className={`relative flex h-bar min-w-0 flex-1 touch-none items-center gap-1.5 border-r border-border pr-3 pl-3 text-xs font-medium text-muted-foreground contain-style touch:min-w-touch data-active:text-foreground -outline-offset-2 outline-ring data-focus-ring:outline-2 data-focus-ring:outline-solid ${
+				item.chat ? "" : "touch:pl-0 touch:@max-[7rem]/tabs:pl-3"
+			} ${
 				flat ? "cursor-default" : "cursor-default data-dragging:cursor-grabbing"
 			}`}
 			onClick={(event) => {
@@ -585,18 +613,18 @@ function Tab({
 					className="pointer-events-none absolute top-1 -left-px z-10 h-6 w-0.5 rounded-full bg-primary"
 				/>
 			)}
-			<span className="relative flex size-3.5 shrink-0 items-center justify-center">
+			<span className={`relative flex size-3.5 shrink-0 items-center justify-center @max-[5rem]/tabs:hidden! ${item.chat ? "" : "touch:hidden touch:@max-[7rem]/tabs:flex"}`}>
 				<Icon
 					aria-hidden
 					className={`size-3.5 transition-opacity duration-150 ${
 						item.chat
 							? ""
-							: "opacity-0 notouch:opacity-100 notouch:group-hover/tab:opacity-0 group-has-focus-visible/tab:opacity-0"
+							: "opacity-0 touch:opacity-100 notouch:opacity-100 notouch:group-hover/tab:opacity-0 group-has-focus-visible/tab:opacity-0"
 					}`}
 				/>
 			</span>
 			<span className="min-w-0 flex-1 truncate">{item.name}</span>
-			{item.fresh && <span role="img" aria-label="New" className="size-2 shrink-0 rounded-full bg-primary" />}
+			{item.fresh && <span role="img" aria-label="New" className="size-2 shrink-0 rounded-full bg-primary forced-colors:bg-[CanvasText]" />}
 		</div>
 	);
 
@@ -606,7 +634,7 @@ function Tab({
 				<div
 					role="presentation"
 					data-dragging={dragging || undefined}
-					className="group/tab relative flex max-w-40 shrink-0 electrobun-webkit-app-region-no-drag data-dragging:opacity-40"
+					className="group/tab relative flex max-w-40 in-data-tight:max-w-[min(10rem,100cqi)] shrink-0 has-data-active:bg-background electrobun-webkit-app-region-no-drag data-dragging:opacity-40"
 				>
 					<ContextMenuTrigger render={tab} />
 					{!item.chat && (
@@ -614,7 +642,7 @@ function Tab({
 							type="button"
 							aria-label={`Close ${item.name}`}
 							tabIndex={-1}
-							className="group/x absolute top-1/2 left-[19px] inline-flex size-6 -translate-x-1/2 -translate-y-1/2 items-center justify-center opacity-100 transition-opacity duration-150 notouch:opacity-0 notouch:group-hover/tab:opacity-100 group-has-focus-visible/tab:opacity-100"
+							className="group/x absolute top-1/2 left-[19px] inline-flex size-6 shrink-0 -translate-x-1/2 -translate-y-1/2 items-center justify-center opacity-100 touch:static touch:order-first touch:size-touch touch:translate-none touch:@max-[7rem]/tabs:hidden transition-opacity duration-150 notouch:opacity-0 notouch:group-hover/tab:opacity-100 group-has-focus-visible/tab:opacity-100"
 							onPointerDown={(event) => event.stopPropagation()}
 							onClick={(event) => {
 								event.preventDefault();
@@ -647,7 +675,7 @@ function Tab({
 }
 
 type BarProps = {
-	actions?: ReactNode;
+	actions?: (tight: boolean) => ReactNode;
 	pane: Split.Pane;
 	items: Map<string, Item>;
 	flat: boolean;
@@ -694,15 +722,22 @@ function Bar({
 	const before = drop?.kind === "tab" ? drop.before : undefined;
 	const strip = useRef<HTMLDivElement>(null);
 	const [more, setMore] = useNow(useMemo(() => atom(false), []));
+	const [tight, setTight] = useNow(useMemo(() => atom(false), []));
 	const names = pane.tabs.map((id) => items.get(id)?.name).join();
+	// The width that holds a whole tab and the buttons beside it, in bar heights: the tab 5, the menu of tabs and New tab
+	// 1 each, the two splits 2, the channel's access buttons and its machine's icon 3.5, and a button over an end of the bar 1.
+	const room = 7 + (flat ? 0 : 2) + (actions ? 3.5 : 0) + (start ? 1 : 0) + (end ? 1 : 0);
 
-	// Keep the active tab in view, and offer every tab in a menu once the strip overflows.
+	// Keep the active tab in view, offer every tab in a menu once the strip overflows, and put what stands
+	// beside the tabs in menus where the bar has no room for it.
 	useLayoutEffect(() => {
 		const el = strip.current;
 		if (!el) return;
 
 		function fit() {
 			if (!el) return;
+			const { clientWidth, clientHeight } = el.parentElement!;
+			setTight(clientWidth < room * clientHeight);
 			setMore(el.scrollWidth > el.clientWidth + 1);
 			if (!pane.active) return;
 			const tab = el.querySelector(`[data-layout-tab="${CSS.escape(pane.active)}"]`);
@@ -716,8 +751,10 @@ function Bar({
 		fit();
 		const observer = new ResizeObserver(fit);
 		observer.observe(el);
+		// The tabs stop at their least width while the bar goes on narrowing.
+		observer.observe(el.parentElement!);
 		return () => observer.disconnect();
-	}, [pane.active, pane.tabs, names]);
+	}, [pane.active, pane.tabs, names, room]);
 
 	return (
 		<div
@@ -725,7 +762,7 @@ function Bar({
 				edge
 					? "relative before:pointer-events-none before:absolute before:inset-y-0 before:left-0 before:z-10 before:w-px before:-translate-x-1/2 before:bg-border before:content-['']"
 					: ""
-			} ${line ? "border-b border-border" : ""} ${start ? "pl-8" : ""} ${end ? "pr-8" : ""}`}
+			} ${line ? "border-b border-border" : ""} ${start ? "pl-bar" : ""} ${end ? "pr-bar" : ""}`}
 			style={style}
 		>
 			<div
@@ -733,8 +770,9 @@ function Bar({
 				data-layout-tabs
 				data-axis="x"
 				data-layout-pane={pane.uid}
+				data-tight={tight || undefined}
 				ref={strip}
-				className="scroll-fade scrollbar-none flex h-full min-w-0 flex-1 items-center contain-style"
+				className="scroll-fade scrollbar-none @container/tabs flex h-full min-w-40 flex-1 items-center contain-style data-tight:min-w-0"
 				onWheel={(event) => {
 					if (!event.deltaX) event.currentTarget.scrollLeft += event.deltaY;
 				}}
@@ -766,9 +804,9 @@ function Bar({
 					/>
 				)}
 			</div>
-			{more && <More pane={pane} items={items} onSelect={onSelect} />}
-			{actions}
-			<Add choices={choices} onAdd={onAdd} />
+			{(more || tight) && <More pane={pane} items={items} onSelect={onSelect} add={tight ? { choices, onAdd } : undefined} />}
+			{actions?.(tight)}
+			{!tight && <Add choices={choices} onAdd={onAdd} />}
 			{!flat && <Tools split={onFork} can={can} />}
 		</div>
 	);
@@ -1153,7 +1191,7 @@ function useLayout(
 			}
 			const pane = Split.host(current, open);
 			api.select({ tab: open, pane: flat ? undefined : pane?.uid });
-			requestAnimationFrame(() => enter(open));
+			soon(() => enter(open));
 			return;
 		}
 		const uid = put(
@@ -1162,7 +1200,7 @@ function useLayout(
 		);
 		if (!uid) return;
 		if (quiet) api.focus({ pane: current.focus });
-		else requestAnimationFrame(() => enter(uid));
+		else soon(() => enter(uid));
 	});
 
 	useLayoutEffect(() => register(id, (path) => review(path)), [id]);
@@ -1249,7 +1287,7 @@ function useLayout(
 	const heads = view.panes.filter(top);
 	const frame = {
 		gridTemplateColumns: css.gridTemplateColumns,
-		gridTemplateRows: "2rem minmax(0, 1fr)",
+		gridTemplateRows: "var(--spacing-bar) minmax(0, 1fr)",
 	} satisfies CSSProperties;
 	const body = {
 		gridColumn: "1 / -1",
@@ -1270,7 +1308,7 @@ function useLayout(
 	function activate(uid: string, ring = false) {
 		const pane = Split.host(api.get(), uid);
 		api.select({ tab: uid, pane: flat ? undefined : pane?.uid });
-		requestAnimationFrame(() => focus(uid, ring));
+		soon(() => focus(uid, ring));
 	}
 
 	function add(pane: Split.Pane, offer: Offer | { type: "blank" }, side?: "right" | "bottom") {
@@ -1283,7 +1321,7 @@ function useLayout(
 			side ? { to: { pane: pane.uid, side }, fit } : { to: flat ? undefined : { pane: pane.uid } },
 		);
 		if (!uid) return;
-		requestAnimationFrame(() => focus(uid));
+		soon(() => focus(uid));
 	}
 
 	// One tab per watched window, split to the right of the chat the first time.
@@ -1316,7 +1354,7 @@ function useLayout(
 			return ask(asked);
 		}
 		put(asked ?? content(offer.type, chat), uid);
-		requestAnimationFrame(() => focus(uid));
+		soon(() => focus(uid));
 	}
 
 	function close(uid: string) {
@@ -1338,7 +1376,7 @@ function useLayout(
 			const value = meta[uid] || fallback(uid);
 			return value.name === label ? meta : { ...meta, [uid]: { ...value, name: label } };
 		});
-		if (restoreFocus) requestAnimationFrame(() => focus(uid));
+		if (restoreFocus) soon(() => focus(uid));
 	}
 
 	function update(uid: string, patch: Partial<Content>) {

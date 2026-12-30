@@ -12,12 +12,12 @@ import { cn } from "../lib/utils";
 /** Whether the tooltip around this is open. */
 const Open = createContext(false);
 
-/** Names or describes its trigger, and shows the hint once the pointer or the keyboard rests there. */
-function Tooltip(props: Omit<ComponentProps<typeof TooltipPrimitive>, "open" | "defaultOpen" | "onOpenChange">) {
+/** Names or describes its trigger, and shows the hint once the pointer or the keyboard rests there, but never while `disabled`. */
+function Tooltip({ disabled, ...props }: Omit<ComponentProps<typeof TooltipPrimitive>, "open" | "defaultOpen" | "onOpenChange">) {
 	const [open, setOpen] = useLocalAtom(() => false);
 	return (
-		<Open value={open}>
-			<TooltipPrimitive delay={400} onOpenChange={setOpen} {...props} />
+		<Open value={open && !disabled}>
+			<TooltipPrimitive delay={400} onOpenChange={setOpen} disabled={disabled} {...props} />
 		</Open>
 	);
 }

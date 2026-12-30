@@ -131,7 +131,7 @@ import type {
 	QueuedMessage,
 	Said,
 } from "./protocol";
-import { buildId, ChannelRefusal, MENTION, reservedBuildRequestId, reservedPlanRequestId, reservedReviewRequestId, ReviewFeedDefinition, STORAGE_TOOL } from "./protocol";
+import { buildId, ChannelRefusal, MENTION, reservedBuildRequestId, reservedPlanRequestId, reservedReviewRequestId, reservedSubagentRequestId, ReviewFeedDefinition, STORAGE_TOOL } from "./protocol";
 import { queue, withdrawn } from "./queue";
 import * as room from "./room";
 import { exportSeed, importSeed, type Seed } from "./seed";
@@ -592,8 +592,9 @@ export class Channel {
 				const submission = change.value;
 				const workMessage = isWorkMessageSubmission(submission);
 				const mention = isMentionSubmission(submission);
+				const subagentTask = submission.type === "input" && reservedSubagentRequestId(submission.requestId);
 				if (workMessage) handoffs.buildSteer(submission);
-				if (submission.entry !== undefined && (workMessage || mention || channel.#builds.isBrief(submission))) {
+				if (submission.entry !== undefined && (workMessage || mention || subagentTask || channel.#builds.isBrief(submission))) {
 					unannouncedEntries.add(submission.entry);
 				}
 				channel.#builds.postedMention(submission);
@@ -1607,6 +1608,7 @@ export class Channel {
 		if (reservedReviewRequestId(requestId)) throw new Error("The neuve.review: request-ID namespace is reserved for the host");
 		if (reservedBuildRequestId(requestId)) throw new Error("The neuve.build: request-ID namespace is reserved for the host.");
 		if (reservedPlanRequestId(requestId)) throw new Error("The neuve.plan:enter: request-ID namespace is reserved for the host.");
+		if (reservedSubagentRequestId(requestId)) throw new Error("The subagent: request-ID namespace is reserved for the host.");
 	}
 
 	async #admitted<T>(id: ChatId | undefined, admit: (settled: Promise<T>) => Promise<T>): Promise<T> {
@@ -2115,7 +2117,7 @@ export class Channel {
 	}
 
 	#said(entry: EntryRecord, suppressMentions = false): void {
-		const human = room.human(entry);
+		const human = room.human(entry, true);
 		if (!human) return;
 		const names = suppressMentions ? [] : [...human.text.matchAll(MENTION)].map(match => match[1]!.toLowerCase());
 		const mentions = [...new Set(names)];
