@@ -276,9 +276,10 @@ test("an isolated chat's changes are read from its refs in the project, not from
 		git(place, "merge", "--ff-only", "main");
 
 		const tip = { head: "refs/neuve/agents/chat-1", work: "refs/neuve/agents/chat-1-work", branch: "one/work" };
-		const read = () => changes(env, place, dir, lane, BACKGROUND_CONTEXT, tip);
-		const empty = await read();
-		expect(empty).toMatchObject({ cwd: place, lane: "work", files: [] });
+		const read = (cwd = place) => changes(env, cwd, dir, lane, BACKGROUND_CONTEXT, tip);
+		const missing = join(root, "only in the isolate");
+		const empty = await read(missing);
+		expect(empty).toMatchObject({ cwd: missing, lane: "work", files: [] });
 		expect(empty.base).toBe(empty.head);
 
 		await writeFile(join(lane.path, file), version("committed"));
@@ -299,9 +300,11 @@ test("an isolated chat's changes are read from its refs in the project, not from
 		]);
 		const patchOf = (file: string, state: "committed" | "uncommitted", whole?: true) =>
 			patch(env, place, dir, lane.base, file, state, BACKGROUND_CONTEXT, tip, whole);
-		expect(await patchOf(file, "committed")).toContain("+committed");
-		expect(await patchOf(file, "uncommitted")).toContain("+uncommitted");
-		expect(await patchOf("loose.txt", "uncommitted")).toContain("+loose");
+		const expectPlainPatches = async () => {
+			expect(await patchOf(file, "committed")).toContain("+committed");
+			expect(await patchOf(file, "uncommitted")).toContain("+uncommitted");
+			expect(await patchOf("loose.txt", "uncommitted")).toContain("+loose");
+		};
 		const hunk = (from: string, to: string) => [
 			"@@ -1,9 +1,9 @@",
 			...before.map(line => ` ${line}`),
@@ -314,8 +317,10 @@ test("an isolated chat's changes are read from its refs in the project, not from
 			expect(await patchOf(file, "committed", true)).toContain(hunk("base", "committed"));
 			expect(await patchOf(file, "uncommitted", true)).toContain(hunk("committed", "uncommitted"));
 		};
+		await expectPlainPatches();
 		await expectWholePatches();
 		git(dir, "worktree", "remove", "--force", lane.path);
+		await expectPlainPatches();
 		await expectWholePatches();
 
 		// The project has no remote initially. The first push counts from the fork, and later pushes count from the remote tip.
