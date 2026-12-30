@@ -2,12 +2,16 @@
 // are settled by the browser's focus, layout and hit testing.
 import { expect, test } from "bun:test";
 
+import type { GithubItem } from "@ace/channel/protocol";
+
 import { FAILED, onGithub, pull, tell } from "./github";
 import type { Page } from "./page";
 import { describeAce } from "./setup";
 
 /** What the keyboard is on, as a person reads it. */
 const focused = (page: Page) => page.tab.evaluate<string>("document.activeElement === document.body ? 'the page' : document.activeElement.ariaLabel || document.activeElement.textContent.trim()");
+/** Leaves the next case the layout Ace starts with. */
+const forget = (page: Page) => page.tab.evaluate("localStorage.clear()");
 
 describeAce("Ace on GitHub", (use, ace) => {
 	// A button that is replaced, or goes when its work is done, would leave the keyboard on the page.
@@ -116,5 +120,92 @@ describeAce("Ace on GitHub", (use, ace) => {
 			await page.tap(await page.find("button", "Close details sidebar"));
 			await page.rest();
 		}
+		await forget(page);
+	}));
+
+	const item = (number: number, title: string, labels: string[] = []): GithubItem => {
+		const { checks: _, sha: __, ...item } = pull({ number, title, url: `https://github.com/made-up/project/pull/${number}` });
+		return { ...item, labels: labels.map((name) => ({ name, color: "0f5a37" })) };
+	};
+	const reviews = [{ reference: "01KDP5Z0000000000000000000", url: "http://127.0.0.1:1/review/1", head: "a".repeat(40) }];
+	/** Opens the pull requests as a review's link back to #407 does. */
+	const back = async (page: Page) => {
+		await page.tab.navigate(`${new URL(ace().url).origin}/?project=${encodeURIComponent(ace().project)}&repo=made-up/project&pull=407#prs`);
+		await page.find("button", "Clear the filter and show all pull requests");
+	};
+
+	// The sidebar takes its width from the list, so the window's width says nothing about the row's room.
+	test("a pull request's row fits its list, by mouse beside the sidebar and by finger on a phone", use(async (page) => {
+		await onGithub(page, { pull: null, items: [item(407, "CI"), item(399, "Match Windows drive letters in every rule for a folder", ["a label", "another label", "a label with a name too long for the row of a phone"])], reviews });
+		await page.press("link", "PRs");
+		await page.find("button", "Neuve review history");
+		/** The words the first row's buttons show, and whether they are on a line under its text. */
+		const row = async () => {
+			await page.rest();
+			return page.tab.evaluate(`(() => {
+				const buttons = ["Review with Neuve", "Open in a channel"].map((name) => document.querySelector(\`section li [aria-label="\${name}"]\`));
+				const title = document.querySelector("section li a").getBoundingClientRect();
+				return { words: buttons.map((each) => each.innerText.replace(/\\s+/g, " ").trim()), under: buttons[0].getBoundingClientRect().top >= title.bottom };
+			})()`);
+		};
+		const all = ["Review with Neuve", "Open in a channel"];
+		await page.size(700, 700);
+		expect(await row()).toEqual({ words: ["Review", ""], under: true });
+		await page.size(700, 1000);
+		expect(await row()).toEqual({ words: all, under: true });
+		await page.size(700, 1280);
+		expect(await row()).toEqual({ words: all, under: false });
+
+		await page.touch();
+		for (const chip of [false, true]) {
+			if (chip) await back(page);
+			for (const [width, text] of [[1280, 16], [320, 16], [320, 20]] as const) {
+				await page.size(700, width);
+				await page.tab.evaluate(`(document.documentElement.style.fontSize = "${text}px", 1)`);
+				expect(await row()).toEqual({ words: width === 320 ? ["Review", ""] : all, under: true });
+				const sideways = await page.tab.evaluate<number>("(() => { const list = document.querySelector('section ul').closest('[aria-busy]'); return list.scrollWidth - list.clientWidth; })()");
+				expect({ chip, width, text, sideways, missed: await page.missed("section") }).toEqual({ chip, width, text, sideways: 0, missed: [] });
+			}
+		}
+		await forget(page);
+	}));
+
+	// A control that waits, or goes once it is pressed, would leave the keyboard on the page.
+	test("the keyboard stays on what waits, and moves to the page's heading from what goes", use(async (page) => {
+		await onGithub(page, { pull: null, items: Array.from({ length: 101 }, (_, index) => item(407 - index, `Change ${index}`)) });
+		await back(page);
+		const ask = async (name: string) => {
+			await page.find("button", name);
+			await page.tab.evaluate(`[...document.querySelectorAll("section button")].find((each) => (each.ariaLabel || each.textContent.trim()) === ${JSON.stringify(name)}).focus()`);
+			await page.key("Space");
+		};
+		const go = async (name: string) => {
+			await ask(name);
+			await page.gone("button", name);
+			await page.rest();
+			expect({ name, on: await focused(page) }).toEqual({ name, on: "Pull requests" });
+		};
+		const waits = async (name: string) => {
+			await ask(name);
+			await page.wait(`${name} to wait`, () => page.tab.evaluate<boolean>(`!!document.querySelector('section [aria-label="${name}"]:is(:disabled, [aria-disabled=true])')`));
+			await page.wait(`${name} again`, () => page.tab.evaluate<boolean>(`!document.querySelector('section [aria-label="${name}"]:is(:disabled, [aria-disabled=true])')`));
+			expect({ name, on: await focused(page) }).toEqual({ name, on: name });
+		};
+		await go("Clear the filter and show all pull requests");
+		await page.tab.evaluate("window.__late = 500");
+		await waits("Refresh from GitHub");
+		await go("Load more");
+		await page.text("Change 50");
+		await page.tab.evaluate("window.__refuse = true");
+		await page.press("textbox", "Search pull requests");
+		await page.tab.send("Input.insertText", { text: "away" });
+		await page.press("button", "Search GitHub");
+		await page.text("GitHub is away");
+		await page.tab.evaluate("window.__refuse = false");
+		await go("Try again");
+		await page.find("button", "Open in a channel");
+		await page.tab.evaluate("window.__refuse = true");
+		await waits("Open in a channel");
+		await forget(page);
 	}));
 });

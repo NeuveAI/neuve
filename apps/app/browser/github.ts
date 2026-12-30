@@ -1,4 +1,5 @@
-import type { Changes, GithubPull } from "@ace/channel/protocol";
+import type { Changes, GithubItem, GithubPull } from "@ace/channel/protocol";
+import type { ReviewReceipt } from "@ace/host/extension-protocol";
 import type { Page } from "./page";
 
 const HEAD = "a".repeat(40);
@@ -12,11 +13,14 @@ const FILE = { file: "worker.ts", version: "1", adds: 1, dels: 0, binary: false,
 interface Github {
 	pull: GithubPull | null;
 	changes?: Partial<Changes>;
+	/** What the Issues and Pull requests pages list, and `reviews` Neuve's reviews of each. */
+	items?: GithubItem[];
+	reviews?: ReviewReceipt[];
 }
 
 /**
  * Puts the project on GitHub as this page sees it: its channels' branch has `pull` and `changes`, which
- * `tell` changes later. What an agent is asked reaches the host unless `window.__refuse` is set.
+ * `tell` changes later, and its pages list `items`. While `window.__refuse` is set, no agent can be asked, no channel made and no list read; `window.__late` holds each answer back that many milliseconds.
  */
 export const onGithub = async (page: Page, github: Github) => {
 	await page.tab.send("Page.addScriptToEvaluateOnNewDocument", { source: `(() => {
@@ -25,8 +29,15 @@ export const onGithub = async (page: Page, github: Github) => {
 		window.__tell = (next) => { Object.assign(github, next); watches.forEach((watch) => watch()); };
 		WebSocket.prototype.send = function (data) {
 			const frame = JSON.parse(data), { id, op, request } = frame;
-			const answer = (value) => setTimeout(() => dispatchEvent.call(this, new MessageEvent("message", { data: JSON.stringify({ id, ...value }) })));
+			const answer = (value) => setTimeout(() => dispatchEvent.call(this, new MessageEvent("message", { data: JSON.stringify({ id, ...value }) })), window.__late);
 			if (op === "project-repo") return answer({ ok: true, value: "made-up/project" });
+			if (op === "github-list") {
+				const items = (github.items ?? []).filter((item) => item.kind === frame.kind);
+				return answer(window.__refuse ? { ok: false, error: "GitHub is away" } : { ok: true, value: { items: items.slice(0, frame.limit), more: items.length > frame.limit } });
+			}
+			if (op === "create" && window.__refuse) return answer({ ok: false, error: "The host is away" });
+			if (op === "github-detail") return answer({ ok: true, value: { ...github.items.find((item) => item.kind === frame.kind && item.number === frame.number), body: "", comments: [] } });
+			if (op === "reviews") return answer({ ok: true, value: github.reviews ?? [] });
 			if (op === "github-pull-watch") {
 				const { subscription, repo, branch } = frame;
 				answer({ ok: true });
