@@ -251,7 +251,7 @@ export type People = Record<string, string>;
 export type Tab = {
 	id: string;
 	name: string;
-	type: "blank" | "chat" | "plan" | "work" | "diff" | "terminal" | "live" | "review" | "canvas";
+	type: "blank" | "chat" | "plan" | "work" | "diff" | "terminal" | "live" | "review" | "canvas" | "requests";
 	/** Selected in its pane; split layouts can show several active tabs. */
 	active: boolean;
 };

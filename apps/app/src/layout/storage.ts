@@ -8,7 +8,7 @@ export const CHAT = "chat";
 
 const STORAGE = "ace:channel-layout";
 const VERSION = 1;
-const KINDS = new Set<Kind>(["blank", "chat", "plan", "diff", "terminal", "live", "review", "work", "canvas"]);
+const KINDS = new Set<Kind>(["blank", "chat", "plan", "diff", "terminal", "live", "review", "work", "canvas", "requests"]);
 
 /** Plan, Diff and Terminal tabs belong to the chat whose plan or lane they show. */
 export type Content =
@@ -28,6 +28,7 @@ export type Content =
 		// The channel's work log, showing agent chat `chat` when one is chosen.
 		| { type: "work"; chat?: number }
 		| { type: "canvas"; panel: string }
+		| { type: "requests" }
 	)
 	& { name?: string };
 

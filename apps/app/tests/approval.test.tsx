@@ -16,13 +16,15 @@ Object.assign(globalThis, {
 	IS_REACT_ACT_ENVIRONMENT: true,
 });
 
-// The host accepts an answer with no body, or refuses it with the channel's reason.
+// The host accepts an answer with no body, or refuses it with the channel's reason, at once unless `slow`.
 const sent: unknown[] = [];
 let refusal: string | undefined;
+let slow: Promise<void> | undefined;
 mock.module("../src/host", () => ({
 	host: {
 		channel: async (_channel: string, request: unknown) => {
 			sent.push(request);
+			await slow;
 			if (refusal) throw new Error(refusal);
 		},
 	},
@@ -30,6 +32,7 @@ mock.module("../src/host", () => ({
 }));
 
 pageGlobals(window);
+const { DISCONNECTED } = await import("@ace/host/gateway-client");
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { renderToStaticMarkup } = await import("react-dom/server");
@@ -96,6 +99,66 @@ test("an answer the channel refuses shows the refusal on the card and can be sen
 	expect(card.card().getAttribute("aria-label")).toBe("Asked to run a command");
 	expect(card.button("Allow").getAttribute("aria-disabled")).toBeNull();
 	await card.unmount();
+});
+
+// Why: the chat and the Permission requests tab can show one request at once. Each card keeping its
+// own answer would let a person allow it in one and deny it in the other.
+test("two cards of one request send one answer and both show it going out", async () => {
+	refusal = undefined;
+	const open = request({ kind: "open" }, "shared");
+	const cards = [mount(open), mount(open)];
+	for (const card of cards) await card.show(open);
+	const count = sent.length;
+	await act(async () => {
+		cards[0]!.button("Allow").click();
+		cards[1]!.button("Deny").click();
+	});
+	expect(sent.slice(count)).toEqual([{ op: "approval-answer", chat: 1, author: "me", requestId: "shared", decision: "allow" }]);
+	for (const card of cards) expect(card.button("Allowing").getAttribute("aria-disabled")).toBe("true");
+	for (const card of cards) await card.unmount();
+});
+
+// Why: a card closes with its tab, or when the list is filtered, while its answer is still on the way. Forgetting
+// that answer lets a person send the opposite one; keeping it once it has ended leaves the request unanswerable.
+test.each([
+	["is on its way", undefined, false, "Allowing…", null],
+	["was refused meanwhile", "It was Allow.", true, "Allow", "It was Allow."],
+	["was lost with the connection", DISCONNECTED, true, "Allow", DISCONNECTED],
+])("a card shown again while its answer %s says so, and only a finished answer can be followed by another", async (_, reason, ended, label, alert) => {
+	const reply = Promise.withResolvers<void>();
+	refusal = reason;
+	slow = reply.promise;
+	const open = request({ kind: "open" }, `again-${label}-${reason}`);
+	const first = mount(open);
+	await first.show(open);
+	await act(async () => first.button("Allow").click());
+	await first.unmount();
+	if (ended) await act(async () => reply.resolve());
+	const second = mount(open);
+	await second.show(open);
+	expect(second.button("Allow").textContent).toBe(label);
+	expect(second.card().querySelector("[role=alert]")?.textContent ?? null).toBe(alert);
+	const count = sent.length;
+	await act(async () => second.button("Deny").click());
+	expect(sent.slice(count)).toHaveLength(ended ? 1 : 0);
+	await act(async () => reply.resolve());
+	slow = undefined;
+	await second.unmount();
+});
+
+// Why: an answer the channel took is settled by its event. If that never comes, the request must not stay unanswerable.
+test("a taken answer is forgotten once its cards close", async () => {
+	refusal = undefined;
+	const open = request({ kind: "open" }, "taken");
+	const first = mount(open);
+	await first.show(open);
+	await act(async () => first.button("Allow").click());
+	expect(first.button("Allowing").getAttribute("aria-disabled")).toBe("true");
+	await first.unmount();
+	const second = mount(open);
+	await second.show(open);
+	expect(second.button("Allow").getAttribute("aria-disabled")).toBeNull();
+	await second.unmount();
 });
 
 // Why: one piece of work can ask twice (a command, then wider access for it). Cards keyed by

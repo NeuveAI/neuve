@@ -118,6 +118,16 @@ export function mainLines(builds: Build[], chats: Chat[], avatar: string): ChatL
 	}));
 }
 
+/** The line of a chat that is neither a build's agent's nor one that planned: a subagent's, or one of the channel's own. */
+export function otherLine(chat: Chat, avatar: string): ChatLineView {
+	return {
+		chat: chat.id,
+		name: chat.parent === undefined ? AGENT_ALIAS.label : "Subagent",
+		avatar,
+		state: chat.busy ? "running" : "done",
+	};
+}
+
 const alive = (agent: BuildAgent) => agent.state === "queued" || agent.state === "running" || agent.state === "waiting";
 
 /**
