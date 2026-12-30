@@ -1,9 +1,16 @@
-import { afterEach, expect, test } from "bun:test";
-import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
-import type { JsonObject } from "@earendil-works/pi-durable";
-import { parseFrame } from "@ace/channel/frame";
-import { applyOps, type RequestedOp } from "@ace/channel/panel-change";
-import { Fixture, isolateClaudeConfig, OWNER, type Watch } from "./helpers";
+import { afterEach, expect, spyOn, test } from "bun:test";
+import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
+import { fauxAssistantMessage, fauxProvider, fauxToolCall, getCurrentTools, type TranscriptContext } from "@earendil-works/pi-ai";
+import { ROOT_CONVERSATION_ID, type Harness, type JsonObject, type JsonValue } from "@earendil-works/pi-durable";
+import { SqliteStorage } from "@earendil-works/pi-durable/storage/sqlite";
+import { SharedWork } from "@neuve/records-core/shared-work";
+import { errorFrame, frameError, parseFrame } from "@ace/channel/frame";
+import { RequestSchema } from "@ace/channel/parse";
+import { applyOps, difference, type RequestedOp } from "@ace/channel/panel-change";
+import { ChannelRefusal, STORAGE_TOOL, type Said } from "@ace/channel/protocol";
+import { userContent } from "../../harness/src/chat-runtime/transcript";
+import { PanelsDoc } from "../src/panels";
+import { Fixture, isolateClaudeConfig, MODEL, OWNER, type Watch } from "./helpers";
 
 let fixture: Fixture;
 afterEach(async () => fixture?.dispose());
@@ -11,12 +18,12 @@ isolateClaudeConfig();
 
 const canvas = { title: "Queue", source: "export default () => () => null", state: { jobs: {}, floor: 12 } };
 
-async function toolResult(watch: Watch, name: string, args: JsonObject) {
+async function toolResult(watch: Watch, name: string, args: JsonObject, chat?: number) {
 	fixture.script(
 		fauxAssistantMessage(fauxToolCall("live_canvas", args, { id: name }), { stopReason: "toolUse" }),
 		fauxAssistantMessage("Ready"),
 	);
-	const { submission } = await fixture.request<{ submission: number }>({ op: "ask", author: OWNER, text: name });
+	const { submission } = await fixture.request<{ submission: number }>({ op: "ask", author: OWNER, text: name, chat });
 	expect(await fixture.request({ op: "wait", submission })).toBe("done");
 	return watch.until("result", event => event.call === name);
 }
@@ -27,10 +34,10 @@ async function call(watch: Watch, name: string, args: JsonObject) {
 	return JSON.parse(result.text);
 }
 
-async function open() {
-	fixture = await Fixture.create();
+async function open(options?: Parameters<typeof Fixture.create>[0], initial = canvas) {
+	fixture = await Fixture.create(options);
 	const watch = await fixture.watch({ op: "watch", panels: true });
-	const created = await call(watch, "create", canvas);
+	const created = await call(watch, "create", initial);
 	expect(created).not.toHaveProperty("changes");
 	const { id: panel, version } = created;
 	expect(version).toBe(panel);
@@ -38,6 +45,875 @@ async function open() {
 		fixture.request({ op: "panel-change", panel, author, change: id, text, ...(typeof action === "string" ? { undoes: action } : { ops: action }) });
 	return { watch, panel, change };
 }
+
+const suggestionText = "Raised the floor and set the cap";
+const propose = (watch: Watch, id: string, name = "suggest", floor = 24) => call(watch, name, {
+	id, change: { suggest: true, text: suggestionText, ops: [{ path: ["floor"], now: floor }, { path: ["cap"], now: 48 }] },
+});
+const settle = (panel: string, suggestion: string, keep: boolean, author = "jo") =>
+	fixture.request({ op: "panel-change", panel, author, change: keep ? "keep" : "put-back", text: "Ignored", settles: { suggestion, keep } });
+
+test("a suggestion leaves stored values alone and is readable after reopening the channel", async () => {
+	const { watch, panel } = await open();
+	const before = await watch.until("panel");
+	expect(before.panel).not.toHaveProperty("suggestion");
+	const proposed = await propose(watch, panel);
+	expect(proposed.state).toEqual(canvas.state);
+	const { id, at, ...suggestion } = proposed.suggestion;
+	expect(typeof id).toBe("string");
+	expect(typeof at).toBe("number");
+	expect(suggestion).toEqual({
+		by: before.panel.made.by,
+		text: suggestionText,
+		ops: [
+			{ path: ["state", "floor"], now: 24, if: { value: 12 } },
+			{ path: ["state", "cap"], now: 48, if: {} },
+		],
+	});
+	await watch.stop();
+	await fixture.restart();
+	const replay = await fixture.watch({ op: "watch", panels: true });
+	const current = await replay.until("panel");
+	const extra = { ...current, panel: { ...current.panel, unknownField: 1 } };
+	expect(parseFrame(JSON.stringify({ id: 1, event: extra }))).toEqual({ id: 1, event: current });
+	expect(current.panel).toMatchObject({ state: canvas.state, changes: [], suggestion: proposed.suggestion });
+	expect(await call(replay, "read", { id: panel })).toMatchObject({ state: canvas.state, suggestion: proposed.suggestion });
+	await replay.stop();
+});
+
+test("Keep works with Agent access off and gives Undo and Redo to the person who kept it", async () => {
+	const { watch, panel, change } = await open();
+	const { suggestion } = await propose(watch, panel);
+	await fixture.request({ op: "share", author: OWNER, shared: false });
+	expect(await settle(panel, suggestion.id, true)).toEqual({ recorded: true });
+	const kept = await watch.until("panel", event => event.panel.changes.length === 1);
+	expect(parseFrame(JSON.stringify({ id: 1, event: kept }))).toEqual({ id: 1, event: kept });
+	expect(kept.panel.suggestion).toBeUndefined();
+	expect(kept.panel.state).toEqual({ ...canvas.state, floor: 24, cap: 48 });
+	expect(kept.panel.changes[0]).toMatchObject({ id: "keep", by: suggestion.by, keptBy: "jo", text: suggestionText });
+	expect(await change(OWNER, "others-undo", "keep")).toEqual({ recorded: false });
+	expect(await change("jo", "undo", "keep")).toEqual({ recorded: true });
+	const undone = await watch.until("panel", event => event.panel.changes.length === 2);
+	expect(undone.panel.state).toEqual(canvas.state);
+	expect(undone.panel.suggestion).toBeUndefined();
+	expect(await change(OWNER, "others-redo", "undo")).toEqual({ recorded: false });
+	expect(await change("jo", "redo", "undo")).toEqual({ recorded: true });
+	expect((await watch.until("panel", event => event.panel.changes.at(-1)?.id === "redo")).panel.state)
+		.toEqual({ ...canvas.state, floor: 24, cap: 48 });
+	await watch.stop();
+});
+
+test("Put back records the person's decision without changing values or the interface version", async () => {
+	const { watch, panel, change } = await open();
+	const { suggestion } = await propose(watch, panel);
+	await fixture.request({ op: "share", author: OWNER, shared: false });
+	expect(await settle(panel, suggestion.id, false)).toEqual({ recorded: true });
+	const text = `Put back “${suggestionText}”`;
+	const putBack = await watch.until("panel", event => event.panel.changes.length === 1);
+	expect(parseFrame(JSON.stringify({ id: 1, event: putBack }))).toEqual({ id: 1, event: putBack });
+	expect(putBack.panel).toMatchObject({ state: canvas.state, changes: [{ id: "put-back", by: "jo", text, ops: [] }] });
+	expect(putBack.panel.suggestion).toBeUndefined();
+	expect(await change("jo", "undo", "put-back")).toEqual({ recorded: false });
+	expect(await call(watch, "read", { id: panel })).toMatchObject({ version: panel, putBack: text, state: canvas.state });
+	await watch.stop();
+});
+
+test.each([true, false])("an agent cannot settle a suggestion with keep=%s", async keep => {
+	const { watch, panel } = await open();
+	const { suggestion } = await propose(watch, panel);
+	await expect(Promise.resolve().then(() => settle(panel, suggestion.id, keep, suggestion.by)))
+		.rejects.toThrow("Only a person can keep or put back a suggestion.");
+	expect(await call(watch, "read", { id: panel })).toMatchObject({ state: canvas.state, suggestion });
+	await watch.stop();
+});
+
+test.each<[string, JsonObject, JsonValue, string]>([
+	["source", { source: "export default () => () => 'new'" }, 24, "A suggestion changes values only."],
+	["list", {}, [24], "Suggest values in records keyed by id, not lists."],
+	["nested list", {}, { list: [24] }, "Suggest values in records keyed by id, not lists."],
+])("live_canvas refuses a suggestion with %s", async (name, extra, now, reason) => {
+	const { watch, panel: id } = await open();
+	const ops = [{ path: ["floor"], now }];
+	expect(await toolResult(watch, name, { id, version: id, ...extra, change: { suggest: true, text: "Set the floor", ops } }))
+		.toMatchObject({ error: true, text: reason });
+	expect(await call(watch, "read", { id })).toEqual({ id, version: id, ...canvas, changes: [] });
+	await watch.stop();
+});
+
+test.each(["edit", "same value", "undo", "going back"])("a person's %s of a covered value drops the whole suggestion", async action => {
+	const { watch, panel, change } = await open();
+	if (action === "undo" || action === "going back") await change("jo", "raise", limits(16));
+	const { suggestion } = await propose(watch, panel);
+	let edit: RequestedOp[] | string = limits(action === "edit" ? 20 : 12);
+	if (action === "undo") edit = "raise";
+	if (action === "going back") {
+		const { source, state } = (await watch.until("panel", event => !!event.panel.suggestion)).panel;
+		edit = difference({ source, state }, { source: canvas.source, state: canvas.state });
+		expect(edit).toEqual([{ path: ["state", "floor"], if: { value: 16 }, now: 12 }]);
+	}
+	expect(await change("jo", action, edit)).toEqual({ recorded: true });
+	const current = await watch.until("panel", event => event.panel.changes.at(-1)?.id === action);
+	expect(current.panel.suggestion).toBeUndefined();
+	expect(current.panel.state).toEqual({ ...canvas.state, floor: action === "edit" ? 20 : 12 });
+	expect(await settle(panel, suggestion.id, true)).toEqual({ recorded: false });
+	await watch.stop();
+});
+
+test("a write to a covered parent drops the suggestion only when its guard matches", async () => {
+	const { watch, panel: id, change } = await open({}, { ...canvas, state: { ...canvas.state, jobs: { a: 12 } } });
+	const { suggestion } = await call(watch, "suggest", {
+		id, change: { suggest: true, text: "Raised A", ops: [{ path: ["jobs", "a"], now: 24 }] },
+	});
+	const path = ["state", "jobs"];
+	expect(await change("jo", "miss", [{ path, if: { value: { a: 99 } }, now: {} }])).toEqual({ recorded: false });
+	expect((await call(watch, "still-open", { id })).suggestion).toEqual(suggestion);
+	expect(await change("jo", "parent", [{ path, if: { value: { a: 12 } }, now: {} }])).toEqual({ recorded: true });
+	expect(await call(watch, "dropped", { id })).not.toHaveProperty("suggestion");
+	await watch.stop();
+});
+
+test("a change elsewhere leaves the suggestion open and replaced or settled suggestions cannot be kept", async () => {
+	const { watch, panel, change } = await open();
+	const first = (await propose(watch, panel)).suggestion;
+	const { suggestion } = await propose(watch, panel, "replace-suggestion", 28);
+	expect(suggestion.id).not.toBe(first.id);
+	expect(await settle(panel, first.id, false)).toEqual({ recorded: false });
+	await change("jo", "work", [{ path: ["state", "jobs", "a"], now: true }]);
+	const current = await watch.until("panel", event => event.panel.changes.at(-1)?.id === "work");
+	expect(current.panel.suggestion).toEqual(suggestion);
+	expect(await settle(panel, suggestion.id, true)).toEqual({ recorded: true });
+	expect(await settle(panel, suggestion.id, false)).toEqual({ recorded: false });
+	expect((await watch.until("panel", event => event.panel.changes.at(-1)?.id === "keep")).panel.state)
+		.toEqual({ jobs: { a: true }, floor: 28, cap: 48 });
+	await watch.stop();
+});
+
+test("an agent's edit to a covered value drops the whole suggestion and allows Start", async () => {
+	const { watch, panel: id } = await open();
+	const { suggestion } = await propose(watch, id);
+	const changed = await call(watch, "change", {
+		id, change: { text: "Set the floor to 20", ops: [{ path: ["floor"], now: 20 }] },
+	});
+	expect(changed).not.toHaveProperty("suggestion");
+	expect(changed.state).toEqual({ ...canvas.state, floor: 20 });
+	expect(await settle(id, suggestion.id, true)).toEqual({ recorded: false });
+	fixture.script(fauxAssistantMessage("Ready"));
+	const { submission } = await fixture.request<{ submission: number }>(startRequest(id));
+	expect(await fixture.request({ op: "wait", submission })).toBe("done");
+	await watch.stop();
+});
+
+test("a suggestion with the values already stored succeeds and leaves the open suggestion alone", async () => {
+	const { watch, panel: id } = await open();
+	const same = { id, change: { suggest: true, text: "Set the floor to 12", ops: [{ path: ["floor"], now: 12 }] } };
+	const message = "The canvas already has these values.";
+	expect(await call(watch, "same", same)).toEqual({ id, title: canvas.title, state: canvas.state, message });
+	const original = await propose(watch, id);
+	expect(await call(watch, "same-again", same)).toEqual({ ...original, message });
+	expect((await call(watch, "read", { id })).suggestion).toEqual(original.suggestion);
+	await watch.stop();
+});
+
+test("a read reports Put back as the last settlement even with another suggestion open", async () => {
+	const { watch, panel: id, change } = await open();
+	const first = await propose(watch, id);
+	await settle(id, first.suggestion.id, false);
+	const unrelated = await call(watch, "elsewhere", { id, change: { text: "Added A", ops: [{ path: ["jobs", "a"], now: true }] } });
+	expect(unrelated).not.toHaveProperty("putBack");
+	expect(await call(watch, "read-put-back", { id })).toHaveProperty("putBack", `Put back “${suggestionText}”`);
+	const { suggestion } = await propose(watch, id, "another-suggestion");
+	expect(await call(watch, "read-open", { id })).toMatchObject({ suggestion, putBack: `Put back “${suggestionText}”` });
+	await change("jo", "drop", limits(20));
+	expect(await call(watch, "read-after-drop", { id })).toHaveProperty("putBack", `Put back “${suggestionText}”`);
+	const next = await propose(watch, id, "suggest-again");
+	expect(await settle(id, next.suggestion.id, true)).toEqual({ recorded: true });
+	expect(await call(watch, "read-after-keep", { id })).not.toHaveProperty("putBack");
+	await watch.stop();
+});
+
+const startRequest = (id: string, author = OWNER, text = "Run 20 more") =>
+	({ op: "ask" as const, author, text, canvas: { id } });
+
+test.each(["put back", "made"])("Start uses the canvas it received when a suggestion is %s during admission", async action => {
+	let harness!: Harness;
+	let pause = false;
+	const entered = Promise.withResolvers<void>();
+	const release = Promise.withResolvers<void>();
+	const { watch, panel } = await open({
+		extension: { attach: async value => { harness = value; } },
+		prepareModels: async () => {
+			if (!pause) return;
+			pause = false;
+			entered.resolve();
+			await release.promise;
+		},
+	});
+	const { chat } = await fixture.request<{ chat: number }>({ op: "chat", author: OWNER });
+	const other = await fixture.watch({ op: "watch", chat });
+	const suggestion = action === "put back" ? (await propose(watch, panel)).suggestion : undefined;
+	pause = true;
+	const older = fixture.request<{ submission: number }>({ op: "ask", author: OWNER, text: "Check the queue" });
+	try {
+		await entered.promise;
+		const start = fixture.request<{ submission: number }>(startRequest(panel));
+		// The receipt's read is on the commit line before this barrier, while admission is still blocked.
+		await harness.commit(() => {}, context);
+		if (suggestion) {
+			expect(await settle(panel, suggestion.id, false)).toEqual({ recorded: true });
+		} else {
+			const result = await toolResult(other, "suggest from the other chat", {
+				id: panel, change: { suggest: true, text: suggestionText, ops: [{ path: ["floor"], now: 24 }] },
+			}, chat);
+			expect(result.error).toBe(false);
+		}
+		fixture.script(fauxAssistantMessage("Checked"), fauxAssistantMessage("Ran again"));
+		release.resolve();
+		if (suggestion) {
+			await expect(start).rejects.toThrow("Keep or put back the suggestion first.");
+			expect(watch.of("message").some(event => event.text === startRequest(panel).text)).toBe(false);
+		} else {
+			const { submission } = await start;
+			expect(await fixture.request({ op: "wait", submission })).toBe("done");
+		}
+		expect(await fixture.request({ op: "wait", submission: (await older).submission })).toBe("done");
+	} finally {
+		release.resolve();
+		await other.stop();
+		await watch.stop();
+	}
+});
+
+test.each(["at once", "while running", "while its agent's suggestion is open"])("two people starting the same canvas %s share one submission and result", async timing => {
+	const { watch, panel } = await open();
+	await fixture.request({ op: "share", author: OWNER, shared: true });
+	const before = fixture.faux.state.callCount;
+	const entered = Promise.withResolvers<void>();
+	const release = Promise.withResolvers<void>();
+	const suggesting = timing === "while its agent's suggestion is open";
+	if (suggesting) {
+		fixture.script(fauxAssistantMessage(fauxToolCall("live_canvas", {
+			id: panel, change: { suggest: true, text: suggestionText, ops: [{ path: ["floor"], now: 24 }] },
+		}), { stopReason: "toolUse" }));
+	}
+	fixture.script(async () => {
+		entered.resolve();
+		await release.promise;
+		return fauxAssistantMessage("Finished 20 more");
+	});
+	try {
+		const first = Promise.resolve().then(() => fixture.request<{ submission: number }>(startRequest(panel)));
+		if (timing !== "at once") {
+			await first;
+			await entered.promise;
+		}
+		if (suggesting) await watch.until("panel", event => event.panel.suggestion?.text === suggestionText);
+		const [one, two] = await Promise.all([first, Promise.resolve().then(() =>
+			fixture.request<{ submission: number }>(startRequest(panel, "jo")))]);
+		expect(two.submission).toBe(one.submission);
+		release.resolve();
+		expect(await Promise.all([one, two].map(({ submission }) => fixture.request({ op: "wait", submission })))).toEqual(["done", "done"]);
+		expect(fixture.faux.state.callCount - before).toBe(suggesting ? 2 : 1);
+		expect(watch.of("message").filter(event => event.text === "Run 20 more")).toHaveLength(1);
+	} finally {
+		release.resolve();
+		await watch.stop();
+	}
+});
+
+test("Starts with different canvases or words have separate submissions, and a finished Start can run again", async () => {
+	const { watch, panel } = await open();
+	const other = (await call(watch, "another", canvas)).id;
+	const entered = Promise.withResolvers<void>();
+	const release = Promise.withResolvers<void>();
+	fixture.script(async () => {
+		entered.resolve();
+		await release.promise;
+		return fauxAssistantMessage("Ready");
+	}, fauxAssistantMessage("Ready"), fauxAssistantMessage("Ready"), fauxAssistantMessage("Ready"));
+	const ask = (id: string, text?: string) => fixture.request<{ submission: number }>(startRequest(id, OWNER, text));
+	try {
+		const first = await ask(panel);
+		await entered.promise;
+		const second = await ask(other);
+		const third = await ask(panel, "Run fewer");
+		const submissions = [first.submission, second.submission, third.submission];
+		expect(new Set(submissions).size).toBe(3);
+		release.resolve();
+		expect(await Promise.all(submissions.map(submission => fixture.request({ op: "wait", submission })))).toEqual(["done", "done", "done"]);
+		const again = await ask(panel);
+		expect(again.submission).not.toBe(first.submission);
+		expect(await fixture.request({ op: "wait", submission: again.submission })).toBe("done");
+	} finally {
+		release.resolve();
+		await watch.stop();
+	}
+});
+
+test("a second Start joins a queued submission, and a stopped Start can be sent again", async () => {
+	const { watch, panel } = await open();
+	await fixture.request({ op: "share", author: OWNER, shared: true });
+	const entered = Promise.withResolvers<void>();
+	const release = Promise.withResolvers<void>();
+	fixture.script(async (_request, options) => {
+		options?.signal?.addEventListener("abort", () => release.resolve(), { once: true });
+		entered.resolve();
+		await release.promise;
+		return fauxAssistantMessage("First run");
+	});
+	try {
+		await fixture.request({ op: "ask", author: OWNER, text: "Block the chat" });
+		await entered.promise;
+		const first = await fixture.request<{ submission: number; entry?: number }>(startRequest(panel));
+		expect(first.entry).toBeUndefined();
+		const joined = await fixture.request<{ submission: number }>(startRequest(panel, "jo"));
+		expect(joined.submission).toBe(first.submission);
+		const point = await fixture.request<{ submission: number }>({
+			op: "ask", author: OWNER, text: "Why this?", canvas: { id: panel, part: "floor" },
+		});
+		const expected = [
+			{ submission: first.submission, author: OWNER, text: "Run 20 more", invoked: true },
+			{ submission: point.submission, author: OWNER, text: "Why this?", invoked: true,
+				files: [{ name: "floor in Queue", text: `floor in Queue\nCanvas ${panel} › floor` }] },
+		];
+		const queued = await watch.until("queue", event => event.messages.some(message => message.submission === point.submission));
+		await fixture.request({ op: "stop", author: OWNER });
+		const returned = await watch.until("queue", event => !!event.withdrawn?.some(message => message.submission === point.submission));
+		expect(parseFrame(JSON.stringify({ id: 1, event: queued }))).toMatchObject({ event: { messages: expected } });
+		expect(parseFrame(JSON.stringify({ id: 1, event: returned }))).toMatchObject({ event: { withdrawn: expected } });
+		expect(await fixture.request({ op: "wait", submission: first.submission })).toBe("unanswered");
+		fixture.script(fauxAssistantMessage("Started again"));
+		const next = await fixture.request<{ submission: number }>(startRequest(panel, "jo"));
+		expect(next.submission).not.toBe(first.submission);
+		expect(await fixture.request({ op: "wait", submission: next.submission })).toBe("done");
+	} finally {
+		release.resolve();
+		await watch.stop();
+	}
+});
+
+test.each(["while checking the chat", "while settling", "before another press"])("a Start joins work that ends %s", async when => {
+	let harness!: Harness;
+	const { watch, panel } = await open({ extension: { attach: async value => { harness = value; } } });
+	const running = Promise.withResolvers<void>();
+	const finish = Promise.withResolvers<void>();
+	const held = Promise.withResolvers<void>();
+	const release = Promise.withResolvers<void>();
+	const before = fixture.faux.state.callCount;
+	let restore: (() => void) | undefined;
+	fixture.script(async () => {
+		running.resolve();
+		await finish.promise;
+		return fauxAssistantMessage("Done");
+	}, fauxAssistantMessage("Ran again"));
+	try {
+		const first = await fixture.request<{ submission: number }>(startRequest(panel));
+		await running.promise;
+		if (when === "while settling") {
+			const commit = SqliteStorage.prototype.commit;
+			const spy = spyOn(SqliteStorage.prototype, "commit").mockImplementation(async function (writes, scope) {
+				if (writes.some(write => write.type === "submission" && write.value.id === first.submission && write.value.status === "done")) {
+					held.resolve();
+					await release.promise;
+				}
+				return commit.call(this, writes, scope);
+			});
+			restore = () => spy.mockRestore();
+			finish.resolve();
+			await held.promise;
+		} else {
+			const conversation = harness.conversation.bind(harness);
+			spyOn(harness, "conversation").mockImplementationOnce(async (id, scope) => {
+				held.resolve();
+				await release.promise;
+				return conversation(id, scope);
+			});
+		}
+		const second = fixture.request<{ submission: number }>(startRequest(panel));
+		if (when === "while settling") release.resolve();
+		else {
+			await held.promise;
+			finish.resolve();
+		}
+		expect(await fixture.request({ op: "wait", submission: first.submission })).toBe("done");
+		const next = when === "before another press" ? fixture.request<{ submission: number }>(startRequest(panel)) : undefined;
+		release.resolve();
+		const joined = await second;
+		expect(await fixture.request({ op: "wait", submission: joined.submission })).toBe("done");
+		expect(joined.submission).toBe(first.submission);
+		if (next) {
+			const { submission } = await next;
+			expect(submission).not.toBe(first.submission);
+			expect(await fixture.request({ op: "wait", submission })).toBe("done");
+		}
+		expect(fixture.faux.state.callCount - before).toBe(next ? 2 : 1);
+	} finally {
+		finish.resolve();
+		release.resolve();
+		restore?.();
+		await watch.stop();
+	}
+});
+
+test("a Start joins a queued submission after restart without scanning on the press", async () => {
+	const { watch, panel } = await open();
+	const running = Promise.withResolvers<void>();
+	fixture.script(async (_request, options) => {
+		running.resolve();
+		await new Promise<void>(resolve => options?.signal?.addEventListener("abort", () => resolve(), { once: true }));
+		return fauxAssistantMessage("Done");
+	});
+	await fixture.request({ op: "ask", author: OWNER, text: "Block the chat" });
+	await running.promise;
+	const first = await fixture.request<{ submission: number; entry?: number }>(startRequest(panel));
+	expect(first.entry).toBeUndefined();
+	await watch.stop();
+	fixture.options.resume = false;
+	await fixture.restart();
+	const scan = spyOn(SqliteStorage.prototype, "scanSubmissions");
+	try {
+		expect(await fixture.request(startRequest(panel))).toEqual(first);
+		expect(scan).not.toHaveBeenCalled();
+	} finally {
+		scan.mockRestore();
+	}
+});
+
+test.each(["running", "waiting for admission"])("Stop settles both Starts when the first is %s at the second press", async state => {
+	let harness!: Harness;
+	let hold = false;
+	const admissionHeld = Promise.withResolvers<void>();
+	const releaseAdmission = Promise.withResolvers<void>();
+	const running = Promise.withResolvers<void>();
+	const releaseRun = Promise.withResolvers<void>();
+	const releaseReceipt = Promise.withResolvers<void>();
+	const { watch, panel } = await open({
+		extension: { attach: async value => { harness = value; } },
+		prepareModels: async () => {
+			if (!hold) return;
+			hold = false;
+			admissionHeld.resolve();
+			await releaseAdmission.promise;
+			throw new Error("Older admission failed");
+		},
+	});
+	await fixture.request({ op: "share", author: OWNER, shared: true });
+	const calls = fixture.faux.state.callCount;
+	fixture.script(async (_request, options) => {
+		options?.signal?.addEventListener("abort", () => releaseRun.resolve(), { once: true });
+		running.resolve();
+		await releaseRun.promise;
+		return fauxAssistantMessage("Finished");
+	}, fauxAssistantMessage("Ran again"));
+	const holdOlder = () => {
+		hold = true;
+		return fixture.request({ op: "ask", author: OWNER, text: "Older request" }).catch((error: unknown) => error);
+	};
+	const press = (author: string) => fixture.request<{ submission: number }>(startRequest(panel, author));
+	try {
+		let first: ReturnType<typeof press>;
+		let second: ReturnType<typeof press>;
+		if (state === "running") {
+			first = press(OWNER);
+			await first;
+			await running.promise;
+			const older = holdOlder();
+			await admissionHeld.promise;
+			second = press("jo");
+			// A receipt can return before the held admission. On the old path, Stop must run first.
+			await Promise.race([second, Bun.sleep(300)]);
+			await fixture.request({ op: "stop", author: OWNER });
+			expect(await fixture.request({ op: "wait", submission: (await first).submission })).toBe("unanswered");
+			releaseAdmission.resolve();
+			expect(await older).toMatchObject({ message: "Older admission failed" });
+		} else {
+			const older = holdOlder();
+			await admissionHeld.promise;
+			const submission = harness.submission.bind(harness);
+			const receipt = Promise.withResolvers<number>();
+			spyOn(harness, "submission").mockImplementationOnce(async (id, scope) => {
+				receipt.resolve(id);
+				await releaseReceipt.promise;
+				return submission(id, scope);
+			});
+			first = press(OWNER);
+			second = press("jo");
+			await harness.commit(() => {}, context);
+			releaseAdmission.resolve();
+			expect(await older).toMatchObject({ message: "Older admission failed" });
+			await running.promise;
+			await fixture.request({ op: "stop", author: OWNER });
+			expect(await fixture.request({ op: "wait", submission: await receipt.promise })).toBe("unanswered");
+			releaseReceipt.resolve();
+		}
+		const [one, two] = await Promise.all([first, second]);
+		expect(two.submission).toBe(one.submission);
+		expect(await fixture.request({ op: "wait", submission: two.submission })).toBe("unanswered");
+		expect(fixture.faux.state.callCount - calls).toBe(1);
+	} finally {
+		releaseAdmission.resolve();
+		releaseRun.resolve();
+		releaseReceipt.resolve();
+		await watch.stop();
+	}
+});
+
+test("Agent access off refuses a teammate while the owner's identical Start is on its way", async () => {
+	let hold = false;
+	const entered = Promise.withResolvers<void>();
+	const release = Promise.withResolvers<void>();
+	const { watch, panel } = await open({ prepareModels: async () => {
+		if (!hold) return;
+		entered.resolve();
+		await release.promise;
+	} });
+	await fixture.request({ op: "share", author: OWNER, shared: false });
+	fixture.script(fauxAssistantMessage("Owner's Start ran"));
+	hold = true;
+	const first = fixture.request<{ submission: number }>(startRequest(panel));
+	try {
+		await entered.promise;
+		const teammate = fixture.request(startRequest(panel, "jo")).catch((error: unknown) => error);
+		const refusedBeforeAdmission = await Promise.race([teammate, Bun.sleep(300)]);
+		release.resolve();
+		expect(await teammate).toMatchObject({ message: expect.stringContaining("Agent access is off in this channel") });
+		expect(await fixture.request({ op: "wait", submission: (await first).submission })).toBe("done");
+		expect(refusedBeforeAdmission).toBeInstanceOf(Error);
+	} finally {
+		release.resolve();
+		await watch.stop();
+	}
+});
+
+test("turning Agent access off refuses a teammate's Start waiting for admission", async () => {
+	let harness!: Harness;
+	let hold = false;
+	const admissionHeld = Promise.withResolvers<void>();
+	const release = Promise.withResolvers<void>();
+	const received = Promise.withResolvers<void>();
+	const { watch, panel } = await open({
+		extension: { attach: async value => { harness = value; } },
+		prepareModels: async () => {
+			if (!hold) return;
+			hold = false;
+			admissionHeld.resolve();
+			await release.promise;
+			throw new Error("Older admission failed");
+		},
+	});
+	await fixture.request({ op: "share", author: OWNER, shared: true });
+	const calls = fixture.faux.state.callCount;
+	fixture.script(fauxAssistantMessage("Unexpected Start"));
+	hold = true;
+	const older = fixture.request({ op: "ask", author: OWNER, text: "Older request" }).catch((error: unknown) => error);
+	try {
+		await admissionHeld.promise;
+		const conversation = harness.conversation.bind(harness);
+		spyOn(harness, "conversation").mockImplementationOnce((id, scope) => {
+			// Start looks up the chat after its receipt access check.
+			received.resolve();
+			return conversation(id, scope);
+		});
+		const start = fixture.request(startRequest(panel, "jo")).catch((error: unknown) => error);
+		await received.promise;
+		await fixture.request({ op: "share", author: OWNER, shared: false });
+		release.resolve();
+		expect(await older).toMatchObject({ message: "Older admission failed" });
+		const error = await start;
+		expect(error).toBeInstanceOf(ChannelRefusal);
+		expect(error).toMatchObject({
+			reason: "agent_access_off",
+			message: "Agent access is off in this channel, so only its owner, owner, can ask its agents.",
+		});
+		expect(fixture.faux.state.callCount).toBe(calls);
+	} finally {
+		release.resolve();
+		await watch.stop();
+	}
+});
+
+test("two Start subscribers get the original refusal and the next press succeeds", async () => {
+	const refusal = new ChannelRefusal("routing_hold", "This model is unavailable.");
+	let harness!: Harness;
+	let refuse = false;
+	const entered = Promise.withResolvers<void>();
+	const release = Promise.withResolvers<void>();
+	const joined = Promise.withResolvers<void>();
+	fixture = await Fixture.create({
+		extension: { attach: async value => { harness = value; } },
+		prepareModels: async () => {
+			if (!refuse) return;
+			refuse = false;
+			entered.resolve();
+			await release.promise;
+			throw refusal;
+		},
+	});
+	const panel = "queue";
+	await harness.commit(async tx => {
+		(await tx.doc(PanelsDoc)).panels[panel] = {
+			...canvas, id: panel, chat: ROOT_CONVERSATION_ID, call: "create",
+			made: { by: `agent@${ROOT_CONVERSATION_ID}`, at: Date.now() }, changes: [],
+		};
+	}, context);
+	await fixture.request({ op: "share", author: OWNER, shared: true });
+	const run = SharedWork.prototype.run;
+	const observe = spyOn(SharedWork.prototype, "run").mockImplementation(function (options) {
+		return run.call(this, {
+			...options,
+			onEvent: event => {
+				options.onEvent?.(event);
+				if (options.scope === "canvas-start" && event.role === "waiter") joined.resolve();
+			},
+		});
+	});
+	const press = (author: string) => fixture.request(startRequest(panel, author)).catch((error: unknown) => error);
+	refuse = true;
+	fixture.script(fauxAssistantMessage("Ready after retry"));
+	const before = fixture.faux.state.callCount;
+	try {
+		const first = press(OWNER);
+		await entered.promise;
+		const second = press("jo");
+		await Promise.race([joined.promise, Bun.sleep(300)]);
+		release.resolve();
+		for (const error of await Promise.all([first, second])) {
+			expect(error).toBe(refusal);
+			const frame = parseFrame(JSON.stringify(errorFrame(1, error)));
+			expect(frame).toEqual({ id: 1, ok: false, error: refusal.message, reason: refusal.reason });
+			if ("ok" in frame && !frame.ok) {
+				const client = frameError(frame);
+				expect(client).toBeInstanceOf(ChannelRefusal);
+				expect(client).toMatchObject({ message: refusal.message, reason: refusal.reason });
+			}
+		}
+		expect(fixture.faux.state.callCount).toBe(before);
+		const { submission } = await fixture.request<{ submission: number }>(startRequest(panel));
+		expect(await fixture.request({ op: "wait", submission })).toBe("done");
+		expect(fixture.faux.state.callCount).toBe(before + 1);
+	} finally {
+		release.resolve();
+		observe.mockRestore();
+	}
+});
+
+test("Start refuses an open suggestion, Agent access off, an agent author and an unknown canvas", async () => {
+	const { watch, panel } = await open();
+	const { suggestion } = await propose(watch, panel);
+	const before = fixture.faux.state.callCount;
+	const start = (id = panel, author = OWNER) => Promise.resolve().then(() => fixture.request(startRequest(id, author)));
+	await expect(start()).rejects.toThrow("Keep or put back the suggestion first.");
+	await settle(panel, suggestion.id, false);
+	await fixture.request({ op: "share", author: OWNER, shared: false });
+	await expect(start(panel, "jo")).rejects.toThrow("Agent access is off in this channel");
+	await expect(start(panel, suggestion.by)).rejects.toThrow("Only a person can ask from a canvas.");
+	await expect(start("unknown")).rejects.toThrow("Unknown canvas in this channel.");
+	expect(fixture.faux.state.callCount).toBe(before);
+	await watch.stop();
+});
+
+const modelCall = (id: string, args: JsonObject) =>
+	fauxAssistantMessage(fauxToolCall("set_agent_model", { role: "main", ...args }, { id }), { stopReason: "toolUse" });
+
+test("the words of a Start cannot authorize a model or effort change", async () => {
+	const { watch, panel } = await open();
+	const alternate = { provider: "another", modelId: "job-model" };
+	fixture.scripted.models.setProvider(fauxProvider({ provider: alternate.provider, models: [{ id: alternate.modelId, reasoning: true }] }).provider);
+	fixture.script(modelCall("model", { model: alternate }), modelCall("effort", { effort: "high" }), fauxAssistantMessage("Ready"));
+	const { submission } = await fixture.request<{ submission: number }>(startRequest(panel, OWNER, "Use job-model with high effort."));
+	for (const id of ["model", "effort"]) {
+		expect(await watch.until("result", event => event.call === id)).toMatchObject({
+			error: true, text: expect.stringContaining("The owner's latest message must name one available model or effort"),
+		});
+	}
+	expect(await fixture.request({ op: "wait", submission })).toBe("done");
+	expect((await fixture.channel.info()).chats[0]).toMatchObject({ model: MODEL });
+	expect((await fixture.channel.info()).chats[0]?.pending).toBeUndefined();
+	await watch.stop();
+});
+
+test("Point sends the canvas and part names but only the person's typed words can name an effort", async () => {
+	const { watch, panel } = await open();
+	const model = { ...fixture.faux.getModel(), thinkingLevelMap: { max: "max" } };
+	fixture.scripted.models.setProvider({ ...fixture.faux.provider, getModels: () => [model] });
+	fixture.script(request => {
+		expect(JSON.stringify(request.messages.findLast(message => message.role === "user")?.content))
+			.toContain(`max size in Queue\\nCanvas ${panel} › max size`);
+		return modelCall("part", { effort: "max" });
+	}, fauxAssistantMessage("Ready"), modelCall("typed", { effort: "max" }), fauxAssistantMessage("Ready"));
+	const point = (text: string) => fixture.request<{ submission: number }>({
+		op: "ask", author: OWNER, text, canvas: { id: panel, part: "max size" },
+	});
+	const first = await point("Why this value?");
+	expect(await watch.until("result", event => event.call === "part")).toMatchObject({
+		error: true, text: expect.stringContaining("no available effort"),
+	});
+	expect(await fixture.request({ op: "wait", submission: first.submission })).toBe("done");
+	const next = await point("Use max effort.");
+	expect(next.submission).not.toBe(first.submission);
+	expect(await watch.until("result", event => event.call === "typed")).toMatchObject({ error: false });
+	expect(await fixture.request({ op: "wait", submission: next.submission })).toBe("done");
+	expect((await fixture.channel.info()).chats[0]?.pending).toEqual({ effort: "max" });
+	await watch.stop();
+});
+
+test("Point keeps the local owner's storage access and Start does not grant it", async () => {
+	const { watch, panel } = await open({ manageStorage: async () => ({}) });
+	await fixture.request({ op: "share", author: OWNER, shared: false });
+	const offered: boolean[] = [];
+	const reply = (request: TranscriptContext) => {
+		offered.push(getCurrentTools(request.messages).some(tool => tool.name === STORAGE_TOOL));
+		return fauxAssistantMessage("Ready");
+	};
+	fixture.script(reply, reply, reply);
+	const local = { op: "ask" as const, author: OWNER, text: "What is this?", attended: true, localOwner: true as const };
+	for (const request of [local, { ...local, canvas: { id: panel, part: "floor" } }, { ...local, canvas: { id: panel } }]) {
+		const { submission } = await fixture.channel.handle(request, () => {}) as { submission: number };
+		expect(await fixture.request({ op: "wait", submission })).toBe("done");
+	}
+	expect(offered).toEqual([true, true, false]);
+	await watch.stop();
+});
+
+test.each(["Start", "Point"])("%s only notifies teammates named in the person's own words", async action => {
+	const said: Said[] = [];
+	const { watch, panel } = await open({ onSaid: event => said.push(event) }, { ...canvas, title: "Queue for @title" });
+	fixture.script(fauxAssistantMessage("Ready"));
+	const start = action === "Start";
+	const request = start
+		? startRequest(panel, OWNER, "Run this with @start")
+		: { ...startRequest(panel, OWNER, "@typed Can you check this?"), canvas: { id: panel, part: "limits for @part" } };
+	const before = said.length;
+	const { submission } = await fixture.request<{ submission: number }>(request);
+	expect(await fixture.request({ op: "wait", submission })).toBe("done");
+	expect(watch.of("message").at(-1)?.text).toBe(request.text);
+	expect(said.slice(before).map(event => event.mentions)).toEqual([start ? ["start"] : ["typed"]]);
+	await watch.stop();
+});
+
+test.each([
+	["title", "Queue\nby week", "floor", "floor in Queue by week"],
+	["part", "Queue", "minimum\r\nsize", "minimum size in Queue"],
+] as const)("Point folds line breaks in the %s of the attachment label and preserves the exact part", async (_label, title, part, name) => {
+	const { watch, panel } = await open({}, { ...canvas, title });
+	fixture.script(fauxAssistantMessage("Ready"));
+	const text = "Why this value?";
+	const { submission } = await fixture.request<{ submission: number }>({
+		op: "ask", author: OWNER, text, canvas: { id: panel, part },
+	});
+	expect(await fixture.request({ op: "wait", submission })).toBe("done");
+	expect(await watch.until("message", event => event.text === text))
+		.toMatchObject({ files: [{ name, text: `${name}\nCanvas ${panel} › ${part}` }] });
+	await watch.stop();
+});
+
+test("Start and Point pass the native parser and preserve text and attachments through export", async () => {
+	const { watch, panel } = await open({}, { ...canvas, title: "Queue for @title" });
+	const start = startRequest(panel, OWNER, "Run this with @start");
+	const point = { ...startRequest(panel, OWNER, "@typed Can you check this?"), canvas: { id: panel, part: "limits for @part" } };
+	const name = "limits for @part in Queue for @title";
+	const attachment = { name, text: `${name}\nCanvas ${panel} › limits for @part` };
+	const blocks: ReturnType<typeof userContent>[] = [];
+	const reply = (request: TranscriptContext) => {
+		blocks.push(userContent(request.messages.slice(request.messages.findLastIndex(message => message.role === "user"))));
+		return fauxAssistantMessage("Ready");
+	};
+	fixture.script(reply, reply);
+	for (const request of [start, point]) {
+		const { submission } = await fixture.request<{ submission: number }>(request);
+		expect(await fixture.request({ op: "wait", submission })).toBe("done");
+	}
+	expect(blocks).toEqual([
+		[{ type: "text", text: `${OWNER}: ${start.text}` }],
+		[{ type: "text", text: `${OWNER}: ${point.text}` }, { type: "text", text: `<attachment name="${name}">\n${attachment.text}\n</attachment>` }],
+	]);
+	const posted = watch.of("message").slice(-2);
+	expect(posted.map(event => parseFrame(JSON.stringify({ id: 1, event })))).toMatchObject([
+		{ event: { text: start.text } },
+		{ event: { text: point.text, files: [attachment] } },
+	]);
+	const seed = await fixture.channel.export();
+	const imported = await Fixture.create();
+	try {
+		await imported.channel.import(seed);
+		const replay = await imported.watch();
+		expect(replay.of("message").slice(-2)).toMatchObject([{ text: start.text }, { text: point.text, files: [attachment] }]);
+		await replay.stop();
+	} finally {
+		await imported.dispose();
+		await watch.stop();
+	}
+});
+
+test("two people pointing at the same part send separate questions to the canvas's chat", async () => {
+	const { watch } = await open();
+	const { chat } = await fixture.request<{ chat: number }>({ op: "chat", author: OWNER });
+	const other = await fixture.watch({ op: "watch", chat, panels: true });
+	fixture.script(fauxAssistantMessage(fauxToolCall("live_canvas", canvas, { id: "other-canvas" }), { stopReason: "toolUse" }),
+		fauxAssistantMessage("Ready"), fauxAssistantMessage("First answer"), fauxAssistantMessage("Second answer"));
+	const made = await fixture.request<{ submission: number }>({ op: "ask", author: OWNER, chat, text: "Open a canvas here" });
+	expect(await fixture.request({ op: "wait", submission: made.submission })).toBe("done");
+	const { panel } = await other.until("panel", event => event.panel.chat === chat);
+	await fixture.request({ op: "share", author: OWNER, shared: true });
+	const point = (author: string) => fixture.request<{ submission: number }>({
+		op: "ask", author, text: "What is this?", canvas: { id: panel.id, part: "floor" },
+	});
+	const [one, two] = await Promise.all([point(OWNER), point("jo")]);
+	expect(one.submission).not.toBe(two.submission);
+	expect(await Promise.all([one, two].map(({ submission }) => fixture.request({ op: "wait", submission })))).toEqual(["done", "done"]);
+	const text = "What is this?";
+	const messages = other.of("message").filter(event => event.text === text);
+	expect(messages.map(event => event.author)).toEqual([OWNER, "jo"]);
+	expect(watch.of("message").some(event => event.text === text)).toBe(false);
+	await other.stop();
+	await watch.stop();
+});
+
+test("canvas asks and suggestion settlements refuse extra fields", () => {
+	const ask = startRequest("canvas");
+	const extras = {
+		model: MODEL, automatic: false, effort: "high", mode: "ace", images: [], files: [], agents: [1], requestId: "client",
+	};
+	const change = { op: "panel-change", panel: "canvas", author: OWNER, change: "keep", text: "", settles: { suggestion: "s", keep: true } };
+	expect(RequestSchema.parse(ask)).toEqual(ask);
+	expect(RequestSchema.parse({ ...ask, canvas: { id: "canvas", part: "floor" }, attended: true })).toMatchObject({ attended: true });
+	for (const [field, value] of Object.entries(extras)) {
+		expect(() => RequestSchema.parse({ ...ask, [field]: value })).toThrow(`A canvas ask cannot include ${field}.`);
+		expect(() => RequestSchema.parse({ ...ask, canvas: { ...ask.canvas, part: "floor" }, [field]: value }))
+			.toThrow(`A canvas ask cannot include ${field}.`);
+	}
+	expect(() => RequestSchema.parse({ ...ask, canvas: { id: "canvas", seen: "old" } })).toThrow("seen");
+	expect(RequestSchema.parse(change)).toEqual(change);
+	for (const extra of [{ ops: [] }, { undoes: "old" }]) {
+		expect(() => RequestSchema.parse({ ...change, ...extra })).toThrow("When keeping or putting back a suggestion, omit `ops` and `undoes`.");
+	}
+});
+
+test("live_canvas gives agents the visual, suggestion and Start guidance in the tool", async () => {
+	fixture = await Fixture.create();
+	let tool: ReturnType<typeof getCurrentTools>[number] | undefined;
+	fixture.script(request => {
+		tool = getCurrentTools(request.messages).find(item => item.name === "live_canvas");
+		return fauxAssistantMessage("Ready");
+	});
+	const { submission } = await fixture.request<{ submission: number }>({ op: "ask", author: OWNER, text: "Show me the queue." });
+	expect(await fixture.request({ op: "wait", submission })).toBe("done");
+	expect(tool?.description).toBe([
+		"Use a live canvas over prose or HTML to show visuals, try behaviours, or build and explore interfaces. Use it when people want to see or try values before choosing. Not for code questions or project changes. Create with title, source and state. People and agents edit shared values. A person's edit sends no chat message. Read by id before answering about a canvas or suggesting. Edit with id, change.text and change.ops. In preview(), change() and change.ops, write to the paths of the fields that changed. Replace with id, version from a read, source and change.text. Reply with canvas title and model assumptions.",
+		"When asked what to choose on a canvas, use change.suggest: true. The person chooses Keep or Put back. Suggest values in records keyed by id.",
+		"Call start(text) in a button's click handler, in the same turn as any change(). A later call from a timer or after a request can offer words for a refused edit. Ace shows the exact words for the person to send with Start.",
+	].join("\n"));
+	expect(tool?.parameters).toHaveProperty(
+		"properties.change.properties.text.description",
+		"Past-tense edit with new values. For suggestions, name each field and its proposed value.",
+	);
+	expect(tool?.parameters).toHaveProperty("properties.source.description", expect.stringContaining(
+		"Use unique plain `data-part` names. Ace controls outside a named part default to `label`, `aria-label`, then child text. Give repeated controls distinct `data-part` names.",
+	));
+	expect(tool?.parameters).toHaveProperty(
+		"properties.change.properties.part.description",
+		"A `data-part` set by the canvas or an Ace control's own name outside a named part.",
+	);
+});
 
 // Why: A stale write can lose a neighbour's work, and a missed undo can invent history.
 test("concurrent changes keep both authors and only the last write to a field wins", async () => {

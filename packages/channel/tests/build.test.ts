@@ -3153,6 +3153,25 @@ test("a build agent's question, answer, and captions update the work log without
 	}
 });
 
+test("Start and Point refuse a canvas in a read-only agent chat", async () => {
+	const run = await setup();
+	const { fixture } = run;
+	const { chat } = await startBuild(run);
+	const watch = await fixture.watch({ op: "watch", panels: true });
+	try {
+		fixture.script(tool("live_canvas", { title: "Queue", source: "export default () => () => null" }, "build-canvas"),
+			fauxAssistantMessage("Ready."));
+		expect(await fixture.request({ op: "wait", submission: await wake(run, "Open a canvas.", chat) })).toBe("done");
+		const { panel } = await watch.until("panel", event => event.panel.chat === chat);
+		for (const canvas of [{ id: panel.id }, { id: panel.id, part: "floor" }]) {
+			await expect(fixture.request({ op: "ask", author: OWNER, chat: ROOT_CONVERSATION_ID, text: "Check it.", canvas }))
+				.rejects.toThrow("An agent's chat is read-only.");
+		}
+	} finally {
+		await watch.stop();
+	}
+});
+
 // An overly broad read-only guard could reject reactions or block an agent awaiting a decision.
 test("build chat routes refuse writes and allow reactions, approval answers, and skips", async () => {
 	const run = await setup();

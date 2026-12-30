@@ -118,13 +118,19 @@ const ReviewCardSchema = z.discriminatedUnion("kind", [
 	}),
 ]) satisfies z.ZodType<ReviewCard>;
 
+const panelLine = { id: text, by: text, at: z.number(), text };
+const panelOp = z.object({ path: z.array(text), now: z.json().optional() });
 const PanelSchema = z.object({
 	id: text, title: text, chat: id, call: text, made: z.object({ by: text, at: z.number() }),
 	source: text, state: z.record(text, z.json()),
 	changes: z.array(z.object({
-		id: text, by: text, at: z.number(), text, undoes: text.optional(),
-		ops: z.array(z.object({ path: z.array(text), was: z.json().optional(), now: z.json().optional() })),
+		...panelLine, undoes: text.optional(), keptBy: text.optional(),
+		ops: z.array(panelOp.extend({ was: z.json().optional() })),
 	})),
+	suggestion: z.object({
+		...panelLine,
+		ops: z.array(panelOp.extend({ if: z.object({ value: z.json().optional() }).optional() })),
+	}).optional(),
 }) satisfies z.ZodType<Panel>;
 
 const PlanSchema = z.object({

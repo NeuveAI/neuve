@@ -123,17 +123,19 @@ test("history follows the watch cursor back to the start with each page's captio
 });
 
 // A reply kept across compaction must stay with its original question.
+// The second request's recent tail is about 13,000 tokens, below the 20,000-token keep window.
+// The third request reaches about 194,000 tokens, triggering blocking compaction and keeping the second turn.
 test("watch and older history preserve the live turn after compaction", async () => {
 	const channel = fixture = await Fixture.create();
 	const ask = (text: string) => channel.request({ op: "ask", author: OWNER, text });
 	channel.script(
-		async () => { await ask("Second? ".repeat(7_500)); return fauxAssistantMessage("First"); },
+		async () => { await ask("Second? ".repeat(4_000)); return fauxAssistantMessage("First"); },
 		fauxAssistantMessage("Second"),
 		fauxAssistantMessage("Summary"),
 		fauxAssistantMessage("Third"),
 	);
 	const live = await channel.watch();
-	await ask("First? ".repeat(86_000));
+	await ask("First? ".repeat(93_000));
 	const { entry, turn } = await live.until("reply", event => event.text === "Second");
 	await ask("Third? ".repeat(10_500));
 	await live.until("reply", event => event.text === "Third");

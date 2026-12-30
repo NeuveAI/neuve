@@ -16,9 +16,12 @@ const SUMMARY = "Completed the scripted work.";
 
 /**
  * Has the agent make a canvas in the channel shown, and waits until its card has stopped moving: the
- * turn's summary shows, and its steps have folded away. Each canvas in a channel needs a title of its own.
+ * turn's summary shows, and its steps have folded away. Each canvas in a channel needs a title of its own. Answers the canvas's id.
  */
-export async function makeCanvas(page: Page, ace: Ace, source = FLOOR, title = "Floor", state: object = { floor: 50 }): Promise<void> {
+export async function makeCanvas(page: Page, ace: Ace, source = FLOOR, title = "Floor", state: object = { floor: 50 }): Promise<string> {
+	// The window remembers which canvases are open in its tabs.
+	const open = () => page.tab.evaluate<string[]>("JSON.stringify({ ...localStorage }).match(/[0-9a-f]{8}-[0-9a-f-]{27}/g) ?? []");
+	const before = await open();
 	ace.play([
 		{ tool: "live_canvas", args: { title, source, state }, id: `make-${title}` },
 		{ text: `Made ${title}` },
@@ -33,4 +36,19 @@ export async function makeCanvas(page: Page, ace: Ace, source = FLOOR, title = "
 		const turn = document.body.innerText.split(${JSON.stringify(`Made ${title}`)})[0].split("\\n go\\n").at(-1);
 		return turn.includes(${JSON.stringify(SUMMARY)}) && !turn.includes("Used 1 tool");
 	})()`));
+	return page.wait("the new canvas, remembered", async () => (await open()).find((id) => !before.includes(id)));
 }
+
+/** Has the agent change a canvas, and waits until it has finished and said `done`, which no other turn may say. */
+export async function edit(page: Page, ace: Ace, args: { id: string; version?: string; source?: string; change: object }, done: string): Promise<void> {
+	ace.play([{ tool: "live_canvas", args, id: done }, { text: done }]);
+	// Three presses in one place, one edit after another, are a triple click, which selects the draft.
+	await page.focus("textbox", "Message");
+	await page.type("go");
+	await page.press("button", "Send");
+	await page.text(done);
+}
+
+/** Has the agent suggest values for a canvas, and waits until it has finished. */
+export const suggest = (page: Page, ace: Ace, id: string, text: string, ops: object[], turn: string): Promise<void> =>
+	edit(page, ace, { id, change: { suggest: true, text, ops } }, `Suggested ${turn}`);
