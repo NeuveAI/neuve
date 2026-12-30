@@ -107,36 +107,39 @@ export function SessionItem(
 	let status = selected ? "active" : undefined;
 	return (
 		<RowMenu data={data} pinned={pinned} {...menu}>
-			<div
-				data-status={status}
-				data-lifecycle={data.lifecycle}
-				className={cn(
-					"group/row relative z-0 w-full text-sm data-[status=active]:z-1",
-					"-my-0.5 rounded-lg",
-					"not-data-[status=active]:hover:bg-background/50",
-					"not-data-[status=active]:hover:backdrop-blur-[1px]",
-					"group-data-[menu-open=true]/menu:not-data-[status=active]:bg-background/50",
-					"group-data-[menu-open=true]/menu:not-data-[status=active]:backdrop-blur-[1px]",
-				)}
-			>
-				<SessionRow
-					ref={ref}
-					data={data}
-					selected={selected}
+			{(open) => (
+				<div
 					data-status={status}
 					data-lifecycle={data.lifecycle}
 					className={cn(
-						"relative px-2 py-1",
-						"rounded-lg border border-transparent bg-clip-padding",
-						"data-[status=active]:z-1 data-[status=active]:bg-background",
-						"data-[status=active]:selected-surface",
-						"data-[status=active]:text-accent-text data-[status=active]:font-medium",
-						"-outline-offset-2 motion-safe:group-data-[primary=true]/menu:active:translate-y-px group-data-[primary=true]/menu:active:brightness-95",
-						className,
+						"group/row relative z-0 w-full text-sm data-[status=active]:z-1",
+						"-my-0.5 touch:my-0 rounded-lg",
+						"not-data-[status=active]:hover:bg-background/50",
+						"not-data-[status=active]:hover:backdrop-blur-[1px]",
+						"group-data-[menu-open=true]/menu:not-data-[status=active]:bg-background/50",
+						"group-data-[menu-open=true]/menu:not-data-[status=active]:backdrop-blur-[1px]",
 					)}
-					{...props}
-				/>
-			</div>
+				>
+					<SessionRow
+						ref={ref}
+						data={data}
+						selected={selected}
+						quiet={open}
+						data-status={status}
+						data-lifecycle={data.lifecycle}
+						className={cn(
+							"relative touch:min-h-touch touch:justify-center px-2 py-1",
+							"rounded-lg border border-transparent bg-clip-padding",
+							"data-[status=active]:z-1 data-[status=active]:bg-background",
+							"data-[status=active]:selected-surface",
+							"data-[status=active]:text-accent-text data-[status=active]:font-medium",
+							"-outline-offset-2 motion-safe:group-data-[primary=true]/menu:active:translate-y-px group-data-[primary=true]/menu:active:brightness-95",
+							className,
+						)}
+						{...props}
+					/>
+				</div>
+			)}
 		</RowMenu>
 	);
 }

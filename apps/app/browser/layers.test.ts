@@ -208,7 +208,7 @@ describeAce("Ace's layers", (use, ace) => {
 	}));
 
 	// Only a resting pointer shows the button, so the keyboard must not be left on it.
-	test("the button at a row's end opens the row's own menu and leaves the keyboard where it was", use(async (page) => {
+	test("the button at a row's end opens the row's own menu and leaves the keyboard on the row", use(async (page) => {
 		await page.press("textbox", "Message");
 		await page.hover("button", "Channel other");
 		await page.press("button", "Options for other");
@@ -216,7 +216,18 @@ describeAce("Ace's layers", (use, ace) => {
 		await page.rest();
 		await page.key("Escape");
 		await page.gone("menu");
-		await page.focuses("textbox", "Message");
+		await page.focuses("button", "Channel other");
+		// A dialog from its menu gives the keyboard to the row, however the menu was opened.
+		for (const [name, button] of [["Options for other", "left"], ["Channel other", "right"]] as const) {
+			await page.hover("button", "Channel other");
+			await page.press("button", name, button);
+			await page.press("menuitem", "Rename channel");
+			await page.find("dialog");
+			await page.rest();
+			await page.key("Escape");
+			await page.gone("dialog");
+			await page.focuses("button", "Channel other");
+		}
 		expect(await page.all("tab", "short")).toHaveLength(1);
 	}));
 
@@ -256,29 +267,40 @@ describeAce("Ace's layers", (use, ace) => {
 		const made = (name: string, patch: Partial<Listing>): Listing => ({ ...channels[0]!, id: name, name, state: "running", active: at, created: at, ...patch });
 		const cloud = { hosted: "https://cloud.example.com", compute: true, stopped: true, state: "dormant" } as const;
 		const failed = { chat: 1, at, author: "owner", outcome: "failed" } as const;
-		await tell(page, [
-			{ people: { owner: "owner" } },
-			{ channels: [
-				...channels,
-				made("made-both", { ran: failed, plans: { waiting: true, humanRequired: 3 } }),
+		const needy = { ran: failed, mentions: { owner: 2 }, plans: { waiting: true, humanRequired: 3 } };
+		// Away from the window a person has not seen even the open channel, so what they missed in it still counts.
+		await page.tab.evaluate("void (document.hasFocus = () => false, dispatchEvent(new Event('blur')))");
+		const list = (other: Partial<Listing>) => ({
+			channels: [
+				...channels.map((channel) => channel.name === "other" ? { ...channel, ...other } : channel),
+				made("made-both", needy),
 				made("made-while-working", { busy: true, mentions: { owner: 12 }, said: { at, author: "teammate" } }),
 				made("made-offline", { state: "offline", ran: { ...failed, outcome: "question" } }),
 				made("made-stopped-in-the-cloud", { ...cloud, mentions: { owner: 1 }, plans: { ready: true } }),
-			] },
-		]);
+				made("made-starting", { ...cloud, computing: "starting" }),
+				made("made-stopping", { ...cloud, computing: "stopping" }),
+			],
+		});
+		await tell(page, [{ people: { owner: "owner" } }, list(needy)]);
 		await page.press("button", "Channel other");
-		const rows = (place: "aside" | "main") => page.tab.evaluate<Record<string, unknown>>(`Object.fromEntries([...document.querySelectorAll("${place} button[aria-label*='hannel made-']")].map((row) => [row.ariaLabel, {
+		const rows = (place: "aside" | "main") => page.tab.evaluate<Record<string, unknown>>(`Object.fromEntries([...document.querySelectorAll("${place} button:is([aria-label*='hannel made-'], [aria-current][aria-label$=other])")].map((row) => [row.ariaLabel, {
 			lines: [...row.children].slice(1).map(({ textContent }) => textContent),
 			end: [...row.querySelector("[data-row-end]").childNodes].map(({ textContent }) => textContent),
 			says: row.getAttribute("aria-description"),
 		}]).sort())`);
 		await page.find("button", "Channel made-both");
-		const listed = await rows("aside");
+		const { ["Channel other"]: open, ...listed } = await rows("aside");
+		// The open channel leaves out what only asks the person to open it.
+		expect(open).toEqual({ lines: ["3 units need a person"], end: [], says: "3 units need a person." });
+		// Windows share the count of mentions they last told of, and two that disagree on it redraw for good.
+		await tell(page, [list({})]);
+		await page.tab.evaluate("void (delete document.hasFocus, dispatchEvent(new Event('focus')))");
+		await page.wait("the channel as its host has it", () => page.tab.evaluate<boolean>("!document.querySelector('aside [aria-label=\"Channel other\"]').ariaDescription"));
 		expect(listed).toEqual({
 			"Channel made-both": {
 				lines: ["Waiting on you", "A run you started failed", "3 units need a person"],
-				end: [],
-				says: "Waiting on you. A run you started failed. 3 units need a person.",
+				end: ["2"],
+				says: "Waiting on you. A run you started failed. 3 units need a person. 2 direct mentions.",
 			},
 			"Channel made-offline": { lines: ["Waiting on you"], end: ["Offline"], says: `Offline: ${channels[0]!.host} is unreachable. Waiting on you.` },
 			// The spinner and the dot of an unread channel have no text.
@@ -288,17 +310,35 @@ describeAce("Ace's layers", (use, ace) => {
 				end: ["Stopped", "1"],
 				says: "Stopped: its cloud workspace isn't running. Pull request ready to merge. 1 direct mention.",
 			},
+			"Cloud channel made-starting": { lines: [], end: ["Starting"], says: "Starting its cloud workspace." },
+			"Cloud channel made-stopping": { lines: [], end: ["Stopping"], says: "Stopping its cloud workspace." },
 		});
 		await page.focus("button", "Channel made-both");
 		await page.key("Tab");
 		await page.key("Tab", SHIFT);
-		await page.wait("the row's card", async () => (await page.tab.evaluate("document.querySelector('[role=tooltip]')?.innerText")) === "made-both\nWaiting on you\nA run you started failed\n3 units need a person");
+		const card = () => page.tab.evaluate<string | undefined>("document.querySelector('[role=tooltip]')?.innerText");
+		await page.wait("the row's card", async () => (await card()) === "made-both\nWaiting on you\nA run you started failed\n3 units need a person\n2 direct mentions");
+		// Forced colours paint every background as the page's, which would leave a dot unseen.
+		await page.tab.send("Emulation.setEmulatedMedia", { features: [{ name: "forced-colors", value: "active" }] });
+		expect(await page.tab.evaluate(`(() => {
+			const dot = document.querySelector("aside [aria-label='Channel made-while-working'] [data-row-end]").lastElementChild;
+			return getComputedStyle(dot).backgroundColor === getComputedStyle(dot).color;
+		})()`)).toBe(true);
+		await page.tab.send("Emulation.setEmulatedMedia", { features: [] });
 		await page.palette();
 		await page.find("option", "project: made-both Waiting on you");
 		await page.key("Escape");
 		await page.press("link", "Dashboard");
 		await page.find("button", "New channel");
 		expect(await rows("main")).toEqual(listed);
+		// A row there is as wide as the page, and its card would lie over what it repeats.
+		await page.hover("button", "Channel made-offline");
+		await page.wait("why it is offline", async () => (await card()) === `Offline: ${channels[0]!.host} is unreachable`);
+		await page.hover("button", "Channel made-both");
+		await page.wait("no card", async () => !(await card()));
+		await page.size(400);
+		await page.wheel(640, 200, 5_000);
+		await page.wait("the Dashboard's last channel", () => page.tab.evaluate<boolean>("[...document.querySelectorAll('main button')].at(-1).getBoundingClientRect().bottom <= innerHeight"));
 	}));
 
 	// A row that grew and shrank as work starts and ends would move the list under the pointer.
@@ -322,7 +362,7 @@ describeAce("Ace's layers", (use, ace) => {
 			] },
 		]);
 		await page.press("button", "Channel other");
-		const row = (state: string) => page.tab.evaluate<{ height: number; marks: number; name: number; under: boolean; seen: boolean }>(`(() => {
+		const row = (state: string) => page.tab.evaluate<{ height: number; marks: number; name: number; bold: boolean; under: boolean; seen: boolean }>(`(() => {
 			const row = document.querySelector("aside button[aria-label$='-${state}']");
 			const [name, end] = [row.querySelector("[data-row-line]").firstElementChild, row.querySelector("[data-row-end]")];
 			const { left, top, height } = end.getBoundingClientRect();
@@ -332,6 +372,7 @@ describeAce("Ace's layers", (use, ace) => {
 				height: row.offsetHeight,
 				marks: end.childNodes.length,
 				name: name.clientWidth,
+				bold: getComputedStyle(name).fontWeight > getComputedStyle(row).fontWeight,
 				under: top >= name.getBoundingClientRect().bottom,
 				seen: !!met?.closest("[data-row-end]"),
 			};
@@ -339,7 +380,7 @@ describeAce("Ace's layers", (use, ace) => {
 		await page.find("button", `Channel ${made("idle", {}).name}`);
 		const { height } = await row("idle");
 		for (const [state, marks] of [["working", 1], ["unread", 1], ["all", 3]] as const) {
-			expect({ state, ...(await row(state)) }).toMatchObject({ state, marks, height, under: false });
+			expect({ state, ...(await row(state)) }).toMatchObject({ state, marks, height, bold: state !== "working", under: false });
 		}
 		const crowded = await row("crowded");
 		expect(crowded).toMatchObject({ marks: 2, under: true, seen: true });
@@ -360,10 +401,27 @@ describeAce("Ace's layers", (use, ace) => {
 		await tell(page, [{ presence: { [channelProject(channel)]: [{ ...here, login: "made-up-ben", away: true }, { ...here, login: "made-up-ana", away: false }] } }]);
 		await page.press("button", "Channel other");
 		const people = "made-up-ana, made-up-ben (away)";
+		const crowd = ["cat", "dan", "eve", "fay"].map((name) => ({ ...here, login: `made-up-${name}`, away: false }));
 		// One beside the project, for everyone in it, and one in the channel's own header.
 		await page.wait("both headers", async () => (await page.all("image", `Here: ${people}`)).length === 2);
 		await page.press("button", "Toggle details sidebar");
 		await page.text(people);
+		await tell(page, [{ presence: { [channelProject(channel)]: [...crowd, { ...here, login: "made-up-ben", away: true }, { ...here, login: "made-up-ana", away: false }] } }]);
+		// The row's card names the first few, the details everyone.
+		await page.wait("the row's first few", () => page.tab.evaluate<boolean>("/^Here: (made-up-\\w+( \\(away\\))?(, )?){5} and 1 more\\.$/.test(document.querySelector('aside [aria-label=\"Channel other\"]').getAttribute('aria-description'))"));
+		await page.wait("everyone in the details", () => page.tab.evaluate<boolean>("['ana', 'ben', 'cat', 'dan', 'eve', 'fay'].every((name) => document.querySelector('.layout\\\\:right').innerText.includes('made-up-' + name))"));
+		// The menu opens over the row, where the card would lie behind it.
+		await page.hover("button", "Channel other");
+		await page.find("tooltip");
+		await page.press("button", "Channel other", "right");
+		await page.find("menu");
+		// Coming back to the row is what shows the card, once the pointer has rested there.
+		const { x, top } = await page.find("button", "Channel other");
+		await page.moveTo(700, 700);
+		await page.moveTo(x, top + 6);
+		await Bun.sleep(1000);
+		expect(await page.all("menu")).toHaveLength(1);
+		expect(await page.all("tooltip")).toHaveLength(0);
 	}));
 
 	test("the navigation and the window's title say which page is open", use(async (page) => {
@@ -375,15 +433,88 @@ describeAce("Ace's layers", (use, ace) => {
 		expect([title, current.length]).toEqual(["Dashboard · Neuve", 1]);
 		// Its shortcut follows its name.
 		expect(current[0]).toStartWith("Dashboard");
+		await page.find("toolbar", "Pages");
+		await page.focus("link", "Dashboard");
+		await page.key("ArrowDown");
+		await page.focuses("link", "Channels");
 	}));
 
-	test("the window says in words that it is connecting until its host answers", use(async (page) => {
+	test("the window says in words that it is connecting until its host answers, but not in the first moment", use(async (page) => {
 		// A socket that never opens, as while the host is slow to answer.
 		await page.tab.send("Page.addScriptToEvaluateOnNewDocument", {
-			source: "globalThis.WebSocket = function () { return Object.assign(new EventTarget(), { readyState: 0, send() {}, close() {} }); }",
+			source: `globalThis.WebSocket = function () { return Object.assign(new EventTarget(), { readyState: 0, send() {}, close() {} }); };
+				new MutationObserver((_, observer) => {
+					const line = [...document.querySelectorAll("[role=status]")].find(({ textContent }) => textContent.startsWith("Connecting"));
+					if (!line) return;
+					observer.disconnect();
+					globalThis.__first = line.checkVisibility({ visibilityProperty: true });
+				}).observe(document, { childList: true, subtree: true });`,
 		});
 		await page.tab.navigate(ace().url);
-		await page.text("Connecting to your host…");
+		await page.wait("the line", () => page.tab.evaluate<boolean>("[...document.querySelectorAll('[role=status]')].some((line) => line.textContent.startsWith('Connecting') && line.checkVisibility({ visibilityProperty: true }))"));
+		expect(await page.tab.evaluate("__first")).toBe(false);
+	}));
+
+	// A line that comes and goes with the connection must not move what a person is reading or about to press.
+	test("losing the host says so over the chat and leaves it where it was", use(async (page) => {
+		await page.tab.send("Page.addScriptToEvaluateOnNewDocument", { source: `globalThis.WebSocket = class extends WebSocket {
+			constructor(...address) {
+				if (globalThis.__away) throw new Error("away");
+				super(...address);
+				globalThis.__socket = this;
+			}
+		}` });
+		await page.tab.send("Page.reload");
+		await page.wait("a page that can lose its host", () => page.tab.evaluate<boolean>("'__socket' in globalThis"));
+		await page.press("button", "Channel other");
+		await page.text("Edited them");
+		await page.rest();
+		const chat = () => page.tab.evaluate("(({ x, y, width, height }) => ({ x, y, width, height }))(document.querySelector('[data-slot=scroll-view]').getBoundingClientRect())");
+		const before = await chat();
+		await page.tab.evaluate("void (globalThis.__away = true, __socket.close())");
+		await page.text("Disconnected from your host. Reconnecting…");
+		expect(await chat()).toEqual(before);
+	}));
+
+	// Beside the tabs of the narrowest window there is room for one button, and none for a tooltip's hover.
+	test("a narrow title bar keeps every access control and every new tab in two menus, and says why one can't be used", use(async (page) => {
+		await page.press("button", "Channel other");
+		await page.size(800, 320);
+		await page.press("button", "Channel access");
+		await page.find("menuitem", "Permissions: Default");
+		await page.find("menuitem", "Channel desktop tools: Off");
+		await page.press("menuitem", "Agent access: Off");
+		await page.find("dialog", "Let teammates invoke agents?");
+		await page.key("Escape");
+		await page.gone("dialog");
+		await page.press("button", "Tabs");
+		await page.press("menuitem", "Diff");
+		await page.find("tab", "Diff");
+		// Someone else's channel, whose access only they change.
+		const client = await connect(ace().url);
+		const channels = await client.request<Listing[]>({ op: "channels" }).finally(() => client.close());
+		await tell(page, [{ channels: channels.map((channel) => ({ ...channel, owner: "ana@example.com" })) }]);
+		await page.press("button", "Channel access");
+		await page.wait("why it can't be changed", () => page.tab.evaluate<boolean>("[...document.querySelectorAll('[role=menuitem][aria-disabled=true]')].some(({ innerText }) => /^Agent access: .*Only the channel owner can change this/s.test(innerText))"));
+		await page.key("Escape");
+		await page.gone("menuitem");
+		await page.tab.evaluate("localStorage.clear()");
+	}));
+
+	// Opening a tab moves the keyboard a frame later, once the tab is drawn.
+	test("a press on the message box right after a tab opens keeps the keyboard there", use(async (page) => {
+		await page.press("button", "Channel other");
+		await page.find("textbox", "Message");
+		await page.rest();
+		await page.tab.evaluate(`(() => {
+			const box = document.querySelector("[role=textbox][aria-label=Message]");
+			document.querySelector("button[aria-label='Split right']").click();
+			box.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+			box.focus();
+		})()`);
+		await page.find("tab", "Blank");
+		await page.rest();
+		await page.focuses("textbox", "Message");
 	}));
 
 	// Both take focus from the window, and only the press is one outside the menu.
@@ -855,6 +986,8 @@ describeAce("Ace's layers", (use, ace) => {
 	}));
 
 	test("a long press on touch opens a row's menu and lifting the finger leaves it open", use(async (page) => {
+		// The rows grow for a finger, so the row is found once they have.
+		await page.touch();
 		await page.longPress("button", "Channel other");
 		await page.find("menuitem", "Rename channel");
 		await page.rest();
@@ -929,6 +1062,8 @@ describeAce("Ace's layers", (use, ace) => {
 
 	test("a tapped model picker opens at the chosen model, wherever it was last scrolled", use(async (page) => {
 		const list = `document.querySelector("[role=listbox]")`;
+		// The controls above it grow for a finger, so it is found once they have.
+		await page.touch();
 		await page.press("link", "Dashboard");
 		await page.tap(await page.find("combobox"));
 		await page.find("option", "Automatic");

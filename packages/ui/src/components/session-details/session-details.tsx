@@ -100,7 +100,7 @@ type SessionDetailsViewProps = {
 const LINKS = 5;
 const ROW =
 	"-mx-2 flex min-w-0 items-center gap-2 rounded-md px-2 py-1 text-left text-xs text-foreground -outline-offset-2 transition-colors";
-const ACTIVE = "hover:bg-muted/60 focus-visible:bg-muted/60";
+const ACTIVE = "touch:min-h-touch hover:bg-muted/60 focus-visible:bg-muted/60";
 const GLYPH = "size-4 shrink-0";
 
 export const PULL_ICONS: Record<DetailsPullState, [Icon, string]> = {
@@ -336,7 +336,7 @@ function Summary({ text }: { text: string }) {
 				<button
 					type="button"
 					aria-expanded={open}
-					className="self-start rounded-sm text-xs text-muted-foreground hover:text-foreground"
+					className="self-start touch:min-h-touch touch:min-w-touch rounded-sm text-xs text-muted-foreground hover:text-foreground"
 					onClick={() => setOpen(!open)}
 				>
 					{open ? "Show less" : "Show more"}

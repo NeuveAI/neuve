@@ -9,6 +9,7 @@ import {
 	IconHand,
 	IconHourglass,
 	IconMerge,
+	IconStop,
 } from "../../icons";
 import { Spinner } from "../../ui/spinner";
 import { cn } from "../../lib/utils";
@@ -29,12 +30,12 @@ export const AGENT_STATE_ICONS: Record<AgentLineView["state"] | "not run", [Icon
 	done: [IconCircleCheck, "text-muted-foreground"],
 	landed: [IconMerge, "text-merged"],
 	failed: [IconCircleX, "text-destructive"],
-	stopped: [IconCircleDashed, "text-muted-foreground"],
+	stopped: [IconStop, "text-muted-foreground"],
 	"not run": [IconCircleDashed, "text-muted-foreground"],
 };
 
-/** A subagent's `done` is the answer its call returned, so it keeps the success tone. */
-export const SUBAGENT_STATE_ICONS = { ...AGENT_STATE_ICONS, done: [IconCircleCheck, "text-success"] } satisfies typeof AGENT_STATE_ICONS;
+/** A subagent's `done` is the answer its call returned, so it keeps the success tone. None is ever held, so one in the queue takes that shape, and only one not run is dashed. */
+export const SUBAGENT_STATE_ICONS = { ...AGENT_STATE_ICONS, queued: AGENT_STATE_ICONS.held, done: [IconCircleCheck, "text-success"] } satisfies typeof AGENT_STATE_ICONS;
 
 /** A state's icon and its word, which a `plain` line only reads out. */
 function AgentState({ state, plain }: { state: AgentLineView["state"]; plain?: boolean }) {
@@ -73,15 +74,16 @@ export function RoleAvatar(
 }
 
 /**
- * An agent's name and what it says it is doing, isolated so neither can reorder the other. Both
- * truncate before the line's model and effort, which always show in full.
+ * An agent's name and what it says it is doing, isolated so neither can reorder the other. The name
+ * comes first and truncates only before the line's model and effort, which always show in full. What
+ * it is doing is only read out where the name leaves it under 4rem.
  */
 function AgentLabel({ agent }: { agent: Pick<AgentLineView, "name" | "caption"> }) {
 	return (
-		<>
-			<bdi className="min-w-0 max-w-[60%] truncate font-medium">{agent.name}</bdi>
-			{agent.caption && <bdi className="min-w-0 flex-1 truncate text-muted-foreground">{agent.caption}</bdi>}
-		</>
+		<span className="flex h-lh min-w-0 flex-1 flex-wrap gap-x-2 overflow-hidden">
+			<bdi className="max-w-full truncate font-medium">{agent.name}</bdi>
+			{agent.caption && <bdi className="min-w-0 grow basis-16 truncate text-muted-foreground">{agent.caption}</bdi>}
+		</span>
 	);
 }
 

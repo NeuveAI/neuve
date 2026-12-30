@@ -60,6 +60,39 @@ describeAce("Ace's grips", (use, ace) => {
 		expect(await width()).toBe(200);
 	}));
 
+	// The narrowest window that keeps the list beside a channel has room for neither at its widest.
+	test("in a narrow window the sidebar's edge stops where the channel keeps its own least width, and the width kept comes back with the room", use(async (page) => {
+		const widths = () => page.tab.evaluate<number[]>("['left', 'main'].map((side) => Math.round(document.querySelector('.layout\\\\:' + side).getBoundingClientRect().width))");
+		await page.focus("separator", "Resize sidebar");
+		await page.key("End");
+		await page.rest();
+		const [widest, beside] = await widths();
+		expect(widest).toBe(480);
+		await page.size(800, 700);
+		await page.rest();
+		const [narrow, main] = await widths();
+		expect(main).toBe(350);
+		const said = () => page.tab.evaluate<string[]>("(({ ariaValueNow, ariaValueMax }) => [ariaValueNow, ariaValueMax])(document.querySelector('[aria-label=\"Resize sidebar\"]'))");
+		expect(await said()).toEqual([`${narrow}`, `${narrow}`]);
+		await page.size(800);
+		await page.rest();
+		expect(await widths()).toEqual([widest!, beside!]);
+		await page.size(800, 700);
+		await page.rest();
+		await page.drag("separator", "Resize sidebar", 50, 10);
+		await page.key("ArrowLeft");
+		await page.rest();
+		expect(await widths()).toEqual([narrow! - 16, 366]);
+		expect(await said()).toEqual([`${narrow! - 16}`, `${narrow}`]);
+		// Larger text must not make what the list holds wider than the list, which would cut off the end of every row.
+		await page.size(800);
+		await page.focus("separator", "Resize sidebar");
+		await page.key("Home");
+		await page.tab.evaluate("document.documentElement.style.fontSize = '20px'");
+		await page.rest();
+		expect(await page.tab.evaluate("['left', 'left-inner'].map((part) => Math.round(document.querySelector('.layout\\\\:' + part).getBoundingClientRect().width))")).toEqual([200, 200]);
+	}));
+
 	// The desktop app reads a double click near the window's top as one on its title bar.
 	test("in the desktop app, a double click at the top of the sidebar's edge resets it and leaves the window alone", use(async (page) => {
 		const token = new URLSearchParams(new URL(ace().url).hash.slice(1)).get("token");

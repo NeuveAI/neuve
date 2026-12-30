@@ -28,7 +28,7 @@ const missed = (page: Page, within = "body") =>
 			const x = left + width / 2, y = top + height / 2, reach = ${FINGER / 2} - 1;
 			return [[-reach, 0], [reach, 0], [0, -reach], [0, reach]].flatMap(([dx, dy]) => {
 				const hit = document.elementFromPoint(x + dx, y + dy);
-				return each.contains(hit) ? [] : [name + " is covered at " + dx + "," + dy + " by " + (hit?.closest("button,a,[data-slot]")?.ariaLabel || hit?.className || hit)];
+				return (each.disabled ? each.parentElement : each).contains(hit) ? [] : [name + " is covered at " + dx + "," + dy + " by " + (hit?.closest("button,a,[data-slot]")?.ariaLabel || hit?.className || hit)];
 			});
 		});
 	})()`);
@@ -126,7 +126,7 @@ const plan = (page: Page) =>
 /** Shows this person a plan's agents, an implementer for each of `parts` and a reviewer the first one wrote `text` to: Ace opens the work log behind the chat. */
 const agents = async (page: Page, text: string, parts: (string | undefined)[] = [undefined]) => {
 	const hash = "a".repeat(64), at = Date.now();
-	const agent = { started: at, state: "done", caption: "" };
+	const agent = { started: at, state: "done", caption: "Reading the worker's retry limits" };
 	const builds = {
 		builds: [{
 			id: `1:${hash}`,
@@ -387,6 +387,13 @@ describeAce("Ace's buttons", (use, ace) => {
 			if (away) await page.press("link", "Channels");
 			expect({ away, heights: await settled() }).toEqual({ away, heights: right });
 		}
+		// In a phone's card what an agent is doing would shrink to a letter beside its name, so it is only read out.
+		await page.size(HEIGHT, 320);
+		await page.rest();
+		expect(await page.tab.evaluate<string[]>(`[...document.querySelectorAll("bdi + bdi")].filter((each) => each.textContent.startsWith("Reading")).flatMap((note) => {
+			const line = note.parentElement.getBoundingClientRect(), { top, width } = note.getBoundingClientRect();
+			return top < line.bottom && width < 64 ? [note.previousElementSibling.textContent + "'s has " + width] : [];
+		})`)).toEqual([]);
 		await forget(page);
 	}));
 
@@ -415,7 +422,7 @@ describeAce("Ace's buttons", (use, ace) => {
 		await forget(page);
 	}));
 
-	// The narrowest chat is beside a channel list dragged wide, not in the narrowest window, which hides that list. The bar over that chat cuts its own buttons off.
+	// The narrowest chat beside the channel list is not as narrow as the one in the narrowest window, which hides that list.
 	test("every button in a chat shows its whole focus ring, and on a touch screen takes a finger, wide and narrow", use(async (page) => {
 		await guest(page);
 		await page.press("button", "Channel other");
@@ -435,8 +442,7 @@ describeAce("Ace's buttons", (use, ace) => {
 				await page.rest();
 				await tabToReview(page);
 				expect({ touch, width, cut: await cutRings(page, within), missed: touch ? await missed(page, within) : [] }).toEqual({ touch, width, cut: [], missed: [] });
-				// Beside the widest channel list the row is narrower than the button.
-				expect({ touch, width, words: await cutWords(page) }).toEqual({ touch, width, words: width === 700 ? ["end"] : [] });
+				expect({ touch, width, words: await cutWords(page) }).toEqual({ touch, width, words: [] });
 			}
 		}
 		await forget(page);

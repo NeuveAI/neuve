@@ -51,6 +51,7 @@ function NavListLink(
 							"group relative inline-flex items-center gap-0.5 whitespace-nowrap contain-layout cursor-default",
 							// sizing
 							"max-sm:h-8 max-sm:px-1 sm:m-px sm:h-[calc(var(--spacing)*8-2px)] sm:w-[calc(var(--spacing)*8-2px)] sm:@min-[5rem]/nav:w-[calc(100%-2px)]",
+							"touch:m-0 touch:h-touch touch:min-w-touch touch:px-0",
 							// appearance
 							"rounded-lg border border-transparent bg-clip-padding select-none",
 							// color
@@ -80,7 +81,9 @@ function NavListLink(
 						className={cn(
 							"relative z-1 text-xs font-medium pr-2 sm:opacity-0 sm:@min-[5rem]/nav:opacity-100 sm:text-sm",
 							// A phone's tab bar fits every icon and the account button by naming only the current page.
-							"max-[26rem]:sr-only max-[26rem]:group-data-[status=active]:not-sr-only",
+							"max-[26rem]:sr-only max-[26rem]:group-data-[status=active]:not-sr-only max-[26rem]:group-data-[status=active]:pr-2",
+							// With larger text not even that name fits.
+							"max-sm:@max-[17rem]/nav:sr-only!",
 							"transition-opacity duration-200 ease-in-out",
 						)}
 					>

@@ -12,7 +12,6 @@ import {
 	ContextMenuTrigger,
 } from "../../ui/context-menu";
 import { Button } from "../../ui/button";
-import { DropdownMenuTrigger } from "../../ui/dropdown-menu";
 
 import { cn } from "../../lib/utils";
 import type { MoveTarget, SidebarRow } from "./session-item.types";
@@ -46,7 +45,7 @@ type RowMenuProps = ActionProps & {
 	onMoveTargets?: (data: SidebarRow) => Promise<MoveTarget[]>;
 	onMove?: (data: SidebarRow, target: MoveTarget) => Promise<void>;
 	onCompute?: (data: SidebarRow, action: "start" | "stop") => void;
-	children: ReactNode;
+	children: (open: boolean) => ReactNode;
 };
 
 const PLACES = { local: Hash, hosted: Cloud, cloud: Cloud };
@@ -259,25 +258,26 @@ export function RowMenu(
 					/>
 				}
 			>
-				{children}
+				{children(open)}
 				{offered && (
-					<DropdownMenuTrigger
-						render={
-							<Button
-								type="button"
-								variant="ghost"
-								size="icon-sm"
-								// The menu key opens the same menu from the row itself.
-								tabIndex={-1}
-								// Focus stays where it was, not on a button that goes with the pointer.
-								onMouseDown={(event) => event.preventDefault()}
-								aria-label={`Options for ${data.name}`}
-								className="absolute top-0.5 right-1 z-2 hidden opacity-0 notouch:inline-flex focus-visible:opacity-100 group-hover/menu:opacity-100 group-data-menu-open/menu:opacity-100"
-							/>
-						}
+					<Button
+						type="button"
+						variant="ghost"
+						size="icon-sm"
+						// The menu key opens the same menu from the row itself.
+						tabIndex={-1}
+						// As a right-click on the row does, so that focus goes to the row, not to a button that goes with
+						// the pointer.
+						onMouseDown={(event) => event.preventDefault()}
+						onClick={() =>
+							anchor.current?.querySelector("button")?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }))}
+						aria-label={`Options for ${data.name}`}
+						aria-haspopup="menu"
+						aria-expanded={open}
+						className="absolute top-0.5 right-1 z-2 hidden opacity-0 notouch:inline-flex focus-visible:opacity-100 group-hover/menu:opacity-100 group-data-menu-open/menu:opacity-100"
 					>
 						<Dots className="size-3.5" aria-hidden />
-					</DropdownMenuTrigger>
+					</Button>
 				)}
 			</ContextMenuTrigger>
 			<ContextMenuContent>

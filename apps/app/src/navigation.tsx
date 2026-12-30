@@ -57,7 +57,7 @@ export function Navigation({ page, user, github, repo, channel, onPage, onSettin
 					</UserMenu>
 				)
 				: (
-					<span role="img" aria-label="Neuve" className="grid size-7.75 place-items-center">
+					<span role="img" aria-label="Neuve" className="grid size-7.75 touch:size-touch place-items-center">
 						<span
 							className="size-5 bg-muted-foreground"
 							style={{ mask: "url(/favicon.svg) center / contain no-repeat" }}
@@ -65,7 +65,7 @@ export function Navigation({ page, user, github, repo, channel, onPage, onSettin
 					</span>
 				)}
 		>
-			<NavList>
+			<NavList aria-label="Pages">
 				{RAIL.filter(({ to }) => repo || !actionFor(to)?.github).map(({ to, label, icon }) => (
 					<NavListLink
 						key={to}

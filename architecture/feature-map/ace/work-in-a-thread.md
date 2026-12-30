@@ -19,7 +19,8 @@ A person writes in a thread and an agent works in the chat's work lane, on the m
 - To [work together in a hosted workspace](hosted-workspace.md), open the team's link. Archive and review cards below are available on a personal host.
 - Answer a question or a request on its card in the chat.
 - Read a chat from the keyboard. **Tab** stops at the chat once, on the newest message in view or where you last were. **Up** and **Down** move between messages and cards, **Left** and **Right** between the buttons and links on one, and **Tab** leaves.
-- On a touch screen, tap a message for **More**, which holds everything its buttons do.
+- On a touch screen, tap a message for **More**, which holds everything its buttons do. Hold a finger on a channel's row or a tab for its menu.
+- In a narrow window the title bar's buttons become two menus. **Tabs** opens and changes tabs. **Channel access** holds the agent and desktop tool access and the permissions.
 - Open a live canvas from its card in the chat, or from **New tab**. Everyone who can open the channel can see all its canvases, change their values and undo. **Undo** takes back your own latest change or an agent's, never another person's. Choosing a line in **Changes** goes back to that point, other people's later changes included.
 
 ## How an agent reaches it

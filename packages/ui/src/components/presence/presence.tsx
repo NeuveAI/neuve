@@ -3,9 +3,11 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "../../ui/tooltip";
 import { Facepile } from "../facepile/facepile";
 import type { SidebarRow } from "../session-item/session-item.types";
 
-/** Names people, saying who is away. */
-export function names(people: SidebarRow["online"]): string {
-	return people.map(({ name, away }) => away ? `${name} (away)` : name).join(", ");
+/** Names people, saying who is away; past `most`, how many more there are. */
+export function names(people: SidebarRow["online"], most = people.length): string {
+	const more = people.length - most;
+	const named = people.slice(0, most).map(({ name, away }) => away ? `${name} (away)` : name).join(", ");
+	return more > 0 ? `${named} and ${more} more` : named;
 }
 
 /** The faces of the people here in a channel or project; the tooltip names everyone and says who is away. */

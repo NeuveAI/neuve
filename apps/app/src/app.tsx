@@ -110,12 +110,16 @@ function ChannelsSidebar(props: SessionSidebarProps) {
 	const left = useLayoutLeft();
 	const right = useLayoutRight();
 	const phone = useMedia("(width < 40rem)");
+	const select: SessionSidebarProps["onSelect"] = (item) => {
+		props.onSelect?.(item);
+		if (phone) left.setOpen(false);
+	};
 	return (
 		<SessionSidebar
 			{...props}
+			onSelect={select}
 			onInfo={(item) => {
-				props.onSelect?.(item);
-				if (phone) left.setOpen(false);
+				select(item);
 				right.setOpen(true);
 			}}
 		/>
@@ -1210,10 +1214,10 @@ export function App() {
 				<Main
 					className={(page === "channels" && channel) || page === "issues" || page === "prs"
 						? "overflow-hidden bg-background"
-						: "overflow-y-auto bg-background"}
+						: "overflow-y-auto bg-background *:shrink-0"}
 				>
 					{status !== "open" && (
-						<p role="status" className="border-b px-4 py-2 text-xs text-muted-foreground">
+						<p role="status" className={`absolute inset-x-0 z-10 rounded-none! border-b bg-background px-4 py-2 text-xs text-muted-foreground ${page === "dashboard" ? "top-0" : "top-bar"} ${status === "connecting" ? "appear-late" : ""}`}>
 							{status === "connecting" ? <Connecting /> : <Disconnected />}
 						</p>
 					)}

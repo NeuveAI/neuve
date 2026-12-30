@@ -438,7 +438,7 @@ export function Channel(
 			canvas={canvas}
 			shells={shells}
 			terminals={!elsewhere}
-			actions={<ChannelAccess channel={channel} user={user} />}
+			actions={(tight) => <ChannelAccess channel={channel} user={user} tight={tight} />}
 			render={(data, uid, active, update) => {
 				if (uid === CHAT) {
 					return (

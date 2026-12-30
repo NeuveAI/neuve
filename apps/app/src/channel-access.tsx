@@ -10,6 +10,13 @@ import {
 	DialogFooter,
 	DialogHeader,
 	DialogTitle,
+	DropdownMenu,
+	DropdownMenuContent,
+	DropdownMenuGroup,
+	DropdownMenuItem,
+	DropdownMenuLabel,
+	DropdownMenuTrigger,
+	names,
 	Presence,
 	type SidebarRow,
 	toast,
@@ -100,19 +107,19 @@ function guestAgents(shared: boolean | undefined, on: string): string {
 }
 
 /** Where the channel runs: a cloud unless that is a person's own host. */
-function Machine({ channel }: { channel: Listing }) {
+function machine(channel: Listing) {
 	const place = placement(channel);
-	const [Icon, name, detail] = place.kind === "workspace"
-		? [IconCloud, place.host, `Runs on ${place.host}, which your team shares.`]
+	return place.kind === "workspace"
+		? { Icon: IconCloud, name: place.host, detail: `Runs on ${place.host}, which your team shares.` }
 		: place.kind === "cloud"
-		? [IconCloud, "Cloud", `Tools run in a container on ${place.service}.`]
+		? { Icon: IconCloud, name: "Cloud", detail: `Tools run in a container on ${place.service}.` }
 		: place.kind === "hosted"
-		? [
-			IconCloud,
-			place.workspace,
-			`Hosted on ${place.service}. Tools run on ${place.workspace}.`,
-		]
-		: [IconLaptop, place.host, `Runs on ${place.host}.`];
+		? { Icon: IconCloud, name: place.workspace, detail: `Hosted on ${place.service}. Tools run on ${place.workspace}.` }
+		: { Icon: IconLaptop, name: place.host, detail: `Runs on ${place.host}.` };
+}
+
+function Machine({ channel }: { channel: Listing }) {
+	const { Icon, name, detail } = machine(channel);
 	return (
 		<Tooltip>
 			<TooltipTrigger
@@ -129,25 +136,31 @@ function Machine({ channel }: { channel: Listing }) {
 	);
 }
 
-function AccessToggle({ label, value, live, owner, pending, description, children, onClick }: {
+/** One thing the channel's owner turns on or off, and what a person reads about it. */
+type Toggle = {
 	label: string;
+	icon: ReactNode;
 	value?: boolean;
-	live?: boolean;
-	owner: boolean;
 	pending: boolean;
 	description: string;
-	children: ReactNode;
+	/** Why this person can't change it now. */
+	refusal?: string;
 	onClick: () => void;
-}) {
-	const state = value === undefined ? "Unknown" : value ? "On" : "Off";
+};
+
+const stateOf = ({ value }: Toggle) => value === undefined ? "Unknown" : value ? "On" : "Off";
+
+function AccessToggle({ toggle }: { toggle: Toggle }) {
+	const { label, icon, value, pending, description, refusal, onClick } = toggle;
+	const state = stateOf(toggle);
 	return (
 		<Tooltip>
 			<TooltipTrigger
 				render={
 					<span
 						className="inline-flex shrink-0 rounded-md"
-						// A guest's button is disabled and takes no focus, so its reason opens from here by keyboard.
-						{...(!owner && { tabIndex: 0, role: "group", "aria-label": `${label}: ${state}` })}
+						// A disabled button takes no focus, so its reason opens from here by keyboard.
+						{...(refusal && { tabIndex: 0, role: "group", "aria-label": `${label}: ${state}` })}
 					>
 						<Button
 							type="button"
@@ -156,11 +169,11 @@ function AccessToggle({ label, value, live, owner, pending, description, childre
 							aria-label={label}
 							aria-description={description}
 							aria-pressed={value === undefined ? "mixed" : value}
-							disabled={!owner || !live || pending}
+							disabled={!!refusal || pending}
 							className="text-muted-foreground aria-pressed:bg-primary/10 aria-pressed:text-primary"
 							onClick={onClick}
 						>
-							{children}
+							{icon}
 						</Button>
 					</span>
 				}
@@ -168,8 +181,7 @@ function AccessToggle({ label, value, live, owner, pending, description, childre
 			<TooltipContent className="max-w-72 flex-col items-start">
 				<p className="font-medium">{label}: {state}</p>
 				<p>{description}</p>
-				{!owner && <p>Only the channel owner can change this.</p>}
-				{owner && !live && <p>Waiting for live settings. Older hosts need a Neuve update.</p>}
+				{refusal && <p>{refusal}</p>}
 			</TooltipContent>
 		</Tooltip>
 	);
@@ -178,14 +190,15 @@ function AccessToggle({ label, value, live, owner, pending, description, childre
 const MODE_NAMES = { default: "Default", ask: ASK_FIRST, "full-access": "Full access" } as const;
 
 /** Copies the channel's team link; whoever opens it signs in, so it carries no secret. */
+const copyLink = (channel: string) =>
+	void navigator.clipboard.writeText(teamLink(location.origin, channel)).then(
+		() => toast.success("Copied the channel's link", {
+			description: `Your team signs in with ${githubNames ? "GitHub" : "a company account"} to open it.`,
+		}),
+		(error: Error) => toast.error("Could not copy the link", { description: error.message }),
+	);
+
 function CopyLink({ channel }: { channel: string }) {
-	const copy = () =>
-		navigator.clipboard.writeText(teamLink(location.origin, channel)).then(
-			() => toast.success("Copied the channel's link", {
-				description: `Your team signs in with ${githubNames ? "GitHub" : "a company account"} to open it.`,
-			}),
-			(error: Error) => toast.error("Could not copy the link", { description: error.message }),
-		);
 	return (
 		<Tooltip>
 			<TooltipTrigger
@@ -196,7 +209,7 @@ function CopyLink({ channel }: { channel: string }) {
 						size="icon-sm"
 						aria-label="Copy channel link"
 						className="text-muted-foreground"
-						onClick={() => void copy()}
+						onClick={() => copyLink(channel)}
 					/>
 				}
 			>
@@ -246,8 +259,62 @@ export function useHere(channel: Listing, user: string): SidebarRow["online"] {
 	return present(presence[channelProject(channel)], people[user], channel.id);
 }
 
-/** What stands at the end of a channel's tab bar: who is here, then its access controls. */
-export function ChannelAccess({ channel, user }: { channel: Listing; user: string }) {
+/** One button in place of the access controls, whose menu says what each says beside the tabs. */
+function AccessMenu({ here, detail, link, toggles, mode, onPermissions }: {
+	here: SidebarRow["online"];
+	detail: string;
+	link?: string;
+	toggles: Toggle[];
+	mode?: ChannelPermissions["mode"];
+	onPermissions: () => void;
+}) {
+	return (
+		<DropdownMenu>
+			<DropdownMenuTrigger
+				render={<Button type="button" variant="ghost" size="icon-sm" aria-label="Channel access" className="text-muted-foreground" />}
+			>
+				<IconLock aria-hidden />
+			</DropdownMenuTrigger>
+			<DropdownMenuContent align="end" sideOffset={6} className="inline-72 max-inline-[calc(100vw-1rem)]">
+				<DropdownMenuGroup>
+					<DropdownMenuLabel>
+						{here.length > 0 && <p>Here: {names(here)}</p>}
+						<p>{detail}</p>
+					</DropdownMenuLabel>
+					{link && (
+						<DropdownMenuItem onClick={() => copyLink(link)}>
+							<IconCopy aria-hidden />
+							Copy channel link
+						</DropdownMenuItem>
+					)}
+					{toggles.map((toggle) => (
+						<DropdownMenuItem
+							key={toggle.label}
+							disabled={!!toggle.refusal || toggle.pending}
+							className="items-start"
+							aria-label={`${toggle.label}: ${stateOf(toggle)}`}
+							aria-description={`${toggle.description} ${toggle.refusal ?? ""}`.trim()}
+							onClick={toggle.onClick}
+						>
+							<span className="flex h-lh items-center">{toggle.icon}</span>
+							<span className="min-w-0">
+								<span className="font-medium">{toggle.label}: {stateOf(toggle)}</span>
+								<span className="block text-muted-foreground">{toggle.description} {toggle.refusal}</span>
+							</span>
+						</DropdownMenuItem>
+					))}
+					<DropdownMenuItem disabled={!mode} onClick={onPermissions}>
+						<IconLock aria-hidden />
+						Permissions: {mode ? MODE_NAMES[mode] : "Unknown"}
+					</DropdownMenuItem>
+				</DropdownMenuGroup>
+			</DropdownMenuContent>
+		</DropdownMenu>
+	);
+}
+
+/** What stands at the end of a channel's tab bar: who is here, then its access controls, or one menu of them all where it is `tight`. */
+export function ChannelAccess({ channel, user, tight }: { channel: Listing; user: string; tight: boolean }) {
 	const { shared, sharedLive, desktop, desktopLive, permissions, permissionsLive, isolated } = useDetails(
 		channel.id,
 	);
@@ -295,43 +362,58 @@ export function ChannelAccess({ channel, user }: { channel: Listing; user: strin
 		).finally(() => setChangingDesktop(false));
 	}
 
+	const refusal = (live?: boolean) =>
+		!owner ? "Only the channel owner can change this." : live ? undefined : "Waiting for live settings. Older hosts need a Neuve update.";
+	const toggles: Toggle[] = [
+		{
+			label: "Agent access",
+			icon: <IconBot aria-hidden />,
+			value: shared,
+			pending: sharing,
+			description: owner ? `${copy.agents}${shared ? ` ${TURNING_OFF}` : ""}` : guestAgents(shared, copy.agents),
+			refusal: refusal(sharedLive),
+			onClick: () => shared ? share() : setConfirming({ access }),
+		},
+		...(copy.desktop
+			? [{
+				label: "Channel desktop tools",
+				icon: <IconMonitor aria-hidden />,
+				value: desktop,
+				pending: changingDesktop,
+				description: copy.desktopTools,
+				refusal: refusal(desktopLive),
+				onClick: computer,
+			}]
+			: []),
+	];
+	const mode = access?.permissions.mode;
+	const edit = () => setEditing((count) => count + 1);
+
 	return (
 		<div
-			role="group"
-			aria-label="Channel access"
-			className="mr-2 flex shrink-0 items-center gap-0.5 electrobun-webkit-app-region-no-drag"
+			{...(!tight && { role: "group", "aria-label": "Channel access" })}
+			className={`flex shrink-0 items-center gap-0.5 electrobun-webkit-app-region-no-drag ${tight ? "" : "mr-2"}`}
 		>
-			<Presence members={here} className="mr-1.5" />
-			<Machine channel={channel} />
-			{hosted && <CopyLink channel={channel.id} />}
-			<AccessToggle
-				label="Agent access"
-				value={shared}
-				live={sharedLive}
-				owner={owner}
-				pending={sharing}
-				description={owner ? `${copy.agents}${shared ? ` ${TURNING_OFF}` : ""}` : guestAgents(shared, copy.agents)}
-				onClick={() => shared ? share() : setConfirming({ access })}
-			>
-				<IconBot aria-hidden />
-			</AccessToggle>
-			{copy.desktop && (
-				<AccessToggle
-					label="Channel desktop tools"
-					value={desktop}
-					live={desktopLive}
-					owner={owner}
-					pending={changingDesktop}
-					description={copy.desktopTools}
-					onClick={computer}
-				>
-					<IconMonitor aria-hidden />
-				</AccessToggle>
-			)}
-			<PermissionsButton
-				mode={access?.permissions.mode}
-				onClick={() => setEditing((count) => count + 1)}
-			/>
+			{tight
+				? (
+					<AccessMenu
+						here={here}
+						detail={machine(channel).detail}
+						link={hosted ? channel.id : undefined}
+						toggles={toggles}
+						mode={mode}
+						onPermissions={edit}
+					/>
+				)
+				: (
+					<>
+						<Presence members={here} className="mr-1.5" />
+						<Machine channel={channel} />
+						{hosted && <CopyLink channel={channel.id} />}
+						{toggles.map((toggle) => <AccessToggle key={toggle.label} toggle={toggle} />)}
+						<PermissionsButton mode={mode} onClick={edit} />
+					</>
+				)}
 			{editing > 0 && access && (
 				<PermissionsDialog
 					key={editing}
@@ -341,7 +423,7 @@ export function ChannelAccess({ channel, user }: { channel: Listing; user: strin
 					access={access}
 					people={people}
 					onClose={() => setEditing(0)}
-					onReopen={() => setEditing((count) => count + 1)}
+					onReopen={edit}
 				/>
 			)}
 			{confirming && (

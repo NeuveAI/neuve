@@ -1,4 +1,4 @@
-import type { ComponentPropsWithRef, ReactNode } from "react";
+import type { ComponentPropsWithRef } from "react";
 
 import { IconCloud, IconGlobe } from "../../icons";
 import { cn } from "../../lib/utils";
@@ -8,6 +8,9 @@ import { names } from "../presence/presence";
 import { needPerson } from "../session-details/session-details";
 
 import type { SidebarRow } from "./session-item.types";
+
+/** How many of the people here a row names. */
+const HERE = 5;
 
 function kind(data: SidebarRow) {
 	if (data.kind === "lobby") return "Lobby";
@@ -48,33 +51,35 @@ function read(data: SidebarRow, selected: boolean) {
 		...(mentions ? [`${mentions} direct ${mentions === 1 ? "mention" : "mentions"}`] : []),
 		...(unread ? ["Unread"] : []),
 	];
-	return { word: halted?.[0], working, mentions, unread, reasons, states };
+	return { halted, working, mentions, unread, reasons, states };
 }
 
 /**
  * A channel's button, in the channel list and on the Dashboard: its name, then what is going on, then a line
  * for each thing that needs a person, the first in the person colour. A long name is cut to keep what is going
  * on beside it, so the row's height stays as work starts and ends; only where that would leave the name less
- * than 5rem does the rest go under it. `children` go under both. Resting on it, by pointer or keyboard, shows
- * its states in full, its summary and who is here; a screen reader hears the same as its description.
+ * than 5rem does the rest go under it. The name is bold while there is something new to read.
+ *
+ * Resting on it, by pointer or keyboard, shows its states in full, its summary and who is here; a screen reader
+ * hears the same as its description. A `wide` row has room for its summary, and its card says only what the row
+ * doesn't. There is none while the row is `quiet`, as under its open menu.
  */
-export function SessionRow({ data, selected = false, className, children, ...props }: Omit<ComponentPropsWithRef<"button">, "children"> & {
+export function SessionRow({ data, selected = false, quiet = false, wide = false, className, ...props }: Omit<ComponentPropsWithRef<"button">, "children"> & {
 	data: SidebarRow;
 	selected?: boolean;
-	children?: ReactNode;
+	quiet?: boolean;
+	wide?: boolean;
 }) {
-	const { word, working, mentions, unread, reasons, states } = read(data, selected);
+	const { halted, working, mentions, unread, reasons, states } = read(data, selected);
 	const summary = data.summary && data.summary.length > 180
 		? `${data.summary.slice(0, 177).trimEnd()}…`
 		: data.summary;
-	const more = [
-		...states,
-		...(summary ? [summary] : []),
-		...(data.online.length ? [`Here: ${names(data.online)}`] : []),
-	];
+	const here = data.online.length ? [`Here: ${names(data.online, HERE)}`] : [];
+	const more = [...states, ...(summary ? [summary] : []), ...here];
+	const card = wide ? [...(halted ? [halted[1]] : []), ...here] : more;
 	const Place = data.lifecycle === "archived" ? undefined : data.cloud ? IconCloud : data.hosted ? IconGlobe : undefined;
 	return (
-		<Tooltip disabled={more.length === 0}>
+		<Tooltip disabled={quiet || card.length === 0}>
 			<TooltipTrigger
 				render={
 					<button
@@ -88,28 +93,30 @@ export function SessionRow({ data, selected = false, className, children, ...pro
 				}
 			>
 				<span data-row-line className="flex w-full flex-wrap items-center gap-x-1.5">
-					<span className="max-w-max min-w-0 grow basis-20 truncate leading-5">{data.name}</span>
+					<span className={cn("max-w-max min-w-0 grow basis-20 truncate leading-5", (unread || mentions > 0) && "font-semibold")}>{data.name}</span>
 					{Place && <Place className="size-3.5 shrink-0" aria-hidden />}
 					<span data-row-end className="ml-auto flex shrink-0 items-center gap-1.5 self-stretch text-xs leading-4 empty:hidden">
-						{word ?? (working && <Spinner />)}
+						{halted?.[0] ?? (working && <Spinner />)}
 						{mentions > 0 && (
 							<span className="grid h-4 min-w-5 place-items-center rounded-md rounded-bl-none bg-person px-1 text-2xs leading-none font-semibold text-person-foreground tabular-nums">
 								{mentions}
 							</span>
 						)}
-						{unread && <span className="size-2 rounded-full bg-primary" />}
+						{unread && <span className="size-2 rounded-full bg-primary forced-colors:bg-[CanvasText]" />}
 					</span>
 				</span>
-				{children}
+				{wide && data.summary && (
+					<span className="line-clamp-2 text-xs leading-5 break-words text-muted-foreground">{data.summary}</span>
+				)}
 				{reasons.map((reason, index) => (
 					<span key={reason} className={cn("text-xs", index === 0 ? "font-medium text-person" : "font-normal text-foreground")}>
 						{reason}
 					</span>
 				))}
 			</TooltipTrigger>
-			<TooltipContent side="right" className="flex-col items-start gap-0.5">
-				<span className="font-medium">{data.name}</span>
-				{more.map((line) => <span key={line}>{line}</span>)}
+			<TooltipContent side={wide ? "top" : "right"} className="flex-col items-start gap-0.5">
+				{!wide && <span className="font-medium">{data.name}</span>}
+				{card.map((line) => <span key={line}>{line}</span>)}
 			</TooltipContent>
 		</Tooltip>
 	);

@@ -83,6 +83,8 @@ Object.assign(window.Range.prototype, { getClientRects: () => [], getBoundingCli
 
 // jsdom lays nothing out, and a chat draws only the messages its viewport holds.
 Object.defineProperty(window.HTMLElement.prototype, "clientHeight", { configurable: true, get: () => 600 });
+// Nothing is laid out here, and a title bar without a width would fold its buttons into menus.
+Object.defineProperty(window.HTMLElement.prototype, "clientWidth", { configurable: true, get: () => 10_000 });
 
 /**
  * Every address the page gives something the browser fetches, such as a picture preloaded by an

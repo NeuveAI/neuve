@@ -414,7 +414,7 @@ function GroupHeaderContent({ group, collapsed }: {
 				initial={false}
 				animate={{ rotate: collapsed ? -90 : 0 }}
 				transition={reduced ? CHEVRON_TRANSITION_REDUCED : CHEVRON_TRANSITION}
-				className="grid size-2.5 shrink-0 place-items-center opacity-0 transition-opacity duration-150 ease-out motion-reduce:transition-none group-hover/header:opacity-100 group-focus-visible/header:opacity-100"
+				className="grid size-2.5 shrink-0 place-items-center opacity-0 touch:opacity-100 transition-opacity duration-150 ease-out motion-reduce:transition-none group-hover/header:opacity-100 group-focus-visible/header:opacity-100"
 			>
 				<IconChevronDown
 					strokeWidth={3.3}
@@ -637,7 +637,7 @@ function Group({
 								ref={header}
 								data-group-header
 								className={cn(
-									"[--button-touch:0px] sticky top-0 z-20 ml-[5px] mr-[3px] flex h-7 w-[calc(100%-8px)] items-center gap-1 rounded-md border border-transparent bg-transparent pr-1 pl-[9px] text-xs font-medium text-muted-foreground shadow-none transition-[background-color,border-color,box-shadow] duration-150 data-[shadow=true]:border-edge data-[shadow=true]:bg-sidebar data-[shadow=true]:shadow-surface",
+									"sticky top-0 z-20 ml-[5px] mr-[3px] flex h-7 touch:h-11.5 w-[calc(100%-8px)] items-center gap-1 rounded-md border border-transparent bg-transparent pr-1 touch:pr-2 pl-[9px] text-xs font-medium text-muted-foreground shadow-none transition-[background-color,border-color,box-shadow] duration-150 data-[shadow=true]:border-edge data-[shadow=true]:bg-sidebar data-[shadow=true]:shadow-surface",
 									groupHeaderClassName,
 								)}
 							/>
@@ -756,7 +756,7 @@ function LoadingGroup({ rows, labelWidth }: { rows: number; labelWidth: string }
 				{Array.from(
 					{ length: rows },
 					(_, index) => (
-						<div key={index} className="flex h-8 items-center px-1 -my-0.5">
+						<div key={index} className="-my-0.5 flex h-8 items-center px-1 touch:my-0 touch:h-touch">
 							<Skeleton
 								className={cn(
 									"h-4 min-w-0 flex-1",
@@ -788,7 +788,7 @@ function ArchiveButton({ onClick }: { onClick: () => void }) {
 			type="button"
 			aria-label="Show archived channels"
 			onClick={onClick}
-			className="group/archive mx-[5px] flex h-7 w-[calc(100%-8px)] items-center gap-2 rounded-lg px-2 text-left text-xs font-medium text-muted-foreground transition-[background-color,color,scale] duration-150 ease-out motion-reduce:transition-colors hover:bg-background/50 hover:text-sidebar-foreground motion-safe:active:scale-[0.96] -outline-offset-2"
+			className="group/archive mx-[5px] flex h-7 touch:h-touch w-[calc(100%-8px)] items-center gap-2 rounded-lg px-2 text-left text-xs font-medium text-muted-foreground transition-[background-color,color,scale] duration-150 ease-out motion-reduce:transition-colors hover:bg-background/50 hover:text-sidebar-foreground motion-safe:active:scale-[0.96] -outline-offset-2"
 		>
 			<IconArchive aria-hidden className="size-3.5 shrink-0" />
 			<span className="min-w-0 flex-1 truncate">Archived</span>
@@ -808,7 +808,7 @@ function ArchivedHeader({ onBack }: { onBack: () => void }) {
 				type="button"
 				aria-label="Back to active channels"
 				onClick={onBack}
-				className="group/back mx-[5px] flex h-7 w-[calc(100%-8px)] min-w-0 items-center gap-1.5 rounded-lg px-2 text-xs font-medium text-muted-foreground transition-[background-color,color,scale] duration-150 ease-out motion-reduce:transition-colors hover:bg-background/50 hover:text-sidebar-foreground motion-safe:active:scale-[0.96] -outline-offset-2"
+				className="group/back mx-[5px] flex h-7 touch:h-touch w-[calc(100%-8px)] min-w-0 items-center gap-1.5 rounded-lg px-2 text-xs font-medium text-muted-foreground transition-[background-color,color,scale] duration-150 ease-out motion-reduce:transition-colors hover:bg-background/50 hover:text-sidebar-foreground motion-safe:active:scale-[0.96] -outline-offset-2"
 			>
 				<IconChevronDown
 					aria-hidden
@@ -858,8 +858,8 @@ export function ProjectSidebar({
 			)}
 			{...props}
 		>
-			<header className="[--button-touch:0px] flex h-10.5 shrink-0 items-center border-b border-border/60 pr-2 pl-3 dark:border-transparent">
-				<div className="flex min-w-0 flex-1 translate-y-0.5 items-center">
+			<header className="flex h-10.5 touch:h-13 shrink-0 items-center border-b border-border/60 pr-2 pl-3 dark:border-transparent">
+				<div className="flex min-w-0 flex-1 translate-y-0.5 touch:translate-y-0 items-center">
 					<ProjectPicker
 						projectName={projectName}
 						repos={repos}

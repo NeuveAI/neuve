@@ -106,6 +106,8 @@ export {
 	DropdownMenuContent,
 	DropdownMenuGroup,
 	DropdownMenuItem,
+	DropdownMenuLabel,
+	DropdownMenuSeparator,
 	DropdownMenuTrigger,
 } from "./ui/dropdown-menu";
 export { Field, FieldGroup, FieldLabel } from "./ui/field";

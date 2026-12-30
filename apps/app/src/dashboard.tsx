@@ -460,7 +460,7 @@ export function Dashboard(
 						<button
 							type="button"
 							aria-label={`Select project, currently ${project.label}`}
-							className="group inline-flex max-w-full select-none items-center gap-1.5 rounded-md bg-muted/50 px-2 py-1 text-xs font-medium text-muted-foreground transition-[background-color,color,box-shadow] hover:bg-muted hover:text-foreground -outline-offset-2"
+							className="group inline-flex max-w-full touch:min-h-touch touch:min-w-touch select-none items-center gap-1.5 rounded-md bg-muted/50 px-2 py-1 text-xs font-medium text-muted-foreground transition-[background-color,color,box-shadow] hover:bg-muted hover:text-foreground -outline-offset-2"
 						/>
 					}
 				>
@@ -641,14 +641,9 @@ export function Dashboard(
 									key={channel.id}
 									data={rowOf(channel)}
 									onClick={() => onChannel(channel)}
-									className="gap-1 rounded-lg px-3 py-2.5 text-sm hover:bg-muted/60"
-								>
-									{channel.summary && (
-										<span className="line-clamp-2 text-xs leading-5 break-words text-muted-foreground">
-											{channel.summary}
-										</span>
-									)}
-								</SessionRow>
+									className="gap-1 rounded-lg px-3 py-2.5 touch:min-h-touch touch:justify-center text-sm hover:bg-muted/60"
+									wide
+								/>
 							))}
 						</div>
 					)

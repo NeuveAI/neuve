@@ -55,7 +55,7 @@ export function TeamSetupItem() {
 		<button
 			type="button"
 			onClick={() => window.dispatchEvent(new Event(TEAM_SETUP))}
-			className="mx-2 mb-2 flex h-7 shrink-0 items-center gap-2 rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground"
+			className="mx-2 mb-2 flex h-7 touch:h-touch shrink-0 items-center gap-2 rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground"
 		>
 			<IconUsers className="size-3.5" aria-hidden />
 			Team setup

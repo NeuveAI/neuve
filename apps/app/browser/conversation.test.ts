@@ -653,6 +653,8 @@ describeAce("Ace's chat", (use, ace) => {
 	test("a message's reactions fit under it for a finger when the browser's text is twice as large", use(async (page) => {
 		await page.touch();
 		await page.tab.send("Page.setFontSizes", { fontSizes: { standard: 32, fixed: 26 } });
+		// Tall enough for every channel's row, in whatever order the list has them.
+		await page.size(4000);
 		await open(page, "wrapped", "quoted");
 		await page.size(4000, 320);
 		await page.rest();
