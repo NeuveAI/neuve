@@ -52,11 +52,11 @@ const listing = { id: CHANNEL, name: "exports", owner: "me", host: "mac", state:
 const DEFAULT: ChannelPermissions = { mode: "default", allow: ["git status *"], ask: [], deny: [] };
 
 let root: ReturnType<typeof createRoot> | undefined;
-async function render(user: string, id = CHANNEL) {
+async function render(user: string, id = CHANNEL, tight = false) {
 	const element = document.createElement("div");
 	document.body.append(element);
 	root = createRoot(element);
-	await act(async () => root!.render(<ChannelAccess channel={{ ...listing, id } as never} user={user} />));
+	await act(async () => root!.render(<ChannelAccess channel={{ ...listing, id } as never} user={user} tight={tight} />));
 }
 
 const button = () => document.querySelector<HTMLButtonElement>("button[aria-label^='Permissions']")!;
@@ -145,6 +145,15 @@ test("Full access waits for its own confirmation and shows only once the watch c
 	expect(button().getAttribute("aria-label")).toBe("Permissions: Default");
 	await act(async () => publish(CHANNEL, { permissions: { ...DEFAULT, mode: "full-access" } }));
 	expect(button().getAttribute("aria-label")).toBe("Permissions: Full access");
+});
+
+test("a narrow title bar's lock says that Full access is on", async () => {
+	await render("me", CHANNEL, true);
+	const lock = () => document.querySelector("button[aria-label^='Channel access']")!;
+	expect(lock().getAttribute("aria-label")).toBe("Channel access");
+	await act(async () => publish(CHANNEL, { permissions: { ...DEFAULT, mode: "full-access" } }));
+	expect(lock().getAttribute("aria-label")).toBe("Channel access, Full access");
+	expect(lock().hasAttribute("data-on")).toBe(true);
 });
 
 test("an edit survives metadata the watch re-sends while the dialog is open", async () => {

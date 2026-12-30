@@ -258,6 +258,11 @@ export function useHere(channel: Listing, user: string): SidebarRow["online"] {
 	return present(presence[channelProject(channel)], people[user], channel.id);
 }
 
+/** The least width of `ChannelAccess`, in heights of the bar: 1 for each of its three buttons, a half for the machine's icon, and 2 for the faces while anyone else is here. */
+export function useAccessRoom(channel: Listing, user: string): number {
+	return useSyncExternalStore(host.subscribe, () => present(host.presence[channelProject(channel)], host.people[user], channel.id).length > 0 ? 5.5 : 3.5);
+}
+
 /** One button in place of the access controls, tinted as they are and named for what is on; its menu says what each says beside the tabs. */
 function AccessMenu({ here, detail, link, toggles, mode, onPermissions }: {
 	here: SidebarRow["online"];

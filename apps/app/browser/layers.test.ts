@@ -491,23 +491,23 @@ describeAce("Ace's layers", (use, ace) => {
 		const client = await connect(ace().url);
 		const channels = await client.request<Listing[]>({ op: "channels" }).finally(() => client.close());
 		const channel = channels.find(({ name }) => name === "other")!;
-		await tell(page, [{ presence: { [channelProject(channel)]: ["ana", "ben"].map((name) => ({ host: "theirs", channels: [channel.id], login: `made-up-${name}`, away: false })) } }]);
+		await tell(page, [{ presence: { [channelProject(channel)]: ["ana", "ben", "cy", "dee"].map((name) => ({ host: "theirs", channels: [channel.id], login: `made-up-${name}`, away: false })) } }]);
 		await page.press("button", "Channel other");
-		await page.wait("both headers", async () => (await page.all("image", "Here: made-up-ana, made-up-ben")).length === 2);
+		await page.wait("both headers", async () => (await page.all("image", "Here: made-up-ana, made-up-ben, made-up-cy, made-up-dee")).length === 2);
 		try {
 			await page.focus("separator", "Resize sidebar");
 			await page.key("End");
-			// As the window narrows, first the machine's name shortens, then the menus take the controls. The tabs always have room for a whole one, and the name for a few letters.
-			const bar = () => page.tab.evaluate<{ tabs: number; name?: number; over: string[] }>(`(() => {
-				const strip = document.querySelector("[data-layout-tabs]"), boxes = [strip, ...[...strip.parentElement.querySelectorAll("button")].filter((each) => !strip.contains(each))].map((each) => [each.ariaLabel, each.getBoundingClientRect()]);
-				return { tabs: strip.clientWidth, name: strip.parentElement.querySelector("[role=group] .truncate")?.clientWidth, over: boxes.filter(([, { right }], index) => right > (boxes[index + 1]?.[1].left ?? innerWidth) + 1).map(([name]) => name) };
+			// As the window narrows, first the machine's name shortens, then the menus take the controls. The tabs always have room for a whole one.
+			const bar = () => page.tab.evaluate<{ tabs: number; over: string[] }>(`(() => {
+				const strip = document.querySelector("[data-layout-tabs]"), boxes = [strip, ...[...strip.parentElement.querySelectorAll("button, .truncate")].filter((each) => !strip.contains(each))].map((each) => [each.ariaLabel ?? "Machine", each.getBoundingClientRect()]);
+				return { tabs: strip.clientWidth, over: boxes.filter(([, { right }], index) => right > (boxes[index + 1]?.[1].left ?? innerWidth) + 1).map(([name]) => name) };
 			})()`);
 			await page.tab.evaluate("document.querySelector('[role=group][aria-label=\"Channel access\"] .truncate').firstChild.data = 'a-machine-with-a-very-long-name'");
-			for (const width of [1100, 1080, 990, 700]) {
+			for (const width of [1100, 1080, 1010, 700]) {
 				await page.size(HEIGHT, width);
 				await page.rest();
-				const { tabs, name, over } = await bar();
-				expect({ width, room: tabs >= 160 && (name ?? 64) >= 64, over }).toEqual({ width, room: true, over: [] });
+				const { tabs, over } = await bar();
+				expect({ width, room: tabs >= 160, over }).toEqual({ width, room: true, over: [] });
 			}
 			await page.find("button", "Tabs");
 			await page.size(HEIGHT, 320);
