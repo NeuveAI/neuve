@@ -93,8 +93,10 @@ describeAce("Ace's grips", (use, ace) => {
 		await page.rest();
 		await page.size(800, 700);
 		await page.rest();
-		await page.key("Escape");
+		await page.press("button", "Close details sidebar");
+		await page.gone("button", "Close details sidebar");
 		await page.rest();
+		expect(await widths()).toEqual([narrow! - 16, 366]);
 		expect(await said()).toEqual([`${narrow! - 16}`, `${narrow}`]);
 		// Larger text must not make what the list holds wider than the list, which would cut off the end of every row.
 		await page.size(800);
