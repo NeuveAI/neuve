@@ -481,6 +481,15 @@ export class Page {
 		await this.tab.send("Input.dispatchKeyEvent", { type: "keyUp", modifiers, ...KEYS[name] });
 	}
 
+	/** Holds Enter for half a second as a keyboard does, which presses what has the keyboard at each repeat. */
+	async holdEnter(): Promise<void> {
+		for (let press = 0; press < 15; press++) {
+			await this.tab.send("Input.dispatchKeyEvent", { type: "keyDown", autoRepeat: press > 0, text: "\r", ...KEYS.Enter });
+			await Bun.sleep(33);
+		}
+		await this.tab.send("Input.dispatchKeyEvent", { type: "keyUp", ...KEYS.Enter });
+	}
+
 	/** Opens the command palette from the keyboard. */
 	palette(): Promise<void> {
 		return this.key("k", CTRL);

@@ -1,10 +1,12 @@
 import MarkdownIt from "markdown-it";
 import type Token from "markdown-it/lib/token.mjs";
 import { plainLines } from "@neuve/review-rules/file-lines-anchor";
-import { Fragment, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { Fragment, type ReactNode, useEffect, useId, useLayoutEffect, useMemo, useRef } from "react";
 
 import { useLocalAtom } from "../../hooks/use-local-atom";
 import type { PlanCardView } from "../../types";
+import { controlHeight } from "../../lib/control-height";
+import { leaving } from "../../lib/leaving";
 import { intent } from "../../lib/scroll";
 import { cn } from "../../lib/utils";
 import { Button } from "../../ui/button";
@@ -24,7 +26,7 @@ import {
 const md = new MarkdownIt({ html: false, linkify: false });
 
 /** The Comment chip's height and its gap from the selection. */
-const CHIP = 28;
+const chipHeight = () => controlHeight(24) + 4;
 
 type Node = { token: Token; children: Node[] };
 
@@ -137,10 +139,10 @@ function block(node: Node, index: number, after: After, start?: number): ReactNo
 	switch (token.type) {
 		case "heading_open":
 			return token.tag === "h1"
-				? <h2 key={index} data-lines={line} className="pt-3.5 pb-1 text-base leading-[22px] font-semibold">{inline(children[0]?.children ?? [])}</h2>
-				: <h3 key={index} data-lines={line} className="pt-3.5 pb-1 text-xs leading-5 font-semibold tracking-[0.02em] text-muted-foreground uppercase">{inline(children[0]?.children ?? [])}</h3>;
+				? <h2 key={index} data-lines={line} className="pt-4.5 pb-1 text-base leading-[22px] font-semibold">{inline(children[0]?.children ?? [])}</h2>
+				: <h3 key={index} data-lines={line} className="pt-4.5 pb-1 font-semibold">{inline(children[0]?.children ?? [])}</h3>;
 		case "paragraph_open":
-			return <p key={index} data-lines={line} className="text-sm leading-5">{inline(children[0]?.children ?? [])}</p>;
+			return <p key={index} data-lines={line} className="py-1 in-[li]:py-0 in-[li]:not-first:pt-2">{inline(children[0]?.children ?? [])}</p>;
 		case "inline":
 			return <span key={index}>{inline(children)}</span>;
 		case "bullet_list_open":
@@ -151,25 +153,25 @@ function block(node: Node, index: number, after: After, start?: number): ReactNo
 		}
 		case "list_item_open":
 			return (
-				<li key={index} data-lines={line} className="flex py-0.5 text-sm leading-5">
-					<span aria-hidden className="w-[18px] shrink-0 text-muted-foreground">{start === undefined ? "•" : `${start + index}.`}</span>
+				<li key={index} data-lines={line} className="flex py-0.5">
+					<span aria-hidden className="w-[22px] shrink-0 text-(--nv-ink-2) tabular-nums">{start === undefined ? "•" : `${start + index}.`}</span>
 					<div className="min-w-0 flex-1">
 						{blocks(children, after)}
-						{after.has(node) && <AfterBlock className="-ml-[18px]">{after.get(node)}</AfterBlock>}
+						{after.has(node) && <AfterBlock className="-ml-[22px]">{after.get(node)}</AfterBlock>}
 					</div>
 				</li>
 			);
 		case "fence":
 		case "code_block":
-			return <pre key={index} data-lines={line} className="my-1 overflow-x-auto rounded-md bg-muted p-2 font-mono text-xs leading-5">{token.content}</pre>;
+			return <pre key={index} data-lines={line} className="my-1.5 overflow-x-auto rounded-lg bg-muted px-3 py-2.5 font-mono text-ui">{token.content}</pre>;
 		case "blockquote_open":
-			return <blockquote key={index} data-lines={line} className="border-l-2 border-border pl-3 text-muted-foreground">{blocks(children, after)}</blockquote>;
+			return <blockquote key={index} data-lines={line} className="my-1.5 border-l-2 border-border pl-3 text-(--nv-ink-2)">{blocks(children, after)}</blockquote>;
 		case "hr":
 			return <hr key={index} className="my-3 border-border" />;
 		case "table_open":
 			return (
-				<div key={index} data-lines={line} className="my-1 overflow-x-auto">
-					<table className="text-sm leading-5">{blocks(children, after)}</table>
+				<div key={index} data-lines={line} className="my-1.5 overflow-x-auto wrap-normal">
+					<table>{blocks(children, after)}</table>
 				</div>
 			);
 		case "thead_open":
@@ -188,7 +190,7 @@ function block(node: Node, index: number, after: After, start?: number): ReactNo
 			return children.length
 				? <div key={index} data-lines={line}>{blocks(children, after)}</div>
 				: token.content
-				? <p key={index} data-lines={line} className="text-sm leading-5 whitespace-pre-wrap">{token.content}</p>
+				? <p key={index} data-lines={line} className="py-1 whitespace-pre-wrap">{token.content}</p>
 				: null;
 	}
 }
@@ -205,7 +207,7 @@ export function PlanDocument({ text, title, slots = [] }: { text: string; title:
 	}, [text, title]);
 	let { after, top } = place(nodes, slots);
 	return (
-		<div className="flex flex-col text-foreground">
+		<div className="flex flex-col text-sm leading-[22px] wrap-anywhere text-pretty text-foreground">
 			{top.length > 0 && <AfterBlock>{top}</AfterBlock>}
 			{blocks(nodes, after)}
 		</div>
@@ -213,7 +215,12 @@ export function PlanDocument({ text, title, slots = [] }: { text: string; title:
 }
 
 /** Each comment's card where its passage sits now, and the composer under the passage selected. */
-function commentSlots(comments: PlanCommentActions, composing: (PlanSelection & { key: number }) | undefined, onClose: () => void): PlanSlot[] {
+function commentSlots(
+	comments: PlanCommentActions,
+	composing: (PlanSelection & { key: number }) | undefined,
+	onClose: () => void,
+	returnFocus: () => HTMLElement | null,
+): PlanSlot[] {
 	let slots = comments.list.map((comment): PlanSlot => {
 		let { placement } = comment;
 		let at = placement.kind === "stays"
@@ -221,7 +228,7 @@ function commentSlots(comments: PlanCommentActions, composing: (PlanSelection & 
 			: placement.kind === "changed" && placement.added.length
 			? { line: placement.added.at(-1)!.line }
 			: { section: comment.section };
-		return { key: comment.id, at, node: <PlanCommentCard comment={comment} actions={comments} /> };
+		return { key: comment.id, at, node: <PlanCommentCard comment={comment} actions={comments} returnFocus={returnFocus} /> };
 	});
 	if (composing && comments.keep) {
 		let keep = comments.keep;
@@ -232,6 +239,7 @@ function commentSlots(comments: PlanCommentActions, composing: (PlanSelection & 
 				<CommentComposer
 					popover
 					action="Comment"
+					returnFocus={returnFocus}
 					onCancel={onClose}
 					onSubmit={async (text) => {
 						await keep(composing, text);
@@ -254,7 +262,7 @@ export type PlanViewProps = {
 	approve?: {
 		onApprove: () => void;
 		approving: boolean;
-		/** Why approving is off while the plan shows; the button says so on hover. */
+		/** Why approving is off while the plan shows; the button says so on hover, on focus and on a tap. */
 		blocked?: string;
 		error?: string;
 	};
@@ -269,6 +277,8 @@ export type PlanViewProps = {
 export function PlanView({ plan, text, error, approve, comments, send, className }: PlanViewProps) {
 	let scroller = useRef<HTMLDivElement>(null);
 	let paper = useRef<HTMLDivElement>(null);
+	let words = () => scroller.current;
+	let title = useId();
 	let [chip, setChip] = useLocalAtom<PlanSelection & { top: number; left: number; side: "top" | "bottom"; closing?: boolean } | undefined>(() => undefined);
 	let [composing, setComposing] = useLocalAtom<PlanSelection & { key: number } | undefined>(() => undefined);
 	usePlanHighlights(paper, comments?.list ?? [], composing, text);
@@ -282,9 +292,10 @@ export function PlanView({ plan, text, error, approve, comments, send, className
 		// visible band, whatever part of the selection is scrolled out.
 		let box = root.getBoundingClientRect();
 		let pane = scroller.current!.getBoundingClientRect();
-		let above = found.first.top - pane.top >= CHIP;
+		let chip = chipHeight();
+		let above = found.first.top - pane.top >= chip;
 		let left = Math.max(0, Math.min((above ? found.first.left : found.last.right - 48) - box.left, root.clientWidth - 96));
-		let top = Math.min(Math.max(above ? found.first.top - CHIP : found.last.bottom + 4, pane.top), pane.bottom - CHIP);
+		let top = Math.min(Math.max(above ? found.first.top - chip : found.last.bottom + 4, pane.top), pane.bottom - chip);
 		setChip({ lines: found.lines, quote: found.quote, top: top - box.top, left, side: above ? "top" : "bottom" });
 	};
 	// A selection can end outside the plan, or by keyboard, so the document's events decide.
@@ -335,28 +346,34 @@ export function PlanView({ plan, text, error, approve, comments, send, className
 		scroller.current?.querySelector(`[data-plan-message="${CSS.escape(message)}"]`)?.scrollIntoView({ block: "nearest" });
 	}, [messages, text]);
 	let footer = approve || plan.notStarted || (send && (kept > 0 || send.note || send.error));
-	let approveOff = !!approve?.blocked || approve?.approving || text === undefined;
+	let refused = send?.error ?? approve?.error;
 	return (
-		<section aria-label="Plan" className={cn("flex h-full min-h-0 flex-col bg-background text-foreground", className)}>
+		<section aria-label="Plan" className={cn("flex h-full min-h-0 flex-col overflow-y-auto bg-background text-foreground", className)}>
 			<header className={cn("flex shrink-0 flex-col gap-1 border-b border-border px-5 pt-3.5", plan.meta ? "pb-2.5" : "pb-3.5")}>
-				<div className="flex min-w-0 items-center gap-2">
-					<h1 className="min-w-0 truncate text-base leading-[22px] font-semibold">{plan.title || "Plan"}</h1>
+				<div className="flex min-w-0 items-start gap-2">
+					<h1 id={title} className="min-w-0 text-base leading-[22px] font-semibold wrap-anywhere">{plan.title || "Plan"}</h1>
 					<PlanBadge state={plan.state} />
 				</div>
-				{plan.meta && <p className="truncate text-xs leading-4 text-muted-foreground">{plan.meta}</p>}
+				{plan.meta && <p className="text-xs leading-4 wrap-anywhere text-(--nv-ink-2)">{plan.meta}</p>}
 			</header>
-			{/* Ace makes every element unselectable; the plan's words are selectable, its list markers not. */}
-			<div ref={scroller} className="min-h-0 flex-1 overflow-y-auto px-5 pb-3.5 select-text [&_*]:select-text [&_[aria-hidden]]:select-none">
-				<div ref={paper} className="relative">
+			{/* Ace makes every element unselectable; the plan's words are selectable, its list markers not. In a pane too short for it, a comment box and its buttons still fit, and the whole tab scrolls. */}
+			<div
+				ref={scroller}
+				role="group"
+				aria-labelledby={title}
+				tabIndex={0}
+				className="min-h-36 flex-1 overflow-y-auto px-5 pt-2 pb-5 select-text [container-type:size] focus-visible:-outline-offset-2 [&_*]:select-text [&_[aria-hidden]]:select-none"
+			>
+				<div ref={paper} className="relative max-w-170">
 					{text !== undefined
 						? (
 							<PlanDocument
 								text={text}
 								title={plan.title}
-								slots={comments ? commentSlots(comments, composing, () => setComposing(undefined)) : []}
+								slots={comments ? commentSlots(comments, composing, () => setComposing(undefined), words) : []}
 							/>
 						)
-						: <p role={error ? "alert" : "status"} className="pt-3.5 text-sm text-muted-foreground">{error ?? "Loading the plan…"}</p>}
+						: <p role={error ? "alert" : "status"} className={cn("pt-1.5 text-sm leading-[22px] wrap-anywhere", error ? "text-destructive" : "text-(--nv-ink-2)")}>{error ?? "Loading the plan…"}</p>}
 					{chip && (
 						<CommentChip
 							top={chip.top}
@@ -375,20 +392,21 @@ export function PlanView({ plan, text, error, approve, comments, send, className
 				</div>
 			</div>
 			{footer && (
-				<footer className="flex shrink-0 items-center justify-between gap-3 border-t border-border px-4 py-2.5">
+				<footer className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-t border-border py-2.5 pr-4 pl-5">
 					<p
-						role={approve?.error || send?.error ? "alert" : send?.note ? "status" : undefined}
-						className="min-w-0 text-xs text-muted-foreground"
+						role={refused ? "alert" : send?.note ? "status" : undefined}
+						className={cn("min-w-0 flex-[1_1_11rem] text-xs leading-4 text-pretty wrap-anywhere empty:hidden", refused ? "text-destructive" : "text-(--nv-ink-2)")}
 					>
-						{send?.error ?? approve?.error ?? send?.note ?? (plan.notStarted && `Not started. ${plan.notStarted}`)}
+						{refused ?? send?.note ?? (plan.notStarted && `Not started. ${plan.notStarted}`)}
 					</p>
-					<div className="flex shrink-0 items-center gap-2.5">
+					<div className="ml-auto flex flex-wrap justify-end gap-2">
 						{send && kept > 0 && (
 							<Button
+								ref={leaving(words)}
 								variant="outline"
-								aria-disabled={send.sending || undefined}
+								disabled={send.sending}
+								focusableWhenDisabled
 								onClick={() => {
-									if (send.sending) return;
 									following.current = true;
 									send.onSend();
 								}}
@@ -398,11 +416,11 @@ export function PlanView({ plan, text, error, approve, comments, send, className
 						)}
 						{approve && (
 							<Button
-								aria-disabled={approveOff || undefined}
-								title={approve.blocked}
-								onClick={() => {
-									if (!approveOff) approve.onApprove();
-								}}
+								ref={leaving(words)}
+								unavailable={approve.blocked ?? null}
+								disabled={approve.approving || text === undefined}
+								focusableWhenDisabled
+								onClick={approve.onApprove}
 							>
 								{planAction(plan, approve.approving)}
 							</Button>

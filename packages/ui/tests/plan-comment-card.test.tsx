@@ -9,7 +9,8 @@ const card = (messages: PlanCommentView["messages"], delivery: Pick<PlanCommentV
 	renderToStaticMarkup(
 		<PlanCommentCard
 			comment={{ id: "c", placement: { kind: "stays", hash: "a".repeat(64), lines: [{ line: 1, text: "x" }] }, quote: "x", section: "", messages, ...delivery }}
-			actions={{ list: [], edit: async () => {}, remove: async () => {} }}
+			actions={{ list: [], agentAvatar: "agent.png", edit: async () => {}, remove: async () => {} }}
+			returnFocus={() => null}
 		/>,
 	);
 const removes = (html: string) => html.match(/>Remove</g)?.length ?? 0;
@@ -32,4 +33,11 @@ test("only a failed delivery shows a line on the card, with its reason", () => {
 	for (const state of [undefined, "queued", "sent", "picked-up", "working", "replied"] as const) {
 		expect(line(card([person("c", false)], { state }))).toBeUndefined();
 	}
+});
+
+// Why: the card shows who wrote each message only by a picture or an initial, which a screen reader can't say.
+test("each message names who wrote it", () => {
+	const html = card([person("c", false), { ...person("a", false, false), agent: true, name: "Neuve" }]);
+	expect(html).toMatch(/role="img" aria-label="Vinicius"/);
+	expect(html).toMatch(/<img[^>]* alt="Neuve"/);
 });
