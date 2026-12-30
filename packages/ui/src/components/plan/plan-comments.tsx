@@ -440,7 +440,7 @@ export function PlanCommentCard(
 		message.kept && message.mine && !open && (actions.edit || actions.remove) && (
 			<div className={cn("flex gap-1", className)}>
 				{actions.edit && (
-					<Button variant="ghost" size="sm" onClick={() => setOpen({ kind: "edit", message: message.id })}>
+					<Button ref={leaving(toCard)} variant="ghost" size="sm" onClick={() => setOpen({ kind: "edit", message: message.id })}>
 						Edit
 					</Button>
 				)}
@@ -522,7 +522,7 @@ export function PlanCommentCard(
 					{lastChanges}
 					{failed && <p role="alert" className="min-w-0 flex-[1_1_8rem] pl-2 text-xs leading-4 wrap-anywhere text-(--nv-ink-2)">{failed}</p>}
 					{actions.reply && !open && (
-						<Button variant="ghost" size="sm" className="ml-auto" onClick={() => setOpen({ kind: "reply" })}>
+						<Button ref={leaving(toCard)} variant="ghost" size="sm" className="ml-auto" onClick={() => setOpen({ kind: "reply" })}>
 							Reply
 						</Button>
 					)}

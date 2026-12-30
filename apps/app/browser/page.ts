@@ -475,21 +475,15 @@ export class Page {
 		for (const type of ["rawKeyDown", "keyUp"]) await this.tab.send("Input.dispatchKeyEvent", { type, modifiers, ...KEYS[name] });
 	}
 
-	/** Holds a key until it has repeated three times, then lifts it; Enter presses a button that has the keyboard. `pressed` is waited for before the first repeat. */
-	async hold(name: keyof typeof KEYS, modifiers = 0, pressed?: () => Promise<unknown>): Promise<void> {
+	/** Holds a key for `ms`, repeating as a keyboard does, or until it has repeated three times, then lifts it; Enter presses a button that has the keyboard. `pressed` is waited for before the first repeat. */
+	async hold(name: keyof typeof KEYS, modifiers = 0, ms = 0, pressed?: () => Promise<unknown>): Promise<void> {
 		await this.tab.send("Input.dispatchKeyEvent", { type: "keyDown", modifiers, ...KEYS[name] });
 		await pressed?.();
-		for (const autoRepeat of [true, true, true]) await this.tab.send("Input.dispatchKeyEvent", { type: "keyDown", modifiers, autoRepeat, ...KEYS[name] });
-		await this.tab.send("Input.dispatchKeyEvent", { type: "keyUp", modifiers, ...KEYS[name] });
-	}
-
-	/** Holds Enter for `ms` as a keyboard does, which presses what has the keyboard at each repeat. */
-	async holdEnter(ms = 500): Promise<void> {
-		for (let press = 0; press < ms / 33; press++) {
-			await this.tab.send("Input.dispatchKeyEvent", { type: "keyDown", autoRepeat: press > 0, text: "\r", ...KEYS.Enter });
-			await Bun.sleep(33);
+		for (let repeat = 0; repeat < (ms / 33 || 3); repeat++) {
+			if (ms) await Bun.sleep(33);
+			await this.tab.send("Input.dispatchKeyEvent", { type: "keyDown", modifiers, autoRepeat: true, ...KEYS[name] });
 		}
-		await this.tab.send("Input.dispatchKeyEvent", { type: "keyUp", ...KEYS.Enter });
+		await this.tab.send("Input.dispatchKeyEvent", { type: "keyUp", modifiers, ...KEYS[name] });
 	}
 
 	/** Opens the command palette from the keyboard. */

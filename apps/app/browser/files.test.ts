@@ -143,7 +143,7 @@ describeAce("Files in the message box", (use, ace) => {
 		await page.press("menuitem", "Edit");
 		await page.find("button", "Save edit");
 		await page.type("!");
-		await page.hold("Enter", 0, () => page.focuses("textbox", "Message").then(() => page.gone("button", "Save edit")));
+		await page.hold("Enter", 0, 0, () => page.focuses("textbox", "Message").then(() => page.gone("button", "Save edit")));
 		await page.find("StaticText", " Question 2!!");
 		await page.rest();
 		expect(await page.tab.evaluate<string>("document.activeElement.innerText.trim()")).toEndWith("waiting");

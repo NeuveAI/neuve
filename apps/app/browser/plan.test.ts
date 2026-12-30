@@ -115,6 +115,13 @@ describeAce("The Plan tab", (ace) => {
 			await page.key("Space");
 			await card("five times");
 		}
+		// A newer plan replaces this one, on which nothing more is said.
+		for (const name of ["Edit", "Reply", "Remove"]) {
+			await go(name);
+			await revise(page, { plan: { ...PLAN, state: "replaced" } });
+			await card("five times");
+			await revise(page, { plan: PLAN });
+		}
 		await go("Reply");
 		await page.key("Space");
 		await write("Or one.");
@@ -123,7 +130,7 @@ describeAce("The Plan tab", (ace) => {
 		await card("five times");
 		await go("Remove");
 		// The message before then has its Remove in the same place, with the keyboard.
-		await page.holdEnter();
+		await page.hold("Enter", 0, 500);
 		await page.wait("Remove for the message before", () => page.tab.evaluate<boolean>(`document.activeElement.matches("article button:not([aria-disabled])") && document.activeElement.textContent === "Remove"`));
 		expect([await page.count("Or two."), await page.count("Or one."), await page.count("Unknown reply in this plan comment.")]).toEqual([1, 0, 0]);
 		await go("Send 2 comments", "footer");

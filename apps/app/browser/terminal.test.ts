@@ -145,7 +145,7 @@ describeAce("A terminal's code, loaded with the first terminal tab", (use, ace) 
 			document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
 		})()`);
 		await page.wait("Paste", () => page.tab.evaluate<boolean>(`(() => { const found = [...document.querySelectorAll("[role=dialog] button")].find((each) => each.textContent === "Paste"); found?.focus(); return !!found; })()`));
-		await page.holdEnter();
+		await page.hold("Enter", 0, 500);
 		await page.focuses("textbox", "Terminal input");
 		await page.rest();
 		const rows = () => page.tab.evaluate<string>(`[...document.querySelectorAll(".xterm-rows > *")].map((each) => each.textContent.trim()).join("\\n").trim()`);
@@ -160,7 +160,7 @@ describeAce("A terminal's code, loaded with the first terminal tab", (use, ace) 
 		await key("keyDown", { ...x, autoRepeat: true });
 		await key("keyUp", x);
 		await page.wait("each x", async () => (await rows()).endsWith("xxx"));
-		await page.holdEnter();
+		await page.hold("Enter", 0, 500);
 		await page.wait("the shell to have the last line", async () => (await rows()).split("last").length === 3);
 		await closeTerminals(page, "Terminal");
 	}));

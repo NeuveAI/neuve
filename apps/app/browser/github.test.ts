@@ -151,7 +151,7 @@ describeAce("Ace on GitHub", (use, ace) => {
 		await box();
 		await tell(page, { pull: pull({ checks: [FAILED] }) });
 		await focus("Dismiss failed checks");
-		await page.holdEnter(3000);
+		await page.hold("Enter", 0, 3000);
 		await box();
 		expect(await page.tab.evaluate<string>(`document.querySelector("[contenteditable]").textContent`)).toEndWith("not yet");
 		await forget(page);
