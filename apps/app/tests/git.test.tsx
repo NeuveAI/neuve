@@ -205,7 +205,7 @@ test("what was asked of one chat is underway until that chat's agent stops", asy
 	expect(offered()).toEqual(["Fixing checks…"]);
 	await draw({ other: true });
 	expect(offered()).toEqual(["Fixing checks…"]);
-	await draw({ other: false });
+	await draw({ busy: true, other: false });
 	expect(offered()).toEqual(before);
 });
 

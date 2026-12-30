@@ -170,6 +170,19 @@ describeAce("Ace on GitHub", (use, ace) => {
 		expect(await row()).toEqual({ words: all, under: true });
 		await page.size(700, 1280);
 		expect(await row()).toEqual({ words: all, under: false });
+		/** Whether the first row's buttons are seen, once they have faded in or out. */
+		const seen = async (yes: boolean) => page.wait(`the row's buttons ${yes ? "seen" : "gone"}`, () => page.tab.evaluate<boolean>(`getComputedStyle(document.querySelector("section li [aria-label='Open in a channel']").parentElement).opacity === "${yes ? 1 : 0}"`));
+		await page.tab.evaluate("document.activeElement.blur()");
+		await page.moveTo(1, 1);
+		await seen(false);
+		await page.hover("button", "Neuve review history");
+		await seen(true);
+		await page.moveTo(1, 1);
+		await seen(false);
+		await page.tab.evaluate("document.querySelector('section li a').focus()");
+		await page.key("Tab");
+		await page.focuses("button", "Review with Neuve");
+		await seen(true);
 
 		await page.touch();
 		for (const chip of [false, true]) {
@@ -202,8 +215,9 @@ describeAce("Ace on GitHub", (use, ace) => {
 		};
 		const waits = async (name: string) => {
 			await ask(name);
-			await page.wait(`${name} to wait`, () => page.tab.evaluate<boolean>(`!!document.querySelector('section [aria-label="${name}"]:is(:disabled, [aria-disabled=true])')`));
-			await page.wait(`${name} again`, () => page.tab.evaluate<boolean>(`!document.querySelector('section [aria-label="${name}"]:is(:disabled, [aria-disabled=true])')`));
+			const waiting = () => page.tab.evaluate<boolean>(`[...document.querySelectorAll("section button:is(:disabled, [aria-disabled=true])")].some((each) => (each.ariaLabel || each.textContent.trim()) === ${JSON.stringify(name)})`);
+			await page.wait(`${name} to wait`, waiting);
+			await page.wait(`${name} again`, async () => !await waiting());
 			expect({ name, on: await focused(page) }).toEqual({ name, on: name });
 		};
 		await go("Clear the filter and show all pull requests");
@@ -211,6 +225,16 @@ describeAce("Ace on GitHub", (use, ace) => {
 		await waits("Refresh from GitHub");
 		await go("Load more");
 		await page.text("Change 50");
+		// Saved from then on, the longer list shows at once, and the button for the rest waits under it.
+		await page.press("button", "Closed");
+		await page.press("button", "Open");
+		await page.wait("the list as it starts", async () => await page.count("Change 50") === 0);
+		await page.tab.send("Page.reload");
+		await go("Clear the filter and show all pull requests");
+		await page.text("Change 49");
+		await page.tab.evaluate("window.__late = 500");
+		await waits("Load more");
+		await page.tab.evaluate("document.querySelector('section input').scrollIntoView()");
 		await page.tab.evaluate("window.__refuse = true");
 		await page.press("textbox", "Search pull requests");
 		await page.tab.send("Input.insertText", { text: "away" });

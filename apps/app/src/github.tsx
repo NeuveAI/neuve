@@ -519,6 +519,7 @@ function Results({ kind, repo, data, filter, busy, onFilter, onRetry, onChannel,
 					<Button
 						variant="outline"
 						disabled={loading}
+						focusableWhenDisabled
 						onClick={() => onFilter({ ...filter, limit: Math.min(1000, filter.limit + 50) })}
 					>
 						Load more
