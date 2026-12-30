@@ -8,7 +8,7 @@ import { CANVAS_MOVED_ON, CANVAS_TOOL } from "@ace/channel/protocol";
 import { JSDOM } from "jsdom";
 
 import { panelTool } from "../src/panel-card";
-import { type Asked, backStep, redoStep, takePanelEvent, undoStep, usePointers, WINDOW, withChanges } from "../src/panel-state";
+import { type Asked, backStep, redoStep, suggestedState, takePanelEvent, undoStep, usePointers, WINDOW, withChanges } from "../src/panel-state";
 
 const INES = "ines@example.com";
 const JONAS = "jonas@example.com";
@@ -116,6 +116,38 @@ test("going back to a line that went back names what that line names", () => {
 	expect(backStep(again, start.changes.at(-1)!.id)!.text).toBe("Went back to the start");
 	const moved = record(again, INES, set("floor", 8));
 	expect(backStep(moved, again.changes.at(-1)!.id)!.text).toBe("Went back to “Set floor to 24”");
+});
+
+const SUGGESTED: Panel = { ...START, suggestion: { id: "s", by: AGENT, at: 0, text: "Raise the floor", ops: [{ path: ["state", "floor"], now: 24 }] } };
+/** The canvas once `by` has settled its suggestion, before the channel has said so. */
+const settle = (panel: Panel, by: string, keep: boolean, id = `k${++made}`): Asked[] =>
+	[{ id, at: made, text: "Settled", settles: { suggestion: "s", keep }, ...(keep ? { by: panel.suggestion!.by, keptBy: by } : { by }) }];
+
+test("a suggestion is no value until it is kept, and then it is its keeper's to take back, not everyone's", () => {
+	expect(SUGGESTED.state.floor).toBe(16);
+	expect(suggestedState(SUGGESTED)).toEqual({ floor: 24, builds: 2, jobs: {} });
+	const kept = withChanges(SUGGESTED, settle(SUGGESTED, INES, true));
+	expect(kept.state).toEqual({ floor: 24, builds: 2, jobs: {} });
+	expect(kept.suggestion).toBeUndefined();
+	expect(undoStep(kept, JONAS)).toBeUndefined();
+	expect(undo(kept, INES).state).toEqual(START.state);
+	// Jonas has taken back a change of his own, which one Ines kept after it does not make his last.
+	const back = undo(record(START, JONAS, set("builds", 6)), JONAS);
+	const later = { ...back, suggestion: SUGGESTED.suggestion };
+	expect(redo(withChanges(later, settle(later, INES, true)), JONAS).state).toEqual({ floor: 24, builds: 6, jobs: {} });
+});
+
+test("putting a suggestion back leaves a line that ends no Redo and is nothing to undo", () => {
+	const back = undo(record(START, INES, set("builds", 6)), INES);
+	const open = { ...back, suggestion: SUGGESTED.suggestion };
+	const put = withChanges(open, settle(open, INES, false));
+	expect(put.suggestion).toBeUndefined();
+	expect(put.changes.at(-1)!.ops).toEqual([]);
+	expect(undoStep(put, INES)).toBeUndefined();
+	expect(redo(put, INES).state).toEqual({ floor: 16, builds: 6, jobs: {} });
+	// Another suggestion has taken its place, so this press settles nothing.
+	const next = { ...open, suggestion: { ...open.suggestion!, id: "t" } };
+	expect(withChanges(next, settle(open, INES, false))).toEqual(next);
 });
 
 test("two changes the channel has not confirmed both show", () => {
