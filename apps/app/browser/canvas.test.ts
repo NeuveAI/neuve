@@ -269,6 +269,9 @@ describeAce("A live canvas", (use, ace) => {
 				h(Button, { variant: "outline", onClick: () => change("Closed the lane", set("lane")) }, "Close"),
 				h("output", null, [state.lane?.builds ?? "closed", state.order, state.paused, state.owner].join(", ")));
 		}`, "Lanes", { lane: { builds: 2 }, order: "old", paused: false, owner: "Ana" });
+		// The canvas names no part, so Point goes by what each control is called.
+		await page.find("slider", "Builds");
+		expect(await page.inside<string[]>("Lanes", `[...document.querySelectorAll("[data-part]")].map((part) => part.dataset.part)`)).toEqual(["Builds", "Order", "Paused", "Owner", "Close"]);
 		await page.press("slider", "Builds");
 		await page.hold("ArrowRight");
 		await page.text("6, old, false, Ana");
@@ -966,7 +969,9 @@ describeAce("A live canvas", (use, ace) => {
 		const points = (on: boolean) => first.wait(`pointing ${on}`, async () => await first.inside<boolean>(title, `document.documentElement.hasAttribute("data-pointing")`) === on);
 		await first.press("button", "Point");
 		await points(true);
+		// A control outside every part goes by its own name, and one inside a part by the part's.
 		await first.press("button", "Run more");
+		await asks("Run more");
 		await first.press("button", "Raise");
 		await asks("order");
 		await first.type("Why this one?");
@@ -1106,11 +1111,14 @@ describeAce("A live canvas", (use, ace) => {
 	test("Start says why it cannot send, and Point is not in a canvas of an agent's own chat", use(async (page) => {
 		await page.press("button", "Channel other");
 		await page.rest();
-		const id = await makeCanvas(page, ace(), `export default ({ React, Button }) => function Clean({ state: { floor }, change, start }) {
+		const id = await makeCanvas(page, ace(), `export default ({ React, Button, Input }) => function Clean({ state: { floor }, change, preview, start }) {
 			const button = (text, ...steps) => React.createElement(Button, { onClick: () => steps.forEach((step) => step()) }, text);
 			const offer = () => start("Keep " + (floor + 10));
-			const raise = () => change("Raised the floor", [{ path: ["floor"], now: floor + 10 }]);
-			return React.createElement("div", null, button("Offer", () => start("Clean up")), button("Offer more", () => start("Clean up more")), button("Offer, then raise", offer, raise), button("Raise, then offer", raise, offer), React.createElement("output", null, floor + " kept"));
+			// Only the last write in a change shows.
+			const raise = () => change("Raised the floor", [{ path: ["floor"], now: 0 }, { path: ["floor"], now: floor + 10 }]);
+			const from = () => change("Raised the floor", [{ path: ["floor"], now: floor + 10, if: { value: floor } }]);
+			const type = (text) => preview([{ path: ["floor"], now: Number(text) }]);
+			return React.createElement("div", null, button("Offer", () => start("Clean up")), button("Offer more", () => start("Clean up more")), button("Offer, then raise", offer, raise), button("Raise, then offer", raise, offer), button("Offer, then try", offer, () => type(floor + 10)), button("Offer, then raise from here", offer, from), button("Raise from here, then offer", from, offer), React.createElement(Input, { "aria-label": "Floor", value: String(floor), onValueChange: type }), React.createElement("output", null, floor + " kept"));
 		}`, "Clean");
 		await suggest(page, ace(), id, "Raise the floor", [{ path: ["floor"], now: 60 }], "a floor");
 		await page.press("button", "Offer");
@@ -1127,8 +1135,27 @@ describeAce("A live canvas", (use, ace) => {
 		expect(await page.tab.evaluate(`document.elementFromPoint(${x}, ${y})?.textContent`)).toBe("Put back");
 		await page.rest();
 		await page.find("group", "Suggestion");
+		// Words name what the canvas shows. None wait for a try that ended with its press, or for a change given up or refused.
+		await page.press("button", "Offer, then try");
+		await page.drag("button", "Raise, then offer", 0, 0, () => page.key("Escape"));
+		// From here by keyboard, for the refusal's toast lies over the canvas.
+		const space = async (name: string) => {
+			await page.focus("button", name);
+			await page.key("Space");
+		};
+		for (const name of ["Offer, then raise from here", "Raise from here, then offer"]) await space(name);
+		await page.rest();
+		expect([await page.count("Keep 70"), await page.count("60 kept")]).toEqual([0, 1]);
+		// Nor for the values before a field was typed in.
+		await space("Offer");
+		await page.find("group", "Start");
+		await page.focus("textbox", "Floor");
+		await page.type("5");
+		await page.gone("group", "Start");
+		await page.key("Escape");
+		await page.text("60 kept");
 		// Start has stood still through all of Keep, so a press on it right after is meant.
-		await page.press("button", "Offer");
+		await space("Offer");
 		const starts = await page.find("button", "Start");
 		await settled();
 		ace().play([{ text: "Cleaned up" }]);
@@ -1153,6 +1180,17 @@ describeAce("A live canvas", (use, ace) => {
 		await page.tab.evaluate("refuse()");
 		await page.text("The lane is gone");
 		await page.gone("group", "Start");
+		// Typing in the canvas is enough.
+		await space("Offer");
+		await page.tab.evaluate(HOLD);
+		await space("Start");
+		await page.focus("textbox", "Floor");
+		await page.type("5");
+		await page.wait("the value typed", async () => !await page.count("90 kept"));
+		expect(await page.count("Clean up")).toBe(1);
+		await page.tab.evaluate("refuse()");
+		await page.gone("group", "Start");
+		await page.key("Escape");
 		await suggest(page, ace(), id, "Raise it again", [{ path: ["floor"], now: 100 }], "it again");
 		// Someone else's channel, that this person may not ask in until it says so.
 		await page.tab.send("Page.addScriptToEvaluateOnNewDocument", { source: `(() => {
@@ -1178,6 +1216,11 @@ describeAce("A live canvas", (use, ace) => {
 		await says("Start", "Agent access is off");
 		await say({ kind: "metadata", shared: true, name: "other", summary: "Work", revision: 1 });
 		await says("Start", "Keep or put back the suggestion first");
+		// The reason leaves what it asks for in reach.
+		for (const name of ["Compare", "Put back", "Keep", "Cancel"]) {
+			const { x, y } = await page.find("button", name);
+			expect(await page.tab.evaluate(`document.elementFromPoint(${x}, ${y}).closest("button")?.textContent`)).toBe(name);
+		}
 		await page.find("button", "Point");
 		const now = Date.now(), hash = "a".repeat(64);
 		await say({ kind: "builds", messages: [], builds: [{ id: `9:${hash}`, chat: 9, plan: { id: "plan", hash, title: "Clean", call: "none" }, approved: { by: "owner", at: now }, state: { kind: "started" }, agents: [{ chat: 1, role: "implementer", started: at, state: "running", caption: "" }] }] });

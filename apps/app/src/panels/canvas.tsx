@@ -171,6 +171,8 @@ type DrawingProps = Props & Pick<Panel, "title" | "source" | "state"> & {
 	onEscape: () => void;
 	/** The canvas offers words to send. */
 	onStart: (text: string) => void;
+	/** What only this window tries has changed what the canvas shows. */
+	onTried: () => void;
 };
 
 /**
@@ -178,7 +180,7 @@ type DrawingProps = Props & Pick<Panel, "title" | "source" | "state"> & {
  * An error in it ends there until its values next change.
  */
 function Drawing({
-	channel, id, user, title, source, state, stored, archived, name, frame, pointing, question, onQuestion, onSend, onEscape, onStart,
+	channel, id, user, title, source, state, stored, archived, name, frame, pointing, question, onQuestion, onSend, onEscape, onStart, onTried,
 }: DrawingProps) {
 	const page = useMemo(frameDocument, []);
 	const [port, setPort] = useLocalAtom<MessagePort | undefined>(() => undefined);
@@ -219,6 +221,8 @@ function Drawing({
 			onEscape();
 		} else if (kind === "start") {
 			if (!archived && typeof text === "string" && text.trim()) onStart(text);
+		} else if (kind === "tried") {
+			onTried();
 		} else if (kind === "error") {
 			setError(typeof text === "string" ? text : "Unknown error");
 		}
@@ -331,6 +335,8 @@ export function Canvas({ archived, owner, active, ...props }: Props & { archived
 	const shared = useDetail(channel, "shared");
 	const info = useDetail(channel, "info");
 	const frame = useRef<HTMLIFrameElement>(null);
+	const strips = useRef<HTMLDivElement>(null);
+	const startButton = useRef<HTMLButtonElement>(null);
 	/** The suggestion whose values are hidden while Compare is held. */
 	const [comparing, setComparing] = useLocalAtom<string | undefined>(() => undefined);
 	const [starting, setStarting] = useLocalAtom<{ text: string; sending?: boolean; error?: string } | undefined>(() => undefined);
@@ -343,12 +349,13 @@ export function Canvas({ archived, owner, active, ...props }: Props & { archived
 	const state = compared ? panel?.state : proposed;
 	/** What the canvas shows, but for a look at what was there. */
 	const shows = useMemo(() => JSON.stringify([panel?.source, proposed]), [panel?.source, proposed]);
-	const showing = useRef(shows);
-	// Words name the values they were offered with. Those being sent wait for their answer.
-	useLayoutEffect(() => {
+	const showing = useRef<string | undefined>(shows);
+	/** Words name the values they were offered with, so they go with them. Those being sent wait for their answer. */
+	const dropWords = useCallback((shows?: string) => {
 		showing.current = shows;
 		setStarting((starting) => starting?.sending ? starting : undefined);
-	}, [shows, setStarting]);
+	}, [setStarting]);
+	useLayoutEffect(() => dropWords(shows), [shows, dropWords]);
 
 	const blocked = shared === false && owner !== user ? "Agent access is off" : undefined;
 	const agentChat = !!panel && readOnly(panel.chat, info?.chats.find((chat) => chat.id === panel.chat), builds?.list ?? []);
@@ -363,6 +370,7 @@ export function Canvas({ archived, owner, active, ...props }: Props & { archived
 	const start = async () => {
 		if (!starting || starting.sending) return;
 		const { text } = starting;
+		showing.current = shows;
 		setStarting({ text, sending: true });
 		const error = await send({ text });
 		const stale = showing.current !== shows;
@@ -475,10 +483,11 @@ export function Canvas({ archived, owner, active, ...props }: Props & { archived
 						onSend={sendQuestion}
 						onEscape={escape}
 						onStart={(text) => setStarting((starting) => starting?.sending ? starting : { text })}
+						onTried={dropWords}
 					/>
 				)}
 			</div>
-			<div aria-live="polite" className="max-h-3/4 shrink-0 overflow-y-auto">
+			<div ref={strips} aria-live="polite" className="max-h-3/4 shrink-0 overflow-y-auto">
 				{suggestion && (
 					<CanvasStrip key={suggestion.id} label="Suggestion" above={starting?.text} {...face(suggestion.by)} text={suggestion.text} returnFocus={() => frame.current}>
 						<CanvasCompare held={compared} onHold={(held) => setComparing(held ? suggestion.id : undefined)} />
@@ -497,7 +506,16 @@ export function Canvas({ archived, owner, active, ...props }: Props & { archived
 					>
 						<Button variant="outline" aria-disabled={starting.sending} onClick={cancel}>Cancel</Button>
 						<Button
+							ref={startButton}
 							aria-disabled={starting.sending}
+							// Over Start, but clear of every button in the strips.
+							reasonAnchor={{
+								getBoundingClientRect: () => {
+									const { x, width } = startButton.current!.getBoundingClientRect();
+									const { y, height } = strips.current!.getBoundingClientRect();
+									return { x, y, width, height };
+								},
+							}}
 							unavailable={agentChat ? "An agent's chat is read-only" : blocked ?? (suggestion ? SETTLE_FIRST : null)}
 							onClick={start}
 						>

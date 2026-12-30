@@ -4,10 +4,13 @@ import { refuseLink } from "@ace/ui/refuse-link";
 import { atom, createStore, useAtom } from "jotai";
 import { useAtomValueRawSync } from "jotai/react";
 import {
+	Children,
 	type ComponentType,
 	createElement,
 	Fragment,
+	isValidElement,
 	memo,
+	type ReactNode,
 	useCallback,
 	useEffect,
 	useId,
@@ -41,6 +44,8 @@ export type FromFrame =
 	/** An edit was not made, as it needs the open suggestion kept or put back. */
 	| { kind: "refused" }
 	| { kind: "start"; text: string }
+	/** What only this window tries has changed what the canvas shows. */
+	| { kind: "tried" }
 	| { kind: "part"; part?: string }
 	| { kind: "points"; points: Place[] }
 	| ({ kind: "pick" } & Place)
@@ -57,12 +62,21 @@ type Drawn = {
 	start: (text: string) => void;
 };
 
+type Control = { label?: string; "aria-label"?: string; "data-part"?: string; "data-control"?: string; children?: ReactNode };
+const wordsOf = (node: ReactNode): string =>
+	Children.toArray(node).map((child) => isValidElement<Control>(child) ? wordsOf(child.props.children) : child).join("");
+/** Ace's controls, each a part by its own name unless the canvas gives it another. `data-control` marks those named so. */
+const CONTROLS = Object.fromEntries(Object.entries(controls).map(([name, control]) => [name, (props: Control) => {
+	const { label, "aria-label": aria, "data-part": part, children } = props;
+	return createElement(control as ComponentType<Control>, part ? props : { ...props, "data-part": label ?? aria ?? wordsOf(children), "data-control": "" });
+}]));
+
 /** What a canvas's module builds with: React without its state hooks, atoms for what only one person sees, and Ace's own controls. */
 const TOOLS = {
 	React: { createElement, Fragment, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef },
 	atom,
 	useAtom,
-	...controls,
+	...CONTROLS,
 };
 
 /** The state with `ops` made on it; ops that cannot be made show nothing. */
@@ -81,9 +95,11 @@ const at = (state: Panel["state"], path: string[]) =>
 /** A value that has nothing else in it. */
 const plain = (value: RequestedOp["now"]) => typeof value !== "object" || value === null;
 
-/** The named part that holds `target`. */
-const partOf = (target: EventTarget | null) =>
-	target instanceof Element ? target.closest<HTMLElement>("[data-part]:not([data-part=''])") : null;
+const NAMED = "[data-part]:not([data-part=''])";
+/** A part to point at. A control's own name counts only outside a part the canvas named. */
+const PART = `${NAMED}:not(${NAMED} [data-control])`;
+/** The part that holds `target`. */
+const partOf = (target: EventTarget | null) => target instanceof Element ? target.closest<HTMLElement>(PART) : null;
 
 function place(target: HTMLElement): Place {
 	const { x, y, width, height } = target.getBoundingClientRect();
@@ -123,6 +139,7 @@ function connect(port: MessagePort) {
 	/** What everyone had when this window began trying. */
 	let began: { state: Panel["state"]; stored?: Panel["state"] } | undefined;
 	const show = (ops: RequestedOp[]) => {
+		if (began || ops.length) tell({ kind: "tried" });
 		began = ops.length ? began ?? { state: store.get(held), stored } : undefined;
 		store.set(tried, ops);
 	};
@@ -154,7 +171,13 @@ function connect(port: MessagePort) {
 		// A press can try the value already there. That is no try until another follows.
 		show(refuses(ops) || !began && equal(applied(state, ops), state) ? [] : ops);
 	};
+	/** The change last asked for in this turn, made or not. */
+	let asked: RequestedOp[] = [];
 	const change = (text: string, ops: RequestedOp[]) => {
+		asked = ops;
+		setTimeout(() => {
+			asked = [];
+		});
 		if (archived || givenUp) return;
 		const same = (state: Panel["state"]) => equal(applied(state, ops), state);
 		// An edit brought back to where it began is no change, though someone else may have changed the value since.
@@ -198,8 +221,12 @@ function connect(port: MessagePort) {
 	});
 
 	const start = (text: string) => {
-		// Words go when the values change, so they follow a change made by the same press.
-		queueMicrotask(() => archived || tell({ kind: "start", text: String(text) }));
+		// Words go when the values change, so they follow a change made by the same press. If one was not made, they would name what nobody sees.
+		queueMicrotask(() => {
+			const state = store.get(held);
+			const made = equal(applied(state, asked.map((op) => ({ ...op, if: undefined }))), state);
+			if (made && !archived) tell({ kind: "start", text: String(text) });
+		});
 	};
 
 	let pointing: ToFrame["pointing"];
@@ -256,7 +283,7 @@ function connect(port: MessagePort) {
 		const stops = [...body.querySelectorAll<HTMLElement>("*")].filter((element) =>
 			element.tabIndex >= 0 && !element.matches(":disabled, a:not([href])") && element.checkVisibility({ visibilityProperty: true }));
 		const reached = new Set(stops.map(partOf));
-		for (const part of body.querySelectorAll<HTMLElement>("[data-part]:not([data-part=''], [tabindex])")) {
+		for (const part of body.querySelectorAll<HTMLElement>(`${PART}:not([tabindex])`)) {
 			if (reached.has(part)) continue;
 			part.tabIndex = 0;
 			taking.signal.addEventListener("abort", () => part.removeAttribute("tabindex"));
