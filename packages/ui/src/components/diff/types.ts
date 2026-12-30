@@ -1,4 +1,5 @@
 import type { GitAction } from "../git-action";
+import type { PullState } from "../pull-state";
 
 type DiffViewFile = {
 	file: string;
@@ -20,10 +21,10 @@ type DiffViewFile = {
 type DiffViewMode = "unified" | "split";
 
 type DiffViewPr = {
-	state: "open" | "draft" | "closed" | "merged";
-	number: string;
-	url?: string;
-	title?: string;
+	state: PullState;
+	number: number;
+	url: string;
+	title: string;
 };
 
 type DiffViewProps = {
@@ -31,12 +32,9 @@ type DiffViewProps = {
 	base?: string;
 	head?: string;
 	pr?: DiffViewPr;
-	creatingPr?: boolean;
 	selected?: string;
 	selectedKey?: string | number;
 	onSelectedChange?: (file: string) => void;
-	onCreatePr?: () => void;
-	onCreateDraftPr?: () => void;
 	/** Git and pull request actions for the branch, each offered only while it can be taken. */
 	actions?: GitAction[];
 	onFileOpen?: (file: DiffViewFile) => void;

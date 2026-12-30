@@ -1,120 +1,26 @@
 import type { ReactNode } from "react";
 
-import { CreatePrMenu } from "../create-pr-menu";
-import { Spinner } from "../../ui/spinner";
 import { Button } from "../../ui/button";
 import { buttonVariants } from "../../lib/button-variants";
-import { SplitButton } from "../../ui/split-button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../../ui/tooltip";
 
+import { PullIcon, pullName } from "../pull-state";
 import type { DiffViewPr } from "./types";
-import { IconMerge, IconPullRequest, IconPullRequestClosed } from "../../icons";
 
-function PrIcon({ state }: { state: DiffViewPr["state"] }) {
-	if (state === "closed") {
-		return <IconPullRequestClosed className="size-4 text-destructive" aria-hidden />;
-	}
-	if (state === "merged") {
-		return <IconMerge className="size-4 text-merged" aria-hidden />;
-	}
-	if (state === "draft") {
-		return <IconPullRequest className="size-4 text-muted-foreground" aria-hidden />;
-	}
-	return <IconPullRequest className="size-4 text-accent" aria-hidden />;
-}
-
-function PrAction({
-	pr,
-	creatingPr = false,
-	onCreatePr,
-	onCreateDraftPr,
-}: {
-	pr?: DiffViewPr;
-	creatingPr?: boolean;
-	onCreatePr?: () => void;
-	onCreateDraftPr?: () => void;
-}) {
-	if (pr) {
-		let content = (
-			<>
-				<PrIcon state={pr.state} />
-				<span>{pr.number}</span>
-			</>
-		);
-
-		if (pr.url) {
-			return (
-				<a
-					href={pr.url}
-					target="_blank"
-					rel="noreferrer"
-					title={pr.title}
-					className={buttonVariants({ variant: "outline", size: "sm" })}
-				>
-					{content}
-				</a>
-			);
-		}
-
-		return (
-			<Button
-				type="button"
-				variant="outline"
-				size="sm"
-				title={pr.title}
-				disabled
-			>
-				{content}
-			</Button>
-		);
-	}
-
-	if (!creatingPr && !onCreatePr) return null;
-
-	let content = (
-		<>
-			{creatingPr
-				? (
-					<span className="grid size-4 shrink-0 place-items-center text-muted-foreground">
-						<Spinner />
-					</span>
-				)
-				: null}
-			<span>{creatingPr ? "Creating PR" : "Create PR"}</span>
-		</>
-	);
-
-	if (onCreateDraftPr) {
-		return (
-			<SplitButton
-				type="button"
-				variant="outline"
-				size="sm"
-				contentClassName="inline-[max-content]"
-				disabled={creatingPr || !onCreatePr}
-				onClick={onCreatePr}
-				menu={
-					<CreatePrMenu
-						onCreateDraftPr={onCreateDraftPr}
-					/>
-				}
-				menuLabel="Create PR options"
-			>
-				{content}
-			</SplitButton>
-		);
-	}
-
+/** The branch's pull request, by its state and number. */
+function PullChip({ pull }: { pull: DiffViewPr }) {
 	return (
-		<Button
-			type="button"
-			variant="outline"
-			size="sm"
-			disabled={creatingPr || !onCreatePr}
-			onClick={onCreatePr}
+		<a
+			href={pull.url}
+			target="_blank"
+			rel="noreferrer"
+			title={pull.title}
+			aria-label={pullName(pull)}
+			className={buttonVariants({ variant: "outline", size: "sm" })}
 		>
-			{content}
-		</Button>
+			<PullIcon state={pull.state} />
+			<span>{pull.number}</span>
+		</a>
 	);
 }
 
@@ -150,4 +56,4 @@ function ToolButton({
 	);
 }
 
-export { PrAction, ToolButton };
+export { PullChip, ToolButton };

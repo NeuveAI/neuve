@@ -215,13 +215,8 @@ export function Diff({ channel: listing, chat, user, active }: Props) {
 			files={files}
 			base={short(changes.against || changes.base)}
 			head={changes.lane || short(changes.head)}
-			pr={pull && !git.createPr && !git.creatingPr
-				? { state: pull.state, number: String(pull.number), url: pull.url, title: pull.title }
-				: undefined}
-			creatingPr={git.creatingPr}
-			onCreatePr={git.createPr}
-			onCreateDraftPr={git.createDraftPr}
-			actions={git.actions}
+			pr={git.create ? undefined : pull ?? undefined}
+			actions={git.create ? [...git.actions, git.create] : git.actions}
 			onFileOpen={open}
 			selected={selected.file}
 			selectedKey={selected.key}

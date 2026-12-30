@@ -1,7 +1,7 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
 
 import type { Changes, GithubCheck, GithubPull } from "@ace/channel/protocol";
-import type { Listing } from "@ace/host/protocol";
+import type { ChannelInfo, Listing } from "@ace/host/protocol";
 import { type GitAction, toast } from "@ace/ui";
 import {
 	IconBranch,
@@ -9,6 +9,7 @@ import {
 	IconMerge,
 	IconPullRequest,
 	IconPullRequestClosed,
+	IconPullRequestDraft,
 	IconPush,
 	IconReview,
 } from "@ace/ui/icons";
@@ -31,7 +32,7 @@ function fix(pull: GithubPull, failed: GithubCheck[]) {
 	return `Checks failed on #${pull.number}: ${names}. Find the cause in their logs, fix it in this lane, and push the fix with \`git push -u origin <branch>\`.`;
 }
 
-const ASKS: Record<Exclude<Ask, "create">, (pull: number) => string> = {
+const ASKS: Record<Exclude<Ask, "create" | "fix">, (pull: number) => string> = {
 	commit: () =>
 		"Commit this lane's uncommitted work, following this repository's commit conventions. Leave out anything that doesn't belong, and don't push.",
 	push: () =>
@@ -48,15 +49,17 @@ const ASKS: Record<Exclude<Ask, "create">, (pull: number) => string> = {
 	close: (pull) => `Close #${pull} with \`gh pr close\`, keeping its branch.`,
 };
 
-const PENDING: Record<Exclude<Ask, "create">, Pick<GitAction, "label" | "icon">> = {
-	commit: { label: "Committing", icon: IconCommit },
-	push: { label: "Pushing", icon: IconPush },
-	update: { label: "Updating PR", icon: IconPush },
-	rebase: { label: "Rebasing", icon: IconBranch },
-	review: { label: "Addressing review", icon: IconReview },
-	ready: { label: "Marking ready", icon: IconPullRequest },
-	merge: { label: "Merging", icon: IconMerge },
-	close: { label: "Closing PR", icon: IconPullRequestClosed },
+const PENDING: Record<Ask, string> = {
+	create: "Creating PR",
+	commit: "Committing",
+	push: "Pushing",
+	update: "Updating PR",
+	rebase: "Rebasing",
+	review: "Addressing review",
+	ready: "Marking ready",
+	merge: "Merging",
+	close: "Closing PR",
+	fix: "Fixing checks",
 };
 
 /** Uncommitted or untracked work; older hosts don't group files, so they report none. */
@@ -91,74 +94,57 @@ export function useGit(channel: Listing, chat: number, user: string) {
 	}
 
 	function request(what: Ask, text: string) {
-		publish(channel.id, { asked: what });
-		ask(text).catch(() => publish(channel.id, { asked: null }));
+		const took = ask(text);
+		publish(channel.id, { asked: { what, chat, took } });
+		took.catch(() => publish(channel.id, { asked: null }));
 	}
 
+	const underway: GitAction | null | undefined = asked && { id: asked.what, label: PENDING[asked.what], pending: true };
 	const actions: GitAction[] = [];
-	if (asked && asked !== "create") actions.push({ ...PENDING[asked], pending: true });
+	if (underway && underway.id !== "create") actions.push(underway);
 	else if (ready && changes) {
 		const number = pull?.number || 0;
 		const live = pull?.state === "open" || pull?.state === "draft";
-		const go = (what: Exclude<Ask, "create">) => () => request(what, ASKS[what](number));
+		const action = (what: keyof typeof ASKS, label: string, icon: GitAction["icon"]) =>
+			({ id: what, label, icon, onClick: () => request(what, ASKS[what](number)) });
 		// GitHub's head differing from the lane's means commits it hasn't been pushed.
 		const unpushed = live && !!pull.sha && pull.sha !== changes.head;
-		const close = { label: "Close PR", icon: IconPullRequestClosed, onClick: go("close") };
+		const close = action("close", "Close PR", IconPullRequestClosed);
 		if (changes.behind) {
 			const commits = `${changes.behind} ${changes.behind === 1 ? "commit" : "commits"}`;
 			actions.push({
-				label: "Rebase",
-				icon: IconBranch,
+				...action("rebase", "Rebase", IconBranch),
 				tone: "text-accent",
 				count: `+${changes.behind}`,
 				title: `${commits} on the lane's base since it forked`,
-				onClick: go("rebase"),
 			});
 		}
 		if (!live && dirty(changes)) {
-			actions.push({ label: "Commit", icon: IconCommit, onClick: go("commit") });
+			actions.push(action("commit", "Commit", IconCommit));
 		}
 		// Not every project uses pull requests, or has its remote on GitHub.
 		if (!live && changes.ahead) {
 			const commits = `${changes.ahead} ${changes.ahead === 1 ? "commit" : "commits"}`;
 			actions.push({
-				label: "Push",
-				icon: IconPush,
+				...action("push", "Push", IconPush),
 				count: `${changes.ahead}`,
 				title: `${commits} its remote doesn't have`,
-				onClick: go("push"),
 			});
 		}
 		if (live && (unpushed || dirty(changes))) {
-			actions.push({
-				label: "Update PR",
-				icon: IconPush,
-				tone: "text-accent",
-				onClick: go("update"),
-			});
+			actions.push({ ...action("update", "Update PR", IconPush), tone: "text-accent" });
 		}
 		if (live && pull.review === "changes") {
-			actions.push({ label: "Address review", icon: IconReview, onClick: go("review") });
+			actions.push(action("review", "Address review", IconReview));
 		}
 		if (pull?.state === "draft" && own) {
-			actions.push({
-				label: "Ready for review",
-				icon: IconPullRequest,
-				onClick: go("ready"),
-				menu: [close],
-			});
+			actions.push({ ...action("ready", "Ready for review", IconPullRequest), menu: [close] });
 		}
 		// Offered only once GitHub would merge it as is, with nothing left to commit or push.
 		const passing = pull?.checks.every((check) => ["passed", "skipped"].includes(check.state));
 		const approved = pull?.review !== "changes" && pull?.review !== "required";
 		if (pull?.state === "open" && passing && approved && !unpushed && !dirty(changes)) {
-			actions.push({
-				label: "Merge PR",
-				icon: IconMerge,
-				tone: "text-merged",
-				onClick: go("merge"),
-				menu: [close],
-			});
+			actions.push({ ...action("merge", "Merge PR", IconMerge), tone: "text-merged", menu: [close] });
 		} else if (pull?.state === "open") {
 			// Until it can merge, Close has no Merge menu to sit in.
 			actions.push(close);
@@ -169,14 +155,18 @@ export function useGit(channel: Listing, chat: number, user: string) {
 	const past = pull?.state === "closed"
 		|| (pull?.state === "merged" && !!changes && (pull.sha !== changes.head || dirty(changes)));
 	const open = ready && changed && (pull === null || past) && !asked;
+	const make = (label: string, icon: GitAction["icon"], draft: boolean) =>
+		({ id: "create", label, icon, onClick: () => request("create", create(draft)) });
 	return {
-		creatingPr: asked === "create",
-		createPr: open ? () => request("create", create(false)) : undefined,
-		createDraftPr: open ? () => request("create", create(true)) : undefined,
-		fixChecks: ready && pull && own
-			? (failed: GithubCheck[]) => void ask(fix(pull, failed)).catch(() => {})
-			: undefined,
 		actions,
+		/** Opens a pull request, or `undefined` when there is one, or nothing to open one for. */
+		create: underway?.id === "create" ? underway : open
+			? { ...make("Create PR", IconPullRequest, false), tone: "text-success", menu: [make("Create draft PR", IconPullRequestDraft, true)] }
+			: undefined,
+		/** Has failed checks fixed; `undefined` while no one can take that. */
+		fix: underway?.id === "fix" ? () => underway : ready && pull && own && !asked
+			? (failed: GithubCheck[]): GitAction => ({ id: "fix", label: "Fix", onClick: () => request("fix", fix(pull, failed)) })
+			: undefined,
 	};
 }
 
@@ -185,34 +175,41 @@ const SETTLE = 15_000;
 /**
  * Ends an action's pending state once the run it started ends, or for Create PR once the pull
  * request exists. Called once per shown channel, by its details, which stay mounted while the
- * channel is shown.
+ * channel is shown. What a channel last heard of its chats can be from before the run, or from
+ * before the channel was left, so the host is asked before anything ends. A run's end is heard only
+ * in the chat that is shown, so what was heard says a chat works only while the channel does.
  */
-export function useAsked(channel: string, busy: boolean, pull: GithubPull | null | undefined) {
-	const { asked } = useDetails(channel);
-	const ran = useRef(false);
+export function useAsked({ id: channel, busy: working }: Listing, pull: GithubPull | null | undefined) {
+	const { asked, info } = useDetails(channel);
 	const ended = useRef(0);
 	useEffect(() => {
 		if (!asked) {
-			ran.current = false;
 			ended.current = 0;
 			return;
 		}
+		const done = () => publish(channel, { asked: null });
+		const busy = ({ chats }: ChannelInfo) => !!chats.find((value) => value.id === asked.chat)?.busy;
 		// A closed or merged pull request from before isn't the one Create PR asked for.
 		const live = pull?.state === "open" || pull?.state === "draft";
-		if (asked === "create" && live) return publish(channel, { asked: null });
-		if (busy) ran.current = true;
-		else if (ran.current) {
+		if (asked.what === "create" && live) return done();
+		if (working && info && busy(info)) return;
+		let current = true;
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const settle = async () => {
+			await asked.took;
+			if (!current || busy(await host.channel<ChannelInfo>(channel, { op: "info" })) || !current) return;
 			// Merge and Close stay pending until GitHub reports the pull request settled, so the stale
 			// Merge PR doesn't come back after the run; a refused merge shows it again after SETTLE.
-			if ((asked === "merge" || asked === "close") && live) {
+			if ((asked.what === "merge" || asked.what === "close") && live) {
 				ended.current ||= Date.now();
-				const timer = setTimeout(
-					() => publish(channel, { asked: null }),
-					ended.current + SETTLE - Date.now(),
-				);
-				return () => clearTimeout(timer);
-			}
-			publish(channel, { asked: null });
-		}
-	}, [channel, asked, busy, pull]);
+				timer = setTimeout(done, ended.current + SETTLE - Date.now());
+			} else done();
+		};
+		// A refusal has ended it already. A host out of reach is asked again once it says how its chats are.
+		settle().catch(() => {});
+		return () => {
+			current = false;
+			clearTimeout(timer);
+		};
+	}, [channel, working, asked, info, pull]);
 }

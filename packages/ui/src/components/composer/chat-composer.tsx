@@ -27,6 +27,7 @@ import { useMic } from "../../hooks/use-mic";
 import { lookupCustomEmoji } from "../../lib/emoji";
 import { touchScreen } from "../../lib/control-height";
 import { parse } from "../../lib/markdown";
+import { leaving } from "../../lib/leaving";
 import { pressOnce } from "../../lib/press-once";
 import { cn, isUrl } from "../../lib/utils";
 import { Button } from "../../ui/button";
@@ -1357,14 +1358,6 @@ function ComposerOptions({ state }: { state: ComposerState }) {
 				)}
 		</Toolbar>
 	);
-}
-
-/** A ref for a button that goes while the box stays: the keyboard it had goes `on` instead of to the page. */
-function leaving(on: () => void) {
-	return (button: HTMLButtonElement | null) => () => {
-		let had = document.activeElement === button;
-		queueMicrotask(() => had && !button?.isConnected && on());
-	};
 }
 
 /** One of the round buttons at the end of the footer, named by its tooltip's words. */

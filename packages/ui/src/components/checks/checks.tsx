@@ -2,8 +2,10 @@ import type { ComponentType } from "react";
 
 import { IconCircleCheck, IconCircleDashed, IconCircleX, IconX } from "../../icons";
 import { Spinner } from "../../ui/spinner";
+import { leaving } from "../../lib/leaving";
 import { cn } from "../../lib/utils";
 import { Button } from "../../ui/button";
+import { type GitAction, GitActionButton, useGitKeyboard } from "../git-action";
 
 export type Check = {
 	name: string;
@@ -45,65 +47,75 @@ export function checkSummary(checks: Check[]): [Icon, string, string] | undefine
 type ChecksNoticeProps = {
 	pull: { number: number; url: string };
 	failed: Check[];
-	/** Asks for the failures to be fixed; absent while no one can take that now. */
-	onFix?: () => void;
+	/** Has the failures fixed; absent while no one can take that now. */
+	fix?: GitAction;
 	onDismiss: () => void;
+	/** Takes the keyboard when the notice goes with it. */
+	returnFocus: () => void;
 	className?: string;
 };
 
 /** A chat's line for failed checks on its pull request, naming each one. */
-export function ChecksNotice({ pull, failed, onFix, onDismiss, className }: ChecksNoticeProps) {
+export function ChecksNotice({ pull, failed, fix, onDismiss, returnFocus, className }: ChecksNoticeProps) {
 	const label = `${failed.length} ${failed.length === 1 ? "check" : "checks"} failed`;
+	const keyboard = useGitKeyboard<HTMLDivElement>();
 	return (
 		<div
+			{...keyboard}
+			ref={leaving(returnFocus, keyboard.ref)}
 			role="status"
+			data-slot="checks"
 			className={cn(
-				"mb-2 flex min-w-0 items-center gap-2 rounded-lg border border-border/60 bg-muted/40 py-1 pr-1 pl-3 text-xs",
+				"mb-2 flex min-w-0 flex-wrap items-center gap-x-2 rounded-lg border border-border/60 bg-muted/40 py-1 pr-1 pl-3 text-xs",
 				className,
 			)}
 		>
-			<IconCircleX className="size-4 shrink-0 text-destructive" aria-hidden />
-			<a
-				href={`${pull.url}/checks`}
-				target="_blank"
-				rel="noopener noreferrer"
-				className="shrink-0 font-medium hover:underline"
-			>
-				{label} on #{pull.number}
-			</a>
-			<span className="min-w-0 flex-1 truncate text-muted-foreground">
-				{failed.map((check, index) => (
-					<span key={`${check.name}\0${check.url}`}>
-						{index > 0 && ", "}
-						{check.url
-							? (
-								<a
-									href={check.url}
-									target="_blank"
-									rel="noopener noreferrer"
-									className="hover:text-foreground hover:underline"
-								>
-									{check.name}
-								</a>
-							)
-							: check.name}
-					</span>
-				))}
-			</span>
-			{onFix && (
-				<Button type="button" variant="ghost" size="sm" onClick={onFix}>
-					Fix
+			{/* As wide as its first link, so that the buttons take a line of their own before they would leave the notice. */}
+			<div className="flex min-h-7 min-w-0 flex-1 basis-[min-content] items-center gap-x-2 touch:flex-wrap">
+				<span className="flex shrink-0 items-center gap-2">
+					<IconCircleX className="size-4 shrink-0 text-destructive" aria-hidden />
+					<a
+						href={`${pull.url}/checks`}
+						target="_blank"
+						rel="noopener noreferrer"
+						className="inline-flex shrink-0 items-center rounded-sm font-medium whitespace-nowrap hover:underline touch:min-h-touch"
+					>
+						{label} on #{pull.number}
+					</a>
+				</span>
+				{/* What an ellipsis cuts can't be tapped, so by touch the names scroll sideways. */}
+				<span className="contain-inline-size min-w-0 flex-1 truncate text-(--nv-ink-2) touch:-ml-2 touch:min-w-touch touch:overflow-x-auto touch:text-clip">
+					{failed.map((check, index) => (
+						<span key={`${check.name}\0${check.url}`}>
+							{index > 0 && <span className="touch:hidden">,{" "}</span>}
+							{check.url
+								? (
+									<a
+										href={check.url}
+										target="_blank"
+										rel="noopener noreferrer"
+										className="rounded-sm -outline-offset-2 hover:text-foreground hover:underline touch:inline-flex touch:min-h-touch touch:min-w-touch touch:items-center touch:justify-center touch:px-2.5"
+									>
+										{check.name}
+									</a>
+								)
+								: <span className="touch:px-2.5">{check.name}</span>}
+						</span>
+					))}
+				</span>
+			</div>
+			<div className="ml-auto flex items-center gap-2">
+				{fix && <GitActionButton action={fix} variant="ghost" />}
+				<Button
+					type="button"
+					variant="ghost"
+					size="icon-sm"
+					aria-label="Dismiss failed checks"
+					onClick={onDismiss}
+				>
+					<IconX aria-hidden />
 				</Button>
-			)}
-			<Button
-				type="button"
-				variant="ghost"
-				size="icon-sm"
-				aria-label="Dismiss failed checks"
-				onClick={onDismiss}
-			>
-				<IconX aria-hidden />
-			</Button>
+			</div>
 		</div>
 	);
 }

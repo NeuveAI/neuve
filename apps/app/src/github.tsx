@@ -1,4 +1,4 @@
-import { useEffect, useId, useSyncExternalStore } from "react";
+import { useEffect, useId, useRef, useSyncExternalStore } from "react";
 
 import type { GithubFilter, GithubItem, GithubKind, GithubList } from "@ace/channel/protocol";
 import type { GitHubExternalRef, ReviewReceipt } from "@ace/host/extension-protocol";
@@ -13,7 +13,10 @@ import {
 	DropdownMenuItem,
 	DropdownMenuTrigger,
 	Input,
+	pressOnce,
 	ProjectSidebar,
+	PULL_ICONS,
+	PullIcon,
 	reviewPath,
 	type SessionSidebarRepo,
 	useLayoutLeft,
@@ -28,9 +31,6 @@ import {
 	IconHash,
 	IconIssue,
 	IconListTree,
-	IconMerge,
-	IconPullRequest,
-	IconPullRequestClosed,
 	IconRotate,
 	IconSearch,
 	IconSidebar,
@@ -52,29 +52,10 @@ const NAMES = { issues: "Issues", prs: "Pull requests" };
 type Filter = { state: GithubFilter; search: string; limit: number };
 const DEFAULT_FILTER: Filter = { state: "open", search: "", limit: 50 };
 
-const ICONS = {
-	issues: { open: IconIssue, closed: IconCircleCheck, merged: IconMerge, draft: IconIssue },
-	prs: {
-		open: IconPullRequest,
-		closed: IconPullRequestClosed,
-		merged: IconMerge,
-		draft: IconPullRequest,
-	},
-};
-const COLORS = {
-	issues: {
-		open: "text-accent",
-		closed: "text-merged",
-		merged: "text-merged",
-		draft: "text-muted-foreground",
-	},
-	prs: {
-		open: "text-accent",
-		closed: "text-destructive",
-		merged: "text-merged",
-		draft: "text-muted-foreground",
-	},
-};
+const ISSUE_ICONS = {
+	open: [IconIssue, "text-accent"],
+	closed: [IconCircleCheck, "text-merged"],
+} as const;
 
 function useGithubFilter(kind: GithubKind, project: AppProject) {
 	return useLocalStorage<Filter>(
@@ -113,7 +94,7 @@ export function GithubSidebar(
 			<h2 className="px-3 pt-2 pb-1.5 text-xs font-medium text-muted-foreground">{NAMES[kind]}</h2>
 			<nav className="flex flex-col gap-0.5 px-1.5" aria-label={`${NAMES[kind]} state`}>
 				{(["open", "closed", "all"] as const).map((state) => {
-					const Icon = state === "all" ? IconListTree : ICONS[kind][state];
+					const Icon = state === "all" ? IconListTree : (kind === "prs" ? PULL_ICONS : ISSUE_ICONS)[state][0];
 					return (
 						<Button
 							key={state}
@@ -138,8 +119,8 @@ export function GithubSidebar(
 }
 
 export function StateIcon({ item }: { item: Pick<GithubItem, "kind" | "state"> }) {
-	const Icon = ICONS[item.kind][item.state];
-	const color = COLORS[item.kind][item.state];
+	if (item.kind === "prs") return <PullIcon state={item.state} />;
+	const [Icon, color] = ISSUE_ICONS[item.state === "closed" ? "closed" : "open"];
 	return <Icon className={`size-4 shrink-0 ${color}`} aria-hidden />;
 }
 
@@ -151,7 +132,7 @@ function Notice({ error, loading, empty, onRetry }: {
 }) {
 	return (
 		<div
-			className="flex flex-col items-center justify-center gap-3 px-5 py-16 text-center text-sm text-muted-foreground"
+			className="flex flex-col items-center justify-center gap-3 px-5 py-16 text-center text-sm"
 			role={error ? "alert" : "status"}
 		>
 			{loading && !error && <Spinner className="size-5" />}
@@ -168,6 +149,8 @@ function Refresh({ loading, onClick }: { loading: boolean; onClick: () => void }
 			size="icon-sm"
 			aria-label="Refresh from GitHub"
 			disabled={loading}
+			focusableWhenDisabled
+			onKeyDown={pressOnce}
 			onClick={onClick}
 		>
 			{loading ? <Spinner /> : <IconRotate aria-hidden />}
@@ -179,7 +162,7 @@ function Labels({ labels }: Pick<GithubItem, "labels">) {
 	return labels.map((label) => (
 		<span
 			key={label.name}
-			className="inline-flex max-w-48 items-center gap-1.5 rounded-full border border-border px-2 py-0.5 text-xs text-muted-foreground"
+			className="inline-flex max-w-[min(12rem,100%)] items-center gap-1.5 rounded-full border border-border px-2 py-0.5 text-xs"
 		>
 			<span
 				className="size-1.5 shrink-0 rounded-full"
@@ -253,6 +236,9 @@ function failed(cause: unknown, next: string): string {
 	return `${reason}${/[.!?]$/.test(reason) ? "" : "."} ${next}`;
 }
 
+/** Parts a row's meta line. It holds to the words before it, so no line starts with a dot. */
+const DOT = "\u00A0· ";
+
 /** The review state in a row's meta line. A review never approves the change, so the title says so. */
 function ReviewMeta({ receipts }: { receipts?: ReviewReceipt[] }) {
 	const latest = receipts?.[0];
@@ -261,9 +247,12 @@ function ReviewMeta({ receipts }: { receipts?: ReviewReceipt[] }) {
 	const what = receipts.length === 1 ? "Neuve review" : `${receipts.length} Neuve reviews, latest`;
 	const when = commit ? `at ${commit}` : accepted(latest.reference);
 	return (
-		<span title={`Recorded by Neuve${commit ? ` at commit ${commit}` : ""}. A review never approves the change.`}>
-			· {what}{when ? ` ${when}` : ""}
-		</span>
+		<>
+			{DOT}
+			<span title={`Recorded by Neuve${commit ? ` at commit ${commit}` : ""}. A review never approves the change.`}>
+				{what}{when ? ` ${when}` : ""}
+			</span>
+		</>
 	);
 }
 
@@ -301,15 +290,14 @@ function ReviewActions({ item, reviews, described, disabled, onReview, onPast }:
 				<Button
 					variant="ghost"
 					size="sm"
-					className="text-muted-foreground"
 					aria-label="Review with Neuve"
 					aria-describedby={described}
 					disabled={disabled}
+					focusableWhenDisabled
+					onKeyDown={pressOnce}
 					onClick={onReview}
 				>
-					{/* A phone's row keeps the room for the title, as the other actions do with their icons. */}
-					<span className="sm:hidden">Review</span>
-					<span className="hidden sm:inline">Review with Neuve</span>
+					<span>Review<span className="hidden @lg:inline"> with Neuve</span></span>
 				</Button>
 			)}
 			{history && (
@@ -319,13 +307,13 @@ function ReviewActions({ item, reviews, described, disabled, onReview, onPast }:
 							<Button
 								variant="ghost"
 								size="icon-sm"
-								className="text-muted-foreground"
 								aria-label="Neuve review history"
+								title="Neuve review history"
 								aria-describedby={described}
 							/>
 						}
 					>
-						<IconListTree aria-hidden />
+						<IconListTree className="size-3" aria-hidden />
 					</DropdownMenuTrigger>
 					<DropdownMenuContent align="end" className="inline-auto min-inline-60">
 						{error
@@ -336,7 +324,7 @@ function ReviewActions({ item, reviews, described, disabled, onReview, onPast }:
 										<span className="truncate">
 											{short(receipt.head) ? `Commit ${short(receipt.head)}` : `Review ${receipt.reference.slice(-6)}`}
 										</span>
-										<span className="shrink-0 text-muted-foreground tabular-nums">{accepted(receipt.reference)}</span>
+										<span className="shrink-0 tabular-nums">{accepted(receipt.reference)}</span>
 									</span>
 								</DropdownMenuItem>
 							))}
@@ -359,25 +347,24 @@ function Item({ item, busy, onChannel, onPast, project, id }: {
 	const reviews = useItemReviews(project, ref);
 	const described = `${id}-${item.number}`;
 	return (
-		<li className="group/row flex items-start gap-3 px-4 py-4 hover:bg-muted/40 has-focus-visible:bg-muted/40 sm:px-6">
+		<li className="group/row flex flex-wrap items-start gap-x-3 gap-y-1 px-2 py-3 hover:bg-muted/40 has-focus-visible:bg-muted/40">
 			<span className="pt-0.5">
 				<StateIcon item={item} />
 			</span>
-			<span className="flex min-w-0 flex-1 flex-col gap-1.5">
+			<span className="flex min-w-0 flex-1 flex-col gap-1.5 wrap-anywhere">
 				<a
 					id={described}
 					href={item.url}
 					target="_blank"
 					rel="noopener noreferrer"
-					className="self-start rounded-sm text-sm font-medium text-pretty hover:underline"
+					className="self-start rounded-sm text-sm font-medium text-pretty hover:underline touch:-mt-3 touch:-mb-1.5 touch:min-w-touch touch:py-3"
 				>
 					{item.title}
 				</a>
-				<span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-					<span>#{item.number}</span>
-					<span className="capitalize">{item.state}</span>
-					<span>by {item.author}</span>
-					<span title={recordTime(Date.parse(item.updated))}>· Updated {age(item.updated)}</span>
+				<span className="text-xs">
+					#{item.number} <span className="capitalize">{item.state}</span> by {item.author}
+					{DOT}
+					<span title={recordTime(Date.parse(item.updated))}>Updated {age(item.updated)}</span>
 					<ReviewMeta receipts={reviews.receipts} />
 				</span>
 				{item.labels.length > 0 && (
@@ -386,8 +373,8 @@ function Item({ item, busy, onChannel, onPast, project, id }: {
 					</span>
 				)}
 			</span>
-			{/* Opacity keeps the actions in the tab order; devices without hover always show them. */}
-			<span className="-my-0.5 flex shrink-0 items-center gap-0.5 transition-opacity duration-150 motion-reduce:transition-none notouch:opacity-0 notouch:group-hover/row:opacity-100 notouch:group-focus-within/row:opacity-100">
+			{/* A line of their own, always shown, where the list is narrow or nothing hovers. Beside the text, opacity keeps them in the tab order. */}
+			<span className="flex basis-full flex-wrap items-center gap-0.5 pl-5 transition-opacity duration-150 motion-reduce:transition-none notouch:@3xl:basis-auto notouch:@3xl:pl-0 notouch:@3xl:not-group-hover/row:not-group-focus-within/row:not-has-aria-expanded:opacity-0">
 				<ReviewActions
 					item={ref}
 					reviews={reviews}
@@ -400,32 +387,31 @@ function Item({ item, busy, onChannel, onPast, project, id }: {
 					<Button
 						variant="ghost"
 						size="sm"
-						className="text-muted-foreground"
 						aria-label="Open in a channel"
+						title="Open in a channel"
 						aria-describedby={described}
 						disabled={busy}
+						focusableWhenDisabled
+						onKeyDown={pressOnce}
 						onClick={() => onChannel(item)}
 					>
 						<IconHash aria-hidden />
-						<span className="hidden sm:inline">Open in a channel</span>
+						<span className="hidden @lg:inline">Open in a channel</span>
 					</Button>
 				)}
 				<a
 					href={item.url}
 					target="_blank"
 					rel="noopener noreferrer"
-					className={buttonVariants({
-						variant: "ghost",
-						size: "sm",
-						className: "text-muted-foreground",
-					})}
+					title="Open on GitHub"
+					className={buttonVariants({ variant: "ghost", size: "sm" })}
 					aria-label="Open on GitHub"
 					// WebKit skips links on Tab unless macOS keyboard navigation is on.
 					tabIndex={0}
 					aria-describedby={described}
 				>
-					<IconExternal aria-hidden />
-					<span className="hidden sm:inline">Open on GitHub</span>
+					<IconExternal className="size-3" aria-hidden />
+					<span className="hidden @lg:inline">Open on GitHub</span>
 				</a>
 			</span>
 		</li>
@@ -460,8 +446,8 @@ function Items({ items, busy, onChannel, onPast, project }: {
 /** A return link that can't be followed says why above the list, with the way back to the whole list. */
 function ReturnNotice({ kind, error, onClear }: { kind: GithubKind; error: string; onClear?: () => void }) {
 	return (
-		<Alert variant="destructive" className="m-4 flex w-auto flex-wrap items-center justify-between gap-x-4 gap-y-2 sm:mx-6">
-			<AlertDescription className="min-w-0 text-destructive/90">{error}</AlertDescription>
+		<Alert variant="destructive" className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+			<AlertDescription className="min-w-0">{error}</AlertDescription>
 			{onClear && (
 				<Button variant="outline" size="sm" className="shrink-0 border text-foreground" onClick={onClear}>
 					Show all {NAMES[kind].toLowerCase()}
@@ -474,17 +460,19 @@ function ReturnNotice({ kind, error, onClear }: { kind: GithubKind; error: strin
 /** The return link's item as a filter beside the search, cleared back to the whole list. */
 function ReturnChip({ kind, number, onClear }: { kind: GithubKind; number: number; onClear?: () => void }) {
 	return (
-		<span className="inline-flex h-7 shrink-0 items-center gap-1 rounded-full border bg-muted/40 pr-0.5 pl-2.5 text-xs">
+		<span className="inline-flex min-h-7 shrink-0 items-center gap-1 rounded-full border bg-muted/40 pr-0.5 pl-2.5 text-xs">
 			<span className="tabular-nums">Showing #{number}</span>
 			{onClear && (
-				<button
+				<Button
 					type="button"
+					variant="ghost"
+					size="icon-sm"
 					aria-label={`Clear the filter and show all ${NAMES[kind].toLowerCase()}`}
-					className="grid size-6 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground motion-reduce:transition-none"
+					className="rounded-full"
 					onClick={onClear}
 				>
 					<IconX className="size-3" aria-hidden />
-				</button>
+				</Button>
 			)}
 		</span>
 	);
@@ -528,13 +516,14 @@ function Results({ kind, repo, data, filter, busy, onFilter, onRetry, onChannel,
 	}
 	return (
 		<>
-			{error && <p role="alert" className="px-4 py-2 text-xs text-destructive">{error}</p>}
+			{error && <p role="alert" className="p-2 text-xs text-destructive">{error}</p>}
 			<Items items={data.value.items} busy={busy} onChannel={onChannel} onPast={onPast} project={project} />
 			{data.value.more && filter.limit < 1000 && (
 				<div className="flex justify-center border-t p-4">
 					<Button
 						variant="outline"
 						disabled={loading}
+						focusableWhenDisabled
 						onClick={() => onFilter({ ...filter, limit: Math.min(1000, filter.limit + 50) })}
 					>
 						Load more
@@ -542,7 +531,7 @@ function Results({ kind, repo, data, filter, busy, onFilter, onRetry, onChannel,
 				</div>
 			)}
 			{data.value.items.length === 1000 && (
-				<p className="p-4 text-center text-xs text-muted-foreground">
+				<p className="p-4 text-center text-xs">
 					Showing the first 1,000 results. Search to narrow the list.
 				</p>
 			)}
@@ -589,6 +578,7 @@ export function Github(
 	const [search, setSearch] = useLocalAtom(() => filter.search);
 	const [busy, setBusy] = useLocalAtom(() => false);
 	const left = useLayoutLeft();
+	const heading = useRef<HTMLHeadingElement>(null);
 	const repo = useGithub<string | null>({
 		op: "project-repo",
 		project: project.path,
@@ -614,6 +604,15 @@ export function Github(
 		if (target) detail.refresh();
 		else list.refresh();
 	}
+	/** Runs what a control asks for. If that takes the control away, its keyboard goes to the heading. */
+	function leave(run: () => void) {
+		const held = document.activeElement;
+		run();
+		requestAnimationFrame(() => {
+			if (!held?.isConnected) heading.current?.focus();
+		});
+	}
+	const clear = onClearTarget && (() => leave(onClearTarget));
 	async function start(item: GithubItem, text = prompt(item), onCreated?: () => void) {
 		if (!onCreate || busy) return;
 		setBusy(true);
@@ -642,8 +641,8 @@ export function Github(
 	}
 	return (
 		<section className="flex h-full min-h-0 flex-col bg-background">
-			<header className="[--button-touch:0px] flex h-bar shrink-0 items-center gap-3 border-b pr-2 electrobun-webkit-app-region-drag">
-				<div className="flex h-full w-8 shrink-0 items-center justify-center border-r electrobun-webkit-app-region-no-drag">
+			<header className="flex h-bar shrink-0 items-center gap-3 border-b pr-2 electrobun-webkit-app-region-drag">
+				<div className="flex h-full w-bar shrink-0 items-center justify-center border-r electrobun-webkit-app-region-no-drag">
 					<Button
 						variant="ghost"
 						size="icon-sm"
@@ -655,52 +654,52 @@ export function Github(
 						<IconSidebar className="size-4" aria-hidden />
 					</Button>
 				</div>
-				<h1 className="text-sm font-medium">{NAMES[kind]}</h1>
-				<div className="ml-auto flex min-w-0 items-center gap-2 electrobun-webkit-app-region-no-drag">
-					<span className="hidden truncate text-xs text-muted-foreground sm:block">
-						{repo.value}
-					</span>
+				<h1 ref={heading} tabIndex={-1} className="shrink-0 rounded-sm text-sm font-medium">{NAMES[kind]}</h1>
+				<span className="min-w-0 truncate font-mono text-xs">{repo.value}</span>
+				<div className="ml-auto flex electrobun-webkit-app-region-no-drag">
 					<Refresh loading={loading} onClick={refresh} />
 				</div>
 			</header>
-			<div className="shrink-0 border-b px-4 py-3 sm:px-6">
-				<form
-					className="flex gap-2"
-					onSubmit={(event) => {
-						event.preventDefault();
-						setFilter({ ...filter, search: search.trim(), limit: 50 });
-						onClearTarget?.();
-					}}
-				>
-					{target?.status === "item" && <ReturnChip kind={kind} number={target.number} onClear={onClearTarget} />}
-					<Input
-						value={search}
-						onChange={(event) => setSearch(event.target.value)}
-						placeholder={`Search ${NAMES[kind].toLowerCase()}…`}
-						aria-label={`Search ${NAMES[kind].toLowerCase()}`}
-					/>
-					<Button type="submit" variant="outline" size="icon" aria-label="Search GitHub">
-						<IconSearch aria-hidden />
-					</Button>
-				</form>
-			</div>
-			<div className="min-h-0 flex-1 overflow-y-auto" aria-busy={loading}>
-				{target && returnError
-					? <ReturnNotice kind={kind} error={returnError} onClear={onClearTarget} />
-					: (
-						<Results
-							project={selection?.project ?? project.path}
-							kind={kind}
-							repo={repo}
-							data={data}
-							filter={filter}
-							busy={busy || !connected}
-							onFilter={setFilter}
-							onRetry={refresh}
-							onChannel={onCreate && ((item, text) => void start(item, text))}
-							onPast={past}
-						/>
-					)}
+			<div className="min-h-0 flex-1 overflow-y-auto px-4" aria-busy={loading}>
+				<div className="@container mx-auto max-w-240">
+					<form
+						className="flex flex-wrap gap-2 py-3"
+						onSubmit={(event) => {
+							event.preventDefault();
+							setFilter({ ...filter, search: search.trim(), limit: 50 });
+							onClearTarget?.();
+						}}
+					>
+						{target?.status === "item" && <ReturnChip kind={kind} number={target.number} onClear={clear} />}
+						<div className="flex flex-1 basis-56 gap-2">
+							<Input
+								value={search}
+								onChange={(event) => setSearch(event.target.value)}
+								placeholder={`Search ${NAMES[kind].toLowerCase()}…`}
+								aria-label={`Search ${NAMES[kind].toLowerCase()}`}
+							/>
+							<Button type="submit" variant="outline" size="icon" aria-label="Search GitHub">
+								<IconSearch aria-hidden />
+							</Button>
+						</div>
+					</form>
+					{target && returnError
+						? <ReturnNotice kind={kind} error={returnError} onClear={clear} />
+						: (
+							<Results
+								project={selection?.project ?? project.path}
+								kind={kind}
+								repo={repo}
+								data={data}
+								filter={filter}
+								busy={busy || !connected}
+								onFilter={(next) => leave(() => setFilter(next))}
+								onRetry={() => leave(refresh)}
+								onChannel={onCreate && ((item, text) => void start(item, text))}
+								onPast={past}
+							/>
+						)}
+				</div>
 			</div>
 		</section>
 	);

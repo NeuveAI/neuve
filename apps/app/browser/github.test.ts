@@ -1,0 +1,326 @@
+// Why: where the keyboard is after its button changes or goes, and what can be pressed in a narrow pane,
+// are settled by the browser's focus, layout and hit testing.
+import { expect, test } from "bun:test";
+
+import type { GithubItem } from "@ace/channel/protocol";
+
+import { FAILED, onGithub, pull, sent, tell } from "./github";
+import type { Page } from "./page";
+import { describeAce } from "./setup";
+
+/** What the keyboard is on, as a person reads it. */
+const focused = (page: Page) => page.tab.evaluate<string>("document.activeElement === document.body ? 'the page' : document.activeElement.ariaLabel || document.activeElement.textContent.trim()");
+/** Leaves the next case the layout Ace starts with. */
+const forget = (page: Page) => page.tab.evaluate("localStorage.clear()");
+
+describeAce("Ace on GitHub", (use, ace) => {
+	// A button that is replaced, or goes when its work is done, would leave the keyboard on the page.
+	test("a Git action keeps the keyboard while it is asked, refused, underway and done, in the details and the Diff", use(async (page) => {
+		await onGithub(page, { pull: pull() });
+		await page.press("button", "Channel short");
+		await page.press("button", "New tab");
+		await page.press("menuitem", "Diff");
+		await page.find("link", "Pull request #407, open: Stop the retries");
+		for (const [place, rest] of [["the Diff", "Switch to split diff"], ["the details", "Committed: 1 file, 1 addition, 0 deletions"]] as const) {
+			if (place === "the details") {
+				await page.press("button", "Toggle details sidebar");
+				await page.find("button", "Close details sidebar");
+				await page.gone("button", "Merging");
+			}
+			await tell(page, { pull: pull(), changes: {} });
+			ace().play([]);
+			const on = async (name: string) => {
+				const what = (seen: string) => ({ place, name, seen });
+				await page.wait(`${place}: the keyboard on ${name}`, async () => (await focused(page)) === name).catch(async () => expect(what(await focused(page))).toEqual(what(name)));
+			};
+			const go = (name: string) =>
+				page.wait(`${name} in ${place}`, () => page.tab.evaluate<boolean>(`(() => { const found = [...document.querySelectorAll("${place === "the Diff" ? "header" : "[aria-label='Channel details']"} button")].find((each) => (each.ariaLabel || each.textContent.trim()) === ${JSON.stringify(name)}); found?.focus({ focusVisible: true }); return document.activeElement === found; })()`));
+
+			// Refused: it is offered again.
+			await page.tab.evaluate("window.__refuse = true");
+			await go("Merge PR");
+			await page.key("Space");
+			await page.text("Could not invoke agent");
+			await on("Merge PR");
+			await page.tab.evaluate("window.__refuse = false");
+
+			// From the menu, whose button goes, to the end of the agent's run.
+			const before = await sent(page, "ask");
+			await go("Merge PR options");
+			await page.key("Space");
+			await page.focuses("menuitem", "Close PR");
+			await page.key("Space");
+			await on("Closing PR");
+			expect(await page.tab.evaluate<boolean>("getComputedStyle(document.activeElement.lastElementChild).color === getComputedStyle(document.body).color")).toBe(true);
+			await page.key("Space");
+			expect(await sent(page, "ask")).toBe(before + 1);
+			await page.wait("the agent's reply", async () => {
+				ace().reply(`${place} `);
+				await Bun.sleep(200);
+				return page.tab.evaluate<boolean>(`document.body.textContent.includes('${place} ${place}')`);
+			});
+			await tell(page, { pull: pull({ state: "closed" }) });
+			ace().reply(null);
+			await page.gone("button", "Closing PR");
+			await on(rest);
+			await page.key("Tab", 8);
+			expect(await focused(page)).not.toBe("the page");
+
+			// The Diff draws its header again for each list of files, and has none once there are no files.
+			if (place === "the Diff") {
+				ace().play([]);
+				await tell(page, { pull: pull() });
+				await go("Merge PR");
+				await page.key("Space");
+				await on("Merging");
+				await tell(page, { changes: { files: [{ file: "other.ts", version: "1", adds: 1, dels: 0, binary: false, state: "committed" }] } });
+				await page.text("other.ts");
+				await on("Merging");
+				await tell(page, { pull: pull({ state: "merged" }), changes: { files: [] } });
+				await on("No file changes");
+				ace().reply(null);
+			}
+		}
+	}));
+
+	// Its buttons can be wider than a narrow pane, whose edge hides what it can't hold.
+	test("every Git action can be pressed in the narrowest failed checks notice, Diff and details, by mouse and by finger", use(async (page) => {
+		await onGithub(page, { pull: pull({ checks: [FAILED] }) });
+		await page.press("button", "Channel other");
+		/** The buttons, and the notice's first link, that something covers or an edge hides at either end. */
+		const cut = (within: string) =>
+			page.tab.evaluate<string[]>(`[...document.querySelectorAll(${JSON.stringify(within)})].filter((each) => each.checkVisibility() && !each.closest("[inert]")).flatMap((each) =>
+				[...each.querySelectorAll("button, a[href$='/checks']")].filter((control) => {
+					const { left, right, top, bottom } = control.getBoundingClientRect();
+					return [left + 3, right - 3].some((x) => !control.contains(document.elementFromPoint(x, (top + bottom) / 2)));
+				}).map((control) => control.ariaLabel || control.textContent))`);
+		await page.size(700, 320);
+		ace().play([]);
+		await page.press("button", "Fix");
+		await page.find("button", "Fixing checks");
+		const notice = "[role=status]:has([data-git-action])";
+		await page.find("button", "Dismiss failed checks");
+		expect(await cut(notice)).toEqual([]);
+		ace().reply(null);
+
+		await tell(page, { pull: null, changes: { behind: 12, ahead: 3, files: [{ file: "worker.ts", version: "1", adds: 1, dels: 0, binary: false, state: "uncommitted" }] } });
+		await page.size(700, 1280);
+		await page.press("button", "New tab");
+		await page.press("menuitem", "Diff");
+		await page.find("button", "Create PR options");
+		const header = "section > header:has([data-git-action])";
+		for (const [width, height] of [[700, 700], [360, 320], [320, 700]] as const) {
+			await page.size(height, width);
+			await page.rest();
+			expect({ width, cut: await cut(header) }).toEqual({ width, cut: [] });
+		}
+		await page.touch();
+		for (const [width, height] of [[844, 220], [360, 320], [320, 700]] as const) {
+			await page.size(height, width);
+			await page.rest();
+			expect({ width, cut: await cut(header), missed: await page.missed(header) }).toEqual({ width, cut: [], missed: [] });
+			await page.tap(await page.find("button", "Toggle details sidebar"));
+			await page.rest();
+			expect({ width, missed: await page.missed(".layout\\:right") }).toEqual({ width, missed: [] });
+			await page.tap(await page.find("button", "Close details sidebar"));
+			await page.rest();
+		}
+		await tell(page, { pull: pull({ checks: [FAILED] }) });
+		await page.size(700, 1280);
+		await page.rest();
+		await page.tap(await page.find("tab", "other"));
+		for (const [width, height] of [[844, 220], [360, 320], [320, 700]] as const) {
+			await page.size(height, width);
+			await page.find("button", "Fix");
+			await page.rest();
+			expect({ width, cut: await cut(notice), missed: await page.missed(notice) }).toEqual({ width, cut: [], missed: [] });
+		}
+		await forget(page);
+	}));
+
+	// Enter goes on where the keyboard went: in the message box, it would send what is written there.
+	test("a failed checks notice that goes gives the keyboard to the chat, where Enter sends nothing and Tab goes on to the message box", use(async (page) => {
+		await onGithub(page, { pull: pull({ checks: [FAILED] }) });
+		await page.press("button", "Channel short");
+		await page.press("textbox", "Message");
+		await page.type("not yet");
+		const chat = () => page.wait("the keyboard on the chat", () => page.tab.evaluate<boolean>("document.activeElement.matches('[data-slot=scroll-view]')"));
+		const focus = (name: string) => page.wait(name, () => page.tab.evaluate<boolean>(`(() => { const found = [...document.querySelectorAll("[role=status]:has([data-git-action]) :is(a, button)")].find((each) => (each.ariaLabel || each.textContent) === "${name}"); found?.focus(); return !!found; })()`));
+		for (const go of [() => tell(page, { pull: pull() }), () => page.hold("Enter", 0, 3000)]) {
+			await tell(page, { pull: pull({ checks: [FAILED] }) });
+			await focus("Dismiss failed checks");
+			await go();
+			await chat();
+			await page.hold("Enter", 0, 1);
+			await page.key("ArrowDown");
+			await page.rest();
+			await chat();
+			expect(await sent(page, "ask")).toBe(0);
+			// WebKit types at a caret left in the message box, wherever the keyboard is.
+			expect(await page.tab.evaluate<boolean>("!!getSelection().anchorNode?.parentElement?.closest('[contenteditable]')")).toBe(false);
+			await page.key("Tab");
+			await page.focuses("button", "Bold");
+			// Kept, it would let a press on the chat take the keyboard.
+			expect(await page.tab.evaluate<number>("document.querySelectorAll('[data-slot=scroll-view][tabindex]').length")).toBe(0);
+			await page.key("Tab", 8);
+			await page.wait("the keyboard on a message", () => page.tab.evaluate<boolean>("document.activeElement.matches('[data-row]')"));
+			expect(await page.tab.evaluate<string>(`document.querySelector("[contenteditable]").textContent`)).toEndWith("not yet");
+		}
+		await forget(page);
+	}));
+
+	// The keyboard stays on a button that asked, so a key held there presses it again each time it is offered again.
+	test("an Enter that is held asks once, whether it is refused or its run ends at once, and chooses nothing in the menu it opens", use(async (page) => {
+		await onGithub(page, { pull: pull(), items: [item(407, "CI")] });
+		const focus = (name: string, within = "section") => page.wait(name, () => page.tab.evaluate<boolean>(`(() => { const found = [...document.querySelectorAll("${within} button")].find((each) => (each.ariaLabel || each.textContent.trim()) === "${name}"); found?.focus(); return !!found && document.activeElement === found && found.ariaDisabled !== "true"; })()`));
+		const once = async (name: string, op: string, within?: string) => {
+			await focus(name, within);
+			const before = await sent(page, op);
+			await page.hold("Enter", 0, 1500);
+			await page.rest();
+			expect({ name, sent: await sent(page, op) - before }).toEqual({ name, sent: 1 });
+		};
+		await page.press("link", "PRs");
+		await page.find("button", "Open in a channel");
+		await once("Refresh from GitHub", "github-list");
+		await page.tab.evaluate("window.__refuse = true");
+		for (const name of ["Review with Neuve", "Open in a channel"]) await once(name, "create");
+
+		await page.press("link", "Channels");
+		await page.press("button", "Channel short");
+		await page.press("button", "Toggle details sidebar");
+		await page.find("button", "Close details sidebar");
+		const details = "[aria-label='Channel details']";
+		await once("Merge PR", "ask", details);
+		await page.tab.evaluate("window.__refuse = false");
+
+		const before = await sent(page, "ask");
+		await focus("Merge PR options", details);
+		await page.hold("Enter", 0, 1500);
+		await page.focuses("menuitem", "Close PR");
+		expect(await sent(page, "ask")).toBe(before);
+		ace().play([]);
+		await page.key("Enter");
+		await page.find("button", "Closing PR");
+		expect(await sent(page, "ask")).toBe(before + 1);
+		ace().reply(null);
+		await tell(page, { pull: pull({ state: "closed" }) });
+		await page.gone("button", "Closing PR");
+
+		ace().play(Array.from({ length: 60 }, () => ({ text: "Done" })));
+		await tell(page, { pull: pull({ sha: "b".repeat(40) }) });
+		await once("Update PR", "ask", details);
+		ace().play([]);
+		await forget(page);
+	}));
+
+	const item = (number: number, title: string, labels: string[] = []): GithubItem => {
+		const { checks: _, sha: __, ...item } = pull({ number, title, url: `https://github.com/made-up/project/pull/${number}` });
+		return { ...item, labels: labels.map((name) => ({ name, color: "0f5a37" })) };
+	};
+	const reviews = [{ reference: "01KDP5Z0000000000000000000", url: "http://127.0.0.1:1/review/1", head: "a".repeat(40) }];
+	/** Opens the pull requests as a review's link back to #407 does. */
+	const back = async (page: Page) => {
+		await page.tab.navigate(`${new URL(ace().url).origin}/?project=${encodeURIComponent(ace().project)}&repo=made-up/project&pull=407#prs`);
+		await page.find("button", "Clear the filter and show all pull requests");
+	};
+
+	// The sidebar takes its width from the list, so the window's width says nothing about the row's room.
+	test("a pull request's row fits its list, by mouse beside the sidebar and by finger on a phone", use(async (page) => {
+		await onGithub(page, { pull: null, items: [item(407, "CI"), item(399, "Match Windows drive letters in every rule for a folder", ["a label", "another label", "a label with a name too long for the row of a phone"])], reviews });
+		await page.press("link", "PRs");
+		await page.find("button", "Neuve review history");
+		/** The words the first row's buttons show, and whether they are on a line under its text. */
+		const row = async () => {
+			await page.rest();
+			return page.tab.evaluate(`(() => {
+				const buttons = ["Review with Neuve", "Open in a channel"].map((name) => document.querySelector(\`section li [aria-label="\${name}"]\`));
+				const title = document.querySelector("section li a").getBoundingClientRect();
+				return { words: buttons.map((each) => each.innerText.replace(/\\s+/g, " ").trim()), under: buttons[0].getBoundingClientRect().top >= title.bottom };
+			})()`);
+		};
+		const all = ["Review with Neuve", "Open in a channel"];
+		await page.size(700, 700);
+		expect(await row()).toEqual({ words: ["Review", ""], under: true });
+		await page.size(700, 1000);
+		expect(await row()).toEqual({ words: all, under: true });
+		await page.size(700, 1280);
+		expect(await row()).toEqual({ words: all, under: false });
+		/** Whether the first row's buttons are seen, once they have faded in or out. */
+		const seen = async (yes: boolean) => page.wait(`the row's buttons ${yes ? "seen" : "gone"}`, () => page.tab.evaluate<boolean>(`getComputedStyle(document.querySelector("section li [aria-label='Open in a channel']").parentElement).opacity === "${yes ? 1 : 0}"`));
+		await page.tab.evaluate("document.activeElement.blur()");
+		await page.moveTo(1, 1);
+		await seen(false);
+		await page.hover("button", "Neuve review history");
+		await seen(true);
+		await page.moveTo(1, 1);
+		await seen(false);
+		await page.tab.evaluate("document.querySelector('section li a').focus()");
+		await page.key("Tab");
+		await page.focuses("button", "Review with Neuve");
+		await seen(true);
+
+		await page.touch();
+		for (const chip of [false, true]) {
+			if (chip) await back(page);
+			for (const [width, text] of [[1280, 16], [320, 16], [320, 20]] as const) {
+				await page.size(700, width);
+				await page.tab.evaluate(`(document.documentElement.style.fontSize = "${text}px", 1)`);
+				expect(await row()).toEqual({ words: width === 320 ? ["Review", ""] : all, under: true });
+				const sideways = await page.tab.evaluate<number>("(() => { const list = document.querySelector('section ul').closest('[aria-busy]'); return list.scrollWidth - list.clientWidth; })()");
+				expect({ chip, width, text, sideways, missed: await page.missed("section") }).toEqual({ chip, width, text, sideways: 0, missed: [] });
+			}
+		}
+		await forget(page);
+	}));
+
+	// A control that waits, or goes once it is pressed, would leave the keyboard on the page.
+	test("the keyboard stays on what waits, and moves to the page's heading from what goes", use(async (page) => {
+		await onGithub(page, { pull: null, items: Array.from({ length: 101 }, (_, index) => item(407 - index, `Change ${index}`)) });
+		await back(page);
+		const ask = async (name: string) => {
+			await page.find("button", name);
+			await page.tab.evaluate(`[...document.querySelectorAll("section button")].find((each) => (each.ariaLabel || each.textContent.trim()) === ${JSON.stringify(name)}).focus()`);
+			await page.key("Space");
+		};
+		const go = async (name: string) => {
+			await ask(name);
+			await page.gone("button", name);
+			await page.rest();
+			expect({ name, on: await focused(page) }).toEqual({ name, on: "Pull requests" });
+		};
+		const waits = async (name: string) => {
+			await ask(name);
+			const waiting = () => page.tab.evaluate<boolean>(`[...document.querySelectorAll("section button:is(:disabled, [aria-disabled=true])")].some((each) => (each.ariaLabel || each.textContent.trim()) === ${JSON.stringify(name)})`);
+			await page.wait(`${name} to wait`, waiting);
+			await page.wait(`${name} again`, async () => !await waiting());
+			expect({ name, on: await focused(page) }).toEqual({ name, on: name });
+		};
+		await go("Clear the filter and show all pull requests");
+		await page.tab.evaluate("window.__late = 500");
+		await waits("Refresh from GitHub");
+		await go("Load more");
+		await page.text("Change 50");
+		// Saved from then on, the longer list shows at once, and the button for the rest waits under it.
+		await page.press("button", "Closed");
+		await page.press("button", "Open");
+		await page.wait("the list as it starts", async () => await page.count("Change 50") === 0);
+		await page.tab.send("Page.reload");
+		await go("Clear the filter and show all pull requests");
+		await page.text("Change 49");
+		await page.tab.evaluate("window.__late = 500");
+		await waits("Load more");
+		await page.tab.evaluate("document.querySelector('section input').scrollIntoView()");
+		await page.tab.evaluate("window.__refuse = true");
+		await page.press("textbox", "Search pull requests");
+		await page.tab.send("Input.insertText", { text: "away" });
+		await page.press("button", "Search GitHub");
+		await page.text("GitHub is away");
+		await page.tab.evaluate("window.__refuse = false");
+		await go("Try again");
+		await page.find("button", "Open in a channel");
+		await page.tab.evaluate("window.__refuse = true");
+		await waits("Open in a channel");
+		await forget(page);
+	}));
+});

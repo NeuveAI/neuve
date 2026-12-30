@@ -15,29 +15,24 @@ import {
 	IconFileDiff,
 	IconGlobe,
 	IconIssue,
-	IconMerge,
 	IconPullRequest,
-	IconPullRequestClosed,
 	IconX,
 } from "../../icons";
 import { reviewPath, useReviewOpen } from "../../lib/review-link";
 import { cn } from "../../lib/utils";
 import { Button } from "../../ui/button";
-import { SplitButton } from "../../ui/split-button";
 import { type Check, CHECK_ICONS, checkSummary, sortChecks } from "../checks/checks";
-import { CreatePrMenu } from "../create-pr-menu";
-import { type GitAction, GitActionButton } from "../git-action";
-import { Spinner } from "../../ui/spinner";
+import { type GitAction, GitActionButton, useGitKeyboard } from "../git-action";
+import { PullIcon, pullName, type PullState } from "../pull-state";
 import { AGENT_STATE_ICONS, SUBAGENT_STATE_ICONS } from "../agents/agents";
 import { LaneGlyph, REVIEW_LANE_COLORS } from "../requests/review";
 
-type DetailsPullState = "open" | "draft" | "closed" | "merged";
 type DetailsCheck = Check;
 type DetailsPull = {
 	number: number;
 	title: string;
 	url: string;
-	state: DetailsPullState;
+	state: PullState;
 	checks: DetailsCheck[];
 };
 export type DetailsSubagent = {
@@ -86,12 +81,9 @@ type SessionDetailsViewProps = {
 	facts?: DetailsFact[];
 	/** A line under the facts, such as what the channel depends on. */
 	note?: string;
-	/** Whether a pull request is being opened for the branch. */
-	creatingPr?: boolean;
 	onDiff?: () => void;
-	/** Offered in place of "No pull request" while one could be opened. */
-	onCreatePr?: () => void;
-	onCreateDraftPr?: () => void;
+	/** Opens a pull request; it takes the place of "No pull request" while one could be opened. */
+	create?: GitAction;
 	/** Rows after the pull request, each offered only while it can be taken. */
 	actions?: GitAction[];
 	onClose: () => void;
@@ -102,13 +94,6 @@ const ROW =
 	"-mx-2 flex min-w-0 items-center gap-2 rounded-md px-2 py-1 text-left text-xs text-foreground -outline-offset-2 transition-colors";
 const ACTIVE = "touch:min-h-touch hover:bg-muted/60 focus-visible:bg-muted/60";
 const GLYPH = "size-4 shrink-0";
-
-export const PULL_ICONS: Record<DetailsPullState, [Icon, string]> = {
-	open: [IconPullRequest, "text-success"],
-	draft: [IconPullRequest, "text-muted-foreground"],
-	closed: [IconPullRequestClosed, "text-destructive"],
-	merged: [IconMerge, "text-merged"],
-};
 
 const LINK_ICONS: Record<DetailsLink["kind"], Icon> = {
 	issue: IconIssue,
@@ -276,37 +261,6 @@ function Checks({ checks, summary: [Icon, color, label] }: {
 	);
 }
 
-function CreatePr({ creating, onCreate, onDraft }: {
-	creating: boolean;
-	onCreate?: () => void;
-	onDraft?: () => void;
-}) {
-	return (
-		<SplitButton
-			type="button"
-			variant="ghost"
-			size="sm"
-			className="-mx-2 w-[calc(100%+1rem)]"
-			primaryClassName="min-w-0 flex-1 justify-start gap-2 px-2 font-normal"
-			triggerClassName="text-muted-foreground"
-			contentClassName="inline-[max-content]"
-			disabled={creating || !onCreate}
-			onClick={onCreate}
-			menu={<CreatePrMenu onCreateDraftPr={onDraft} />}
-			menuLabel="Create PR options"
-		>
-			{creating
-				? (
-					<span className="grid size-4 shrink-0 place-items-center text-muted-foreground">
-						<Spinner />
-					</span>
-				)
-				: <IconPullRequest className={cn(GLYPH, "text-success")} aria-hidden />}
-			<span className="min-w-0 truncate">{creating ? "Creating PR" : "Create PR"}</span>
-		</SplitButton>
-	);
-}
-
 /** Clamped to four lines, with Show more only while the text doesn't fit. */
 function Summary({ text }: { text: string }) {
 	const [open, setOpen] = useLocalAtom(() => false);
@@ -348,7 +302,6 @@ function Summary({ text }: { text: string }) {
 
 /** A pull request and its checks; under its plan's title, by its number alone. */
 function Pull({ pull, titled = true }: { pull: DetailsPull; titled?: boolean }) {
-	const [Icon, color] = PULL_ICONS[pull.state];
 	const failed = pull.checks.some((check) => check.state === "failed");
 	// A closed pull request's checks are history; only live ones say anything about the branch.
 	const summary = pull.state === "open" || pull.state === "draft"
@@ -356,11 +309,8 @@ function Pull({ pull, titled = true }: { pull: DetailsPull; titled?: boolean }) 
 		: undefined;
 	return (
 		<>
-			<External
-				href={pull.url}
-				label={`Pull request #${pull.number}, ${pull.state}${titled ? `: ${pull.title}` : ""}`}
-			>
-				<Icon className={cn(GLYPH, color)} aria-hidden />
+			<External href={pull.url} label={pullName({ ...pull, title: titled ? pull.title : undefined })}>
+				<PullIcon state={pull.state} />
 				{titled && <span className="min-w-0 truncate">{pull.title}</span>}
 				<span className={cn("shrink-0 tabular-nums", titled && "text-muted-foreground")}>#{pull.number}</span>
 			</External>
@@ -439,16 +389,15 @@ export function SessionDetailsView(
 		links,
 		facts,
 		note,
-		creatingPr = false,
 		onDiff,
-		onCreatePr,
-		onCreateDraftPr,
-		actions,
+		create,
+		actions = [],
 		onClose,
 	}: SessionDetailsViewProps,
 ) {
 	const [all, setAll] = useLocalAtom(() => false);
 	const shown = all ? links : links?.slice(0, LINKS);
+	const keyboard = useGitKeyboard<HTMLElement>();
 	return (
 		<aside
 			aria-label="Channel details"
@@ -471,7 +420,7 @@ export function SessionDetailsView(
 			</section>
 
 			{(changes || branch || pull !== undefined) && (
-				<section className="flex min-w-0 flex-col gap-1 border-t pt-3">
+				<section {...keyboard} className="flex min-w-0 flex-col gap-1 border-t pt-3">
 					{changes?.map((value) => (
 						<Changes key={value.group || ""} changes={value} onDiff={onDiff} />
 					))}
@@ -482,18 +431,15 @@ export function SessionDetailsView(
 						</div>
 					)}
 					{pull && <Pull pull={pull} />}
-					{(creatingPr || onCreatePr) && (
-						<CreatePr creating={creatingPr} onCreate={onCreatePr} onDraft={onCreateDraftPr} />
-					)}
-					{pull === null && !creatingPr && !onCreatePr && (
+					{pull === null && !create && (
 						<div className={cn(ROW, "text-muted-foreground")}>
 							<IconPullRequest className={GLYPH} aria-hidden />
 							<span className="min-w-0 truncate">No pull request</span>
 						</div>
 					)}
-					{actions?.map((action) => (
+					{(create ? [create, ...actions] : actions).map((action) => (
 						<GitActionButton
-							key={action.label}
+							key={action.id}
 							action={action}
 							variant="ghost"
 							className="-mx-2 w-[calc(100%+1rem)]"

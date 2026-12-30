@@ -116,6 +116,8 @@ describeAce("A terminal's code, loaded with the first terminal tab", (use, ace) 
 		await openTerminal(page);
 		await page.find("button", "Reload");
 		expect(await page.tab.evaluate<string>(`document.querySelector("[role=tabpanel]:not([inert])").textContent`)).toBe("Terminal couldn't load. Reload");
+		await page.touch();
+		expect(await page.missed("[role=tabpanel]:not([inert])")).toEqual([]);
 		await page.press("tab", "short");
 		await page.press("textbox", "Message");
 		await page.key("End");
@@ -126,6 +128,78 @@ describeAce("A terminal's code, loaded with the first terminal tab", (use, ace) 
 		await ready(page);
 		await run(page, "echo back-$((40+2))", "back-42");
 		expect(await written(page)).toEndWith("keep this too");
+		await closeTerminals(page, "Terminal 2", "Terminal");
+	}));
+
+	// The dialog gives the keyboard back to the shell, which would run the last line, and what is typed after it.
+	test("Enter held on Paste pastes, and is not pressed in the shell too", use(async (page) => {
+		await openTerminal(page);
+		await ready(page);
+		// While a command reads, the shell asks for no bracketed paste, so several lines ask first.
+		await page.type("cat");
+		await page.key("Enter");
+		await page.rest();
+		await page.tab.evaluate(`(() => {
+			const clipboardData = new DataTransfer();
+			clipboardData.setData("text/plain", "first\\nlast");
+			document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+		})()`);
+		await page.wait("Paste", () => page.tab.evaluate<boolean>(`(() => { const found = [...document.querySelectorAll("[role=dialog] button")].find((each) => each.textContent === "Paste"); found?.focus(); return !!found; })()`));
+		await page.hold("Enter", 0, 500);
+		await page.focuses("textbox", "Terminal input");
+		await page.rest();
+		const rows = () => page.tab.evaluate<string>(`[...document.querySelectorAll(".xterm-rows > *")].map((each) => each.textContent.trim()).join("\\n").trim()`);
+		expect((await rows()).split("last")).toHaveLength(2);
+		// A key pressed in the shell repeats there as ever, whatever else is pressed meanwhile.
+		const key = (type: string, more: object) => page.tab.send("Input.dispatchKeyEvent", { type, ...more });
+		const x = { code: "KeyX", key: "x", text: "x", windowsVirtualKeyCode: 88 }, shift = { code: "ShiftLeft", key: "Shift", windowsVirtualKeyCode: 16 };
+		await key("keyDown", x);
+		await key("rawKeyDown", shift);
+		await key("keyDown", { ...x, autoRepeat: true });
+		await key("keyUp", shift);
+		await key("keyDown", { ...x, autoRepeat: true });
+		await key("keyUp", x);
+		await page.wait("each x", async () => (await rows()).endsWith("xxx"));
+		await page.hold("Enter", 0, 500);
+		await page.wait("the shell to have the last line", async () => (await rows()).split("last").length === 3);
+		await closeTerminals(page, "Terminal");
+	}));
+
+	// Whoever can't see the terminal's corner hears it, and an error is not told by its color alone.
+	test("what became of the shell is a status, whole however narrow the tab, and an exited one restarts by a tap and a key", use(async (page) => {
+		const status = () => page.tab.evaluate<{ says: string; red: boolean; cut: boolean } | undefined>(`(() => {
+			const [at] = [...document.querySelectorAll("[role=tabpanel]:not([inert]) [role=status]")], says = at?.firstElementChild;
+			if (!says) return;
+			const { left, right } = says.getBoundingClientRect();
+			return { says: at.textContent, red: getComputedStyle(says).color !== getComputedStyle(says.closest("[role=tabpanel] > *")).color, cut: says.scrollWidth > says.clientWidth || left < 0 || right > innerWidth };
+		})()`);
+		const says = (words: string, red: boolean) =>
+			page.wait(words, async () => (await status())?.says === words).then(async () => expect(await status()).toEqual({ says: words, red, cut: false }));
+		const REFUSED = "The shell /made/up/fish could not be started: no such file or directory";
+		await page.tab.evaluate(`(() => {
+			const { send } = WebSocket.prototype;
+			window.__refuse = ${JSON.stringify(REFUSED)};
+			WebSocket.prototype.send = function (data) {
+				const { id, op } = JSON.parse(data);
+				if (op !== "terminal" || !window.__refuse) return send.call(this, data);
+				setTimeout(() => this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ id, ok: false, error: window.__refuse }) })));
+			};
+		})()`);
+		await openTerminal(page);
+		await page.size(700, 320);
+		await says(REFUSED, true);
+		await page.size(700, 1280);
+		await page.tab.evaluate("window.__refuse = undefined");
+		await openTerminal(page);
+		await ready(page);
+		await page.type("exit 3");
+		await page.key("Enter");
+		await says("Exited with code 3. Press any key to restart.", false);
+		await page.touch();
+		await page.tap(await page.find("textbox", "Terminal input"));
+		await page.type("a");
+		await page.wait("another shell", async () => !await status());
+		await run(page, "echo again-$((40+2))", "again-42");
 		await closeTerminals(page, "Terminal 2", "Terminal");
 	}));
 });

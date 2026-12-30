@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { EDITED } from "./ace";
 import { makeCanvas } from "./canvas";
 import type { Page } from "./page";
+import { onPlan } from "./plan";
 import { describeAce } from "./setup";
 
 const HEIGHT = 800;
@@ -92,18 +93,6 @@ const misfit = (page: Page) =>
 			...cards.flatMap((card) => off(card, natural(card))),
 			...off(plan.closest("[style*='content-visibility']"), natural(plan)),
 		];
-	})()`);
-
-/** Writes a draft plan at the step that edited a file, as an agent's planning tool does. */
-const plan = (page: Page) =>
-	page.tab.evaluate(`(() => {
-		const dispatch = WebSocket.prototype.dispatchEvent;
-		WebSocket.prototype.dispatchEvent = function (event) {
-			const { id, event: { kind, chat } = {} } = event.type === "message" ? JSON.parse(event.data) : {};
-			const done = dispatch.call(this, event);
-			if (kind === "live") dispatch.call(this, new MessageEvent("message", { data: JSON.stringify({ id, event: { kind: "plans", chat, plans: [{ id: "plan", hash: "a".repeat(64), title: "Stop the retries", call: "${EDITED[0]}", state: "draft", written: Date.now() }] } }) }));
-			return done;
-		};
 	})()`);
 
 /** Shows this person a plan's agents, an implementer for each of `parts` and a reviewer the first one wrote `text` to: Ace opens the work log behind the chat. */
@@ -328,7 +317,7 @@ describeAce("Ace's buttons", (use, ace) => {
 
 	// The chat places its rows by these heights, so a card worked out for a mouse cuts off what a finger needs.
 	test.each([["", false], [" while no chat shows", true]] as const)("cards are as tall as what they hold once a finger replaces the mouse%s", (_, away) => use(async (page) => {
-		await plan(page);
+		await onPlan(page);
 		await page.press("button", "Channel other");
 		await page.find("button", "Approve and implement");
 		await page.size(4000);

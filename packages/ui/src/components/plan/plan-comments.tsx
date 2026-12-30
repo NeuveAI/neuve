@@ -4,6 +4,8 @@ import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef } fr
 
 import { useLocalAtom } from "../../hooks/use-local-atom";
 import { IconMessage } from "../../icons";
+import { leaving } from "../../lib/leaving";
+import { pressOnce } from "../../lib/press-once";
 import { cn } from "../../lib/utils";
 import { Button } from "../../ui/button";
 import { motion } from "../../ui/popup";
@@ -54,9 +56,6 @@ export function keptCount(list: PlanCommentView[]) {
 }
 
 const LINES = /^(\d+)-(\d+)$/;
-
-/** The composer's `scroll-my-3.5`, kept clear above and below it in the pane. */
-const SCROLL_MARGIN = 14;
 
 /** The plan file's lines a rendered block came from, as the plan view marks them. */
 function blockLines(element: Element): [number, number] | undefined {
@@ -310,11 +309,16 @@ function scrollerOf(element: HTMLElement) {
 	return parent;
 }
 
-/** A text box with its two actions, as the comment composer and a reply or edit in a card. */
+/**
+ * A text box with its two actions, as the comment composer and a reply or edit in a card. The box grows
+ * with the words up to what leaves its actions in the pane, which is its size container, and scrolls past that.
+ */
 export function CommentComposer(
-	{ action, initial = "", onCancel, onSubmit, popover }: {
+	{ action, initial = "", returnFocus, onCancel, onSubmit, popover }: {
 		action: string;
 		initial?: string;
+		/** What takes the keyboard when the composer goes. */
+		returnFocus: () => void;
 		onCancel: () => void;
 		onSubmit: (text: string) => Promise<void>;
 		/** Drawn as its own surface under a passage, rather than inside a card. */
@@ -331,23 +335,12 @@ export function CommentComposer(
 	useLayoutEffect(() => {
 		if (closing) afterExit(root.current, onCancel);
 	}, [closing]);
-	// The box grows with the words up to what leaves its actions in the pane, scrolls past that,
-	// and the whole composer stays in view as the words or the pane change.
-	let fit = () => {
-		let box = field.current!;
+	// The whole composer stays in view as it, the pane or the tab around the pane changes size.
+	useEffect(() => {
 		let element = root.current!;
 		let pane = scrollerOf(element);
-		box.style.height = "auto";
-		let room = pane ? pane.clientHeight - (element.offsetHeight - box.offsetHeight) - 2 * SCROLL_MARGIN : Infinity;
-		box.style.height = `${Math.min(box.scrollHeight, room)}px`;
-		element.scrollIntoView({ block: "nearest" });
-	};
-	useLayoutEffect(fit, [text]);
-	useEffect(() => {
-		let pane = scrollerOf(root.current!);
-		if (!pane) return;
-		let observer = new ResizeObserver(() => fit());
-		observer.observe(pane);
+		let observer = new ResizeObserver(() => element.scrollIntoView({ block: "nearest" }));
+		for (let each of [element, pane, pane?.parentElement]) if (each) observer.observe(each);
 		return () => observer.disconnect();
 	}, []);
 	let empty = !text.trim();
@@ -364,7 +357,7 @@ export function CommentComposer(
 	}
 	return (
 		<div
-			ref={root}
+			ref={leaving(returnFocus, root)}
 			data-plan-comment=""
 			data-slot={popover ? "popover-content" : undefined}
 			data-open={popover && !closing ? "" : undefined}
@@ -380,16 +373,18 @@ export function CommentComposer(
 				value={text}
 				rows={2}
 				aria-label={action}
-				className="min-h-10 touch:min-h-touch w-full resize-none bg-transparent px-1 pt-0.5 pb-2 text-ui text-foreground outline-none placeholder:text-muted-foreground"
+				className="field-sizing-content max-h-[min(15rem,50cqh)] min-h-12.5 w-full resize-none bg-transparent px-1 pt-0.5 pb-2 text-ui wrap-anywhere text-foreground outline-none"
 				onChange={(event) => setText(event.target.value)}
 				onKeyDown={(event) => {
+					// Escape and Enter are the input method's while it composes a word.
+					if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
 					if (event.key === "Escape") setClosing(true);
 					if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) void submit();
 				}}
 			/>
-			{error && <p role="alert" className="px-1 pb-1.5 text-xs leading-4 text-destructive">{error}</p>}
+			{error && <p role="alert" className="px-1 pb-1.5 text-xs leading-4 wrap-anywhere text-destructive">{error}</p>}
 			<div className="flex items-center justify-end gap-1.5">
-				<Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => setClosing(true)}>Cancel</Button>
+				<Button variant="ghost" size="sm" onClick={() => setClosing(true)}>Cancel</Button>
 				<Button size="sm" aria-disabled={empty || busy || undefined} onClick={() => void submit()}>
 					{action}
 				</Button>
@@ -399,10 +394,11 @@ export function CommentComposer(
 }
 
 function Avatar({ message, agentAvatar }: { message: PlanCommentMessageView; agentAvatar?: string }) {
-	if (message.agent && agentAvatar) return <img src={agentAvatar} alt="" className="size-5 shrink-0 rounded-full" />;
+	if (message.agent && agentAvatar) return <img src={agentAvatar} alt={message.name} className="size-5 shrink-0 rounded-full" />;
 	return (
 		<span
-			aria-hidden
+			role="img"
+			aria-label={message.name}
 			className={cn(
 				"grid size-5 shrink-0 place-items-center rounded-full text-2xs font-semibold",
 				message.agent ? "bg-foreground text-background" : "bg-muted text-(--nv-ink-2)",
@@ -418,9 +414,19 @@ function Avatar({ message, agentAvatar }: { message: PlanCommentMessageView; age
  * Ace draws a surface. A changed passage shows the words the revision took out; an ambiguous one,
  * sitting at its section, shows its quote with a dashed rule.
  */
-export function PlanCommentCard({ comment, actions }: { comment: PlanCommentView; actions: PlanCommentActions }) {
+export function PlanCommentCard(
+	{ comment, actions, returnFocus }: {
+		comment: PlanCommentView;
+		actions: PlanCommentActions;
+		/** What takes the keyboard when the card goes. */
+		returnFocus: () => void;
+	},
+) {
+	let card = useRef<HTMLElement>(null);
+	let toCard = () => card.current?.focus({ preventScroll: true });
 	let [open, setOpen] = useLocalAtom<{ kind: "reply" } | { kind: "edit"; message: string } | undefined>(() => undefined);
 	let [refused, setRefused] = useLocalAtom<string | undefined>(() => undefined);
+	let [removing, setRemoving] = useLocalAtom<string | undefined>(() => undefined);
 	// The channel keeps a comment once anything under it was delivered, so it is not offered then.
 	let removable = (id: string) =>
 		id !== comment.messages[0]!.id || comment.messages.slice(1).every((message) => !message.agent && message.kept);
@@ -429,24 +435,31 @@ export function PlanCommentCard({ comment, actions }: { comment: PlanCommentView
 	let out = placement.kind === "changed" ? changeOf(placement.removed, placement.added).out : "";
 	let first = comment.messages[0]!.id;
 	let last = comment.messages.at(-1)!;
-	// The last message's Edit and Remove share the row with Reply.
+	// The last message's Edit and Remove share the row with Reply; keyed, so that the message before brings its own.
 	let changes = (message: PlanCommentMessageView, className?: string) =>
 		message.kept && message.mine && !open && (actions.edit || actions.remove) && (
-			<div className={cn("flex gap-1", className)}>
+			<div key={message.id} className={cn("flex gap-1", className)}>
 				{actions.edit && (
-					<Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => setOpen({ kind: "edit", message: message.id })}>
+					<Button ref={leaving(toCard)} variant="ghost" size="sm" onClick={() => setOpen({ kind: "edit", message: message.id })}>
 						Edit
 					</Button>
 				)}
 				{actions.remove && removable(message.id) && (
 					<Button
+						ref={leaving(toCard)}
 						variant="ghost"
 						size="sm"
-						className="text-muted-foreground"
+						disabled={removing === message.id}
+						focusableWhenDisabled
+						onKeyDown={pressOnce}
 						onClick={() => {
 							setRefused(undefined);
+							setRemoving(message.id);
 							actions.remove?.(comment.id, message.id === first ? undefined : message.id)
-								.catch((cause: Error) => setRefused(cause.message));
+								.catch((cause: Error) => {
+									setRefused(cause.message);
+									setRemoving(undefined);
+								});
 						}}
 					>
 						Remove
@@ -457,13 +470,15 @@ export function PlanCommentCard({ comment, actions }: { comment: PlanCommentView
 	let lastChanges = changes(last);
 	return (
 		<article
+			ref={leaving(returnFocus, card)}
+			tabIndex={-1}
 			data-plan-comment={comment.id}
 			aria-label={`Comment on “${comment.quote}”`}
 			className="timeline-stream-in flex w-[440px] max-w-full scroll-my-3.5 flex-col gap-1.5 overflow-hidden rounded-lg bg-popover px-2.5 py-2 text-popover-foreground shadow-surface"
 		>
-			{out && <s className="text-ui text-muted-foreground">{out}</s>}
+			{out && <s className="text-ui text-(--nv-ink-2)">{out}</s>}
 			{placement.kind === "ambiguous" && (
-				<p className="border-l-2 border-dashed border-border pl-2 text-ui text-muted-foreground">{comment.quote}</p>
+				<p className="border-l-2 border-dashed border-border pl-2 text-ui text-(--nv-ink-2)">{comment.quote}</p>
 			)}
 			{comment.messages.map((message) =>
 				open?.kind === "edit" && open.message === message.id
@@ -472,6 +487,7 @@ export function PlanCommentCard({ comment, actions }: { comment: PlanCommentView
 							key={message.id}
 							action="Save"
 							initial={message.text}
+							returnFocus={toCard}
 							onCancel={() => setOpen(undefined)}
 							onSubmit={async (text) => {
 								await actions.edit?.(comment.id, message.id === first ? undefined : message.id, text);
@@ -492,6 +508,7 @@ export function PlanCommentCard({ comment, actions }: { comment: PlanCommentView
 			{open?.kind === "reply" && (
 				<CommentComposer
 					action="Reply"
+					returnFocus={toCard}
 					onCancel={() => setOpen(undefined)}
 					onSubmit={async (text) => {
 						await actions.reply?.(comment.id, text);
@@ -499,13 +516,13 @@ export function PlanCommentCard({ comment, actions }: { comment: PlanCommentView
 					}}
 				/>
 			)}
-			{refused && <p role="alert" className="pl-7 text-xs leading-4 text-destructive">{refused}</p>}
+			{refused && <p role="alert" className="pl-7 text-xs leading-4 wrap-anywhere text-destructive">{refused}</p>}
 			{(failed || lastChanges || (actions.reply && !open)) && (
-				<div className="flex items-center gap-1 pl-5">
+				<div className="flex flex-wrap items-center gap-1 pl-5">
 					{lastChanges}
-					{failed && <p role="alert" className="min-w-0 flex-1 truncate pl-2 text-xs leading-4 text-muted-foreground">{failed}</p>}
+					{failed && <p role="alert" className="min-w-0 flex-[1_1_8rem] pl-2 text-xs leading-4 wrap-anywhere text-(--nv-ink-2)">{failed}</p>}
 					{actions.reply && !open && (
-						<Button variant="ghost" size="sm" className="ml-auto text-muted-foreground" onClick={() => setOpen({ kind: "reply" })}>
+						<Button ref={leaving(toCard)} variant="ghost" size="sm" className="ml-auto" onClick={() => setOpen({ kind: "reply" })}>
 							Reply
 						</Button>
 					)}

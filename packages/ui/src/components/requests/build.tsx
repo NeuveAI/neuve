@@ -9,7 +9,8 @@ import { cn } from "../../lib/utils";
 import { Button } from "../../ui/button";
 import { AgentLine } from "../agents/agents";
 import { checkSummary } from "../checks/checks";
-import { needPerson, PULL_ICONS } from "../session-details/session-details";
+import { PullIcon, pullName } from "../pull-state";
+import { needPerson } from "../session-details/session-details";
 
 import { buttonRows, ButtonRows, CARD, CARD_HEAD, cardFooterHeight, cardInner, cardWidth, RequestCard, RequestCardBody, RequestCardFooter, RequestCardHead, StatePill, textHeight, textWidth, WrappedText } from "./card";
 import { LaneGlyph, REVIEW_LANE_COLORS, useReviewActions } from "./review";
@@ -103,7 +104,6 @@ export function buildCardHeight(view: BuildCardView, width: number) {
 
 /** The plan's pull request on one line: its state and number, then its checks or conflicts. */
 function PullRow({ pull }: { pull: NonNullable<BuildCardView["pull"]> }) {
-	const [Icon, color] = PULL_ICONS[pull.state];
 	const live = pull.state === "open" || pull.state === "draft";
 	const checks = live ? checkSummary(pull.checks) : undefined;
 	const [Check, tone, label] = checks ?? [];
@@ -113,11 +113,11 @@ function PullRow({ pull }: { pull: NonNullable<BuildCardView["pull"]> }) {
 			target="_blank"
 			rel="noopener noreferrer"
 			title={pull.url}
-			aria-label={`Pull request #${pull.number}, ${pull.state}`}
+			aria-label={pullName({ number: pull.number, state: pull.state })}
 			className="-mx-1 flex min-w-0 items-center gap-2 rounded-md px-1 -outline-offset-2 hover:bg-muted"
 			style={{ blockSize: rowHeight() }}
 		>
-			<Icon className={cn("size-4 shrink-0", color)} aria-hidden />
+			<PullIcon state={pull.state} />
 			<span className="shrink-0 tabular-nums">#{pull.number}</span>
 			<span className="ml-auto flex shrink-0 items-center gap-1.5 text-muted-foreground">
 				{live && pull.conflicts
