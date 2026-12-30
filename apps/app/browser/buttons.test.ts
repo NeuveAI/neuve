@@ -448,7 +448,7 @@ describeAce("Ace's buttons", (use, ace) => {
 		await page.find("button", "Send");
 		await page.rest();
 		const footer = "[class*='composer:footer']";
-		expect(await missed(page, footer)).toEqual([]);
+		expect(await page.missed(footer)).toEqual([]);
 		ace().reply(null);
 		await page.gone("button", "Stop response");
 		await page.tap(await page.find("StaticText", " go"));
@@ -457,7 +457,7 @@ describeAce("Ace's buttons", (use, ace) => {
 		await page.find("button", "Cancel edit");
 		await page.find("button", "Save edit");
 		await page.rest();
-		expect(await missed(page, footer)).toEqual([]);
+		expect(await page.missed(footer)).toEqual([]);
 		await page.tap(await page.find("button", "Cancel edit"));
 		await page.gone("button", "Cancel edit");
 		await forget(page);
