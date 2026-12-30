@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { JsonValue } from "@earendil-works/chord";
 import {
 	type ConversationId,
@@ -5,7 +6,6 @@ import {
 	type SubmissionId,
 	type Tx,
 } from "@earendil-works/pi-durable";
-import { sha256, utf8 } from "./bytes";
 
 /**
  * Each client `requestId` a chat admitted, with a digest of the payload it named. pi returns the
@@ -32,8 +32,9 @@ function canonical(value: JsonValue | Payload): string {
 	return `{${keys.map((key) => `${JSON.stringify(key)}:${canonical(value[key]!)}`).join(",")}}`;
 }
 
-export async function digest(value: Payload): Promise<string> {
-	return sha256(utf8.encode(canonical(value)));
+/** The stored request digest for callers that claim work before yielding. */
+export function digest(value: Payload): string {
+	return createHash("sha256").update(canonical(value)).digest("hex");
 }
 
 /**

@@ -126,7 +126,7 @@ export function checkoutDrafts(refs: ReturnType<typeof laneSnapshots>, isolated?
 
 /** Branch names can be reused. A host draft names its original checkout without storing a machine path in Git. */
 export async function checkoutSubject(path: string) {
-	return `Snapshot of worktree ${await digest({ path })}`;
+	return `Snapshot of worktree ${digest({ path })}`;
 }
 
 export const legacySubject = (branch: string) => `Snapshot of ${branch} before its lane was removed`;

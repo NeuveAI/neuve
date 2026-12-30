@@ -71,6 +71,7 @@ import {
 	Mic,
 	Monitor,
 	MousePointer2,
+	MousePointerClick,
 	Music,
 	PaintBucket,
 	PanelLeft,
@@ -184,6 +185,7 @@ export const IconPin = outline(Pin);
 export const IconPinOff = outline(PinOff);
 export const IconPlay = outline(Play);
 export const IconPlus = outline(Plus);
+export const IconPoint = outline(MousePointerClick);
 export const IconPointer = outline(MousePointer2);
 export const IconPullRequest = outline(GitPullRequest);
 export const IconPullRequestClosed = outline(GitPullRequestClosed);

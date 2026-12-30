@@ -22,7 +22,10 @@ export type PanelChange = {
 	text: string;
 	ops: PanelOp[];
 	undoes?: string;
+	keptBy?: string;
 };
+
+export type Suggestion = Pick<PanelChange, "id" | "by" | "at" | "text"> & { ops: RequestedOp[] };
 
 export type Panel = {
 	id: string;
@@ -33,6 +36,7 @@ export type Panel = {
 	source: string;
 	state: Record<string, JSONType>;
 	changes: PanelChange[];
+	suggestion?: Suggestion;
 };
 
 /** Recorded interface changes, including undos, oldest first. */
@@ -152,20 +156,28 @@ export function takenBack(changes: PanelChange[]): Map<string, PanelChange> {
 	return standing(changes).taken;
 }
 
-/** Apply the requested operations or undo a recorded change. A missing change applies nothing. */
+function overlaps(path: string[], other: string[]) {
+	return path.every((key, i) => i >= other.length || key === other[i]);
+}
+
+/** Apply an edit or Undo. An applied write to any suggested value drops the suggestion. */
 export function applyChange(panel: Panel, { ops, undoes }: RequestedChange) {
-	if (undoes === undefined) {
-		const next = applyOps(panel, ops ?? []);
-		if (next.ops.length < 2) return next;
+	const next = undoes === undefined ? applyOps(panel, ops ?? []) : undoChange(panel, undoes);
+	const { suggestion } = panel;
+	const covered = suggestion?.ops.some(({ path }) => next.ops.some(op => overlaps(path, op.path)));
+	if (undoes === undefined && next.ops.length > 1) {
 		// When a change writes a record and a field inside it, a later edit can block just one field.
 		next.ops = next.ops.flatMap(op => {
 			const { path, was, now } = op;
 			if (!isRecord(was) || !isRecord(now)) return op;
-			const nested = next.ops.some(other => other.path.length > path.length && path.every((key, i) => other.path[i] === key));
+			const nested = next.ops.some(other => other.path.length > path.length && overlaps(path, other.path));
 			return nested ? changedFields(was, now, path) : op;
 		});
-		return next;
 	}
+	return { ...next, suggestion: covered ? undefined : suggestion };
+}
+
+function undoChange(panel: Panel, undoes: string) {
 	const index = panel.changes.findIndex(change => change.id === undoes);
 	if (index < 0) return applyOps(panel, []);
 	const change = panel.changes[index]!;
@@ -183,6 +195,6 @@ export function applyChange(panel: Panel, { ops, undoes }: RequestedChange) {
 	const later = [...changed];
 	return applyOps(panel, restore.filter(({ path }) =>
 		!restored?.some(undo => equal(undo.path, path)) &&
-		!later.some(({ path: other }) => path.every((key, i) => i >= other.length || key === other[i])),
+		!later.some(({ path: other }) => overlaps(path, other)),
 	));
 }
