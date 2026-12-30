@@ -22,7 +22,8 @@ import { share } from "./window-storage";
 export type Page = "dashboard" | "channels" | "issues" | "prs";
 export type PageNavigationOrigin = "startup" | "user";
 
-const RAIL: { to: Page; label: string; icon: ReactNode }[] = [
+/** The pages a person goes between, as the navigation names them. */
+export const RAIL: { to: Page; label: string; icon: ReactNode }[] = [
 	{ to: "dashboard", label: "Dashboard", icon: <IconHome /> },
 	{ to: "channels", label: "Channels", icon: <IconHash /> },
 	{ to: "issues", label: "Issues", icon: <IconIssue className="size-4" /> },
@@ -56,7 +57,7 @@ export function Navigation({ page, user, github, repo, channel, onPage, onSettin
 					</UserMenu>
 				)
 				: (
-					<span role="img" aria-label="Neuve" className="grid size-7.75 place-items-center">
+					<span role="img" aria-label="Neuve" className="grid size-7.75 touch:size-touch place-items-center">
 						<span
 							className="size-5 bg-muted-foreground"
 							style={{ mask: "url(/favicon.svg) center / contain no-repeat" }}
@@ -64,7 +65,7 @@ export function Navigation({ page, user, github, repo, channel, onPage, onSettin
 					</span>
 				)}
 		>
-			<NavList>
+			<NavList aria-label="Pages">
 				{RAIL.filter(({ to }) => repo || !actionFor(to)?.github).map(({ to, label, icon }) => (
 					<NavListLink
 						key={to}

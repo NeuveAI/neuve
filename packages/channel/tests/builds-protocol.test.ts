@@ -38,15 +38,17 @@ test("a watch opts in to builds events", () => {
 	expect(() => parseRequest({ op: "watch", builds: "yes" }, "owner")).toThrow("at builds");
 });
 
-test("clients cannot claim a build request ID", () => {
+test("clients cannot claim a reserved request ID", () => {
 	const requests = [
 		{ op: "say", author: "claimed", text: "Brief" },
 		{ op: "ask", author: "claimed", text: "Brief" },
 		{ op: "plan-comments-send", author: "claimed", plan: "plan-1" },
 	];
 	for (const request of requests) {
-		for (const requestId of ["neuve.build:", `neuve.build:${build}:brief:4`]) {
-			expect(() => parseRequest({ ...request, requestId }, "owner")).toThrow("The neuve.build: request-ID namespace is reserved for the host");
+		for (const [prefix, suffix] of [["neuve.build:", `${build}:brief:4`], ["subagent:", "4"]]) {
+			for (const requestId of [prefix, `${prefix}${suffix}`]) {
+				expect(() => parseRequest({ ...request, requestId }, "owner")).toThrow(`The ${prefix} request-ID namespace is reserved for the host`);
+			}
 		}
 		expect(parseRequest({ ...request, requestId: "client-1" }, "owner")).toMatchObject({ requestId: "client-1" });
 	}

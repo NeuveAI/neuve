@@ -472,7 +472,8 @@ describeAce("Ace's choices and questions", (use) => {
 	test("Permissions keeps Cancel and Save in view on a phone, and the line being written above them", use(narrow(async (page) => {
 		await page.touch();
 		await page.size(640, 320);
-		await page.press("button", "Permissions: Default");
+		await page.press("button", "Channel access");
+		await page.press("menuitem", "Permissions: Default");
 		await page.find("dialog", "Permissions");
 		await page.rest();
 		for (const name of ["Cancel", "Save"]) {

@@ -65,6 +65,8 @@ const DEFAULT_LEFT_WIDTH = 200;
 const MIN_LEFT_WIDTH = 200;
 /** Widest the left sidebar can be dragged, in pixels. */
 const MAX_LEFT_WIDTH = 480;
+/** What the left sidebar leaves the main panel, in pixels (matches the CSS `--_panel-main`). */
+const MIN_MAIN_WIDTH = 350;
 const SLOT = [
 	"[data-slot='dialog-content']",
 	"[data-slot='dialog-backdrop']",
@@ -421,25 +423,44 @@ function LeftResize() {
 	let left = useLayoutLeft();
 	let width = useLayoutLeftWidth();
 	let sm = useMedia(media.sm);
+	let grip = useRef<HTMLDivElement>(null);
+	let [room, setRoom] = useLocalAtom(() => Infinity);
+
+	// The grid draws the sidebar narrower than its width where the window has no room for both.
+	useLayoutEffect(() => {
+		let sidebar = grip.current?.parentElement;
+		let main = sidebar?.parentElement?.querySelector<HTMLElement>(".layout\\:main");
+		if (!sidebar || !main) return;
+		let observer = new ResizeObserver(() =>
+			// Unlike the box as drawn, these leave out the scale the main panel has behind the details.
+			setRoom(sidebar.offsetWidth + main.offsetWidth - MIN_MAIN_WIDTH)
+		);
+		observer.observe(sidebar);
+		observer.observe(main);
+		return () => observer.disconnect();
+	}, [sm]);
 
 	// The sidebar is a fixed grid column only on desktop; below `sm` it's an
 	// overlay of fixed size, so dragging doesn't apply.
 	if (!width || !sm) return null;
+	let max = clamp(room, width.min, width.max);
+	let value = Math.min(width.width, max);
 
 	return (
 		<ResizeGrip
+			ref={grip}
 			axis="col"
 			measure={() => ({
-				value: width.width,
+				value,
 				min: width.min,
-				max: width.max,
+				max,
 				show: width.show,
 				keep: width.setWidth,
 			})}
 			aria-label="Resize sidebar"
 			aria-valuemin={width.min}
-			aria-valuemax={width.max}
-			aria-valuenow={width.width}
+			aria-valuemax={max}
+			aria-valuenow={value}
 			onDoubleClick={(event) => {
 				// The desktop app zooms its window on a double click in the title bar that nothing took.
 				event.preventDefault();

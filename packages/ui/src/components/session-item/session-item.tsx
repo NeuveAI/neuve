@@ -1,15 +1,10 @@
 import type { ComponentPropsWithRef } from "react";
 
-import { Facepile } from "../facepile/facepile";
 import { cn } from "../../lib/utils";
-import { Tooltip, TooltipContent, TooltipTrigger } from "../../ui/tooltip";
 
 import { RowMenu } from "./session-item-actions";
-import { RowGlyph } from "./session-item-glyph";
+import { SessionRow } from "./session-row";
 import type { MoveTarget, SidebarRow } from "./session-item.types";
-
-const PRESENCE_CAP = 3;
-const PRESENCE_SIZE = 20;
 
 type SessionItemProps = ComponentPropsWithRef<"button"> & {
 	data: SidebarRow;
@@ -29,49 +24,6 @@ type SessionItemProps = ComponentPropsWithRef<"button"> & {
 	/** Offered on rows whose capabilities include `compute`. */
 	onCompute?: (data: SidebarRow, action: "start" | "stop") => void;
 };
-
-function avatar(member: SidebarRow["online"][number]) {
-	return {
-		src: member.avatar || `https://github.com/${member.id}.png?size=40`,
-		alt: member.away ? `${member.name} (away)` : member.name,
-		dimmed: member.away,
-	};
-}
-
-/** People here in a channel or project; away people are dimmed, and the tooltip names everyone. */
-export function Presence({ members }: { members: SidebarRow["online"] }) {
-	if (members.length === 0) return null;
-
-	let visible = members.map(avatar);
-
-	return (
-		<Tooltip>
-			<TooltipTrigger
-				render={
-					<span
-						aria-label={`Here: ${visible.map((member) => member.alt).join(", ")}`}
-						// The facepile sits inside the row's button; an empty title keeps the row's summary
-						// tooltip from covering this one.
-						title=""
-						className="shrink-0 rounded-full"
-					/>
-				}
-			>
-				<Facepile avatars={visible} max={PRESENCE_CAP} size={PRESENCE_SIZE} />
-			</TooltipTrigger>
-			<TooltipContent side="right" sideOffset={8}>
-				<span className="flex flex-col">
-					{members.map((member) => (
-						<span key={member.id}>
-							{member.name}
-							{member.away && <span className="text-background/60">{" "}away</span>}
-						</span>
-					))}
-				</span>
-			</TooltipContent>
-		</Tooltip>
-	);
-}
 
 type RowActions = Pick<
 	SessionItemProps,
@@ -153,49 +105,41 @@ export function SessionItem(
 		onCompute,
 	});
 	let status = selected ? "active" : undefined;
-	let preview = data.summary && data.summary.length > 180
-		? `${data.summary.slice(0, 177).trimEnd()}…`
-		: data.summary;
 	return (
 		<RowMenu data={data} pinned={pinned} {...menu}>
-			<div
-				data-status={status}
-				data-lifecycle={data.lifecycle}
-				className={cn(
-					"group/row relative z-0 w-full text-sm data-[status=active]:z-1",
-					"-my-0.5 rounded-lg",
-					"not-data-[status=active]:hover:bg-background/50",
-					"not-data-[status=active]:hover:backdrop-blur-[1px]",
-					"group-data-[menu-open=true]/menu:not-data-[status=active]:bg-background/50",
-					"group-data-[menu-open=true]/menu:not-data-[status=active]:backdrop-blur-[1px]",
-				)}
-			>
-				<button
-					ref={ref}
-					type="button"
+			{(open) => (
+				<div
 					data-status={status}
 					data-lifecycle={data.lifecycle}
-					aria-current={selected ? "page" : undefined}
-					aria-description={preview}
-					title={preview}
 					className={cn(
-						"relative flex h-[calc(var(--spacing)*8-2px)] w-full items-center gap-1.5 px-1 text-left",
-						"rounded-lg border border-transparent bg-clip-padding",
-						"data-[status=active]:z-1 data-[status=active]:bg-background",
-						"data-[status=active]:selected-surface",
-						"data-[status=active]:text-accent-text data-[status=active]:font-medium",
-						"-outline-offset-2 motion-safe:group-data-[primary=true]/menu:active:translate-y-px group-data-[primary=true]/menu:active:brightness-95",
-						className,
+						"group/row relative z-0 w-full text-sm data-[status=active]:z-1",
+						"-my-0.5 touch:my-0 rounded-lg",
+						"not-data-[status=active]:hover:bg-background/50",
+						"not-data-[status=active]:hover:backdrop-blur-[1px]",
+						"group-data-[menu-open=true]/menu:not-data-[status=active]:bg-background/50",
+						"group-data-[menu-open=true]/menu:not-data-[status=active]:backdrop-blur-[1px]",
 					)}
-					{...props}
 				>
-					<span className="@container grid size-6 place-items-center shrink-0 text-muted-foreground group-data-[status=active]/row:text-current/80 [&_svg]:size-4.5 [&_svg]:shrink-0">
-						<RowGlyph data={data} selected={selected} />
-					</span>
-					<span className="min-w-0 truncate">{data.name}</span>
-					<Presence members={data.online} />
-				</button>
-			</div>
+					<SessionRow
+						ref={ref}
+						data={data}
+						selected={selected}
+						quiet={open}
+						data-status={status}
+						data-lifecycle={data.lifecycle}
+						className={cn(
+							"relative touch:min-h-touch touch:justify-center px-2 py-1",
+							"rounded-lg border border-transparent bg-clip-padding",
+							"data-[status=active]:z-1 data-[status=active]:bg-background",
+							"data-[status=active]:selected-surface",
+							"data-[status=active]:text-accent-text data-[status=active]:font-medium",
+							"-outline-offset-2 motion-safe:group-data-[primary=true]/menu:active:translate-y-px group-data-[primary=true]/menu:active:brightness-95",
+							className,
+						)}
+						{...props}
+					/>
+				</div>
+			)}
 		</RowMenu>
 	);
 }

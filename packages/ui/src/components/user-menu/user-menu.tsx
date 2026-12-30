@@ -63,7 +63,7 @@ function UserMenu({
 				ref={ref}
 				aria-label={label}
 				className={cn(
-					"group flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-full select-none",
+					"group flex size-8 touch:size-touch shrink-0 items-center justify-center overflow-hidden rounded-full select-none",
 					"transition-[scale] duration-150 ease-out will-change-transform active:scale-[0.96] data-open:scale-[0.98] motion-reduce:scale-100 motion-reduce:transition-none",
 					"-outline-offset-2",
 					className,

@@ -30,8 +30,8 @@ export type Outcome = Exclude<RunEnd["outcome"], "stopped" | "answered">;
 /** A run this person invoked, or `message` for anything anyone else wrote since they last looked. */
 export type Mark = Outcome | "message";
 
-/** What a channel holds for this person since they last saw it. */
-export type Attention = { mark?: Mark; mentions: number };
+/** What a channel holds for this person since they last saw it. `unread` holds beside any `mark`, so a run of theirs hides no message. */
+export type Attention = { mark?: Mark; unread: boolean; mentions: number };
 
 const NOTICES: Record<Outcome, string> = {
 	done: "Agent finished",
@@ -78,11 +78,14 @@ function isTeammateRun(channel: Listing, user: string, state: State): boolean {
 	return ran.at > seenAt(channel, state);
 }
 
-function mark(channel: Listing, user: string, state: State): Mark | undefined {
-	const outcome = pending(channel, user, state);
-	if (outcome) return outcome;
+/** Whether anyone else wrote here since this person last looked. */
+function hasMessage(channel: Listing, user: string, state: State): boolean {
 	const { said } = channel;
-	if (said && said.author !== user && said.at > seenAt(channel, state)) return "message";
+	return !!said && said.author !== user && said.at > seenAt(channel, state);
+}
+
+function mark(channel: Listing, user: string, state: State): Mark | undefined {
+	return pending(channel, user, state) ?? (hasMessage(channel, user, state) ? "message" : undefined);
 }
 
 /** Every mention of any of this person's names the channel's host has counted. */
@@ -205,7 +208,8 @@ export function useAttention(
 		for (const channel of channels) {
 			const value = mark(channel, user, state);
 			const mentions = Math.max(0, mentioned(channel, names) - baseline(channel, names, state));
-			if (value || mentions) found.set(channel.id, { mark: value, mentions });
+			const unread = value === "done" || hasMessage(channel, user, state);
+			if (value || mentions) found.set(channel.id, { mark: value, unread, mentions });
 		}
 		return found;
 	}, [channels, user, names, state]);

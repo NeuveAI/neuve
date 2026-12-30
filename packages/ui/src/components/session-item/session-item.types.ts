@@ -18,7 +18,6 @@ export type SidebarRow = {
 	lifecycle: "live" | "archived";
 
 	// Permissions / role
-	private: boolean;
 	/** Runs on the team's cloud compute rather than a teammate's machine. */
 	cloud?: boolean;
 	/** Lives on the team's hosting service while its tools run on a teammate's machine. */
@@ -29,15 +28,8 @@ export type SidebarRow = {
 	capabilities?: Capabilities;
 
 	// Connectivity (only meaningful when lifecycle === "live")
-	// "warming": the transport is open but the session has not proven it is serving yet.
-	connection:
-		| "connected"
-		| "connecting"
-		| "warming"
-		| "reconnecting"
-		| "error"
-		| "idle"
-		| "offline";
+	// "starting" and "stopping" are its cloud workspace's.
+	connection: "connected" | "starting" | "stopping" | "idle" | "offline";
 	/** The machine running the channel, which an offline row names. */
 	host?: string;
 	/** Its cloud workspace is stopped; the chat stays readable and Start compute resumes it. */
@@ -46,20 +38,16 @@ export type SidebarRow = {
 	// Agent (only meaningful while connection === "connected")
 	agent: "idle" | "thinking" | "tool" | "streaming" | "aborting";
 
-	// Workstream
-	pr?: {
-		state: "draft" | "open" | "closed" | "merged";
-		number: `#${number}`;
-	};
-
 	/** What the channel's plans hold for a person: a pull request ready to merge, review units needing a person. */
 	plans?: { ready: boolean; humanRequired: number };
 
 	// Conversation (viewer-relative)
 	unreadCount: number;
 	mentionCount: number;
-	/** Why the row needs the viewer: a run they started failed or waits on their answer. */
-	needsAttention?: "failed" | "question";
+	/** A run they started, or an agent of one of the channel's plans, waits for an answer. */
+	waiting?: boolean;
+	/** A run they started failed since they last looked. */
+	failed?: boolean;
 	lastSpeaker?: "user" | "agent";
 	lastActivityAt: UNIX;
 
