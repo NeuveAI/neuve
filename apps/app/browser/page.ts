@@ -381,7 +381,7 @@ export class Page {
 				return false;
 			};
 			let judged = 0;
-			const wrong = [...document.querySelectorAll(":is(" + within + ") " + controls)].flatMap((each) => {
+			const faults = (each) => {
 				// A press on a select's label only moves the keyboard to it.
 				const pressed = [each, ...(each.localName === "select" ? [] : each.labels ?? [])], seen = pressed.filter(shown);
 				if (!seen.length || each.closest("[inert], [class*='--button-touch:0px']") || inSentence(each)) return [];
@@ -395,19 +395,20 @@ export class Page {
 				const x = boxes[0].left + boxes[0].width / 2, y = boxes[0].top + boxes[0].height / 2, reach = FINGER / 2 - 1;
 				// A small control by the end of its label takes the finger further in.
 				const midX = Math.min(Math.max(x, left + FINGER / 2), right - FINGER / 2), midY = Math.min(Math.max(y, top + FINGER / 2), bottom - FINGER / 2);
-				// A control that takes no press now may let the points through, so it takes them while it is judged.
-				const { pointerEvents } = each.style;
-				if (each.matches(":disabled, [aria-disabled=true]")) each.style.pointerEvents = "auto";
-				try {
-					return [[x, y], [midX - reach, midY], [midX + reach, midY], [midX, midY - reach], [midX, midY + reach]].flatMap(([atX, atY]) => {
-						const hit = document.elementFromPoint(atX, atY);
-						return pressed.includes(hit?.closest(controls + ", label")) ? [] : [name + " is covered at " + Math.round(atX - x) + "," + Math.round(atY - y) + " by " + (hit ? hit.closest("button, a, [data-slot]")?.ariaLabel || hit.className || hit.localName : "the window's edge")];
-					});
-				} finally {
-					each.style.pointerEvents = pointerEvents;
-				}
-			});
-			return judged || wrong.length ? wrong : ["Nothing to press in " + within];
+				return [[x, y], [midX - reach, midY], [midX + reach, midY], [midX, midY - reach], [midX, midY + reach]].flatMap(([atX, atY]) => {
+					const hit = document.elementFromPoint(atX, atY);
+					return pressed.includes(hit?.closest(controls + ", label")) ? [] : [name + " is covered at " + Math.round(atX - x) + "," + Math.round(atY - y) + " by " + (hit ? hit.closest("button, a, [data-slot]")?.ariaLabel || hit.className || hit.localName : "the window's edge")];
+				});
+			};
+			// A control that takes no press now may let the points through, to it or past it, so all take them while any is judged.
+			const off = [...document.querySelectorAll(":disabled, [aria-disabled=true]")].filter(shown).map((each) => [each, each.style.pointerEvents]);
+			try {
+				for (const [each] of off) each.style.pointerEvents = "auto";
+				const wrong = [...document.querySelectorAll(":is(" + within + ") " + controls)].flatMap(faults);
+				return judged || wrong.length ? wrong : ["Nothing to press in " + within];
+			} finally {
+				for (const [each, pointerEvents] of off) each.style.pointerEvents = pointerEvents;
+			}
 		})()`);
 	}
 
