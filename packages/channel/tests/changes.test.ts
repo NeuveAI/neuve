@@ -265,22 +265,32 @@ test("an isolated chat's changes are read from its refs in the project, not from
 	const env = scratchEnv(root, root);
 	try {
 		const { project: dir, lane } = await project(root);
-		const place = join(root, "only in the isolate");
+		const place = lane.path;
+		const file = "README.md";
+		const before = ["first", "second", "third", "fourth"];
+		const after = ["sixth", "seventh", "eighth", "last"];
+		const version = (middle: string) => [...before, middle, ...after, ""].join("\n");
+		await writeFile(join(dir, file), version("base"));
+		git(dir, "commit", "-qam", "prepare the shared file");
+		git(dir, "config", "diff.context", "3");
+		git(place, "merge", "--ff-only", "main");
+
 		const tip = { head: "refs/neuve/agents/chat-1", work: "refs/neuve/agents/chat-1-work", branch: "one/work" };
 		const read = () => changes(env, place, dir, lane, BACKGROUND_CONTEXT, tip);
 		const empty = await read();
 		expect(empty).toMatchObject({ cwd: place, lane: "work", files: [] });
 		expect(empty.base).toBe(empty.head);
 
-		await writeFile(join(lane.path, "README.md"), "committed\n");
+		await writeFile(join(lane.path, file), version("committed"));
 		git(lane.path, "commit", "-qam", "agent's commit");
 		const head = git(lane.path, "rev-parse", "HEAD").trim();
 		git(dir, "update-ref", tip.head, head);
-		await writeFile(join(lane.path, "README.md"), "uncommitted\n");
+		await writeFile(join(lane.path, file), version("uncommitted"));
 		await writeFile(join(lane.path, "loose.txt"), "loose\n");
 		git(lane.path, "add", "-A");
 		const work = git(dir, "commit-tree", git(lane.path, "write-tree").trim(), "-p", head, "-m", "work").trim();
 		git(dir, "update-ref", tip.work, work);
+		await writeFile(join(lane.path, file), version("on disk"));
 
 		const listed = await read();
 		expect(listed).toMatchObject({ cwd: place, head, against: "refs/heads/main" });
@@ -289,12 +299,24 @@ test("an isolated chat's changes are read from its refs in the project, not from
 		]);
 		const patchOf = (file: string, state: "committed" | "uncommitted", whole?: true) =>
 			patch(env, place, dir, lane.base, file, state, BACKGROUND_CONTEXT, tip, whole);
-		expect(await patchOf("README.md", "committed")).toContain("+committed");
-		expect(await patchOf("README.md", "uncommitted")).toContain("+uncommitted");
+		expect(await patchOf(file, "committed")).toContain("+committed");
+		expect(await patchOf(file, "uncommitted")).toContain("+uncommitted");
 		expect(await patchOf("loose.txt", "uncommitted")).toContain("+loose");
+		const hunk = (from: string, to: string) => [
+			"@@ -1,9 +1,9 @@",
+			...before.map(line => ` ${line}`),
+			`-${from}`,
+			`+${to}`,
+			...after.map(line => ` ${line}`),
+			"",
+		].join("\n");
+		const expectWholePatches = async () => {
+			expect(await patchOf(file, "committed", true)).toContain(hunk("base", "committed"));
+			expect(await patchOf(file, "uncommitted", true)).toContain(hunk("committed", "uncommitted"));
+		};
+		await expectWholePatches();
 		git(dir, "worktree", "remove", "--force", lane.path);
-		expect(await patchOf("README.md", "committed", true)).toBe(await patchOf("README.md", "committed"));
-		expect(await patchOf("README.md", "uncommitted", true)).toBe(await patchOf("README.md", "uncommitted"));
+		await expectWholePatches();
 
 		// The project has no remote initially. The first push counts from the fork, and later pushes count from the remote tip.
 		expect(listed.ahead).toBeUndefined();

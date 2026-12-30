@@ -295,7 +295,7 @@ export async function patch(
 	// Each context line takes at least one character, so a patch that fits needs no more lines.
 	const contextArgs = whole ? [`--unified=${PATCH}`] : [];
 	const untracked = () =>
-		read(env, cwd, ["diff", "--no-index", ...contextArgs, "--", "/dev/null", file], context, [0, 1]);
+		read(env, cwd, ["diff", "--no-index", "--", "/dev/null", file], context, [0, 1]);
 	const dir = tip ? project : cwd;
 	const tracked = async (...revisions: string[]) => {
 		// A renamed file's diff needs its old path in the pathspec too.
