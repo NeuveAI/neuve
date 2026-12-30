@@ -1,7 +1,7 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
 
 import type { Changes, GithubCheck, GithubPull } from "@ace/channel/protocol";
-import type { Listing } from "@ace/host/protocol";
+import type { ChannelInfo, Listing } from "@ace/host/protocol";
 import { type GitAction, toast } from "@ace/ui";
 import {
 	IconBranch,
@@ -94,8 +94,9 @@ export function useGit(channel: Listing, chat: number, user: string) {
 	}
 
 	function request(what: Ask, text: string) {
-		publish(channel.id, { asked: { what, chat } });
-		ask(text).catch(() => publish(channel.id, { asked: null }));
+		const took = ask(text);
+		publish(channel.id, { asked: { what, chat, took } });
+		took.catch(() => publish(channel.id, { asked: null }));
 	}
 
 	const underway: GitAction | null | undefined = asked && { id: asked.what, label: PENDING[asked.what], pending: true };
@@ -174,35 +175,40 @@ const SETTLE = 15_000;
 /**
  * Ends an action's pending state once the run it started ends, or for Create PR once the pull
  * request exists. Called once per shown channel, by its details, which stay mounted while the
- * channel is shown.
+ * channel is shown. What a channel last heard of its chats can be from before the run, or from
+ * before the channel was left, so the host is asked before anything ends.
  */
 export function useAsked(channel: string, pull: GithubPull | null | undefined) {
 	const { asked, info } = useDetails(channel);
-	const busy = !!asked && !!info?.chats.find((value) => value.id === asked.chat)?.busy;
-	const ran = useRef(false);
 	const ended = useRef(0);
 	useEffect(() => {
 		if (!asked) {
-			ran.current = false;
 			ended.current = 0;
 			return;
 		}
+		const done = () => publish(channel, { asked: null });
+		const busy = ({ chats }: ChannelInfo) => !!chats.find((value) => value.id === asked.chat)?.busy;
 		// A closed or merged pull request from before isn't the one Create PR asked for.
 		const live = pull?.state === "open" || pull?.state === "draft";
-		if (asked.what === "create" && live) return publish(channel, { asked: null });
-		if (busy) ran.current = true;
-		else if (ran.current) {
+		if (asked.what === "create" && live) return done();
+		if (info && busy(info)) return;
+		let current = true;
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const settle = async () => {
+			await asked.took;
+			if (!current || busy(await host.channel<ChannelInfo>(channel, { op: "info" })) || !current) return;
 			// Merge and Close stay pending until GitHub reports the pull request settled, so the stale
 			// Merge PR doesn't come back after the run; a refused merge shows it again after SETTLE.
 			if ((asked.what === "merge" || asked.what === "close") && live) {
 				ended.current ||= Date.now();
-				const timer = setTimeout(
-					() => publish(channel, { asked: null }),
-					ended.current + SETTLE - Date.now(),
-				);
-				return () => clearTimeout(timer);
-			}
-			publish(channel, { asked: null });
-		}
-	}, [channel, asked, busy, pull]);
+				timer = setTimeout(done, ended.current + SETTLE - Date.now());
+			} else done();
+		};
+		// A refusal has ended it already. A host out of reach is asked again once it says how its chats are.
+		settle().catch(() => {});
+		return () => {
+			current = false;
+			clearTimeout(timer);
+		};
+	}, [channel, asked, info, pull]);
 }

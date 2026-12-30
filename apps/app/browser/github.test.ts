@@ -22,7 +22,11 @@ describeAce("Ace on GitHub", (use, ace) => {
 		await page.press("menuitem", "Diff");
 		await page.find("link", "Pull request #407, open: Stop the retries");
 		for (const [place, rest] of [["the Diff", "Switch to split diff"], ["the details", "Committed: 1 file, 1 addition, 0 deletions"]] as const) {
-			if (place === "the details") await page.press("button", "Toggle details sidebar");
+			if (place === "the details") {
+				await page.press("button", "Toggle details sidebar");
+				await page.find("button", "Close details sidebar");
+				await page.gone("button", "Merging");
+			}
 			await tell(page, { pull: pull(), changes: {} });
 			ace().play([]);
 			const on = async (name: string) => {
@@ -47,6 +51,7 @@ describeAce("Ace on GitHub", (use, ace) => {
 			await page.focuses("menuitem", "Close PR");
 			await page.key("Space");
 			await on("Closing PR");
+			expect(await page.tab.evaluate<boolean>("getComputedStyle(document.activeElement.lastElementChild).color === getComputedStyle(document.body).color")).toBe(true);
 			await page.key("Space");
 			expect(await page.tab.evaluate<number>("__asked")).toBe(before + 1);
 			await page.wait("the agent's reply", async () => {
@@ -119,6 +124,16 @@ describeAce("Ace on GitHub", (use, ace) => {
 			expect({ width, missed: await page.missed(".layout\\:right") }).toEqual({ width, missed: [] });
 			await page.tap(await page.find("button", "Close details sidebar"));
 			await page.rest();
+		}
+		await tell(page, { pull: pull({ checks: [FAILED] }) });
+		await page.size(700, 1280);
+		await page.rest();
+		await page.tap(await page.find("tab", "other"));
+		for (const [width, height] of [[844, 220], [360, 320], [320, 700]] as const) {
+			await page.size(height, width);
+			await page.find("button", "Fix");
+			await page.rest();
+			expect({ width, cut: await cut(notice), missed: await page.missed(`${notice} > :last-child`) }).toEqual({ width, cut: [], missed: [] });
 		}
 		await forget(page);
 	}));

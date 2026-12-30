@@ -11,14 +11,23 @@ Object.assign(globalThis, { window, document: window.document, navigator: window
 /** What the chat's agent was asked, and how the host answers. */
 let asked: { op: string; chat: number; text: string }[] = [];
 let refuse = false;
+/** The chats whose agent works, as the host knows it: from the moment it takes a request, before any page hears. */
+const running = new Set<number>();
+/** Lets the host take each request it was sent; until then it answers what else it is asked. */
+const takes: (() => void)[] = [];
+/** Everything already answered has been heard. */
+const heard = () => new Promise<void>((resolve) => void setImmediate(resolve));
 const errors: string[] = [];
 mock.module("../src/host", () => ({
 	host: {
 		people: { owner: "octo" },
 		subscribe: () => () => {},
 		channel: async (_channel: string, request: (typeof asked)[number]) => {
+			if (request.op === "info") return info(running.has(1), running.has(2));
 			asked.push(request);
+			await new Promise<void>((resolve) => void takes.push(resolve));
 			if (refuse) throw new Error("Busy");
+			running.add(request.chat);
 		},
 	},
 }));
@@ -63,13 +72,22 @@ function Offered({ channel, user, chat, state }: { channel: Listing; user: strin
 /** Draws a chat's Git actions in a channel nobody has asked anything of. */
 function show(state: State = {}, chat = 1) {
 	const channel = { id: `c${++id}`, owner: "owner" } as Listing;
-	const draw = (state: State) =>
-		act(() => {
-			publish(channel.id, { info: info(!!state.busy, state.other), changes: state.changes, pull: state.pull, shared: state.shared ?? false });
-			root.render(<Offered channel={channel} user={state.user ?? "owner"} chat={chat} state={state} />);
+	const started = new Set<number>();
+	const draw = (state: State) => {
+		for (const [chat, busy] of [[1, state.busy], [2, state.other]] as const) {
+			if (busy) running.add(chat), started.add(chat);
+			// The page hears of an end only after it heard of the start.
+			else if (started.delete(chat)) running.delete(chat);
+		}
+		publish(channel.id, { info: info(!!state.busy, state.other), changes: state.changes, pull: state.pull, shared: state.shared ?? false });
+		root.render(<Offered channel={channel} user={state.user ?? "owner"} chat={chat} state={state} />);
+	};
+	act(() => draw({ changes: changes(), pull: null, ...state }));
+	return (patch: State) =>
+		act(async () => {
+			draw({ changes: changes(), pull: null, ...state, ...patch });
+			await heard();
 		});
-	draw({ changes: changes(), pull: null, ...state });
-	return (patch: State) => draw({ changes: changes(), pull: null, ...state, ...patch });
 }
 
 /** Everything on offer: Create PR, the rest in order, then Fix. What is underway is in every view of the channel, and counted once. */
@@ -86,12 +104,17 @@ const press = (label: string) =>
 			const pressed = all().flatMap((action) => [action, ...(action.menu ?? [])]).find((action) => action.label === label);
 			await act(() => pressed?.onClick?.());
 		}
+		await heard();
+		for (const take of takes.splice(0)) take();
+		await heard();
 	});
 
 beforeEach(() => {
 	asked = [];
 	errors.length = 0;
 	refuse = false;
+	running.clear();
+	takes.length = 0;
 	root = createRoot(document.createElement("div"));
 });
 afterEach(() => act(() => root.unmount()));
@@ -141,9 +164,9 @@ test.each([
 	await press(label);
 	expect(asked).toMatchObject([{ op: "ask", chat: 1 }]);
 	expect(offered()).toEqual([pending]);
-	draw({ busy: true });
+	await draw({ busy: true });
 	expect(offered()).toEqual([pending]);
-	draw({ busy: false });
+	await draw({ busy: false });
 	// GitHub settles a merge or a close after the agent stops.
 	expect(offered()).toEqual(label === "Merge PR" || label === "Close PR" ? [pending] : before);
 });
@@ -154,10 +177,10 @@ test("Create PR asks once and is underway until the pull request exists", async 
 	await press("Create PR");
 	expect(asked).toHaveLength(1);
 	expect(offered()).toEqual(["Creating PR…", "Commit"]);
-	draw({ busy: true });
+	await draw({ busy: true });
 	expect(offered()).toEqual(["Creating PR…"]);
-	draw({ busy: true, pull: pull({ state: "draft" }) });
-	draw({ pull: pull({ state: "draft" }), changes: changes() });
+	await draw({ busy: true, pull: pull({ state: "draft" }) });
+	await draw({ pull: pull({ state: "draft" }), changes: changes() });
 	expect(offered()).toEqual(["Ready for review (Close PR)", "Fix"]);
 });
 
@@ -177,13 +200,28 @@ test("what was asked of one chat is underway until that chat's agent stops", asy
 	const before = offered();
 	await press("Fix");
 	expect(asked).toMatchObject([{ op: "ask", chat: 2 }]);
-	draw({ busy: true });
-	draw({ busy: false });
+	await draw({ busy: true });
+	await draw({ busy: false });
 	expect(offered()).toEqual(["Fixing checks…"]);
-	draw({ other: true });
+	await draw({ other: true });
 	expect(offered()).toEqual(["Fixing checks…"]);
-	draw({ other: false });
+	await draw({ other: false });
 	expect(offered()).toEqual(before);
+});
+
+// Why: the page may leave a channel before it hears that the agent started, and opens it again with what it knew then.
+test.each([["has finished", false], ["still works", true]])("an action whose channel was left at once is right on coming back when the agent %s", async (_, works) => {
+	const draw = show({ pull: pull({ checks: [FAILED] }) });
+	const before = offered();
+	await press("Fix");
+	await act(async () => root.render(<Offered channel={{ id: "elsewhere", owner: "owner" } as Listing} user="owner" chat={1} state={{}} />));
+	if (!works) running.clear();
+	await draw({});
+	expect(offered()).toEqual(works ? ["Fixing checks…"] : before);
+	await draw({ busy: works });
+	await draw({ busy: false });
+	expect(offered()).toEqual(before);
+	expect(asked).toHaveLength(1);
 });
 
 // Last: nothing leaves a hosted service again.

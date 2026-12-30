@@ -36,8 +36,11 @@ export type Details = {
 	changes?: Changes;
 	/** The chat branch's newest pull request; `null` once read and none exists. */
 	pull?: GithubPull | null;
-	/** What a chat's agent was asked to do and hasn't finished; `null` once it has. */
-	asked?: { what: Ask; chat: number } | null;
+	/**
+	 * What a chat's agent was asked to do and hasn't finished; `null` once it has. By the time `took`
+	 * resolves, the host has the request and reports the chat busy with it.
+	 */
+	asked?: { what: Ask; chat: number; took: Promise<unknown> } | null;
 	items?: Item[];
 	/** The turn the shown chat's newest input started. */
 	turn?: number;
