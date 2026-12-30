@@ -173,10 +173,18 @@ export function Terminal({ channel, chat, active, terminal, onTerminal }: Props)
 		fit.current = addon;
 		replaying.current = 0;
 
-		// Left to the window, so the command palette opens from a focused terminal too.
-		term.attachCustomKeyEventHandler((event) =>
-			pressed(event) !== "palette" || !(MAC ? event.metaKey : event.ctrlKey)
-		);
+		const held = new Set<string>();
+		term.attachCustomKeyEventHandler((event) => {
+			// A key still held from a press elsewhere, such as Enter on Paste, is not for the shell.
+			if (event.type === "keyup") held.delete(event.code);
+			else if (!event.repeat) held.add(event.code);
+			else if (!held.has(event.code)) {
+				event.preventDefault();
+				return false;
+			}
+			// Left to the window, so the command palette opens from a focused terminal too.
+			return pressed(event) !== "palette" || !(MAC ? event.metaKey : event.ctrlKey);
+		});
 		// Without bracketed paste the shell runs each pasted line as it arrives, so several lines ask first.
 		const paste = (event: ClipboardEvent) => {
 			const text = event.clipboardData?.getData("text/plain") || "";
@@ -256,7 +264,7 @@ export function Terminal({ channel, chat, active, terminal, onTerminal }: Props)
 			// The saved shell is gone, such as after the host restarted; its command and output are too.
 			if (saved && value.terminal !== saved) {
 				term.write(
-					"\x1b[2mThe host no longer had this terminal's shell, so this is a new one. The previous shell's command and output are gone.\x1b[0m\r\n",
+					"The host no longer had this terminal's shell, so this is a new one. The previous shell's command and output are gone.\r\n",
 				);
 			}
 			off = host.terminal(value.terminal, (frame) => {
@@ -296,6 +304,7 @@ export function Terminal({ channel, chat, active, terminal, onTerminal }: Props)
 		return () => cancelAnimationFrame(frame);
 	}, [active]);
 
+	const failed = status === "open" && state.status === "error";
 	const notice = status !== "open"
 		? "Disconnected"
 		: state.status === "connecting"
@@ -308,11 +317,14 @@ export function Terminal({ channel, chat, active, terminal, onTerminal }: Props)
 
 	return (
 		<div className="relative flex h-full min-h-0 flex-col bg-code text-foreground contain-content">
-			{notice && (
-				<div className="pointer-events-none absolute top-2 right-3 z-10 max-w-[calc(100%-1.5rem)] truncate rounded-md border border-border/70 bg-popover/95 px-2 py-1 text-xs text-muted-foreground shadow-popover backdrop-blur">
-					{notice}
-				</div>
-			)}
+			{/* There before its words are, so that a screen reader says them as they change. */}
+			<div role="status" className="pointer-events-none absolute top-2 right-3 z-10 max-w-[calc(100%-1.5rem)]">
+				{notice && (
+					<p className={`rounded-md border bg-popover px-2.5 py-1 text-xs leading-4 wrap-anywhere ${failed ? "border-destructive/30 text-destructive" : "border-border text-foreground"}`}>
+						{notice}
+					</p>
+				)}
+			</div>
 			{pasting !== undefined && (
 				<ConfirmDialog
 					title={`Paste ${lines(pasting)} lines?`}

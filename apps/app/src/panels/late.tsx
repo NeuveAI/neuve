@@ -1,5 +1,6 @@
 import { atom, useAtom } from "jotai";
 import { type ComponentType, useEffect } from "react";
+import { Button } from "@ace/ui";
 
 import { Note } from "./note";
 
@@ -20,9 +21,7 @@ export function late<Props extends object>(name: string, load: () => Promise<Com
 				<Note>
 					<p>
 						{name} couldn't load.{" "}
-						<button type="button" className="underline underline-offset-2" onClick={() => location.reload()}>
-							Reload
-						</button>
+						<Button variant="link" className="h-auto px-0 text-sm text-foreground underline" onClick={() => location.reload()}>Reload</Button>
 					</p>
 				</Note>
 			);
