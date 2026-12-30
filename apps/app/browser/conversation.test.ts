@@ -471,9 +471,8 @@ describeAce("Ace's chat", (use, ace) => {
 		expect(await told(page)).toEqual([]);
 		ace().reply(null);
 		await page.wait("the end of the run", async () => (await told(page)).length > 0);
-		ace().play([
-			{ tool: "question", id: "ask", args: { questions: [{ header: "Scope", question: "Which part?", options: [{ label: "One", description: "" }, { label: "Two", description: "" }], multiple: false }] } },
-		]);
+		const args = { questions: [{ header: "Scope", question: "Which part?", options: [{ label: "One", description: "" }, { label: "Two", description: "" }], multiple: false }] };
+		ace().play([{ tool: "question", id: "ask", args }]);
 		await send(page, "again");
 		await page.find("button", "Submit answer");
 		await open(page, "wrapped", "quoted");
@@ -497,15 +496,26 @@ describeAce("Ace's chat", (use, ace) => {
 		ace().reply(null);
 		await page.wait("the end of the second run", async () => (await told(page)).length > 3);
 		await page.rest();
-		ace().play([{ tool: "bash", id: "push", args: { command: "git push origin main" } }]);
+		ace().play([{ tool: "question", id: "pass", args }, { tool: "bash", id: "push", args: { command: "git push origin main" } }]);
 		await send(page, "push");
+		await page.find("button", "Skip");
+		await page.tab.evaluate(`(() => {
+			const { send } = WebSocket.prototype;
+			WebSocket.prototype.send = function (data) {
+				const { request } = JSON.parse(data);
+				if (request?.call) globalThis.answered = request;
+				return send.call(this, data);
+			};
+		})()`);
+		await page.press("button", "Skip");
 		await page.press("button", "Deny");
+		expect(await page.tab.evaluate<object>("answered")).toEqual({ op: "skip", chat: 1, call: "pass", author: "owner" });
 		await page.gone("button", "Deny");
 		await stream(page, "third");
 		await page.press("button", "Stop response");
-		await page.wait("the end of the third run", async () => (await told(page)).length > 5);
+		await page.wait("the end of the third run", async () => (await told(page)).length > 6);
 		await page.rest();
-		expect(await told(page)).toEqual(["Neuve replied", "Neuve needs your input", "Neuve needs your input", "Neuve replied", "Neuve needs permission: Asked to run a command", "Neuve stopped"]);
+		expect(await told(page)).toEqual(["Neuve replied", "Neuve needs your input", "Neuve needs your input", "Neuve replied", "Neuve needs your input", "Neuve needs permission: Asked to run a command", "Neuve stopped"]);
 	}));
 
 	test("a reply that ended while the person was in another chat is not told when they come back", use(async (page) => {
