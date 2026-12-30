@@ -810,8 +810,8 @@ test("live_canvas gives agents the visual, suggestion and Start guidance in the 
 	const { submission } = await fixture.request<{ submission: number }>({ op: "ask", author: OWNER, text: "Show me the queue." });
 	expect(await fixture.request({ op: "wait", submission })).toBe("done");
 	expect(tool?.description).toBe([
-		"Use a live canvas over prose or HTML to show visuals, try behaviours, or build and explore interfaces. Use it when people want to see or try values before choosing. Not for code questions or project changes. Create with title, source and state. People change values without a message. Read by id before answering about a canvas or suggesting. Edit with id, change.text and change.ops. In preview(), change() and change.ops, write to the paths of the fields that changed. Replace with id, version from a read, source and change.text. Reply with canvas title and model assumptions.",
-		"When asked what to choose on a canvas, use change.suggest: true and wait for Keep. Suggest values in records keyed by id.",
+		"Use a live canvas over prose or HTML to show visuals, try behaviours, or build and explore interfaces. Use it when people want to see or try values before choosing. Not for code questions or project changes. Create with title, source and state. People and agents edit shared values. A person's edit sends no chat message. Read by id before answering about a canvas or suggesting. Edit with id, change.text and change.ops. In preview(), change() and change.ops, write to the paths of the fields that changed. Replace with id, version from a read, source and change.text. Reply with canvas title and model assumptions.",
+		"When asked what to choose on a canvas, use change.suggest: true. The person chooses Keep or Put back. Suggest values in records keyed by id.",
 		"Call start(text) in a button's click handler to show the exact words in Ace. A person presses Start to send them.",
 	].join("\n"));
 	expect(tool?.parameters).toHaveProperty(
