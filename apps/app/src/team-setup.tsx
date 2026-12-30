@@ -485,7 +485,7 @@ function Members({ team }: { team: Team }) {
 					<Button
 						variant="link"
 						size="sm"
-						className="h-auto px-0 text-xs"
+						className="h-auto shrink px-0 text-left text-xs whitespace-normal"
 						onClick={() => setSeparate(!separate)}
 					>
 						{separate ? "Hide the URL and secret" : "Copy the URL and secret separately"}

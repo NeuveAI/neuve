@@ -30,6 +30,7 @@ Object.assign(globalThis, {
 	IS_REACT_ACT_ENVIRONMENT: true,
 });
 Object.assign(window, { matchMedia: globalThis.matchMedia });
+Object.assign(window.Element.prototype, { scrollIntoView() {} });
 pageGlobals(window);
 Object.assign(globalThis, { customElements: window.customElements });
 Object.assign(globalThis, { PointerEvent: window.MouseEvent });

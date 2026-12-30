@@ -52,6 +52,30 @@ const openSettings = async (page: Page, section?: string) => {
 	if (section) await page.press("button", section);
 };
 
+/** What in a dialog holds more than its width shows, apart from text cut on purpose and fields, which scroll their own text. */
+const wide = (page: Page) =>
+	page.tab.evaluate<string[]>(`[...document.querySelectorAll("[role=dialog], [role=dialog] *")].filter((each) => {
+		const { overflowX, textOverflow, display } = getComputedStyle(each);
+		return each.checkVisibility() && each.scrollWidth > each.clientWidth + 1 && display !== "inline" && overflowX !== "visible" && textOverflow !== "ellipsis" && !each.matches("input, select, textarea, .sr-only");
+	}).map((each) => (each.className || each.tagName) + " holds " + each.scrollWidth + " in " + each.clientWidth)`);
+
+const sectionNames = (page: Page) => page.tab.evaluate<string[]>(`[...document.querySelectorAll("nav[aria-label='Settings sections'] button")].map(({ textContent }) => textContent)`);
+const largeText = (page: Page) => page.tab.evaluate(`document.documentElement.style.setProperty("--font-size", "20px")`);
+
+/** One server, and one rule that sends work to it. */
+const served = { provider: "endpoint:studio:0a1b2c3d4e5f60718293", modelId: "llama" };
+const ROUTING = {
+	config: {
+		version: 1,
+		endpoints: [{ id: "studio", baseUrl: "http://127.0.0.1:9/v1", modelId: "llama", location: "local", auth: "none", contextWindow: 32768, maxOutputTokens: 4096, verified: { at: "2026-12-01T10:00:00Z", tools: true, usage: true, structured: true, modelId: "llama", reasoningEffort: "none" } }],
+		policy: { enabled: true, localOnly: false, automatic: [served], reviews: true, rules: [{ name: "Local recaps", purpose: "recap", prefer: [served], fallback: "hold" }] },
+	},
+	models: [{ ...served, name: "studio · llama", local: true, available: true, review: false }],
+	managed: false,
+	warnings: [],
+	version: "v1",
+};
+
 describeAce("Ace's choices and questions", (use) => {
 	test("an arrow changes the theme, whose chosen option is outlined without moving its neighbours", use(async (page) => {
 		const options = () => page.tab.evaluate<{ chosen: string; boxes: string; dark: boolean }>(`(() => {
@@ -250,14 +274,10 @@ describeAce("Ace's choices and questions", (use) => {
 	test("every section of Settings fits a narrow phone with large text", use(async (page) => {
 		await page.touch();
 		await page.size(800, 320);
+		await intercept(page, { routing: ROUTING, "routing-usage": { rows: [], gaps: [] } });
 		await openSettings(page);
-		await page.tab.evaluate(`document.documentElement.style.setProperty("--font-size", "20px")`);
-		/** What in the dialog holds more than its width shows, apart from text cut on purpose and fields, which scroll their own text. */
-		const wide = () => page.tab.evaluate<string[]>(`[...document.querySelectorAll("[role=dialog], [role=dialog] *")].filter((each) => {
-			const { overflowX, textOverflow, display } = getComputedStyle(each);
-			return each.checkVisibility() && each.scrollWidth > each.clientWidth + 1 && display !== "inline" && overflowX !== "visible" && textOverflow !== "ellipsis" && !each.matches("input, select, textarea, .sr-only");
-		}).map((each) => (each.className || each.tagName) + " holds " + each.scrollWidth + " in " + each.clientWidth)`);
-		const sections = await page.tab.evaluate<string[]>(`[...document.querySelectorAll("nav[aria-label='Settings sections'] button")].map(({ textContent }) => textContent)`);
+		await largeText(page);
+		const sections = await sectionNames(page);
 		expect(sections).toHaveLength(8);
 		for (const section of sections) {
 			await page.press("button", section);
@@ -265,26 +285,68 @@ describeAce("Ace's choices and questions", (use) => {
 			for (const tab of tabs) {
 				if (tab) await page.press("radio", tab);
 				await page.rest();
-				expect({ section, tab, wide: await wide() }).toEqual({ section, tab, wide: [] });
+				if (tab === "Routing") await page.find("button", "Move Local recaps up");
+				if (tab === "Servers") await page.find("button", "Remove studio…");
+				expect({ section, tab, wide: await wide(page) }).toEqual({ section, tab, wide: [] });
 			}
 		}
-		// Ace remembers what a narrow window put away.
-		await page.tab.evaluate("localStorage.clear()");
 	}));
 
-	test("a long title leaves Close its room on a narrow phone with large text", use(async (page) => {
+	test("a finger reaches every section of Settings on a short phone, upright or sideways, and Tab brings the list back", use(async (page) => {
+		await page.touch();
+		for (const [height, width] of [[390, 844], [568, 320]] as const) {
+			await page.size(height, width);
+			await openSettings(page);
+			if (width < height) await largeText(page);
+			await page.rest();
+			const { y, bottom } = await page.tab.evaluate<{ y: number; bottom: number }>(`document.querySelector("[role=dialog]").getBoundingClientRect().toJSON()`);
+			const pan = async (x: number, yDistance: number) => {
+				await page.tab.send("Input.synthesizeScrollGesture", { x, y: y + 200, yDistance, gestureSourceType: "touch" });
+				await page.rest();
+			};
+			for (const section of await sectionNames(page)) {
+				if ((await page.find("button", section)).bottom > bottom) await pan(100, -200);
+				await page.tap(await page.find("button", section));
+				await page.wait(`${section} shown at ${width}`, () => page.tab.evaluate<boolean>(`document.querySelector("[role=dialog] header h2").textContent === ${JSON.stringify(section)}`));
+			}
+			await page.tap(await page.find("button", "General"));
+			if (width < height) {
+				await pan(160, -400);
+				// The list has left with the scroll, so the section has the room.
+				expect((await page.find("button", "Host")).bottom).toBeLessThan(y);
+				await page.focus("button", "Close");
+				await page.key("Tab");
+				await page.focuses("button", "General");
+				await page.rest();
+				const general = await page.find("button", "General");
+				expect(2 * general.y - general.bottom).toBeGreaterThan(y);
+			}
+			await page.tap(await page.find("button", "Close"));
+			await page.gone("dialog", "Settings");
+		}
+	}));
+
+	test("a dialog's header leaves Close its room on a narrow phone with large text, and nothing runs past the edge", use(async (page) => {
 		await page.touch();
 		await page.size(800, 320);
-		await page.tab.evaluate(`document.documentElement.style.setProperty("--font-size", "20px"), dispatchEvent(new Event("ace:create-directory"))`);
-		await page.find("dialog", "Create your team's directory");
-		await page.rest();
-		const close = await page.find("button", "Close");
-		expect(await page.tab.evaluate<number>(`(() => {
-			const text = document.createRange();
-			text.selectNodeContents(document.querySelector("[role=dialog] h2"));
-			return text.getBoundingClientRect().right;
-		})()`)).toBeLessThanOrEqual(close.x - 22);
-		await page.tab.evaluate("localStorage.clear()");
+		await largeText(page);
+		await intercept(page, { "team-invite": { url: "https://directory.example.test", secret: "made-up-secret" } });
+		for (const [event, name] of [["ace:create-directory", "Create your team's directory"], ["ace:team-invite", "Invite your team"]] as const) {
+			await page.tab.evaluate(`dispatchEvent(new Event(${JSON.stringify(event)}))`);
+			await page.find("dialog", name);
+			await page.find("button", name === "Invite your team" ? "Copy the URL and secret separately" : "Create");
+			await page.rest();
+			const room = await page.tab.evaluate<number>(`(() => {
+				const dialog = document.querySelector("[role=dialog]"), text = document.createRange();
+				text.selectNodeContents(dialog.querySelector("[data-slot=dialog-header]"));
+				const close = [...dialog.querySelectorAll("button")].find(({ textContent }) => textContent === "Close");
+				return close.getBoundingClientRect().left - Math.max(...[...text.getClientRects()].map(({ right }) => right));
+			})()`);
+			expect(room).toBeGreaterThanOrEqual(0);
+			expect({ name, wide: await wide(page) }).toEqual({ name, wide: [] });
+			await page.key("Escape");
+			await page.gone("dialog", name);
+		}
 	}));
 
 	test("Permissions keeps Cancel and Save in view on a phone, and the line being written above them", use(async (page) => {
@@ -308,6 +370,5 @@ describeAce("Ace's choices and questions", (use) => {
 			};
 		})()`);
 		expect(line).toBeLessThanOrEqual(bar);
-		await page.tab.evaluate("localStorage.clear()");
 	}));
 });

@@ -405,200 +405,205 @@ export function Settings(
 		>
 			<DialogContent
 				initialFocus={() => current.current}
-				className="grid h-[min(40rem,var(--dialog-max))] w-[min(56rem,calc(100vw-2rem))] max-w-none grid-rows-[auto_minmax(0,1fr)] gap-0 overflow-hidden p-0 sm:max-w-none bg-background sm:grid-cols-[13rem_minmax(0,1fr)] sm:grid-rows-1"
+				className="grid h-[min(40rem,var(--dialog-max))] w-[min(56rem,calc(100vw-2rem))] max-w-none grid-rows-1 gap-0 overflow-hidden bg-background p-0 sm:max-w-none sm:grid-cols-[13rem_minmax(0,1fr)]"
 			>
-				<div className="flex min-w-0 flex-col gap-3 border-b border-border p-2 pt-3 sm:border-r sm:border-b-0">
-					<DialogTitle className="px-2 pt-1 text-base font-semibold">Settings</DialogTitle>
-					<nav
-						aria-label="Settings sections"
-						className="flex flex-wrap gap-0.5 sm:flex-col sm:flex-nowrap sm:gap-4"
-					>
-						{groups.map((group) => (
-							<div
-								key={group.label || "app"}
-								className="contents sm:flex sm:shrink-0 sm:flex-col sm:gap-0.5"
-							>
-								{group.label && (
-									<h3 className="hidden px-2 pb-1 text-xs text-(--nv-ink-2) sm:block">
-										{group.label}
-									</h3>
-								)}
-								<ul className="contents sm:flex sm:flex-col sm:gap-0.5">
-									{group.sections.map(({ id, label, icon: Icon }) => (
-										<li key={id} className="shrink-0">
-											<button
-												type="button"
-												ref={section === id ? current : undefined}
-												aria-current={section === id ? "page" : undefined}
-												// WebKit leaves focus where it was when a button is pressed, so the
-												// focus ring would stay on the section the dialog opened with.
-												onClick={(event) => {
-													event.currentTarget.focus();
-													show(id);
-												}}
-												className="flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-ui font-medium text-(--nv-ink-2) transition-colors duration-100 hover:bg-muted hover:text-foreground aria-[current=page]:bg-(--nv-raised-2) aria-[current=page]:text-foreground touch:h-touch motion-reduce:transition-none"
-											>
-												<Icon className="size-3.5 shrink-0" aria-hidden />
-												{label}
-											</button>
-										</li>
-									))}
-								</ul>
-							</div>
-						))}
-					</nav>
-				</div>
-				<div className="grid min-h-0 min-w-0 grid-rows-[auto_minmax(0,1fr)]">
-					<header className="py-4 pr-12 pl-6">
-						<h2 className="text-xl font-semibold">{labels[section]}</h2>
-					</header>
-					<div className="@container -mt-1 min-h-0 overflow-y-auto overscroll-contain px-6 pt-1 pb-6">
-						{visited.has("general") && (
-							<div hidden={section !== "general"}>
-								<Page>
-									<Group title="Appearance">
-										<Row id="theme-label" label="Theme">
-											<Segmented
-												aria-labelledby="theme-label"
-												value={theme}
-												options={themes}
-												onValueChange={setTheme}
-											/>
-										</Row>
-									</Group>
-									{!hosted && (
-										<>
-											<Group title="Projects">
-												<FolderRow
-													label="Projects folder"
-													description="Where Clone from URL puts repositories"
-													placeholder="~/code"
-													saved={folder}
-													disabled={offline}
-													footer={folderError && <Problem>{folderError}</Problem>}
-													onSave={async (value) => {
-														await host.request({ op: "preferences", folder: value });
-													}}
-												/>
-												<TextRow
-													label="Branch prefix"
-													description="What new channels' branch names start with"
-													placeholder="neuve"
-													saved={result.settings?.branchPrefix}
-													disabled={offline}
-													onSave={async (value) => {
-														await host.request({ op: "preferences", branchPrefix: value });
-													}}
-												/>
-											</Group>
-											<StorageSettings
-												settings={result.settings}
-												active={section === "general"}
-												offline={offline}
-											/>
-											<Group title="Models">
-												<DefaultModel settings={result.settings} disabled={offline} onRouting={() => show("routing")} />
-											</Group>
-										</>
+				{/* Stacked, the list and the section scroll as one under the title; side by side, each scrolls on its own. */}
+				<div className="isolate min-w-0 scroll-pt-14 overflow-y-auto overscroll-contain sm:contents">
+					<div className="contents sm:flex sm:flex-col sm:gap-3 sm:overflow-y-auto sm:overscroll-contain sm:border-r sm:border-border sm:p-2 sm:pt-3">
+						<DialogTitle className="sticky top-0 z-10 bg-background px-4 pt-4 pb-3 text-base font-semibold sm:static sm:px-2 sm:pt-1 sm:pb-0">Settings</DialogTitle>
+						<nav
+							aria-label="Settings sections"
+							// From the last control Tab comes round to the list, which may have scrolled away.
+							onFocus={({ target }) => { if (target.matches(":focus-visible")) target.scrollIntoView({ block: "nearest" }); }}
+							className="flex flex-wrap gap-0.5 border-b border-border px-2 pb-2 sm:flex-col sm:flex-nowrap sm:gap-4 sm:border-b-0 sm:p-0"
+						>
+							{groups.map((group) => (
+								<div
+									key={group.label || "app"}
+									className="contents sm:flex sm:shrink-0 sm:flex-col sm:gap-0.5"
+								>
+									{group.label && (
+										<h3 className="hidden px-2 pb-1 text-xs text-(--nv-ink-2) sm:block">
+											{group.label}
+										</h3>
 									)}
-									<Group title="About">
-										<Row
-											label="Neuve"
-											description={
-												<>
-													Built on <Link href="https://github.com/githubnext/ace">Ace</Link>, © 2026
-													Ace contributors, under the MIT License.
-												</>
-											}
-										/>
-									</Group>
-									{!hosted && problems}
-									{result.error && <div>{refresh("Try again")}</div>}
-								</Page>
-							</div>
-						)}
-						{!hosted && visited.has("neuve") && (
-							<div hidden={section !== "neuve"}>
-								<Page>
-									<ReviewOptions settings={result.settings} active={section === "neuve"} offline={offline} />
-									{problems}
-									{result.error && <div>{refresh("Try again")}</div>}
-								</Page>
-							</div>
-						)}
-						{visited.has("providers") && (
-							<div hidden={section !== "providers"}>
-								<Page>
-									<HostAccounts host={host} />
-									{/* Keychain unlocks and environment changes happen outside Ace. */}
-									<Group title="API keys" action={refresh("Refresh")}>
-										{result.settings?.providers.map((provider) => (
-											<Provider key={provider.id} provider={provider} disabled={offline} />
+									<ul className="contents sm:flex sm:flex-col sm:gap-0.5">
+										{group.sections.map(({ id, label, icon: Icon }) => (
+											<li key={id} className="shrink-0">
+												<button
+													type="button"
+													ref={section === id ? current : undefined}
+													aria-current={section === id ? "page" : undefined}
+													// WebKit leaves focus where it was when a button is pressed, so the
+													// focus ring would stay on the section the dialog opened with.
+													onClick={(event) => {
+														event.currentTarget.focus();
+														show(id);
+													}}
+													className="flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-ui font-medium text-(--nv-ink-2) transition-colors duration-100 hover:bg-muted hover:text-foreground aria-[current=page]:bg-(--nv-raised-2) aria-[current=page]:text-foreground touch:h-touch motion-reduce:transition-none"
+												>
+													<Icon className="size-3.5 shrink-0" aria-hidden />
+													{label}
+												</button>
+											</li>
 										))}
-									</Group>
-									{again === "done" && <Status>Read the keys again.</Status>}
-									<Group title="Model servers">
-										<Row label="OpenAI-compatible server" description="Local or remote, connected by its URL">
-											<Button variant="outline" onClick={showServers}>Open Servers</Button>
-										</Row>
-									</Group>
-									{problems}
-								</Page>
-							</div>
-						)}
-						{visited.has("routing") && (
-							<div hidden={section !== "routing"}>
-								<RoutingSettings
-									active={section === "routing"}
-									override={result.settings?.modelOverride}
-									servers={servers}
-								/>
-							</div>
-						)}
-						{visited.has("plugins") && (
-							<div hidden={section !== "plugins"}>
-								<Page>
-									<Group action={refresh("Refresh")}>
-										{result.settings?.plugins.map((plugin) => (
-											<Plugin
-												key={plugin.name}
-												plugin={plugin}
-												disabled={offline}
-												request={(request) => host.request(request)}
+									</ul>
+								</div>
+							))}
+						</nav>
+					</div>
+					<div className="min-w-0 sm:grid sm:min-h-0 sm:grid-rows-[auto_minmax(0,1fr)]">
+						<header className="py-4 pr-12 pl-6">
+							<h2 className="text-xl font-semibold">{labels[section]}</h2>
+						</header>
+						<div className="@container -mt-1 px-6 pt-1 pb-6 sm:min-h-0 sm:overflow-y-auto sm:overscroll-contain">
+							{visited.has("general") && (
+								<div hidden={section !== "general"}>
+									<Page>
+										<Group title="Appearance">
+											<Row id="theme-label" label="Theme">
+												<Segmented
+													aria-labelledby="theme-label"
+													value={theme}
+													options={themes}
+													onValueChange={setTheme}
+												/>
+											</Row>
+										</Group>
+										{!hosted && (
+											<>
+												<Group title="Projects">
+													<FolderRow
+														label="Projects folder"
+														description="Where Clone from URL puts repositories"
+														placeholder="~/code"
+														saved={folder}
+														disabled={offline}
+														footer={folderError && <Problem>{folderError}</Problem>}
+														onSave={async (value) => {
+															await host.request({ op: "preferences", folder: value });
+														}}
+													/>
+													<TextRow
+														label="Branch prefix"
+														description="What new channels' branch names start with"
+														placeholder="neuve"
+														saved={result.settings?.branchPrefix}
+														disabled={offline}
+														onSave={async (value) => {
+															await host.request({ op: "preferences", branchPrefix: value });
+														}}
+													/>
+												</Group>
+												<StorageSettings
+													settings={result.settings}
+													active={section === "general"}
+													offline={offline}
+												/>
+												<Group title="Models">
+													<DefaultModel settings={result.settings} disabled={offline} onRouting={() => show("routing")} />
+												</Group>
+											</>
+										)}
+										<Group title="About">
+											<Row
+												label="Neuve"
+												description={
+													<>
+														Built on <Link href="https://github.com/githubnext/ace">Ace</Link>, © 2026
+														Ace contributors, under the MIT License.
+													</>
+												}
 											/>
-										))}
-									</Group>
-									{problems}
-								</Page>
-							</div>
-						)}
-						{visited.has("team") && (
-							<div hidden={section !== "team"}>
-								<TeamSettings active={section === "team"} />
-							</div>
-						)}
-						{visited.has("beta") && (
-							<div hidden={section !== "beta"}>
-								<Page>
-									<CloudCompute disabled={offline} />
-								</Page>
-							</div>
-						)}
-						{visited.has("host") && (
-							<div hidden={section !== "host"}>
-								<HostStatus active={section === "host"} />
-							</div>
-						)}
-						{desktop && visited.has("computer") && (
-							<div hidden={section !== "computer"}>
-								<NativeStatus native={desktop.native} active={section === "computer"} />
-							</div>
-						)}
-						{desktop && visited.has("updates") && (
-							<div hidden={section !== "updates"}>
-								<UpdateSettings />
-							</div>
-						)}
+										</Group>
+										{!hosted && problems}
+										{result.error && <div>{refresh("Try again")}</div>}
+									</Page>
+								</div>
+							)}
+							{!hosted && visited.has("neuve") && (
+								<div hidden={section !== "neuve"}>
+									<Page>
+										<ReviewOptions settings={result.settings} active={section === "neuve"} offline={offline} />
+										{problems}
+										{result.error && <div>{refresh("Try again")}</div>}
+									</Page>
+								</div>
+							)}
+							{visited.has("providers") && (
+								<div hidden={section !== "providers"}>
+									<Page>
+										<HostAccounts host={host} />
+										{/* Keychain unlocks and environment changes happen outside Ace. */}
+										<Group title="API keys" action={refresh("Refresh")}>
+											{result.settings?.providers.map((provider) => (
+												<Provider key={provider.id} provider={provider} disabled={offline} />
+											))}
+										</Group>
+										{again === "done" && <Status>Read the keys again.</Status>}
+										<Group title="Model servers">
+											<Row label="OpenAI-compatible server" description="Local or remote, connected by its URL">
+												<Button variant="outline" onClick={showServers}>Open Servers</Button>
+											</Row>
+										</Group>
+										{problems}
+									</Page>
+								</div>
+							)}
+							{visited.has("routing") && (
+								<div hidden={section !== "routing"}>
+									<RoutingSettings
+										active={section === "routing"}
+										override={result.settings?.modelOverride}
+										servers={servers}
+									/>
+								</div>
+							)}
+							{visited.has("plugins") && (
+								<div hidden={section !== "plugins"}>
+									<Page>
+										<Group action={refresh("Refresh")}>
+											{result.settings?.plugins.map((plugin) => (
+												<Plugin
+													key={plugin.name}
+													plugin={plugin}
+													disabled={offline}
+													request={(request) => host.request(request)}
+												/>
+											))}
+										</Group>
+										{problems}
+									</Page>
+								</div>
+							)}
+							{visited.has("team") && (
+								<div hidden={section !== "team"}>
+									<TeamSettings active={section === "team"} />
+								</div>
+							)}
+							{visited.has("beta") && (
+								<div hidden={section !== "beta"}>
+									<Page>
+										<CloudCompute disabled={offline} />
+									</Page>
+								</div>
+							)}
+							{visited.has("host") && (
+								<div hidden={section !== "host"}>
+									<HostStatus active={section === "host"} />
+								</div>
+							)}
+							{desktop && visited.has("computer") && (
+								<div hidden={section !== "computer"}>
+									<NativeStatus native={desktop.native} active={section === "computer"} />
+								</div>
+							)}
+							{desktop && visited.has("updates") && (
+								<div hidden={section !== "updates"}>
+									<UpdateSettings />
+								</div>
+							)}
+						</div>
 					</div>
 				</div>
 			</DialogContent>
