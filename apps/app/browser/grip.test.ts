@@ -87,6 +87,15 @@ describeAce("Ace's grips", (use, ace) => {
 		await page.rest();
 		expect(await widths()).toEqual([narrow! - 16, 366]);
 		expect(await said()).toEqual([`${narrow! - 16}`, `${narrow}`]);
+		// Behind open details the channel is drawn smaller than it is, and nothing tells the edge when it is drawn whole again.
+		await page.size(800, 760);
+		await page.press("button", "Toggle details sidebar");
+		await page.rest();
+		await page.size(800, 700);
+		await page.rest();
+		await page.key("Escape");
+		await page.rest();
+		expect(await said()).toEqual([`${narrow! - 16}`, `${narrow}`]);
 		// Larger text must not make what the list holds wider than the list, which would cut off the end of every row.
 		await page.size(800);
 		await page.focus("separator", "Resize sidebar");

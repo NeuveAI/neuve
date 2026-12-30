@@ -429,10 +429,11 @@ function LeftResize() {
 	// The grid draws the sidebar narrower than its width where the window has no room for both.
 	useLayoutEffect(() => {
 		let sidebar = grip.current?.parentElement;
-		let main = sidebar?.parentElement?.querySelector(".layout\\:main");
+		let main = sidebar?.parentElement?.querySelector<HTMLElement>(".layout\\:main");
 		if (!sidebar || !main) return;
 		let observer = new ResizeObserver(() =>
-			setRoom(Math.round(sidebar.getBoundingClientRect().width + main.getBoundingClientRect().width) - MIN_MAIN_WIDTH)
+			// Unlike the box as drawn, these leave out the scale the main panel has behind the details.
+			setRoom(sidebar.offsetWidth + main.offsetWidth - MIN_MAIN_WIDTH)
 		);
 		observer.observe(sidebar);
 		observer.observe(main);
