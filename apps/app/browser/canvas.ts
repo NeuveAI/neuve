@@ -42,7 +42,8 @@ export async function makeCanvas(page: Page, ace: Ace, source = FLOOR, title = "
 /** Has the agent change a canvas, and waits until it has finished and said `done`, which no other turn may say. */
 export async function edit(page: Page, ace: Ace, args: { id: string; version?: string; source?: string; change: object }, done: string): Promise<void> {
 	ace.play([{ tool: "live_canvas", args, id: done }, { text: done }]);
-	await page.press("textbox", "Message");
+	// Three presses in one place, one edit after another, are a triple click, which selects the draft.
+	await page.focus("textbox", "Message");
 	await page.type("go");
 	await page.press("button", "Send");
 	await page.text(done);

@@ -171,13 +171,7 @@ function connect(port: MessagePort) {
 		// A press can try the value already there. That is no try until another follows.
 		show(refuses(ops) || !began && equal(applied(state, ops), state) ? [] : ops);
 	};
-	/** The change last asked for in this turn, made or not. */
-	let asked: RequestedOp[] = [];
-	const change = (text: string, ops: RequestedOp[]) => {
-		asked = ops;
-		setTimeout(() => {
-			asked = [];
-		});
+	const record = (text: string, ops: RequestedOp[]) => {
 		if (archived || givenUp) return;
 		const same = (state: Panel["state"]) => equal(applied(state, ops), state);
 		// An edit brought back to where it began is no change, though someone else may have changed the value since.
@@ -187,6 +181,19 @@ function connect(port: MessagePort) {
 			stored &&= applied(stored, ops);
 		}
 		show([]);
+	};
+	/** In this turn a change was not made, or ended a try of something else. Words offered with it would name what nobody sees. */
+	let unmade = false;
+	const change = (text: string, ops: RequestedOp[]) => {
+		const before = store.get(shown);
+		const after = applied(before, ops.map((op) => ({ ...op, if: undefined })));
+		record(text, ops);
+		// Ops that cannot be made leave the very same state.
+		if (!ops.length || after !== before && equal(after, store.get(held))) return;
+		unmade = true;
+		setTimeout(() => {
+			unmade = false;
+		});
 	};
 	/** Text is no key's or press's: it stays on trial until its field is left, and can come without either. */
 	const writing = () => document.activeElement?.matches(":read-write");
@@ -221,12 +228,8 @@ function connect(port: MessagePort) {
 	});
 
 	const start = (text: string) => {
-		// Words go when the values change, so they follow a change made by the same press. If one was not made, they would name what nobody sees.
-		queueMicrotask(() => {
-			const state = store.get(held);
-			const made = equal(applied(state, asked.map((op) => ({ ...op, if: undefined }))), state);
-			if (made && !archived) tell({ kind: "start", text: String(text) });
-		});
+		// Words go when the values change, so they follow a change made by the same press.
+		queueMicrotask(() => archived || unmade || tell({ kind: "start", text: String(text) }));
 	};
 
 	let pointing: ToFrame["pointing"];
@@ -358,7 +361,7 @@ function connect(port: MessagePort) {
 	let parts: string[] = [];
 	let told = "[]";
 	let drawn = false;
-	const find = (part: string) => body.querySelector<HTMLElement>(`[data-part="${CSS.escape(part)}"]`);
+	const find = (part: string) => body.querySelector<HTMLElement>(`${PART}[data-part="${CSS.escape(part)}"]`);
 	const locate = () => {
 		reach();
 		// The canvas may have drawn the part anew, or given its element to another.

@@ -895,7 +895,7 @@ describeAce("A live canvas", (use, ace) => {
 				offered = true;
 				if (state.floor > 90) return null;
 				return h("div", { style: { display: "grid", gap: 120 } },
-					h("div", { "data-part": "order" }, h(Button, { onClick: () => change("Raised the floor", floor(60)) }, "Raise")),
+					h("div", { "data-part": "order" }, h(Button, { onClick: () => change("Raised the floor", floor(60)) }, "Raise"), h(Button, null, "floor")),
 					h("input", { "aria-label": "Floor", "data-part": state.floor < 60 ? "floor" : undefined, type: "range", max: 100, value: state.floor, style: { width: 400 }, onChange: ({ target }) => change("Set the floor", floor(Number(target.value))) }),
 					h(Button, { onClick: () => start(${JSON.stringify(words)}) }, "Run more"),
 					h("input", { "aria-label": "Note", "data-part": "note", style: { position: "fixed", left: 12, bottom: 10 } }),
@@ -1072,7 +1072,8 @@ describeAce("A live canvas", (use, ace) => {
 		await asks("floor");
 		await first.type("Why keep it?");
 		await edit(first, ace(), { id, version: id, source: `${source} // Again`, change: { text: "Built it again" } }, "Drew it again");
-		await first.wait("the part marked anew", async () => await first.inside(title, `document.querySelector("[data-pointed]")?.dataset.part`) === "floor");
+		// Not the control of that name before it, which belongs to another part.
+		await first.wait("the part marked anew", () => first.inside<boolean>(title, `document.querySelector("[data-pointed]")?.matches("input[data-part=floor]")`));
 		await asks("floor");
 		await first.type(" Or not?");
 		expect(await typed()).toBe("Why keep it? Or not?");
@@ -1116,11 +1117,13 @@ describeAce("A live canvas", (use, ace) => {
 		const id = await makeCanvas(page, ace(), `export default ({ React, Button, Input }) => function Clean({ state: { floor }, change, preview, start }) {
 			const button = (text, ...steps) => React.createElement(Button, { onClick: () => steps.forEach((step) => step()) }, text);
 			const offer = () => start("Keep " + (floor + 10));
-			// Only the last write in a change shows.
-			const raise = () => change("Raised the floor", [{ path: ["floor"], now: 0 }, { path: ["floor"], now: floor + 10 }]);
 			const from = () => change("Raised the floor", [{ path: ["floor"], now: floor + 10, if: { value: floor } }]);
 			const type = (text) => preview([{ path: ["floor"], now: Number(text) }]);
-			return React.createElement("div", null, button("Offer", () => start("Clean up")), button("Offer more", () => start("Clean up more")), button("Offer, then raise", offer, raise), button("Raise, then offer", raise, offer), button("Offer, then try", offer, () => type(floor + 10)), button("Offer, then raise from here", offer, from), button("Raise from here, then offer", from, offer), React.createElement(Input, { "aria-label": "Floor", value: String(floor), onValueChange: type }), React.createElement("output", null, floor + " kept"));
+			// Its conditions are on the stored value, not the one tried, and only its last write shows.
+			const raise = () => (type(floor + 5), change("Raised the floor", [{ path: ["floor"], now: 0, if: { value: floor } }, { path: ["floor"], now: floor + 10, if: { value: 0 } }]));
+			const unit = () => change("Set the unit", [{ path: ["floor", "unit"], now: "MB" }]);
+			const enter = ({ key }) => key === "Enter" && [() => change("Left a note", [{ path: ["note"], now: "Full" }]), offer].forEach((step) => step());
+			return React.createElement("div", null, button("Offer", () => start("Clean up")), button("Offer more", () => start("Clean up more")), button("Offer, then raise", offer, raise), button("Raise, then offer", raise, offer), button("Offer, then try", offer, () => type(floor + 10)), button("Offer, then raise from here", offer, from), button("Raise from here, then offer", from, offer), button("Set the unit, then offer", unit, offer), React.createElement(Input, { "aria-label": "Floor", value: String(floor), onValueChange: type, onKeyDown: enter }), React.createElement("output", null, floor + " kept"));
 		}`, "Clean");
 		await suggest(page, ace(), id, "Raise the floor", [{ path: ["floor"], now: 60 }], "a floor");
 		await page.press("button", "Offer");
@@ -1137,7 +1140,7 @@ describeAce("A live canvas", (use, ace) => {
 		expect(await page.tab.evaluate(`document.elementFromPoint(${x}, ${y})?.textContent`)).toBe("Put back");
 		await page.rest();
 		await page.find("group", "Suggestion");
-		// Words name what the canvas shows. None wait for a try that ended with its press, or for a change given up or refused.
+		// Words name what the canvas shows. None wait for a try that ended with its press, or for a change given up, refused or impossible.
 		await page.press("button", "Offer, then try");
 		await page.drag("button", "Raise, then offer", 0, 0, () => page.key("Escape"));
 		// From here by keyboard, for the refusal's toast lies over the canvas.
@@ -1145,7 +1148,7 @@ describeAce("A live canvas", (use, ace) => {
 			await page.focus("button", name);
 			await page.key("Space");
 		};
-		for (const name of ["Offer, then raise from here", "Raise from here, then offer"]) await space(name);
+		for (const name of ["Offer, then raise from here", "Raise from here, then offer", "Set the unit, then offer"]) await space(name);
 		await page.rest();
 		expect([await page.count("Keep 70"), await page.count("60 kept")]).toEqual([0, 1]);
 		// Nor for the values before a field was typed in.
@@ -1154,8 +1157,11 @@ describeAce("A live canvas", (use, ace) => {
 		await page.focus("textbox", "Floor");
 		await page.type("5");
 		await page.gone("group", "Start");
-		await page.key("Escape");
+		// Nor for what was typed, once a change to something else has ended it.
+		await page.key("Enter");
 		await page.text("60 kept");
+		await page.rest();
+		expect(await page.all("group", "Start")).toEqual([]);
 		// Start has stood still through all of Keep, so a press on it right after is meant.
 		await space("Offer");
 		const starts = await page.find("button", "Start");
@@ -1189,7 +1195,7 @@ describeAce("A live canvas", (use, ace) => {
 		await page.focus("textbox", "Floor");
 		await page.type("5");
 		await page.wait("the value typed", async () => !await page.count("90 kept"));
-		expect(await page.count("Clean up")).toBe(1);
+		await page.find("group", "Start");
 		await page.tab.evaluate("refuse()");
 		await page.gone("group", "Start");
 		await page.key("Escape");
