@@ -811,7 +811,7 @@ test("live_canvas gives agents the visual, suggestion and Start guidance in the 
 	expect(await fixture.request({ op: "wait", submission })).toBe("done");
 	expect(tool?.description).toBe([
 		"Use a live canvas over prose or HTML to build or show a visual, see or try a behaviour, or build or explore an interface. People and agents edit shared values beside the chat. Not for code questions or project changes. Create with title, source and state. Read by id. Edit with id, change.text and change.ops. Replace with id, version from a read, source and change.text. Reply with canvas title and model assumptions.",
-		"Set change.suggest: true to propose values and wait for a person to keep them. Suggest values in records keyed by id.",
+		"Set change.suggest: true to propose values and wait for a person to keep them. Suggest values in records keyed by id. When a field changes, write only that field.",
 		"Call start(text) in a button's click handler to show the exact words in Ace. A person presses Start to send them.",
 	].join("\n"));
 });

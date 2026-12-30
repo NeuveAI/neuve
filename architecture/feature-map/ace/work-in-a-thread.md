@@ -25,7 +25,7 @@ A person writes in a thread and an agent works in the chat's work lane, on the m
 ## How an agent reaches it
 
 - The chat's tools run in its work lane. [The host's sandbox choice](manage-sandboxes.md) determines where a new channel runs.
-- Build, read or change a live canvas, or suggest values for a person to keep. The agent's tool reaches only the canvases of its own channel: no file, command or address. A planning chat does not have it.
+- Build, read or change a live canvas, or suggest values for a person to keep. When a field changes, write only that field. The agent's tool reaches only the canvases of its own channel: no file, command or address. A planning chat does not have it.
 - Raise a question, or a permission request, and wait. An agent cannot answer a permission request or set whether a chat is attended.
 
 ## What shows it worked
@@ -36,7 +36,7 @@ A person writes in a thread and an agent works in the chat's work lane, on the m
 - A step’s line says what it did only once it did it. A command that a person refused keeps its name and says who denied it, one waiting for a permission request says “Waiting for an answer”, and the line for the whole turn counts only the steps that ran. A step that a person, a restart or another agent’s message cut short says “Stopped”, never “Failed”, and the turn counts it apart. A step that never began says “Not run” and opens to the reason: a command Ace blocks, a call that names a missing tool or has invalid input, or one that a restart or another agent’s message kept from beginning. If a person had allowed it, the step says both. A step still waiting for permission when the channel restarted never began either, and says that the restart left it unanswered. A sub-agent that was cut short or never began says so in the details sidebar too. When Ace has no result for a step, its line says nothing about how it ended.
 - A screen reader hears once that a reply finished, that a question is asked and that a permission is requested. It hears nothing about replies the chat already held. A question or request still waiting is told each time the chat opens.
 - While a chat waits, its channel's row in the sidebar carries a mark labelled "Needs you: the agent is waiting for your answer". It lifts when the person answers.
-- You can try a value privately before sharing it and press Escape to give it up. A recorded change shows for everyone who has the canvas open. What a person undid stays away when the agent changes the canvas again. A suggestion becomes part of the canvas when someone keeps it. Writing to a value it covers drops the suggestion, even if the value stays the same.
+- You can try a value privately before sharing it and press Escape to give it up. A recorded change shows for everyone who has the canvas open. What a person undid stays away when the agent changes the canvas again. A suggestion becomes part of the canvas when someone keeps it. An applied write to a value it covers drops the suggestion, even if the value stays the same.
 - After a channel is archived, each lane's branch is still there. Once it is unarchived, running a chat again brings its lane back with its uncommitted work.
 
 ## Gotchas
