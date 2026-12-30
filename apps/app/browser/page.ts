@@ -355,8 +355,9 @@ export class Page {
 	 * What is wrong for a finger with each button, link, summary, select, switch, radio, checkbox, tab,
 	 * menu item and option shown `within` an element: under 44px, or something else where a finger lands
 	 * on it or at the middle of an edge of the 44px around that. A label that presses its control is part
-	 * of it. What a scroller can bring into view is judged there, and every scroll place is put back. Not
-	 * judged: a link in a sentence, what is inert, and a container that asks for a mouse's sizes. Never
+	 * of it. What a scroller can bring into view is judged there, and every scroll place is put back; a
+	 * picker that closes on a scroll closes. Not judged: a link in a sentence, what is inert, a container
+	 * that asks for a mouse's sizes, and a row the browser skips drawing while it is out of view. Never
 	 * looked at: text fields, sliders, separators that resize, and anything in a frame, as in a live
 	 * canvas, or in a shadow root, as in the emoji picker. Says so when it found nothing to judge.
 	 */
