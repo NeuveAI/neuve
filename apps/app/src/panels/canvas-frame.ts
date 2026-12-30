@@ -1,4 +1,4 @@
-import { applyOps, difference, equal, isRecord, type Panel, type RequestedOp, stateOps } from "@ace/channel/panel-change";
+import { applyOps, equal, isRecord, type Panel, type RequestedOp, stateOps } from "@ace/channel/panel-change";
 import * as controls from "@ace/ui/canvas-parts";
 import { refuseLink } from "@ace/ui/refuse-link";
 import { atom, createStore, useAtom } from "jotai";
@@ -78,16 +78,8 @@ function applied(state: Panel["state"], ops: RequestedOp[]): Panel["state"] {
 const at = (state: Panel["state"], path: string[]) =>
 	path.reduce<RequestedOp["now"]>((value, key) => isRecord(value) ? value[key] : undefined, state);
 
-/** `op` as only the fields it changes, where it writes a whole record. One that is as in `from` or as in `held` is not its own. */
-function changed(from: Panel["state"], held: Panel["state"], stored: Panel["state"], op: RequestedOp): RequestedOp[] {
-	const was = at(from, op.path);
-	if (!isRecord(was) || !isRecord(op.now)) return [op];
-	const fields = difference(was, op.now)
-		.map(({ path, now }) => ({ path: [...op.path, ...path], now }))
-		.filter(({ path, now }) => !equal(at(held, path), now));
-	// A condition is on the record as a whole, so only the whole record can keep it.
-	return op.if && fields.length ? [{ ...op, now: at(applied(stored, fields), op.path) }] : fields;
-}
+/** A value that has nothing else in it. */
+const plain = (value: RequestedOp["now"]) => typeof value !== "object" || value === null;
 
 /** The named part that holds `target`. */
 const partOf = (target: EventTarget | null) =>
@@ -134,46 +126,41 @@ function connect(port: MessagePort) {
 		began = ops.length ? began ?? { state: store.get(held), stored } : undefined;
 		store.set(tried, ops);
 	};
-	/** A record written whole must not carry the suggested fields beside the one that was changed, though the suggestion came during the trial. */
-	const edits = (from: { state: Panel["state"]; stored?: Panel["state"] }, ops: RequestedOp[]) =>
-		stored || from.stored ? ops.flatMap((op) => changed(from.state, store.get(held), stored ?? store.get(held), op)) : ops;
-	/** Whether `op` asks for the value the canvas was given at its path. */
-	const asGiven = (op: RequestedOp) => !op.if || equal(op.if.value, at(store.get(held), op.path));
-	/** `op` for the channel, where "as the canvas was given it" is what is stored without the suggestion. */
-	const sent = (op: RequestedOp) => stored && op.if && asGiven(op) ? { ...op, if: { value: at(stored, op.path) } } : op;
-	/** The person knows that what they are doing makes no change. */
+	/** The person was told that what they are trying waits for the suggestion. It waits until the next press or key begins, even if the suggestion goes first. */
 	let refused = false;
 	/**
-	 * Until the open suggestion is settled, a record that only it adds takes no edit, in it or of it, and neither
-	 * does a value on a condition that is true only without it. Says so once for each try.
+	 * Whether `ops` could store what nobody kept. Where the open suggestion changes something, only a plain value
+	 * without a condition may be written, and none into a record that only it adds. A value just as suggested is the
+	 * person's own only if they were trying one there, which `own` lists once they have finished.
 	 */
-	const refuses = (edit: RequestedOp[]) => {
+	const refuses = (ops: RequestedOp[], own?: RequestedOp[]) => {
+		if (refused) return true;
 		const state = store.get(held);
-		const refuse = !!stored && edit.some((op) => !asGiven(op) && equal(op.if?.value, at(stored!, op.path)) || op.path.some((_, end) => {
-			const record = op.path.slice(0, end + 1);
-			return isRecord(at(state, record)) && !isRecord(at(stored!, record));
-		}));
-		if (refuse && !refused && !edit.every(({ path, now }) => equal(at(state, path), now))) {
-			refused = true;
-			tell({ kind: "refused" });
-		}
+		const without = stored;
+		const refuse = !!without && ops.some(({ path, now, if: condition }) => {
+			const [suggested, kept] = [at(state, path), at(without, path)];
+			return path.some((_, end) => isRecord(at(state, path.slice(0, end))) && !isRecord(at(without, path.slice(0, end))))
+				|| !equal(suggested, kept) && (!!condition || ![suggested, kept, now].every(plain)
+					|| !!own && equal(now, suggested) && !own.some((op) => equal(op.path, path)));
+		});
+		// Nothing is said of an edit that would leave everything as it looks.
+		refused = refuse && !ops.every(({ path, now }) => equal(at(state, path), now));
+		if (refused) tell({ kind: "refused" });
 		return refuse;
 	};
 	const preview = (ops: RequestedOp[]) => {
-		if (!archived && !givenUp) show(refuses(edits(began ?? { state: store.get(held) }, ops)) ? [] : ops);
+		if (archived || givenUp) return;
+		const state = store.get(held);
+		// A press can try the value already there. That is no try until another follows.
+		show(refuses(ops) || !began && equal(applied(state, ops), state) ? [] : ops);
 	};
 	const change = (text: string, ops: RequestedOp[]) => {
 		if (archived || givenUp) return;
-		const from = began ?? { state: store.get(held), stored };
-		// A field left as it was found is no edit, and must not take a suggestion nobody kept.
-		const untouched = !began && /^(blur|focusout)$/.test(window.event?.type ?? "");
-		const edit = edits(from, ops);
-		const same = (state: Panel["state"]) => equal(applied(state, edit), state);
+		const same = (state: Panel["state"]) => equal(applied(state, ops), state);
 		// An edit brought back to where it began is no change, though someone else may have changed the value since.
-		if (!(untouched && same(from.state)) && !(began && [from.state, store.get(shown), from.stored ?? from.state].every(same)) && !refuses(edit)) {
-			const ops = edit.map(sent);
+		if (!(began && [began.state, store.get(shown), began.stored ?? began.state].every(same)) && !refuses(ops, store.get(tried))) {
 			tell({ kind: "change", text, ops });
-			store.set(held, (state) => applied(state, edit));
+			store.set(held, (state) => applied(state, ops));
 			stored &&= applied(stored, ops);
 		}
 		show([]);
@@ -185,9 +172,7 @@ function connect(port: MessagePort) {
 		if (!lifting) return;
 		if (givenUp) keyHeld = undefined;
 		lifting = pressed = givenUp = false;
-		if (writing()) return;
-		refused = false;
-		show([]);
+		if (!writing()) show([]);
 	};
 	/** Ends what is tried with its press or key, once all that hears the release has run and before the next one starts. */
 	const lift = () => {
@@ -289,6 +274,7 @@ function connect(port: MessagePort) {
 	addEventListener("pointerdown", ({ pointerType }) => {
 		lifting ||= givenUp && !pressed;
 		lifted();
+		refused = false;
 		pressed = true;
 		// A drawing may prevent the focus a press brings, and Escape must reach it. A finger's focus would close the keyboard under it.
 		if (pointerType !== "touch" && !pointing) window.focus();
@@ -309,6 +295,7 @@ function connect(port: MessagePort) {
 	}, true);
 	addEventListener("keydown", ({ key, code, keyCode, isComposing, repeat }) => {
 		lifted();
+		refused &&= pressed || repeat;
 		// WebKit ends a composition before it reports the key that ended it, and only 229 still marks that key.
 		if (key === "Escape" && !isComposing && keyCode !== 229) {
 			givenUp ||= pressed || !!began && !writing();
@@ -325,9 +312,6 @@ function connect(port: MessagePort) {
 		if (pointing === "choosing") ring(null);
 	});
 	body.addEventListener("focusin", ({ target }) => pointing && still(target));
-	body.addEventListener("focusout", () => {
-		refused = false;
-	});
 	for (const type of ["focusin", "focusout"] as const)
 		body.addEventListener(type, ({ target }) => pointing === "choosing" && ring(type === "focusin" ? partOf(target) : null));
 

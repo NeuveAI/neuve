@@ -1,7 +1,6 @@
-import { Children, type ComponentPropsWithRef, type ReactNode, isValidElement, memo, useEffect, useEffectEvent, useLayoutEffect, useRef } from "react";
+import { type ComponentPropsWithRef, type ReactNode, memo, useEffect, useEffectEvent, useLayoutEffect, useRef } from "react";
 
 import { IconHistory, IconPoint, IconPointer, IconRedo, IconUndo } from "../../icons";
-import { useLocalAtom } from "../../hooks/use-local-atom";
 import { cn } from "../../lib/utils";
 import { Button } from "../../ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "../../ui/popover";
@@ -129,6 +128,8 @@ type CanvasStripProps = {
 	name: string;
 	avatar?: string;
 	text: string;
+	/** Another strip is open below this one, which moves as that opens and closes. */
+	above?: boolean;
 	/** Why the last press did nothing. */
 	error?: string;
 	onEscape?: () => void;
@@ -141,30 +142,13 @@ type CanvasStripProps = {
 /** The time most systems allow between a double-click's presses, in milliseconds. A page cannot read the person's own. */
 const DOUBLE_CLICK = 500;
 
-/** Holds the strips under a live canvas, each with a key. They take no press from a pointer until longer than a double-click after one last opened or closed. */
-export function CanvasStrips({ children }: { children: ReactNode }) {
+/** Words under a live canvas that wait for a person's press, and take none from a pointer until longer than a double-click after they opened or moved. Where they are longer than there is room for, they scroll and the buttons stay in view. */
+export function CanvasStrip({ label, name, avatar, text, above, error, onEscape, returnFocus, children }: CanvasStripProps) {
+	const strip = useRef<HTMLDivElement>(null);
 	const moved = useRef(0);
-	const open = Children.toArray(children).map((strip) => isValidElement(strip) && strip.key).join();
 	useLayoutEffect(() => {
 		moved.current = performance.now();
-	}, [open]);
-	return (
-		<div
-			aria-live="polite"
-			className="max-h-3/4 shrink-0 overflow-y-auto"
-			// A strip can open or move under a pointer already pressing. A click from the keyboard has no detail.
-			onClickCapture={(event) => {
-				if (event.detail && event.timeStamp - moved.current < DOUBLE_CLICK) event.stopPropagation();
-			}}
-		>
-			{children}
-		</div>
-	);
-}
-
-/** Words under a live canvas that wait for a person's press. Where they are longer than there is room for, they scroll and the buttons stay in view. */
-export function CanvasStrip({ label, name, avatar, text, error, onEscape, returnFocus, children }: CanvasStripProps) {
-	const strip = useRef<HTMLDivElement>(null);
+	}, [above]);
 	useReturnFocus(strip, returnFocus);
 	return (
 		<div
@@ -172,6 +156,10 @@ export function CanvasStrip({ label, name, avatar, text, error, onEscape, return
 			role="group"
 			aria-label={label}
 			className="flex flex-wrap items-center justify-end gap-x-3 border-t border-(--edge) bg-(--nv-agt-tint) pr-3 pl-4 text-sm leading-5 text-foreground"
+			// It can open or move under a pointer already pressing. A click from the keyboard has no detail.
+			onClickCapture={(event) => {
+				if (event.detail && event.timeStamp - moved.current < DOUBLE_CLICK) event.stopPropagation();
+			}}
 			onKeyDown={(event) => {
 				if (event.key !== "Escape" || event.defaultPrevented || !onEscape) return;
 				event.preventDefault();

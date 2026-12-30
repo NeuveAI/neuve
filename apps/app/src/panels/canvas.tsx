@@ -10,7 +10,7 @@ import {
 	takenBack,
 } from "@ace/channel/panel-change";
 import { isAgent } from "@ace/channel/protocol";
-import { Button, CanvasAsk, CanvasBar, type CanvasChangeView, CanvasCompare, CanvasPointer, CanvasStrip, CanvasStrips, toast } from "@ace/ui";
+import { Button, CanvasAsk, CanvasBar, type CanvasChangeView, CanvasCompare, CanvasPointer, CanvasStrip, toast } from "@ace/ui";
 import { useLocalAtom } from "@ace/ui/local-atom";
 import { randomId } from "@ace/ui/random-id";
 import { recordTime } from "@ace/ui/time";
@@ -204,7 +204,7 @@ function Drawing({
 			if (!archived && typeof text === "string" && ops && !ops.every(same)) ask({ channel, id, user }, { text, ops: stateOps(ops) });
 			setAnswer({});
 		} else if (kind === "refused") {
-			toast.error("Could not make the change", { description: SETTLE_FIRST });
+			toast.error("Could not make the change", { id: "settle-first", description: SETTLE_FIRST });
 		} else if (kind === "part") {
 			point(typeof part === "string" ? part : undefined);
 		} else if (kind === "points") {
@@ -468,9 +468,9 @@ export function Canvas({ archived, owner, active, ...props }: Props & { archived
 					/>
 				)}
 			</div>
-			<CanvasStrips>
+			<div aria-live="polite" className="max-h-3/4 shrink-0 overflow-y-auto">
 				{suggestion && (
-					<CanvasStrip key={suggestion.id} label="Suggestion" {...face(suggestion.by)} text={suggestion.text} returnFocus={() => frame.current}>
+					<CanvasStrip key={suggestion.id} label="Suggestion" above={!!starting} {...face(suggestion.by)} text={suggestion.text} returnFocus={() => frame.current}>
 						<CanvasCompare held={compared} onHold={(held) => setComparing(held ? suggestion.id : undefined)} />
 						<Button variant="outline" onClick={() => settle(suggestion, false)}>Put back</Button>
 						<Button onClick={() => settle(suggestion, true)}>Keep</Button>
@@ -478,7 +478,6 @@ export function Canvas({ archived, owner, active, ...props }: Props & { archived
 				)}
 				{starting && !archived && (
 					<CanvasStrip
-						key="start"
 						label="Start"
 						{...face(user)}
 						text={starting.text}
@@ -496,7 +495,7 @@ export function Canvas({ archived, owner, active, ...props }: Props & { archived
 						</Button>
 					</CanvasStrip>
 				)}
-			</CanvasStrips>
+			</div>
 		</section>
 	);
 }

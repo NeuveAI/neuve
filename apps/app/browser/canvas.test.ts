@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { expect, test } from "bun:test";
 
 import { canvasTool } from "../../../packages/channel/src/panels";
+import type { Seed } from "../../../packages/channel/src/seed";
 import { edit, makeCanvas, suggest } from "./canvas";
 import type { Page } from "./page";
 import { describeAce } from "./setup";
@@ -22,6 +23,9 @@ const changes = async (page: Page): Promise<string[]> => {
 	await page.gone("dialog", "Changes");
 	return lines;
 };
+
+/** A channel's scripted model has 64 answers, too few for every case here, so the longest has a channel of its own. */
+const LIMITS: Seed = { format: "ace-seed", version: 1, name: "limits", chats: [{ model: { provider: "faux", modelId: "coder" }, items: [] }] };
 
 /** Longer than a strip takes no press for, once it has opened. */
 const settled = () => Bun.sleep(600);
@@ -589,232 +593,275 @@ describeAce("A live canvas", (use, ace) => {
 		await page.find("button", "Raise");
 	}));
 
-	// The strip, the pointer that leaves it over the frame, and an edit made on a suggested value cross the frame's edge in both directions.
-	test("a suggestion shows everywhere without being a value, until it is kept, put back or changed", use(async (first) => {
-		const text = "Raise the cache size to 32 GB";
-		const title = "Limits";
-		await first.press("button", "Channel other");
+	/** Two windows on one canvas, which writes a field alone, a record whole, and either on a condition. */
+	const limits = (channel: string, body: (shared: ReturnType<typeof share>) => Promise<void>) => use(async (first) => {
+		await first.press("button", `Channel ${channel}`);
 		await first.rest();
 		const id = await makeCanvas(first, ace(), `export default ({ React, Button }) => function Limits({ state: { lane, jobs }, change, preview }) {
 			const h = React.createElement;
-			const size = ({ currentTarget: { value } }) => [{ path: ["lane", "size"], now: Number(value) }];
+			const button = (text, ...ops) => h(Button, { onClick: () => change(text, ops) }, text);
+			const range = (label, value, tries, writes = tries) => h("input", { "aria-label": label, type: "range", max: 64, value, style: { display: "block", width: 272 }, onPointerDown: (event) => preview([tries(Number(event.currentTarget.value))]), onChange: (event) => preview([tries(Number(event.currentTarget.value))]), onPointerUp: (event) => change("Set " + label + " to " + event.currentTarget.value, [writes(Number(event.currentTarget.value))]) });
+			const size = (now) => ({ path: ["lane", "size"], now });
+			const floor = (now) => ({ path: ["lane", "floor"], now });
+			const whole = (floor) => ({ path: ["lane"], now: { ...lane, floor } });
 			return h("div", null,
-				h("input", { "aria-label": "Cache size", type: "range", max: 64, value: lane.size, style: { display: "block", width: "100%" }, onChange: (event) => preview(size(event)), onPointerUp: (event) => change("Set the cache size to " + event.currentTarget.value + " GB", size(event)) }),
-				h(Button, { onClick: () => change("Raised the floor", [{ path: ["lane"], now: { ...lane, floor: lane.floor + 1 } }]) }, "Raise the floor"),
-				h(Button, { onClick: () => change("Lowered the floor", [{ path: ["lane"], now: { ...lane, floor: 8 }, if: { value: { size: 32, floor: 64 } } }]) }, "Lower it from 64"),
-				h(Button, { onClick: () => change("Lowered the floor", [{ path: ["lane"], now: { ...lane, floor: 8 }, if: { value: lane } }]) }, "Lower it as shown"),
+				range("the size", lane.size, size), range("the floor", lane.floor, floor), range("the record", lane.floor, whole), range("a field, then the record", lane.floor, floor, whole),
+				button("Raised the floor", floor(lane.floor + 1)), button("Raised the record", whole(lane.floor + 1)),
+				button("Lowered it from 64", { ...floor(8), if: { value: 64 } }), button("Lowered it as shown", { ...floor(lane.floor - 1), if: { value: lane.floor } }),
+				button("Halved the size as shown", { ...size(lane.size / 2), if: { value: lane.size } }), button("Named the unit", size({ GB: lane.size })), button("Saved both", size(lane.size), floor(lane.floor + 1)),
+				h("output", null, lane.size + ", " + lane.floor),
+				h("input", { "aria-label": "Size on leaving", value: lane.size, readOnly: true, onBlur: () => change("Named the size", [size(lane.size)]) }),
+				button("Counted nightly", { path: ["jobs", "nightly"], now: 5 }),
 				h(Button, { onClick: () => {
 					change("Added a weekly job", [{ path: ["jobs", "weekly"], now: { size: 1 } }]);
 					change("Resized weekly", [{ path: ["jobs", "weekly", "size"], now: 2 }]);
 				} }, "Add weekly"),
-				h("output", null, lane.size + ", " + lane.floor),
-				h("input", { "aria-label": "Size on leaving", value: lane.size, readOnly: true, onBlur: () => change("Named the size", [{ path: ["lane", "size"], now: lane.size }]) }),
-				h("input", { "aria-label": "Floor", type: "range", max: 64, value: lane.floor, onChange: (event) => preview([{ path: ["lane", "floor"], now: Number(event.currentTarget.value) }]), onPointerUp: (event) => change("Set the floor", [{ path: ["lane"], now: { ...lane, floor: Number(event.currentTarget.value) } }]) }),
-				Object.entries(jobs).map(([id, { size }]) => {
-					const now = ({ currentTarget: { value } }) => [{ path: ["jobs", id, "size"], now: Number(value) }];
-					return h("div", { key: id }, ["note", "owner"].map((name) => h("input", { key: name, "aria-label": name + " of " + id, value: "", onChange: (event) => preview([{ path: ["jobs", id, name], now: event.currentTarget.value }]) })), h(Button, { onClick: () => change("Dropped " + id, [{ path: ["jobs", id] }]) }, "Drop " + id), h("label", null, id + " takes " + size, h("input", { "aria-label": id, type: "range", max: 64, value: size, onChange: (event) => preview(now(event)), onPointerUp: (event) => change("Resized " + id, now(event)) })));
-				}));
-		}`, title, { lane: { size: 16, floor: 4 }, jobs: {} });
-		const offer = async (turn: string) => {
-			await first.tab.front();
-			await suggest(first, ace(), id, text, [{ path: ["lane", "size"], now: 32 }], turn);
-		};
-		const strips = (page: Page) => page.all("group", "Suggestion").then(({ length }) => length);
-		await offer("one");
-		await first.text("32, 4");
+				Object.entries(jobs).map(([id, { size }]) => h("div", { key: id },
+					["note", "owner"].map((name) => h("input", { key: name, "aria-label": name + " of " + id, value: "", onChange: (event) => preview([{ path: ["jobs", id, name], now: event.currentTarget.value }]) })),
+					button("Dropped " + id, { path: ["jobs", id] }), h("output", null, id + " takes " + size), range(id, size, (now) => ({ path: ["jobs", id, "size"], now })))));
+		}`, "Limits", { lane: { size: 16, floor: 4 }, jobs: {} });
 		await use(async (second) => {
-			await second.press("button", "Channel other");
-			const both = async (value: string, open: number) => {
-				for (const page of [first, second]) {
+			await second.press("button", `Channel ${channel}`);
+			await body(share(first, second, id));
+		})();
+	});
+	const share = (first: Page, second: Page, id: string) => {
+		const mouse = (type: string, x: number, y: number) => first.tab.send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1 });
+		return {
+			first, second, id, mouse,
+			offer: async (text: string, ops: object[], turn: string) => {
+				await first.tab.front();
+				await suggest(first, ace(), id, text, ops, turn);
+			},
+			/** Both windows show `value` and `open` suggestions. The first is in front again after. */
+			both: async (value: string, open: number) => {
+				for (const page of [second, first]) {
 					await page.tab.front();
 					await page.text(value);
-					await page.wait(`${open} suggestions`, async () => await strips(page) === open);
+					await page.wait(`${open} suggestions`, async () => (await page.all("group", "Suggestion")).length === open);
 				}
-			};
-			await both("32, 4", 1);
-			await first.tab.front();
-			const waits = "Keep or put back the suggestion first";
-			const told = async (reason: string) => {
+			},
+			/** The first window says `reason`, once. Closing it leaves the keyboard where it is. */
+			told: async (reason: string) => {
 				await first.text(reason);
 				expect(await first.count("Could not make the change")).toBe(1);
+				await first.tab.evaluate(`document.querySelector("[aria-label='Close toast']").click()`);
 				await first.wait("the toast to go", async () => await first.count("Could not make the change") === 0);
-			};
-			const { x, y } = await first.find("button", "Compare");
-			const mouse = (type: string, x: number, y: number) => first.tab.send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1 });
-			await first.moveTo(x, y);
-			await mouse("mousePressed", x, y);
-			await first.text("16, 4");
-			expect(await second.count("32, 4")).toBe(1);
-			// Off the button and over the frame, which hears the release in its place.
-			await mouse("mouseMoved", x, y - 200);
-			await first.text("32, 4");
-			await mouse("mouseReleased", x, y - 200);
-			await first.focus("button", "Compare");
-			const space = { key: " ", code: "Space", windowsVirtualKeyCode: 32 };
-			await first.tab.send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...space });
-			await first.text("16, 4");
-			await first.tab.send("Input.dispatchKeyEvent", { type: "keyUp", ...space });
-			await first.text("32, 4");
-
-			// A field that records what it holds when it is left, left as it was found.
-			await first.press("textbox", "Size on leaving");
-			await first.key("Tab");
-			await first.rest();
-			await both("32, 4", 1);
-			await first.tab.front();
-
-			// The floor is 4, so an edit on the condition that it is 64 changes nothing.
-			await first.press("button", "Lower it from 64");
-			await told("Someone changed it first.");
-			await both("32, 4", 1);
-			await first.tab.front();
-
-			// The record is written whole, with the suggested size in it.
-			await first.press("button", "Raise the floor");
-			await both("32, 5", 1);
-			await settled();
-			await second.press("button", "Put back");
-			await both("16, 5", 0);
-			await first.tab.front();
-			expect(await changes(first)).toEqual([`Put back “${text}”`, "Raised the floor", "Built it"]);
-			// The values are still those of the change before it.
-			await first.press("button", "Changes");
-			await first.wait("the change in effect", () => first.tab.evaluate<boolean>(`document.querySelector("[role=dialog][aria-label=Changes] > [aria-current]")?.textContent.includes("Raised the floor")`));
-			await first.press("button", "Changes");
-
-			await offer("two");
-			await both("32, 5", 1);
-			await settled();
-			await second.press("button", "Keep");
-			await both("32, 5", 0);
-			await first.tab.front();
-			expect(await changes(first)).toEqual([`${text}Kept by owner`, `Put back “${text}”`, "Raised the floor", "Built it"]);
-			await first.press("button", "Undo");
-			await both("16, 5", 0);
-
-			// Back at the value everyone still has, or at just what was suggested, a drag is the person's own answer.
-			for (const [turn, size] of [["three", 16], ["four", 32]] as const) {
-				await offer(turn);
-				await both("32, 5", 1);
-				await first.tab.front();
-				const slider = await first.find("slider", "Cache size");
-				const quarter = (await first.inside<number>(title, `document.querySelector("output").parentElement.getBoundingClientRect().width - 16`))! / 4;
-				await first.moveTo(slider.x, slider.y);
-				await mouse("mousePressed", slider.x, slider.y);
-				await mouse("mouseMoved", slider.x - quarter, slider.y);
-				await first.text("16, 5");
-				expect(await second.count("32, 5")).toBe(1);
-				const to = size === 16 ? slider.x - quarter : slider.x;
-				await mouse("mouseMoved", to, slider.y);
-				await first.text(`${size}, 5`);
-				await mouse("mouseReleased", to, slider.y);
-				await both(`${size}, 5`, 0);
-			}
-			await first.tab.front();
-			expect((await changes(first))[0]).toBe("Set the cache size to 32 GB");
-
-			// One that comes during a drag is no part of the record the drag ends in.
-			const letGo = join(ace().project, "..", "let-go");
-			ace().play([
-				{ tool: "bash", args: { command: `until [ -e "${letGo}" ]; do sleep 0.1; done` }, id: "wait" },
-				{ tool: "live_canvas", args: { id, change: { suggest: true, text, ops: [{ path: ["lane", "size"], now: 48 }] } }, id: "during" },
-				{ text: "Suggested during" },
-			]);
-			await first.press("textbox", "Message");
-			await first.type("go");
-			await first.press("button", "Send");
-			await first.rest();
-			const floor = await first.find("slider", "Floor");
-			await first.moveTo(floor.x, floor.y);
-			await mouse("mousePressed", floor.x, floor.y);
-			await mouse("mouseMoved", floor.x + 70, floor.y);
-			await first.text("32, 64");
-			writeFileSync(letGo, "");
-			await first.text("48, 64");
-			await mouse("mouseReleased", floor.x + 70, floor.y);
-			await both("48, 64", 1);
-			await settled();
-			await second.press("button", "Put back");
-			await both("32, 64", 0);
-
-			await first.tab.front();
-			await suggest(first, ace(), id, "Raise it once more", [{ path: ["lane", "size"], now: 48 }], "once more");
-			await both("48, 64", 1);
-			await first.tab.front();
-			// This holds only without the suggestion, which is not what the person sees.
-			await first.press("button", "Lower it from 64");
-			await told(waits);
-			await both("48, 64", 1);
-			// Someone changes the record while an edit on the condition that it is as shown is on its way.
-			await first.tab.front();
-			await first.tab.evaluate(`(() => {
-				const { send } = WebSocket.prototype;
-				WebSocket.prototype.send = function (data) {
-					if (JSON.parse(data).request?.op !== "panel-change") return send.call(this, data);
-					WebSocket.prototype.send = send;
-					globalThis.release = () => send.call(this, data);
-				};
-			})()`);
-			await first.press("button", "Lower it as shown");
-			await first.wait("the edit on its way", () => first.tab.evaluate<boolean>("!!globalThis.release"));
-			await second.tab.front();
-			await second.press("button", "Raise the floor");
-			await second.text("48, 65");
-			await first.tab.front();
-			await first.tab.evaluate("release()");
-			await told("Someone changed it first.");
-			await both("48, 65", 1);
-			// With nobody in between it is made, and still without the suggested size.
-			await first.tab.front();
-			await first.press("button", "Lower it as shown");
-			await both("32, 8", 0);
-			expect(await first.count("Could not make the change")).toBe(0);
-			await first.tab.front();
-			await first.text("Suggested during");
-
-			// A record that only the suggestion adds takes no edit until it is kept.
-			await suggest(first, ace(), id, "Add a nightly job", [{ path: ["jobs", "nightly"], now: { size: 32 } }], "five");
-			await both("nightly takes 32", 1);
-			await first.tab.front();
-			const drag = async (during: string) => {
+			},
+			/** Presses the middle of a slider, 32, drags it `by` pixels, four to a unit, and runs `during` before it is let go. */
+			drag: async (name: string, by: number, during: (x: number, y: number) => Promise<void> = async () => {}) => {
 				await first.rest();
-				const { x, y } = await first.find("slider", "nightly");
+				const { x, y } = await first.find("slider", name);
 				await first.moveTo(x, y);
 				await mouse("mousePressed", x, y);
-				await mouse("mouseMoved", x + 35, y);
+				for (const step of by ? [by / 2, by] : []) {
+					await mouse("mouseMoved", x + step, y);
+					await first.rest();
+				}
+				await during(x + by, y);
+				await mouse("mouseReleased", x + by, y);
 				await first.rest();
-				await mouse("mouseMoved", x + 70, y);
-				await first.rest();
-				await first.text(during);
-				await mouse("mouseReleased", x + 70, y);
-				await first.rest();
+			},
+		};
+	};
+	const WAITS = "Keep or put back the suggestion first";
+
+	// The strip, the pointer that leaves it over the frame, and an edit made on a suggested value cross the frame's edge in both directions.
+	test("a suggestion shows everywhere without being a value, until it is kept, put back or changed", limits("limits", async ({ first, second, id, mouse, offer, both, told, drag }) => {
+		const text = "Raise the cache size to 32 GB";
+		const raise = [{ path: ["lane", "size"], now: 32 }];
+		await offer(text, raise, "one");
+		await both("32, 4", 1);
+		const { x, y } = await first.find("button", "Compare");
+		await first.moveTo(x, y);
+		await mouse("mousePressed", x, y);
+		await first.text("16, 4");
+		expect(await second.count("32, 4")).toBe(1);
+		// Off the button and over the frame, which hears the release in its place.
+		await mouse("mouseMoved", x, y - 200);
+		await first.text("32, 4");
+		await mouse("mouseReleased", x, y - 200);
+		await first.focus("button", "Compare");
+		const space = { key: " ", code: "Space", windowsVirtualKeyCode: 32 };
+		await first.tab.send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...space });
+		await first.text("16, 4");
+		await first.tab.send("Input.dispatchKeyEvent", { type: "keyUp", ...space });
+		await first.text("32, 4");
+
+		// What is only suggested is nobody's own answer: not in a field left as it was found, nor on a slider pressed and not moved.
+		await first.press("textbox", "Size on leaving");
+		await first.key("Tab");
+		await drag("the size", 0);
+		await both("32, 4", 1);
+		expect(await first.count("Could not make the change")).toBe(0);
+		// The press that leaves the field is still the button's.
+		await first.press("textbox", "Size on leaving");
+		await first.press("button", "Raised the floor");
+		await both("32, 5", 1);
+
+		// Anything written that could hold the suggested size waits, whatever else it changes.
+		for (const name of ["Raised the record", "Saved both", "Named the unit", "Halved the size as shown"]) {
+			await first.press("button", name);
+			await told(WAITS);
+		}
+		await both("32, 5", 1);
+		// A field beside it is written as ever, and so is its condition: the floor is not 64.
+		await first.press("button", "Lowered it from 64");
+		await told("Someone changed it first.");
+		await both("32, 5", 1);
+		await settled();
+		await second.tab.front();
+		await second.press("button", "Put back");
+		await both("16, 5", 0);
+		await first.tab.front();
+		expect(await changes(first)).toEqual([`Put back “${text}”`, "Raised the floor", "Built it"]);
+		// The values are still those of the change before it.
+		await first.press("button", "Changes");
+		await first.wait("the change in effect", () => first.tab.evaluate<boolean>(`document.querySelector("[role=dialog][aria-label=Changes] > [aria-current]")?.textContent.includes("Raised the floor")`));
+		await first.press("button", "Changes");
+
+		await offer(text, raise, "two");
+		await both("32, 5", 1);
+		await settled();
+		await second.tab.front();
+		await second.press("button", "Keep");
+		await both("32, 5", 0);
+		await first.tab.front();
+		expect(await changes(first)).toEqual([`${text}Kept by owner`, `Put back “${text}”`, "Raised the floor", "Built it"]);
+		await first.press("button", "Undo");
+		await both("16, 5", 0);
+
+		// Back at the value everyone still has, or at just what was suggested, a drag is the person's own answer.
+		for (const [turn, size] of [["three", 16], ["four", 32]] as const) {
+			await offer(text, raise, turn);
+			await both("32, 5", 1);
+			await first.tab.front();
+			const slider = await first.find("slider", "the size");
+			await first.moveTo(slider.x, slider.y);
+			await mouse("mousePressed", slider.x, slider.y);
+			await mouse("mouseMoved", slider.x - 64, slider.y);
+			await first.text("16, 5");
+			expect(await second.count("32, 5")).toBe(1);
+			const to = size === 16 ? slider.x - 64 : slider.x;
+			await mouse("mouseMoved", to, slider.y);
+			await first.text(`${size}, 5`);
+			await mouse("mouseReleased", to, slider.y);
+			await both(`${size}, 5`, 0);
+		}
+		await first.tab.front();
+		expect((await changes(first))[0]).toBe("Set the size to 32");
+
+		// One that comes during a drag leaves what the drag writes alone.
+		const letGo = join(ace().project, "..", "let-go");
+		ace().play([
+			{ tool: "bash", args: { command: `until [ -e "${letGo}" ]; do sleep 0.1; done` }, id: "wait" },
+			{ tool: "live_canvas", args: { id, change: { suggest: true, text, ops: [{ path: ["lane", "size"], now: 48 }] } }, id: "during" },
+			{ text: "Suggested during" },
+		]);
+		await first.press("textbox", "Message");
+		await first.type("go");
+		await first.press("button", "Send");
+		await first.rest();
+		const floor = await first.find("slider", "the floor");
+		await first.moveTo(floor.x, floor.y);
+		await mouse("mousePressed", floor.x, floor.y);
+		await mouse("mouseMoved", floor.x + 140, floor.y);
+		await first.text("32, 64");
+		writeFileSync(letGo, "");
+		await first.text("48, 64");
+		await mouse("mouseReleased", floor.x + 140, floor.y);
+		await both("48, 64", 1);
+		await settled();
+		await second.tab.front();
+		await second.press("button", "Put back");
+		await both("32, 64", 0);
+
+		await offer("Raise it once more", [{ path: ["lane", "size"], now: 48 }], "once more");
+		await both("48, 64", 1);
+		// A record is refused though only its field was tried.
+		await drag("a field, then the record", -64, () => first.text("48, 16"));
+		await told(WAITS);
+		await both("48, 64", 1);
+		// Someone changes the floor while an edit on the condition that it is as shown is on its way.
+		await first.tab.evaluate(`(() => {
+			const { send } = WebSocket.prototype;
+			WebSocket.prototype.send = function (data) {
+				if (JSON.parse(data).request?.op !== "panel-change") return send.call(this, data);
+				WebSocket.prototype.send = send;
+				globalThis.release = () => send.call(this, data);
 			};
-			// It says so once for each try: while the slider is still held, and at the first letter in a field.
-			for (const _ of [1, 2]) {
-				await drag(waits);
-				await told(waits);
-			}
-			await first.press("textbox", "note of nightly");
-			await first.type("At");
-			await told(waits);
-			await first.key("Tab");
-			await first.type("Jo");
-			await told(waits);
-			await first.press("button", "Drop nightly");
-			await told(waits);
-			await both("nightly takes 32", 1);
-			await first.tab.front();
-			// One the person adds takes the next edit at once.
-			await first.press("button", "Add weekly");
-			await both("weekly takes 2", 1);
-			await first.tab.front();
-			await settled();
-			await first.press("button", "Keep");
-			await both("nightly takes 32", 0);
-			await first.tab.front();
-			await drag("nightly takes 64");
-			await both("nightly takes 64", 0);
-		})();
+		})()`);
+		await first.press("button", "Lowered it as shown");
+		await first.wait("the edit on its way", () => first.tab.evaluate<boolean>("!!globalThis.release"));
+		await second.tab.front();
+		await second.press("button", "Raised the floor");
+		await second.text("48, 65");
+		await first.tab.front();
+		await first.tab.evaluate("release()");
+		await told("Someone changed it first.");
+		await both("48, 65", 1);
+		// With nobody in between it is made.
+		await first.press("button", "Lowered it as shown");
+		await both("48, 64", 1);
+
+		// What a drag was refused stays refused until the next press, though the suggestion goes and a key is pressed meanwhile.
+		await drag("the record", -32, async (x, y) => {
+			await told(WAITS);
+			await first.tab.evaluate(`[...document.querySelectorAll("button")].find((button) => button.textContent === "Put back").click()`);
+			await first.text("32, 64");
+			await first.type("a");
+			await mouse("mouseMoved", x - 32, y);
+			await first.rest();
+		});
+		await both("32, 64", 0);
+		// Nor does a key that repeats begin again.
+		await offer("Raise it by key", [{ path: ["lane", "size"], now: 48 }], "by key");
+		await first.focus("slider", "the record");
+		const left = (type: string, autoRepeat = false) => first.tab.send("Input.dispatchKeyEvent", { type, autoRepeat, key: "ArrowLeft", code: "ArrowLeft", windowsVirtualKeyCode: 37 });
+		await left("rawKeyDown");
+		await told(WAITS);
+		await first.tab.evaluate(`[...document.querySelectorAll("button")].find((button) => button.textContent === "Put back").click()`);
+		await first.text("32, 64");
+		await left("rawKeyDown", true);
+		await first.rest();
+		expect(await first.count("32, 64")).toBe(1);
+		await left("keyUp");
+		await first.press("button", "Lowered it from 64");
+		await both("32, 8", 0);
+		expect(await first.count("Could not make the change")).toBe(0);
+	}));
+
+	// What only the suggestion adds has nowhere to be stored, which only the frame can tell before the channel does.
+	test("a record that only a suggestion adds takes no edit until it is kept", limits("other", async ({ first, offer, both, told, drag }) => {
+		await offer("Add a nightly job", [{ path: ["jobs", "nightly"], now: { size: 32 } }], "one");
+		await both("nightly takes 32", 1);
+		// It says so once for each try: while the slider is still held, and at the first letter in a field.
+		for (const _ of [1, 2]) await drag("nightly", 128, () => told(WAITS));
+		expect(await first.count("Could not make the change")).toBe(0);
+		await first.press("textbox", "note of nightly");
+		await first.type("At");
+		await told(WAITS);
+		await first.key("Tab");
+		await first.type("Jo");
+		await told(WAITS);
+		await first.press("button", "Dropped nightly");
+		await told(WAITS);
+		await both("nightly takes 32", 1);
+		// One the person adds takes the next edit at once.
+		await first.press("button", "Add weekly");
+		await both("weekly takes 2", 1);
+		await settled();
+		await first.press("button", "Keep");
+		await both("nightly takes 32", 0);
+		await drag("nightly", 128);
+		await both("nightly takes 64", 0);
+		// Nor may a plain value take the place of a record that is only suggested to go.
+		await offer("Drop the nightly job", [{ path: ["jobs", "nightly"] }], "two");
+		await first.press("button", "Counted nightly");
+		await told(WAITS);
+		await settled();
+		await first.press("button", "Put back");
+		await both("nightly takes 64", 0);
 	}));
 
 	// Only a real browser shows that no press or key gets past pointing to a control, and which window hears Escape.
@@ -1054,6 +1101,16 @@ describeAce("A live canvas", (use, ace) => {
 		expect(await page.tab.evaluate(`document.elementFromPoint(${x}, ${y})?.textContent`)).toBe("Put back");
 		await page.rest();
 		await page.find("group", "Suggestion");
+		// Start has stood still through all of Keep, so a press on it right after is meant.
+		await page.press("button", "Offer");
+		const starts = await page.find("button", "Start");
+		await settled();
+		ace().play([{ text: "Cleaned up" }]);
+		await page.press("button", "Keep");
+		await page.gone("group", "Suggestion");
+		for (const type of ["mousePressed", "mouseReleased"]) await page.tab.send("Input.dispatchMouseEvent", { type, x: starts.x, y: starts.y, button: "left", buttons: type === "mousePressed" ? 1 : 0, clickCount: 1 });
+		await page.text("Cleaned up");
+		await suggest(page, ace(), id, "Raise it again", [{ path: ["floor"], now: 70 }], "it again");
 		// Someone else's channel, that this person may not ask in until it says so.
 		await page.tab.send("Page.addScriptToEvaluateOnNewDocument", { source: `(() => {
 			const dispatch = WebSocket.prototype.dispatchEvent;
@@ -1144,4 +1201,4 @@ describeAce("A live canvas", (use, ace) => {
 		await page.press("button", "Send");
 		await page.text("Still here");
 	}));
-});
+}, [LIMITS]);
