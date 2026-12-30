@@ -251,8 +251,8 @@ export function RowMenu(
 							// gaining a clip costs a layout.
 							offered && [
 								"**:data-row-line:[clip-path:inset(0)] **:data-row-end:[clip-path:inset(0)]",
-								"notouch:hover:**:data-row-end:[clip-path:inset(calc((100%-1rem)*10)_0_0)] data-menu-open:**:data-row-end:[clip-path:inset(calc((100%-1rem)*10)_0_0)]",
-								"notouch:hover:**:data-row-line:[clip-path:polygon(0_0,calc(100%-1.5rem)_0,calc(100%-1.5rem)_1.25rem,100%_1.25rem,100%_100%,0_100%)] data-menu-open:**:data-row-line:[clip-path:polygon(0_0,calc(100%-1.5rem)_0,calc(100%-1.5rem)_1.25rem,100%_1.25rem,100%_100%,0_100%)]",
+								"notouch:hover:**:data-row-end:[clip-path:inset(calc((100%-1rem)*10)_0_0)] notouch:data-menu-open:**:data-row-end:[clip-path:inset(calc((100%-1rem)*10)_0_0)]",
+								"notouch:hover:**:data-row-line:[clip-path:polygon(0_0,calc(100%-1.5rem)_0,calc(100%-1.5rem)_1.25rem,100%_1.25rem,100%_100%,0_100%)] notouch:data-menu-open:**:data-row-line:[clip-path:polygon(0_0,calc(100%-1.5rem)_0,calc(100%-1.5rem)_1.25rem,100%_1.25rem,100%_100%,0_100%)]",
 							],
 						)}
 					/>

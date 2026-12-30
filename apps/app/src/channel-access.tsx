@@ -128,8 +128,7 @@ function Machine({ channel }: { channel: Listing }) {
 				}
 			>
 				<Icon className="size-3.5 shrink-0" aria-hidden />
-				{/* A phone's tab strip needs the room; the icon's tooltip still names the machine. */}
-				<span className="max-w-40 truncate max-sm:sr-only">{name}</span>
+				<span className="max-w-40 truncate">{name}</span>
 			</TooltipTrigger>
 			<TooltipContent>{detail}</TooltipContent>
 		</Tooltip>
@@ -259,7 +258,7 @@ export function useHere(channel: Listing, user: string): SidebarRow["online"] {
 	return present(presence[channelProject(channel)], people[user], channel.id);
 }
 
-/** One button in place of the access controls, whose menu says what each says beside the tabs. */
+/** One button in place of the access controls, tinted as they are and named for what is on; its menu says what each says beside the tabs. */
 function AccessMenu({ here, detail, link, toggles, mode, onPermissions }: {
 	here: SidebarRow["online"];
 	detail: string;
@@ -268,10 +267,20 @@ function AccessMenu({ here, detail, link, toggles, mode, onPermissions }: {
 	mode?: ChannelPermissions["mode"];
 	onPermissions: () => void;
 }) {
+	const on = [...toggles.filter(({ value }) => value).map(({ label }) => `${label} on`), ...(mode === "full-access" ? [MODE_NAMES[mode]] : [])];
 	return (
 		<DropdownMenu>
 			<DropdownMenuTrigger
-				render={<Button type="button" variant="ghost" size="icon-sm" aria-label="Channel access" className="text-muted-foreground" />}
+				render={
+					<Button
+						type="button"
+						variant="ghost"
+						size="icon-sm"
+						aria-label={["Channel access", ...on].join(", ")}
+						data-on={on.length > 0 || undefined}
+						className="text-muted-foreground data-on:bg-primary/10 data-on:text-primary"
+					/>
+				}
 			>
 				<IconLock aria-hidden />
 			</DropdownMenuTrigger>
@@ -392,7 +401,7 @@ export function ChannelAccess({ channel, user, tight }: { channel: Listing; user
 	return (
 		<div
 			{...(!tight && { role: "group", "aria-label": "Channel access" })}
-			className={`flex shrink-0 items-center gap-0.5 electrobun-webkit-app-region-no-drag ${tight ? "" : "mr-2"}`}
+			className={`flex min-w-0 items-center gap-0.5 electrobun-webkit-app-region-no-drag ${tight ? "" : "mr-2"}`}
 		>
 			{tight
 				? (

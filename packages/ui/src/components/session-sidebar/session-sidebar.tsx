@@ -566,8 +566,9 @@ function Group({
 		if (collapsed) onToggleGroup?.(group.id);
 		action?.();
 	}, [action, collapsed, group.id, onToggleGroup]);
+	// With larger text the buttons are no wider than a finger, so that "Channels" keeps its last letter.
 	let actionButtonClassName =
-		"size-6 border border-transparent bg-clip-padding text-muted-foreground shadow-none hover:border-edge hover:bg-background/50 hover:text-sidebar-foreground";
+		"size-6 touch:@max-[10.6rem]/header:min-w-[44px] border border-transparent bg-clip-padding text-muted-foreground shadow-none hover:border-edge hover:bg-background/50 hover:text-sidebar-foreground";
 
 	useEffect(() => {
 		let button = header.current;
@@ -637,7 +638,7 @@ function Group({
 								ref={header}
 								data-group-header
 								className={cn(
-									"sticky top-0 z-20 ml-[5px] mr-[3px] flex h-7 touch:h-11.5 w-[calc(100%-8px)] items-center gap-1 rounded-md border border-transparent bg-transparent pr-1 touch:pr-2 pl-[9px] text-xs font-medium text-muted-foreground shadow-none transition-[background-color,border-color,box-shadow] duration-150 data-[shadow=true]:border-edge data-[shadow=true]:bg-sidebar data-[shadow=true]:shadow-surface",
+									"@container/header sticky top-0 z-20 ml-[5px] mr-[3px] flex h-7 touch:h-11.5 w-[calc(100%-8px)] items-center rounded-md border border-transparent bg-transparent pr-1 touch:pr-2.25 pl-[9px] text-xs font-medium text-muted-foreground shadow-none transition-[background-color,border-color,box-shadow] duration-150 data-[shadow=true]:border-edge data-[shadow=true]:bg-sidebar data-[shadow=true]:shadow-surface",
 									groupHeaderClassName,
 								)}
 							/>
@@ -652,7 +653,7 @@ function Group({
 							aria-expanded={!collapsed}
 							aria-controls={content}
 							onClick={() => onToggleGroup?.(group.id)}
-							className="group/header flex h-full min-w-0 flex-1 items-center gap-2 rounded-md py-1.5 pr-1 text-left transition-colors duration-150 -outline-offset-2"
+							className="group/header flex h-full min-w-0 flex-1 items-center gap-2 @max-[10.6rem]/header:gap-0.5 rounded-md py-1.5 pr-2 @max-[10.6rem]/header:pr-0 text-left transition-colors duration-150 -outline-offset-2"
 						>
 							<GroupHeaderContent
 								group={group}
@@ -660,7 +661,7 @@ function Group({
 							/>
 						</button>
 						{action && (
-							<div className="flex items-center gap-0.5">
+							<div className="flex items-center gap-0.5 @max-[10.6rem]/header:gap-0">
 								<Tooltip>
 									<TooltipTrigger
 										render={

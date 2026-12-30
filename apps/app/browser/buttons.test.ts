@@ -355,7 +355,7 @@ describeAce("Ace's buttons", (use, ace) => {
 		await page.key("Enter");
 		await page.wait("the reply", async () => (await heights()).length === 1);
 		await page.rest();
-		await agents(page, text);
+		await agents(page, text, ["src/queue.ts"]);
 		await page.tab.send("Page.reload");
 		const right = await settled();
 		const held: string[] = [];
@@ -413,18 +413,45 @@ describeAce("Ace's buttons", (use, ace) => {
 		await page.press("button", "New tab");
 		await page.press("menuitem", "Review");
 		await page.find("tab", "Review");
+		// A project on GitHub, for the most pages, with an archived channel.
+		await page.tab.send("Page.addScriptToEvaluateOnNewDocument", { source: `(() => {
+			const { send, dispatchEvent } = WebSocket.prototype;
+			WebSocket.prototype.send = function (data) {
+				const { id, op } = JSON.parse(data);
+				if (op !== "project-repo") return send.call(this, data);
+				setTimeout(() => dispatchEvent.call(this, new MessageEvent("message", { data: JSON.stringify({ id, ok: true, value: "made-up/project" }) })));
+			};
+			WebSocket.prototype.dispatchEvent = function (event) {
+				const archive = (value) => Array.isArray(value) ? value.map((each) => each?.name === "short" ? { ...each, state: "archived" } : each) : value;
+				if (event.type !== "message") return dispatchEvent.call(this, event);
+				const frame = JSON.parse(event.data);
+				return dispatchEvent.call(this, new MessageEvent("message", { data: JSON.stringify({ ...frame, value: archive(frame.value), channels: archive(frame.channels) }) }));
+			};
+		})()` });
+		await page.tab.send("Page.reload");
 		await page.touch();
+		await page.find("link", "Issues");
+		await page.find("button", "Show archived channels");
 		const tap = async (role: string, name: string) => page.tap(await page.find(role, name));
-		for (const [width, text] of [[1280, 16], [320, 16], [320, 20]] as const) {
+		for (const [width, text] of [[1280, 16], [900, 20], [430, 16], [360, 20], [320, 16], [320, 20]] as const) {
 			await page.size(700, width);
 			await page.tab.evaluate(`document.documentElement.style.fontSize = "${text}px"`);
 			await page.rest();
 			const look = async (what: string, within?: string) => {
 				await page.rest();
-				expect({ width, text, what, missed: await page.missed(within), wide: await page.tab.evaluate("document.documentElement.scrollWidth") }).toEqual({ width, text, what, missed: [], wide: width });
+				// A phone's pages scroll sideways, which would hide the account button until they are scrolled.
+				const cut = await page.tab.evaluate<string[]>("[...document.querySelectorAll('nav, [data-group-header] .truncate')].filter((each) => each.scrollWidth > each.clientWidth).map((each) => each.textContent)");
+				expect({ width, text, what, cut, missed: await page.missed(within), wide: await page.tab.evaluate("document.documentElement.scrollWidth") }).toEqual({ width, text, what, cut: [], missed: [], wide: width });
 			};
 			await look("a channel");
-			if (width === 320) {
+			if (width < 640) {
+				for (const menu of ["Tabs", "Channel access"]) {
+					await tap("button", menu);
+					await page.find("menu");
+					await look(`${menu}'s menu`, "[role=menu]");
+					await page.key("Escape");
+					await page.gone("menu");
+				}
 				await tap("button", "Toggle channels sidebar");
 				await look("the channel list", ".layout\\:left");
 				await tap("button", "Channel other");

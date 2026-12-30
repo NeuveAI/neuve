@@ -391,6 +391,15 @@ describeAce("Ace's layers", (use, ace) => {
 		expect((await row("all")).seen).toBe(false);
 		await page.hover("button", `Cloud channel ${made("crowded", {}).name}`);
 		expect((await row("crowded")).seen).toBe(true);
+
+		// By touch a row has no options button, so its open menu hides nothing of it.
+		await page.press("button", `Channel ${made("working", {}).name}`, "right");
+		await page.find("menu");
+		const clips = () => page.tab.evaluate<string[]>("['working', 'unread'].map((state) => getComputedStyle(document.querySelector(`aside button[aria-label$=-${state}] [data-row-end]`)).clipPath)");
+		const [open, closed] = await clips();
+		expect(open).not.toBe(closed!);
+		await page.touch();
+		expect(await clips()).toEqual([closed!, closed!]);
 	}));
 
 	test("the people in a channel are named in its header and its details", use(async (page) => {
@@ -477,28 +486,65 @@ describeAce("Ace's layers", (use, ace) => {
 	}));
 
 	// Beside the tabs of the narrowest window there is room for one button, and none for a tooltip's hover.
-	test("a narrow title bar keeps every access control and every new tab in two menus, and says why one can't be used", use(async (page) => {
-		await page.press("button", "Channel other");
-		await page.size(800, 320);
-		await page.press("button", "Channel access");
-		await page.find("menuitem", "Permissions: Default");
-		await page.find("menuitem", "Channel desktop tools: Off");
-		await page.press("menuitem", "Agent access: Off");
-		await page.find("dialog", "Let teammates invoke agents?");
-		await page.key("Escape");
-		await page.gone("dialog");
-		await page.press("button", "Tabs");
-		await page.press("menuitem", "Diff");
-		await page.find("tab", "Diff");
-		// Someone else's channel, whose access only they change.
+	test("a narrow title bar keeps every access control and every new tab in two menus, says what is on, and says why one can't be used", use(async (page) => {
+		await page.tab.send("Network.setBlockedURLs", { urls: ["*github.com*"] });
 		const client = await connect(ace().url);
 		const channels = await client.request<Listing[]>({ op: "channels" }).finally(() => client.close());
-		await tell(page, [{ channels: channels.map((channel) => ({ ...channel, owner: "ana@example.com" })) }]);
-		await page.press("button", "Channel access");
-		await page.wait("why it can't be changed", () => page.tab.evaluate<boolean>("[...document.querySelectorAll('[role=menuitem][aria-disabled=true]')].some(({ innerText }) => /^Agent access: .*Only the channel owner can change this/s.test(innerText))"));
-		await page.key("Escape");
-		await page.gone("menuitem");
-		await page.tab.evaluate("localStorage.clear()");
+		const channel = channels.find(({ name }) => name === "other")!;
+		await tell(page, [{ presence: { [channelProject(channel)]: ["ana", "ben"].map((name) => ({ host: "theirs", channels: [channel.id], login: `made-up-${name}`, away: false })) } }]);
+		await page.press("button", "Channel other");
+		await page.wait("both headers", async () => (await page.all("image", "Here: made-up-ana, made-up-ben")).length === 2);
+		try {
+			await page.focus("separator", "Resize sidebar");
+			await page.key("End");
+			// As the window narrows, first the machine's name shortens, then the menus take the controls. The tabs always have room for a whole one, and the name for a few letters.
+			const bar = () => page.tab.evaluate<{ tabs: number; name?: number; over: string[] }>(`(() => {
+				const strip = document.querySelector("[data-layout-tabs]"), boxes = [strip, ...[...strip.parentElement.querySelectorAll("button")].filter((each) => !strip.contains(each))].map((each) => [each.ariaLabel, each.getBoundingClientRect()]);
+				return { tabs: strip.clientWidth, name: strip.parentElement.querySelector("[role=group] .truncate")?.clientWidth, over: boxes.filter(([, { right }], index) => right > (boxes[index + 1]?.[1].left ?? innerWidth) + 1).map(([name]) => name) };
+			})()`);
+			await page.tab.evaluate("document.querySelector('[role=group][aria-label=\"Channel access\"] .truncate').firstChild.data = 'a-machine-with-a-very-long-name'");
+			for (const width of [1100, 1080, 990, 700]) {
+				await page.size(HEIGHT, width);
+				await page.rest();
+				const { tabs, name, over } = await bar();
+				expect({ width, room: tabs >= 160 && (name ?? 64) >= 64, over }).toEqual({ width, room: true, over: [] });
+			}
+			await page.find("button", "Tabs");
+			await page.size(HEIGHT, 320);
+			await page.press("button", "Channel access");
+			await page.find("menuitem", "Permissions: Default");
+			await page.find("menuitem", "Channel desktop tools: Off");
+			await page.press("menuitem", "Agent access: Off");
+			await page.find("dialog", "Let teammates invoke agents?");
+			await page.key("Escape");
+			await page.gone("dialog");
+			const tint = async () => {
+				await page.moveTo(160, HEIGHT / 2);
+				await page.rest();
+				return page.tab.evaluate<string>("getComputedStyle(document.querySelector('[aria-label^=\"Channel access\"]')).color");
+			};
+			const plain = await tint();
+			await page.press("button", "Channel access");
+			await page.press("menuitem", "Agent access: Off");
+			await page.press("button", "Turn on");
+			await page.find("button", "Channel access, Agent access on");
+			expect(await tint()).not.toBe(plain);
+			await page.press("button", "Channel access, Agent access on");
+			await page.press("menuitem", "Agent access: On");
+			await page.find("button", "Channel access");
+			await page.press("button", "Tabs");
+			await page.press("menuitem", "Diff");
+			await page.find("tab", "Diff");
+			// Someone else's channel, whose access only they change.
+			await tell(page, [{ channels: channels.map((channel) => ({ ...channel, owner: "ana@example.com" })) }]);
+			await page.press("button", "Channel access");
+			await page.wait("why it can't be changed", () => page.tab.evaluate<boolean>("[...document.querySelectorAll('[role=menuitem][aria-disabled=true]')].some(({ innerText }) => /^Agent access: .*Only the channel owner can change this/s.test(innerText))"));
+			await page.key("Escape");
+			await page.gone("menuitem");
+		} finally {
+			// A window as narrow as a phone closes the channel list for the cases after this one too.
+			await page.tab.evaluate("localStorage.clear()");
+		}
 	}));
 
 	// Opening a tab moves the keyboard a frame later, once the tab is drawn.

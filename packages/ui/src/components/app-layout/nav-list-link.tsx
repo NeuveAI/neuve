@@ -81,9 +81,9 @@ function NavListLink(
 						className={cn(
 							"relative z-1 text-xs font-medium pr-2 sm:opacity-0 sm:@min-[5rem]/nav:opacity-100 sm:text-sm",
 							// A phone's tab bar fits every icon and the account button by naming only the current page.
-							"max-[26rem]:sr-only max-[26rem]:group-data-[status=active]:not-sr-only max-[26rem]:group-data-[status=active]:pr-2",
+							"max-sm:@max-[28rem]/nav:sr-only max-sm:@max-[28rem]/nav:group-data-[status=active]:not-sr-only max-sm:@max-[28rem]/nav:group-data-[status=active]:pr-2",
 							// With larger text not even that name fits.
-							"max-sm:@max-[17rem]/nav:sr-only!",
+							"max-sm:@max-[18.5rem]/nav:sr-only!",
 							"transition-opacity duration-200 ease-in-out",
 						)}
 					>

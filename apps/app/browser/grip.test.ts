@@ -74,6 +74,9 @@ describeAce("Ace's grips", (use, ace) => {
 		expect(main).toBe(350);
 		const said = () => page.tab.evaluate<string[]>("(({ ariaValueNow, ariaValueMax }) => [ariaValueNow, ariaValueMax])(document.querySelector('[aria-label=\"Resize sidebar\"]'))");
 		expect(await said()).toEqual([`${narrow}`, `${narrow}`]);
+		// A key that moves nothing keeps nothing.
+		await page.key("ArrowRight");
+		await page.rest();
 		await page.size(800);
 		await page.rest();
 		expect(await widths()).toEqual([widest!, beside!]);

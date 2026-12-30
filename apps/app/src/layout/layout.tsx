@@ -719,7 +719,7 @@ function Bar({
 	const names = pane.tabs.map((id) => items.get(id)?.name).join();
 
 	// Keep the active tab in view, and offer every tab in a menu once the strip overflows. A bar without
-	// room for 14 of its square buttons puts what stands beside the tabs in menus.
+	// room for 17 of its square buttons puts what stands beside the tabs in menus.
 	useLayoutEffect(() => {
 		const el = strip.current;
 		if (!el) return;
@@ -727,7 +727,7 @@ function Bar({
 		function fit() {
 			if (!el) return;
 			const { clientWidth, clientHeight } = el.parentElement!;
-			setTight(clientWidth < 14 * clientHeight);
+			setTight(clientWidth < 17 * clientHeight);
 			setMore(el.scrollWidth > el.clientWidth + 1);
 			if (!pane.active) return;
 			const tab = el.querySelector(`[data-layout-tab="${CSS.escape(pane.active)}"]`);
@@ -741,6 +741,8 @@ function Bar({
 		fit();
 		const observer = new ResizeObserver(fit);
 		observer.observe(el);
+		// The tabs stop at their least width while the bar goes on narrowing.
+		observer.observe(el.parentElement!);
 		return () => observer.disconnect();
 	}, [pane.active, pane.tabs, names]);
 
@@ -760,7 +762,7 @@ function Bar({
 				data-layout-pane={pane.uid}
 				data-tight={tight || undefined}
 				ref={strip}
-				className="scroll-fade scrollbar-none @container/tabs flex h-full min-w-0 flex-1 items-center contain-style"
+				className="scroll-fade scrollbar-none @container/tabs flex h-full min-w-40 flex-1 items-center contain-style data-tight:min-w-0"
 				onWheel={(event) => {
 					if (!event.deltaX) event.currentTarget.scrollLeft += event.deltaY;
 				}}

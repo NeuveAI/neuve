@@ -27,14 +27,12 @@ describeAce("A live canvas", (use, ace) => {
 		await page.press("button", "Channel other");
 		await page.rest();
 		await makeCanvas(page, ace(), undefined, title);
-		// The strip shares its bar with the computer's name, so the window is sized to leave it less than a full tab.
-		const room = await page.tab.evaluate<number>(`[...document.querySelectorAll("[data-layout-tabs]")].at(-1).clientWidth`);
-		await page.size(800, 1280 - 2 * (room - 130));
-		await page.find("button", "All 1 tabs");
+		// Two panes share the window, so each has a narrow title bar, whose menu of tabs is always there.
+		await page.find("button", "Tabs");
 		await page.tab.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "dark" }] });
 		await page.tab.send("Page.reload");
 		await page.find("tab", title);
-		await page.find("button", "All 1 tabs");
+		await page.find("button", "Tabs");
 		// The page behind Ace is lighter in dark, the colour of `--muted`, and would hide every fill of that colour.
 		await page.find("slider", "Kept free");
 		expect(await page.inside<string>(title, "getComputedStyle(document.body.lastElementChild).backgroundColor")).toBe(
