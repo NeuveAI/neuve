@@ -131,7 +131,7 @@ function connect(port: MessagePort) {
 	/**
 	 * Whether `ops` could store what nobody kept. Where the open suggestion changes something, only a plain value
 	 * without a condition may be written, and none into a record that only it adds. A value just as suggested is the
-	 * person's own only if they were trying one there, which `own` lists once they have finished.
+	 * person's own only if written alone, and once they have finished only if `own`, what they were trying, is there too.
 	 */
 	const refuses = (ops: RequestedOp[], own?: RequestedOp[]) => {
 		if (refused) return true;
@@ -141,7 +141,7 @@ function connect(port: MessagePort) {
 			const [suggested, kept] = [at(state, path), at(without, path)];
 			return path.some((_, end) => isRecord(at(state, path.slice(0, end))) && !isRecord(at(without, path.slice(0, end))))
 				|| !equal(suggested, kept) && (!!condition || ![suggested, kept, now].every(plain)
-					|| !!own && equal(now, suggested) && !own.some((op) => equal(op.path, path)));
+					|| equal(now, suggested) && (ops.length > 1 || !!own && !own.some((op) => equal(op.path, path))));
 		});
 		// Nothing is said of an edit that would leave everything as it looks.
 		refused = refuse && !ops.every(({ path, now }) => equal(at(state, path), now));

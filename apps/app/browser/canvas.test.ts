@@ -600,12 +600,12 @@ describeAce("A live canvas", (use, ace) => {
 		const id = await makeCanvas(first, ace(), `export default ({ React, Button }) => function Limits({ state: { lane, jobs }, change, preview }) {
 			const h = React.createElement;
 			const button = (text, ...ops) => h(Button, { onClick: () => change(text, ops) }, text);
-			const range = (label, value, tries, writes = tries) => h("input", { "aria-label": label, type: "range", max: 64, value, style: { display: "block", width: 272 }, onPointerDown: (event) => preview([tries(Number(event.currentTarget.value))]), onChange: (event) => preview([tries(Number(event.currentTarget.value))]), onPointerUp: (event) => change("Set " + label + " to " + event.currentTarget.value, [writes(Number(event.currentTarget.value))]) });
+			const range = (label, value, tries, writes = tries) => h("input", { "aria-label": label, type: "range", max: 64, value, style: { display: "block", width: 272 }, onPointerDown: (event) => preview([tries(Number(event.currentTarget.value))].flat()), onChange: (event) => preview([tries(Number(event.currentTarget.value))].flat()), onPointerUp: (event) => change("Set " + label + " to " + event.currentTarget.value, [writes(Number(event.currentTarget.value))].flat()) });
 			const size = (now) => ({ path: ["lane", "size"], now });
 			const floor = (now) => ({ path: ["lane", "floor"], now });
 			const whole = (floor) => ({ path: ["lane"], now: { ...lane, floor } });
 			return h("div", null,
-				range("the size", lane.size, size), range("the floor", lane.floor, floor), range("the record", lane.floor, whole), range("a field, then the record", lane.floor, floor, whole),
+				range("the size", lane.size, size), range("the floor", lane.floor, floor), range("the record", lane.floor, whole), range("a field, then the record", lane.floor, floor, whole), range("the floor beside the size", lane.floor, (now) => [size(lane.size), floor(now)]),
 				button("Raised the floor", floor(lane.floor + 1)), button("Raised the record", whole(lane.floor + 1)),
 				button("Lowered it from 64", { ...floor(8), if: { value: 64 } }), button("Lowered it as shown", { ...floor(lane.floor - 1), if: { value: lane.floor } }),
 				button("Halved the size as shown", { ...size(lane.size / 2), if: { value: lane.size } }), button("Named the unit", size({ GB: lane.size })), button("Saved both", size(lane.size), floor(lane.floor + 1)),
@@ -704,6 +704,8 @@ describeAce("A live canvas", (use, ace) => {
 			await first.press("button", name);
 			await told(WAITS);
 		}
+		// Nor is the size the person's own for being tried beside the floor they drag.
+		await drag("the floor beside the size", -64, () => told(WAITS));
 		await both("32, 5", 1);
 		// A field beside it is written as ever, and so is its condition: the floor is not 64.
 		await first.press("button", "Lowered it from 64");
@@ -805,17 +807,20 @@ describeAce("A live canvas", (use, ace) => {
 		await both("48, 64", 1);
 
 		// What a drag was refused stays refused until the next press, though the suggestion goes and a key is pressed meanwhile.
-		await drag("the record", -32, async (x, y) => {
-			await told(WAITS);
-			await first.tab.evaluate(`[...document.querySelectorAll("button")].find((button) => button.textContent === "Put back").click()`);
-			await first.text("32, 64");
-			await first.type("a");
-			await mouse("mouseMoved", x - 32, y);
-			await first.rest();
-		});
-		await both("32, 64", 0);
+		for (const name of ["the record", "the floor beside the size"]) {
+			await drag(name, -32, async (x, y) => {
+				await told(WAITS);
+				await first.tab.evaluate(`[...document.querySelectorAll("button")].find((button) => button.textContent === "Put back").click()`);
+				await first.text("32, 64");
+				await first.type("a");
+				await mouse("mouseMoved", x - 32, y);
+				await first.rest();
+			});
+			await both("32, 64", 0);
+			await offer(`Raise it after ${name}`, [{ path: ["lane", "size"], now: 48 }], `after ${name}`);
+			await both("48, 64", 1);
+		}
 		// Nor does a key that repeats begin again.
-		await offer("Raise it by key", [{ path: ["lane", "size"], now: 48 }], "by key");
 		await first.focus("slider", "the record");
 		const left = (type: string, autoRepeat = false) => first.tab.send("Input.dispatchKeyEvent", { type, autoRepeat, key: "ArrowLeft", code: "ArrowLeft", windowsVirtualKeyCode: 37 });
 		await left("rawKeyDown");
