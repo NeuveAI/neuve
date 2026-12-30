@@ -649,17 +649,8 @@ describeAce("A live canvas", (use, ace) => {
 				await first.wait("the toast to go", async () => await first.count("Could not make the change") === 0);
 			},
 			/** Presses the middle of a slider, 32, drags it `by` pixels, four to a unit, and runs `during` before it is let go. */
-			drag: async (name: string, by: number, during: (x: number, y: number) => Promise<void> = async () => {}) => {
-				await first.rest();
-				const { x, y } = await first.find("slider", name);
-				await first.moveTo(x, y);
-				await mouse("mousePressed", x, y);
-				for (const step of by ? [by / 2, by] : []) {
-					await mouse("mouseMoved", x + step, y);
-					await first.rest();
-				}
-				await during(x + by, y);
-				await mouse("mouseReleased", x + by, y);
+			drag: async (name: string, by: number, during?: (x: number, y: number) => Promise<void>) => {
+				await first.drag("slider", name, by / 2, by ? 2 : 0, during);
 				await first.rest();
 			},
 		};
@@ -711,7 +702,6 @@ describeAce("A live canvas", (use, ace) => {
 		await first.press("button", "Lowered it from 64");
 		await told("Someone changed it first.");
 		await both("32, 5", 1);
-		await settled();
 		await second.tab.front();
 		await second.press("button", "Put back");
 		await both("16, 5", 0);
@@ -855,7 +845,6 @@ describeAce("A live canvas", (use, ace) => {
 		// One the person adds takes the next edit at once.
 		await first.press("button", "Add weekly");
 		await both("weekly takes 2", 1);
-		await settled();
 		await first.press("button", "Keep");
 		await both("nightly takes 32", 0);
 		await drag("nightly", 128);
@@ -1123,7 +1112,8 @@ describeAce("A live canvas", (use, ace) => {
 				if (event.type !== "message") return dispatch.call(this, event);
 				const send = (data) => dispatch.call(this, new MessageEvent("message", { data }));
 				const { id, event: { kind, chat } = {} } = JSON.parse(event.data);
-				if (kind === "live") window.__say = (event) => send(JSON.stringify({ id, event: { chat, ...event } }));
+				// The approvals of a channel are watched apart, and what is said to that watch goes unheard.
+				if (kind === "metadata") window.__say = (event) => send(JSON.stringify({ id, event: { chat, ...event } }));
 				return send(event.data.replaceAll('"owner":"owner"', '"owner":"ines"'));
 			};
 		})()` });

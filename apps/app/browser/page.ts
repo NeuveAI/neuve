@@ -295,8 +295,8 @@ export class Page {
 		return this.mouse("mouseMoved", x, y, "none");
 	}
 
-	/** Drags an element sideways, `step` pixels at each of `moves`. */
-	async drag(role: string, name: string, step: number, moves: number): Promise<void> {
+	/** Drags an element sideways, `step` pixels at each of `moves`, and runs `during` where it ends, before it is let go. */
+	async drag(role: string, name: string, step: number, moves: number, during?: (x: number, y: number) => Promise<void>): Promise<void> {
 		const found = await this.find(role, name);
 		const { x, y } = found;
 		// Chrome sends the pointer to the page, not to a frame it has only just shown.
@@ -306,6 +306,7 @@ export class Page {
 		});
 		await this.mouse("mousePressed", x, y);
 		for (let move = 1; move <= moves; move++) await this.mouse("mouseMoved", x + step * move, y);
+		await during?.(x + step * moves, y);
 		await this.mouse("mouseReleased", x + step * moves, y);
 	}
 
