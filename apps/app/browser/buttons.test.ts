@@ -426,4 +426,24 @@ describeAce("Ace's buttons", (use, ace) => {
 		}
 		await forget(page);
 	}));
+
+	// The cases above trust this check, so what it must name and what it must let pass is put before it here.
+	test("the check for a finger names a small button that nothing widens, wherever it is, and no control that takes the 44px round it", use(async (page) => {
+		await page.touch();
+		await page.tab.evaluate(`(() => {
+			const button = (name, width, height, style = "") => '<button aria-label="' + name + '" style="flex:none;width:' + width + 'px;height:' + height + 'px;' + style + '"></button>';
+			const area = (name) => button(name, 36, 20, "position:relative").replace("></", '><i style="position:absolute;left:-4px;top:-12px;width:44px;height:44px"></i></');
+			const row = (...held) => '<div style="display:flex;align-items:center;gap:60px;height:60px">' + held.join("") + "</div>";
+			const scroller = (style, held) => '<div style="height:120px;width:400px;overflow-y:auto;position:relative;' + style + '">' + held + "</div>";
+			const box = document.createElement("div");
+			box.id = "made-up";
+			box.style.cssText = "position:fixed;inset:0;z-index:9999;padding:40px;background:white";
+			box.innerHTML = row(button("alone", 36, 20), area("alone, widened"), button("nearly", 43, 43), button("large", 44, 44))
+				+ row('<div style="display:flex;align-items:center">' + button("beside", 36, 20) + button("neighbour", 60, 44) + "</div>")
+				+ scroller("", button("at the edge", 36, 20, "display:block") + '<div style="height:130px"></div>' + row(button("scrolled out", 36, 20), area("scrolled out, widened")) + '<div style="height:60px"></div>')
+				+ scroller("scroll-padding-bottom:50px", '<div style="height:60px"></div>' + row(button("under a bar", 60, 44), button("small under a bar", 36, 20)) + '<div style="height:120px"></div><div style="position:sticky;bottom:0;height:50px;background:gray"></div>');
+			document.body.append(box);
+		})()`);
+		expect((await page.missed("#made-up")).sort()).toEqual(["alone is 36×20", "at the edge is 36×20", "beside is 36×20", "nearly is 43×43", "scrolled out is 36×20", "small under a bar is 36×20"]);
+	}));
 });
