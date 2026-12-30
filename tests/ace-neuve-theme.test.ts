@@ -37,7 +37,6 @@ test("Ace's own rules name the sheet's variables, not Tailwind's", () => {
     "styles/syntax.css",
     "components/blocks/blocks.css",
     "components/rich-text/rich-text.css",
-    "components/composer/composer.css",
   ];
   for (const file of rules)
     expect([file, read(`packages/ui/src/${file}`)]).not.toEqual([

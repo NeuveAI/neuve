@@ -174,6 +174,9 @@ describeAce("Ace's buttons", (use, ace) => {
 		await page.find("tooltip", REASON);
 		await page.key("Escape");
 		await page.gone("tooltip", REASON);
+		// The page makes room for fingers before one lands on the button.
+		await page.touch();
+		await page.rest();
 		await page.tap(await page.find("button", REVIEW));
 		await page.find("tooltip", REASON);
 		expect(await sent()).toBe(0);
@@ -188,8 +191,11 @@ describeAce("Ace's buttons", (use, ace) => {
 			await page.tab.send("Page.reload");
 			await page.find("button", REVIEW);
 			await page.rest();
-			if (how === "tap") await page.tap(await page.find("button", REVIEW));
-			else await tabToReview(page);
+			if (how === "tap") {
+				await page.touch();
+				await page.rest();
+				await page.tap(await page.find("button", REVIEW));
+			} else await tabToReview(page);
 			await page.find("tooltip", REASON);
 			await page.rest();
 			await page.find("tooltip", REASON);
@@ -483,6 +489,54 @@ describeAce("Ace's buttons", (use, ace) => {
 				expect({ touch, width, words: await cutWords(page) }).toEqual({ touch, width, words: [] });
 			}
 		}
+		await forget(page);
+	}));
+
+	// Stop response and Cancel edit show only while an agent answers or a message is edited, right beside the button that sends.
+	test("a finger reaches Stop response, Cancel edit and the button beside them in the narrowest window", use(async (page) => {
+		await page.press("button", "Channel short");
+		ace().play([]);
+		await page.press("textbox", "Message");
+		await page.type("go");
+		await page.press("button", "Send");
+		await page.touch();
+		await page.size(HEIGHT, 320);
+		await page.find("button", "Stop response");
+		await page.tap(await page.find("textbox", "Message"));
+		await page.type("next");
+		await page.find("button", "Send");
+		await page.rest();
+		const footer = "[class*='composer:footer']";
+		expect(await page.missed(footer)).toEqual([]);
+		ace().reply(null);
+		await page.gone("button", "Stop response");
+		await page.tap(await page.find("StaticText", " go"));
+		await page.tap(await page.find("button", "More"));
+		await page.tap(await page.find("menuitem", "Edit"));
+		await page.find("button", "Cancel edit");
+		await page.find("button", "Save edit");
+		await page.rest();
+		expect(await page.missed(footer)).toEqual([]);
+		await page.tap(await page.find("button", "Cancel edit"));
+		await page.gone("button", "Cancel edit");
+		await page.rest();
+		// The text would open a phone's keyboard.
+		expect(await page.tab.evaluate<string>("document.activeElement.tagName")).toBe("BODY");
+		// A queued message above a long draft, over a phone's keyboard.
+		ace().play([]);
+		await page.tap(await page.find("button", "Send"));
+		await page.find("button", "Stop response");
+		await page.tap(await page.find("textbox", "Message"));
+		await page.type("then");
+		await page.tap(await page.find("button", "Send"));
+		await page.find("region", "Queued messages");
+		await page.type("some words that wrap ".repeat(24));
+		await page.size(360, 320);
+		await page.rest();
+		expect(await page.missed(footer)).toEqual([]);
+		// The channel list names a channel at work differently, and the next test opens this one.
+		await page.tap(await page.find("button", "Stop response"));
+		await page.gone("button", "Stop response");
 		await forget(page);
 	}));
 

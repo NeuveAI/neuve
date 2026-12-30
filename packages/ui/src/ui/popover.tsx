@@ -1,5 +1,5 @@
 import type { ComponentProps } from "react";
-import { Popover, PopoverContent as PopoverContentPrimitive, PopoverTrigger } from "@ui-sdk/react/popover";
+import { Popover, PopoverContent as PopoverContentPrimitive, PopoverTitle, PopoverTrigger } from "@ui-sdk/react/popover";
 
 import { cn } from "../lib/utils";
 import { menuLayer } from "./dropdown-menu";
@@ -20,4 +20,4 @@ function PopoverContent({ className, ...props }: ComponentProps<typeof PopoverCo
 	);
 }
 
-export { Popover, PopoverContent, PopoverTrigger };
+export { Popover, PopoverContent, PopoverTitle, PopoverTrigger };

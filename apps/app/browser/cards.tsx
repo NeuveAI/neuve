@@ -138,14 +138,16 @@ const ASKED = Object.entries({
 const element = document.createElement("main");
 element.style.cssText = "position: fixed; inset: 0; overflow: auto; display: flex; flex-wrap: wrap; align-items: flex-start; gap: 16px; padding: 16px";
 document.body.replaceChildren(element);
-/** Every state of the chat's cards, in place of Ace, at a phone's widths and at the widest, each with the height counted for it, then those over the message box. */
-const draw = () => createRoot(element).render([
-	...[240, 300, 310, 600].flatMap((width) => CARDS.map(({ name, block }) => (
-		<div key={`${name} ${width}`} data-card={`${name}, at ${width}`} data-counted={block.measure(width).height}>{block.render(width)}</div>
+const root = createRoot(element);
+/** Every state of the chat's cards, in place of Ace, at a phone's widths and at the widest, each with the height counted for it, then those over the message box. The page's "narrow" event makes the widest as narrow as a phone. */
+const draw = (widest: number) => root.render([
+	...[240, 300, 310, widest].flatMap((width, column) => CARDS.map(({ name, block }) => (
+		<div key={`${name} ${column}`} data-card={`${name}, at ${width}`} data-counted={block.measure(width).height}>{block.render(width)}</div>
 	))),
-	...[276, 600].flatMap((width) => ASKED.map(([name, card]) => (
+	...[276, 345, 600].flatMap((width) => ASKED.map(([name, card]) => (
 		<div key={`${name} ${width}`} data-card={`${name}, at ${width}`} style={{ inlineSize: width }}>{card}</div>
 	))),
 ]);
 // Heights are counted from the font's own letters.
-void Promise.all([400, 500].map((weight) => document.fonts.load(`${weight} 12px ${SANS}`))).then(draw);
+void Promise.all([400, 500].map((weight) => document.fonts.load(`${weight} 12px ${SANS}`))).then(() => draw(600));
+addEventListener("narrow", () => draw(240));

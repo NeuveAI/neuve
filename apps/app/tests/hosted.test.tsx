@@ -291,7 +291,7 @@ async function close() {
 	document.body.replaceChildren();
 }
 const button = (name: string) =>
-	[...document.querySelectorAll<HTMLElement>("button, a, [role=menuitem]")].find((element) =>
+	[...document.querySelectorAll<HTMLElement>("button, a, [role=menuitem], [role=menuitemradio]")].find((element) =>
 		element.getAttribute("aria-label") === name || element.textContent?.trim() === name
 	);
 
@@ -1574,7 +1574,7 @@ test.each(WITHDRAWN)("with %s a channel still reads and chats, and asking its ag
 	expect(editor.textContent).toContain("add the export");
 	expect(document.body.textContent).not.toMatch(/provider/i);
 
-	await act(async () => button("Neuve")!.click());
+	await act(async () => button("Mode: Neuve")!.click());
 	await until(() => button("Chat"));
 	await act(async () => button("Chat")!.click());
 	await until(() => !button("Send")!.hasAttribute("disabled"));

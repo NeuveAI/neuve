@@ -1029,6 +1029,10 @@ describeAce("A live canvas", (use, ace) => {
 		// A control outside every part goes by its own name, and one inside a part by the part's.
 		await first.press("button", "Run more");
 		await asks("Run more");
+		// Send takes the keyboard with nothing to send, and no press.
+		await first.key("Tab");
+		await first.focuses("button", "Send");
+		await first.key("Space");
 		await first.press("button", "Raise");
 		await asks("order");
 		await first.type("Why this one?");
@@ -1110,6 +1114,7 @@ describeAce("A live canvas", (use, ace) => {
 		for (const by of [20, 60]) await touch("touchMove", slider.x + by);
 		await touch("touchEnd");
 		await asks("floor");
+		expect(await first.missed("[role=dialog]")).toEqual([]);
 		// The finger has left, and what it picked is still marked.
 		expect(await first.inside<string>(title, `document.querySelector("[data-pointed]")?.dataset.part`)).toBe("floor");
 		await first.tab.send("Emulation.setTouchEmulationEnabled", { enabled: false });
@@ -1161,6 +1166,16 @@ describeAce("A live canvas", (use, ace) => {
 		await edit(first, ace(), { id, change: { text: "Lowered the floor", ops: [{ path: ["floor"], now: 20 }] } }, "Lowered it");
 		await first.press("button", "Raise");
 		await asks("order");
+		// Send asks once however often it is pressed, and keeps the keyboard until the question is answered or refused.
+		await first.tab.evaluate(HOLD);
+		await first.key("Tab");
+		for (const key of ["Space", "Space"] as const) await first.key(key);
+		await first.focuses("button", "Sending");
+		await first.tab.evaluate("refuse()");
+		await first.text("The lane is gone");
+		await first.focuses("button", "Send");
+		expect(await sent(first, "Why keep it? Or not?")).toBe(0);
+		await first.focus("textbox", "Ask about order");
 		await first.tab.evaluate(HOLD);
 		await first.key("Enter");
 		await edit(first, ace(), { id, change: { text: "Filled it again", ops: [{ path: ["floor"], now: 100 }] } }, "Filled the rest");

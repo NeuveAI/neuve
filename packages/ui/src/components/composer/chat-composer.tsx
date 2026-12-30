@@ -1,12 +1,12 @@
 import { pick } from "../../lib/emoji";
 import {
-	type ComponentPropsWithRef,
+	type ComponentProps,
 	type ComponentType,
 	type CSSProperties,
-	Fragment,
 	type ReactNode,
 	type Ref,
 	useEffect,
+	useId,
 	useImperativeHandle,
 	useLayoutEffect,
 	useMemo,
@@ -25,24 +25,23 @@ import { useHistory } from "../../hooks/use-history";
 import { useLocalAtom } from "../../hooks/use-local-atom";
 import { useMic } from "../../hooks/use-mic";
 import { lookupCustomEmoji } from "../../lib/emoji";
+import { touchScreen } from "../../lib/control-height";
 import { parse } from "../../lib/markdown";
+import { pressOnce } from "../../lib/press-once";
 import { cn, isUrl } from "../../lib/utils";
 import { Button } from "../../ui/button";
-import {
-	DropdownMenu,
-	DropdownMenuContent,
-	DropdownMenuItem,
-	DropdownMenuLabel,
-	DropdownMenuSeparator,
-	DropdownMenuTrigger,
-} from "../../ui/dropdown-menu";
+import { CHEVRON, ChoiceItem, ChoiceMenu } from "../../ui/dropdown-menu";
 import { type Emoji, EmojiPicker } from "../../ui/emoji-picker";
-import { Popover, PopoverContent } from "../../ui/popover";
+import { Field, FieldLabel } from "../../ui/field";
+import { Input } from "../../ui/input";
+import { Popover, PopoverContent, PopoverTitle } from "../../ui/popover";
+import { Spinner } from "../../ui/spinner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../../ui/tooltip";
 import { Waveform } from "../../ui/waveform";
 
 import { type Attachment, AttachmentList } from "./attachment-list";
 import { Composer } from "./composer";
+import { submitState } from "./submit-state";
 import { ComposerToolbar, type ComposerToolbarEvent } from "./composer-toolbar";
 import { type Cause, held, modeChange } from "./mode-marker";
 import { canSendMessage } from "./send";
@@ -72,8 +71,6 @@ import {
 	IconArrowUpMicro,
 	IconCheckMicro,
 	IconChevronDownMicro,
-	IconChevronRightMicro,
-	IconConsoleMicro,
 	IconListTodoMicro,
 	IconMessageMicro,
 	IconMicMicro,
@@ -83,7 +80,7 @@ import {
 	IconXMicro,
 } from "../../icons";
 
-/** A selectable mode (e.g. Chat, Ace, Plan, Terminal). */
+/** A selectable mode (e.g. Chat, Ace, Plan). */
 type Mode = {
 	id: string;
 	name: string;
@@ -96,10 +93,6 @@ type Mode = {
 	mention?: string;
 	/** Earlier mention names recognized as the same mode, without advertising them. */
 	mentionAliases?: readonly string[];
-	/** Visual/behavioral variant. Defaults to "chat". */
-	kind?: "chat" | "terminal";
-	/** Terminal-only: CWD path segments shown as the input placeholder. */
-	cwd?: string[];
 };
 
 /** A selectable agent or execution mode. */
@@ -107,14 +100,12 @@ type Agent = {
 	id: string;
 	name: string;
 	description?: string;
-	group?: string;
 	color?: string;
 	icon?: ComponentType<{ className?: string }>;
 };
 
 function glyph(mode?: Mode): ComponentType<{ className?: string; style?: CSSProperties }> {
 	if (mode?.icon) return mode.icon;
-	if (mode?.kind === "terminal") return IconConsoleMicro;
 	switch (mode?.id) {
 		case "ace":
 			return IconSparkleMicro;
@@ -138,6 +129,8 @@ type SendPayload = {
 /** Imperative handle exposed via `ref`. */
 type ChatComposerHandle = {
 	focus: () => void;
+	/** Give the text the keyboard that nothing on the page has, without opening a phone's. */
+	regain: () => void;
 	/** Read the current document without changing the editor or its saved draft. */
 	get: () => ProseMirrorNode | undefined;
 	/**
@@ -192,8 +185,6 @@ type Props = {
 	canAttach?: boolean;
 	/** Whether the current draft is editing an existing message. */
 	editing?: boolean;
-	/** Whether submitting the current edit reruns Ace. */
-	editingRerun?: boolean;
 	/** Whether submitting is currently allowed. Defaults to true. */
 	canSend?: boolean;
 	/** Whether the composer clears immediately after submit. Defaults to true. */
@@ -202,8 +193,6 @@ type Props = {
 	onStop?: () => void;
 	/** Called when the user cancels message editing. */
 	onCancelEdit?: () => void;
-	/** Called when the full-terminal button is clicked. */
-	onTerminalExpand?: () => void;
 	/** Whether the formatting toolbar starts open. Defaults to true. */
 	tools?: boolean;
 	/** Called when the user submits. */
@@ -229,6 +218,8 @@ type Active = {
 
 type LinkState = {
 	open: boolean;
+	/** Whether the text it opened on is a link already. */
+	linked: boolean;
 	name: string;
 	href: string;
 	anchor: HTMLElement | { getBoundingClientRect: () => DOMRect } | null;
@@ -243,52 +234,6 @@ type Command = (
 	state: EditorView["state"],
 	dispatch?: (tr: EditorView["state"]["tr"]) => void,
 ) => boolean;
-
-type StopProps = ComponentPropsWithRef<"button">;
-
-function Stop({
-	className,
-	type = "button",
-	"aria-label": label = "Stop response",
-	...props
-}: StopProps) {
-	return (
-		<button
-			type={type}
-			aria-label={label}
-			className={cn(
-				"relative flex size-6 shrink-0 items-center justify-center rounded-full! bg-destructive text-destructive-foreground shadow-sm contain-content transition-[scale] duration-150 motion-safe:active:scale-[0.96]",
-				className,
-			)}
-			{...props}
-		>
-			<IconStopFilledMicro className="size-3" />
-		</button>
-	);
-}
-
-type CancelProps = ComponentPropsWithRef<"button">;
-
-function Cancel({
-	className,
-	type = "button",
-	"aria-label": label = "Cancel edit",
-	...props
-}: CancelProps) {
-	return (
-		<button
-			type={type}
-			aria-label={label}
-			className={cn(
-				"relative flex size-6 shrink-0 items-center justify-center rounded-full! bg-secondary text-muted-foreground shadow-sm contain-content transition-[background-color_300ms_ease-out,color_300ms_ease-out,scale_150ms] hover:bg-muted hover:text-foreground motion-safe:active:scale-[0.96] motion-reduce:transition-colors",
-				className,
-			)}
-			{...props}
-		>
-			<IconXMicro className="size-3" />
-		</button>
-	);
-}
 
 const DEFAULT_MODES: Mode[] = [
 	{ id: "chat", name: "Chat", placeholder: "Chat with your team, @ to mention" },
@@ -308,7 +253,7 @@ const EMPTY_ACTIVE: Active = {
 	pre: false,
 };
 
-const EMPTY_LINK: LinkState = { open: false, name: "", href: "", anchor: null };
+const EMPTY_LINK: LinkState = { open: false, linked: false, name: "", href: "", anchor: null };
 const EMPTY_EMOJI: EmojiState = { open: false, anchor: null };
 const IDLE = 5000;
 const ESCAPE_WINDOW = 350;
@@ -505,8 +450,6 @@ function presentation({
 	models,
 	agents,
 	curAgent,
-	editingRerun,
-	recording,
 	mic,
 	empty,
 }: {
@@ -523,54 +466,32 @@ function presentation({
 	models?: Model[];
 	agents?: Agent[];
 	curAgent?: string;
-	editingRerun: boolean;
-	recording: boolean;
 	mic: boolean;
 	empty: boolean;
 }) {
 	let item = modes.find(m => m.id === curMode);
-	let terminal = item?.kind === "terminal";
-	let edit = editing && !terminal;
-	let attachable = canAttach && !edit;
-	let current = edit ? modes[0] ?? item : item;
-	let cwd = current?.cwd?.join("/");
-	let CurrentIcon = glyph(current);
+	let attachable = canAttach && !editing;
+	let current = editing ? modes[0] ?? item : item;
 	let id = current?.id ?? curMode;
-	let ace = id === "ace" && !terminal;
-	let planning = id === "plan" && !terminal;
-	let attach = terminal ? [] : curAttach;
-	let filled = !!value.trim() || attach.length > 0;
-	let sendable = canSendMessage({ text: value, attachments: attach, enabled: canSend });
+	let ace = id === "ace";
+	let planning = id === "plan";
+	let sendable = canSendMessage({ text: value, attachments: curAttach, enabled: canSend });
 	let stop = (canStop ?? busy) && !!onStop;
 	let showMode = modes.length > 1;
-	let showModel = !edit && (ace || planning) && !!models?.length;
-	let showAgent = !edit && ace && !!agents?.length;
+	let showModel = !editing && (ace || planning) && !!models?.length;
+	let showAgent = !editing && ace && !!agents?.length;
 	let selectedAgent = agents?.find(item => item.id === curAgent) ?? agents?.[0];
 	let AgentIcon = selectedAgent?.icon
 		?? (selectedAgent?.id === "plan" ? IconListTodoMicro : IconSparkleMicro);
 	// The submit button doubles as the mic only while there is nothing to send; otherwise the
 	// options toolbar carries the mic so dictation can still extend a draft.
 	let voice = mic && !busy && empty && !curAttach.length;
-	let tip = terminal
-		? "Run"
-		: edit
-		? editingRerun ? "Save & rerun" : "Save edit"
-		: recording
-		? "Stop recording"
-		: voice
-		? "Record"
-		: "Send";
 
 	return {
-		terminal,
-		edit,
 		attachable,
 		current,
-		cwd,
-		CurrentIcon,
 		ace,
 		planning,
-		filled,
 		sendable,
 		stop,
 		showMode,
@@ -579,7 +500,6 @@ function presentation({
 		selectedAgent,
 		AgentIcon,
 		voice,
-		tip,
 	};
 }
 
@@ -613,12 +533,10 @@ function useComposer({
 	canStop,
 	canAttach = true,
 	editing = false,
-	editingRerun = false,
 	canSend = true,
 	clearOnSend = true,
 	onStop,
 	onCancelEdit,
-	onTerminalExpand,
 	tools = true,
 	onSend,
 	accessory,
@@ -678,6 +596,7 @@ function useComposer({
 	let view = useRef<EditorView | null>(null);
 	let picker = useMemo(createFileInputController, []);
 	let selection = useRef<{ from: number; to: number } | null>(null);
+	let submit = useRef<HTMLButtonElement>(null);
 
 	let inputs = {
 		modes,
@@ -788,14 +707,9 @@ function useComposer({
 		view.current?.focus();
 	}
 
-	function exit() {
-		// Leaving the terminal returns to the first mode, as Escape does.
-		updateMode({ kind: "escape", double: false });
-		view.current?.focus();
-	}
-
 	useImperativeHandle(ref, () => ({
 		focus: () => view.current?.focus(),
+		regain,
 		get: () => view.current?.state.doc,
 		accepted: draft.accepted,
 		set: (text: string) => {
@@ -827,6 +741,12 @@ function useComposer({
 			}
 		});
 	}
+
+	// Until the person places the caret in a restored draft, what is added goes after its words.
+	useEffect(() => {
+		let v = view.current;
+		if (v && draft.defaultValue) v.dispatch(v.state.tr.setSelection(TextSelection.atEnd(v.state.doc)));
+	}, []);
 
 	// Sync mention-modes: keep the doc in sync with the active mode.
 	let synced = useRef<string | undefined>(undefined);
@@ -874,9 +794,25 @@ function useComposer({
 		setEmoji(EMPTY_EMOJI);
 	}
 
+	/** Gives the keyboard to the text with its caret where it was, which focusing the element alone can lose. */
+	function focusText() {
+		view.current?.focus();
+		return view.current?.dom;
+	}
+
+	function regain() {
+		if (document.activeElement === document.body && !touchScreen()?.matches) focusText();
+	}
+
+	/** Readies the text for a popup, which gives the keyboard back to what had it: the text, unless a key pressed the button. */
+	function lend(anchor: HTMLElement | { getBoundingClientRect: () => DOMRect }) {
+		if (document.activeElement !== anchor) focusText();
+	}
+
 	function openEmoji(anchor: HTMLElement | { getBoundingClientRect: () => DOMRect }) {
 		closeLink();
-		setEmoji(prev => prev.open && prev.anchor === anchor ? EMPTY_EMOJI : { open: true, anchor });
+		lend(anchor);
+		setEmoji(emoji.open && emoji.anchor === anchor ? EMPTY_EMOJI : { open: true, anchor });
 	}
 
 	function insertEmoji(item: Emoji) {
@@ -900,6 +836,7 @@ function useComposer({
 		closeEmoji();
 		let v = view.current;
 		if (!v) return;
+		lend(anchor);
 		let current = getLinkInfo(v.state);
 		let { from, to, empty } = v.state.selection;
 		let text = empty ? "" : v.state.doc.textBetween(from, to, " ");
@@ -914,7 +851,7 @@ function useComposer({
 			else name = text;
 		}
 
-		setLinkState({ open: true, name, href, anchor });
+		setLinkState({ open: true, linked: !!current, name, href, anchor });
 		selection.current = { from, to };
 	}
 
@@ -967,8 +904,7 @@ function useComposer({
 		setRecording(false);
 		let text = v.state.doc.textContent;
 		let sentMode = modeRef.current;
-		let mode = latest.current.modes.find(item => item.id === sentMode);
-		let attachments = mode?.kind === "terminal" ? [] : attachRef.current;
+		let attachments = attachRef.current;
 		if (!canSendMessage({ text, attachments, enabled: canSend })) return;
 		type(false);
 		latest.current.onSend({
@@ -1037,12 +973,6 @@ function useComposer({
 				return true;
 			}
 		}
-		if (e.key === "!" && !e.metaKey && !e.ctrlKey && !v.state.doc.textContent) {
-			if (updateMode({ kind: "bang" })) {
-				e.preventDefault();
-				return true;
-			}
-		}
 		// The recalled text lands first and may already move the mode; judge from the mode before.
 		let before = modeRef.current;
 		return history.handleKey(v, e, mode => {
@@ -1074,15 +1004,10 @@ function useComposer({
 	}
 
 	let {
-		terminal,
-		edit,
 		attachable,
 		current,
-		cwd,
-		CurrentIcon,
 		ace,
 		planning,
-		filled,
 		sendable,
 		stop,
 		showMode,
@@ -1091,7 +1016,6 @@ function useComposer({
 		selectedAgent,
 		AgentIcon,
 		voice,
-		tip,
 	} = presentation({
 		modes,
 		curMode,
@@ -1106,8 +1030,6 @@ function useComposer({
 		models,
 		agents,
 		curAgent,
-		editingRerun,
-		recording,
 		mic,
 		empty,
 	});
@@ -1127,27 +1049,27 @@ function useComposer({
 		submitBusy,
 		submitLabel,
 		onStop,
-		onTerminalExpand,
 		accessory,
 		className,
 		curAttach,
 		analyser,
 		recording,
 		toolbar,
-		terminal,
 		ace,
 		attachable,
-		edit,
+		editing,
 		active,
 		picker,
 		view,
 		draft,
+		focusText,
+		regain,
+		submit,
 		change,
 		keydown,
 		update,
 		openLink,
 		send,
-		cwd,
 		current,
 		addFiles,
 		removeAttach,
@@ -1155,11 +1077,9 @@ function useComposer({
 		showMode,
 		showAgent,
 		showModel,
-		CurrentIcon,
 		updateMode,
 		selectedAgent,
 		AgentIcon,
-		curAgent,
 		updateAgent,
 		voice,
 		models,
@@ -1168,11 +1088,8 @@ function useComposer({
 		onModelChange,
 		setToolbar,
 		sendable,
-		tip,
 		stop,
-		exit,
 		empty,
-		filled,
 		planning,
 		record,
 		setRecording,
@@ -1195,10 +1112,7 @@ function ChatComposer(props: Props) {
 	let {
 		className,
 		curAttach,
-		terminal,
 		removeAttach,
-		mic,
-		analyser,
 		recording,
 		ace,
 		planning,
@@ -1210,6 +1124,7 @@ function ChatComposer(props: Props) {
 		action,
 		view,
 		draft,
+		focusText,
 		mentions,
 		plan,
 		openLink,
@@ -1218,33 +1133,21 @@ function ChatComposer(props: Props) {
 		send,
 		update,
 		placeholder,
-		cwd,
 		current,
+		editing,
 	} = state;
 	return (
 		<Composer className={className}>
-			<Composer.Attachments open={curAttach.length > 0 && !terminal}>
-				<AttachmentList attachments={curAttach} onRemove={removeAttach} />
-			</Composer.Attachments>
-			{mic && !terminal && <Composer.Glow analyser={analyser} active={recording} />}
 			<Composer.Body
-				className={cn(
-					"transition-shadow duration-300",
-					!terminal && recording && "shadow-[0_0_0_1px_rgb(239_68_68)]",
-				)}
-				data-beam={ace ? "ace" : planning ? "plan" : undefined}
+				className={recording ? "border-destructive" : ace ? "border-accent" : planning ? "border-(--agent-plan)" : undefined}
 				picker={picker}
 				onFiles={attachable ? addFiles : undefined}
 			>
-				<Composer.Header open={toolbar && !terminal}>
+				<AttachmentList attachments={curAttach} onRemove={removeAttach} onDone={focusText} />
+				<Composer.Header open={toolbar}>
 					<ComposerToolbar disabled={{ attach: !attachable }} value={active} onAction={action} />
 				</Composer.Header>
-				<Composer.Input data-mode={terminal ? "terminal" : undefined}>
-					{terminal && (
-						<div className="pointer-events-none mt-3 flex h-[calc(0.8125rem*1.5)] shrink-0 items-center pl-3 text-muted-foreground">
-							<IconChevronRightMicro className="size-3.5" />
-						</div>
-					)}
+				<Composer.Input>
 					<RichText
 						ref={view}
 						aria-label="Message"
@@ -1256,11 +1159,12 @@ function ChatComposer(props: Props) {
 						onKeyDown={keydown}
 						onSubmit={send}
 						onUpdate={update}
-						placeholder={placeholder ?? (terminal && cwd ? cwd : current?.placeholder)}
-						className="text-sm text-foreground"
+						placeholder={placeholder ?? current?.placeholder}
+						className="flex min-h-0 flex-col text-sm text-foreground"
 					/>
 				</Composer.Input>
 				<Composer.Footer>
+					{editing && <span className="px-1.5 text-xs font-medium">Editing a message</span>}
 					<ComposerOptions state={state} />
 					<ComposerButtons state={state} />
 				</Composer.Footer>
@@ -1272,113 +1176,78 @@ function ChatComposer(props: Props) {
 }
 
 function ComposerMode({ state }: { state: ComposerState }) {
-	let { edit, CurrentIcon, current, modes, updateMode, view } = state;
+	let { editing, current, modes, updateMode, focusText } = state;
 	return (
-		<DropdownMenu>
-			<DropdownMenuTrigger
-				render={
-					<ToolbarButton
-						disabled={edit}
-						focusableWhenDisabled={false}
-						render={
-							<Button
-								variant="ghost"
-								size="sm"
-								className="h-6 px-2 text-muted-foreground"
-							/>
-						}
-					/>
-				}
-			>
-				<CurrentIcon className="size-3" style={{ color: current?.color }} />
-				{current?.name}
-				<IconChevronDownMicro className="size-3 transition-transform duration-150 motion-reduce:transition-none group-data-open/button:scale-y-[-1]" />
-			</DropdownMenuTrigger>
-			<DropdownMenuContent align="start" sideOffset={6}>
-				{modes.map(m => {
-					let Icon = glyph(m);
-					return (
-						<DropdownMenuItem
-							key={m.id}
-							onClick={() => {
-								updateMode({ kind: "menu", mode: m.id });
-								view.current?.focus();
-							}}
-						>
-							<Icon
-								className="size-3 shrink-0 text-muted-foreground group-focus/dropdown-menu-item:text-popover-foreground"
-								style={{ color: m.id === current?.id ? m.color : undefined }}
-							/>
-							<span className="min-w-0 flex-1 truncate">{m.name}</span>
-						</DropdownMenuItem>
-					);
-				})}
-			</DropdownMenuContent>
-		</DropdownMenu>
+		<ChoiceMenu
+			className="min-inline-52"
+			value={current?.id}
+			onChoose={(mode) => updateMode({ kind: "menu", mode })}
+			finalFocus={focusText}
+			trigger={
+				<ToolbarButton
+					aria-label={current && `Mode: ${current.name}`}
+					disabled={editing}
+					focusableWhenDisabled={false}
+					render={<Button variant="ghost" className="text-muted-foreground" />}
+				>
+					{current?.name}
+					<IconChevronDownMicro className={CHEVRON} />
+				</ToolbarButton>
+			}
+		>
+			{modes.map(m => {
+				let Icon = glyph(m);
+				return (
+					<ChoiceItem key={m.id} value={m.id}>
+						<Icon className="text-muted-foreground" style={{ color: m.id === current?.id ? m.color : undefined }} />
+						<span className="min-w-0 flex-1 truncate">{m.name}</span>
+					</ChoiceItem>
+				);
+			})}
+		</ChoiceMenu>
 	);
 }
 
 function ComposerAgent({ state }: { state: ComposerState }) {
-	let { AgentIcon, selectedAgent, agents, updateAgent, view, curAgent } = state;
+	let { AgentIcon, selectedAgent, agents, updateAgent, focusText } = state;
 	if (!selectedAgent) return null;
 	return (
-		<DropdownMenu>
-			<DropdownMenuTrigger
-				render={
-					<ToolbarButton
-						render={
-							<Button
-								variant="ghost"
-								size="sm"
-								className="h-6 px-2 text-muted-foreground"
-							/>
-						}
-					/>
-				}
-			>
-				<AgentIcon className="size-3" style={{ color: selectedAgent.color }} />
-				<span className="max-w-32 truncate">{selectedAgent.name}</span>
-				<IconChevronDownMicro className="size-3 transition-transform duration-150 motion-reduce:transition-none group-data-open/button:scale-y-[-1]" />
-			</DropdownMenuTrigger>
-			<DropdownMenuContent align="start" sideOffset={6} className="inline-auto min-inline-56">
-				{agents?.map((entry, index) => {
-					let EntryIcon = entry.icon
-						?? (entry.id === "plan" ? IconListTodoMicro : IconSparkleMicro);
-					let group = entry.group && entry.group !== agents[index - 1]?.group;
-					return (
-						<Fragment key={entry.id}>
-							{group && <DropdownMenuSeparator />}
-							{group && <DropdownMenuLabel>{entry.group}</DropdownMenuLabel>}
-							<DropdownMenuItem
-								onClick={() => {
-									updateAgent(entry.id);
-									view.current?.focus();
-								}}
-							>
-								<EntryIcon
-									className="size-3 shrink-0"
-									style={{ color: entry.color }}
-								/>
-								<span className="min-w-0 flex-1">
-									<span className="block truncate">{entry.name}</span>
-									{entry.description && (
-										<span className="block max-w-64 truncate text-xs text-muted-foreground">
-											{entry.description}
-										</span>
-									)}
+		<ChoiceMenu
+			className="inline-auto min-inline-56"
+			value={selectedAgent.id}
+			onChoose={updateAgent}
+			finalFocus={focusText}
+			trigger={
+				<ToolbarButton render={<Button variant="ghost" className="text-muted-foreground" />}>
+					<AgentIcon className="size-3" style={{ color: selectedAgent.color }} />
+					<span className="max-w-32 truncate">{selectedAgent.name}</span>
+					<IconChevronDownMicro className={CHEVRON} />
+				</ToolbarButton>
+			}
+		>
+			{agents?.map((entry) => {
+				let EntryIcon = entry.icon
+					?? (entry.id === "plan" ? IconListTodoMicro : IconSparkleMicro);
+				return (
+					<ChoiceItem key={entry.id} value={entry.id}>
+						<EntryIcon style={{ color: entry.color }} />
+						<span className="min-w-0 flex-1">
+							<span className="block truncate">{entry.name}</span>
+							{entry.description && (
+								<span className="block max-w-64 truncate text-xs text-muted-foreground">
+									{entry.description}
 								</span>
-								{entry.id === curAgent && <IconCheckMicro className="size-3" />}
-							</DropdownMenuItem>
-						</Fragment>
-					);
-				})}
-			</DropdownMenuContent>
-		</DropdownMenu>
+							)}
+						</span>
+					</ChoiceItem>
+				);
+			})}
+		</ChoiceMenu>
 	);
 }
 
 function ComposerModel({ state }: { state: ComposerState }) {
-	let { models, curModel, updateModel, onModelChange, efforts, effort, onEffortChange, view } = state;
+	let { models, curModel, updateModel, onModelChange, efforts, effort, onEffortChange, focusText } = state;
 	return (
 		<ModelPicker
 			toolbar
@@ -1388,9 +1257,20 @@ function ComposerModel({ state }: { state: ComposerState }) {
 			efforts={efforts}
 			effort={effort}
 			onEffortChange={onEffortChange}
-			onDone={() => view.current?.focus()}
+			finalFocus={focusText}
 		/>
 	);
+}
+
+/** How long the microphone has been on, in minutes and seconds. */
+function RecordingTime() {
+	let [seconds, setSeconds] = useLocalAtom(() => 0);
+	useEffect(() => {
+		let start = performance.now();
+		let timer = setInterval(() => setSeconds(Math.round((performance.now() - start) / 1000)), 1000);
+		return () => clearInterval(timer);
+	}, []);
+	return <span role="timer" className="text-xs tabular-nums">{`${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`}</span>;
 }
 
 function ComposerOptions({ state }: { state: ComposerState }) {
@@ -1399,8 +1279,6 @@ function ComposerOptions({ state }: { state: ComposerState }) {
 		showAgent,
 		showModel,
 		selectedAgent,
-		terminal,
-		onTerminalExpand,
 		recording,
 		analyser,
 		toolbar,
@@ -1408,219 +1286,158 @@ function ComposerOptions({ state }: { state: ComposerState }) {
 		mic,
 		voice,
 		record,
+		submit,
 	} = state;
 	return (
-		<Composer.Start className="min-w-0">
-			<Toolbar
-				aria-label="Composer options"
-				className="flex min-w-0 items-center gap-0.5"
-			>
-				{(showMode || showAgent || showModel) && (
-					<ToolbarGroup className="flex min-w-0 items-center gap-0.5">
-						{showMode && <ComposerMode state={state} />}
-						{showAgent && selectedAgent && <ComposerAgent state={state} />}
-						{showModel && <ComposerModel state={state} />}
-					</ToolbarGroup>
-				)}
-				{terminal
-					? onTerminalExpand && (
-						<Tooltip>
-							<TooltipTrigger
-								render={
-									<ToolbarButton
-										aria-label="Full terminal"
-										onClick={onTerminalExpand}
-										render={
-											<Button
-												variant="ghost"
-												size="icon-sm"
-												className="text-muted-foreground"
-											/>
-										}
-									/>
-								}
-							>
-								<IconConsoleMicro />
-							</TooltipTrigger>
-							<TooltipContent side="top">Full terminal</TooltipContent>
-						</Tooltip>
-					)
-					: recording
-					? (
-						<div className="flex size-7 items-center justify-center">
-							<Waveform analyser={analyser} className="text-muted-foreground" />
-						</div>
-					)
-					: (
-						<>
-							{mic && !voice && (
-								<Tooltip>
-									<TooltipTrigger
-										render={
-											<ToolbarButton
-												aria-label="Record"
-												onClick={record}
-												render={
-													<Button
-														variant="ghost"
-														size="icon-sm"
-														className="text-muted-foreground"
-													/>
-												}
-											/>
-										}
-									>
-										<IconMicMicro />
-									</TooltipTrigger>
-									<TooltipContent>Record</TooltipContent>
-								</Tooltip>
-							)}
+		<Toolbar
+			aria-label="Composer options"
+			className="contents"
+		>
+			{(showMode || showAgent || showModel) && (
+				<ToolbarGroup className="flex min-w-0 items-center gap-0.5">
+					{showMode && <ComposerMode state={state} />}
+					{showAgent && selectedAgent && <ComposerAgent state={state} />}
+					{showModel && <ComposerModel state={state} />}
+				</ToolbarGroup>
+			)}
+			{recording
+				? (
+					<div className="flex h-7 items-center gap-1.5 px-1.5">
+						<Waveform analyser={analyser} />
+						{analyser && <RecordingTime />}
+					</div>
+				)
+				: (
+					<ToolbarGroup className="flex items-center gap-0.5">
+						{mic && !voice && (
 							<Tooltip>
 								<TooltipTrigger
 									render={
 										<ToolbarButton
-											aria-label="Formatting tools"
-											aria-pressed={toolbar}
-											onClick={() => setToolbar(t => !t)}
+											ref={leaving(() => submit.current?.focus())}
+											aria-label="Record"
+											onClick={record}
 											render={
 												<Button
 													variant="ghost"
-													size="icon-sm"
+													size="icon"
 													className="text-muted-foreground"
 												/>
 											}
 										/>
 									}
 								>
-									<IconTextMicro />
+									<IconMicMicro />
 								</TooltipTrigger>
-								<TooltipContent>{toolbar ? "Hide tools" : "Show tools"}</TooltipContent>
+								<TooltipContent>Record</TooltipContent>
 							</Tooltip>
-						</>
-					)}
-			</Toolbar>
-		</Composer.Start>
+						)}
+						<Tooltip>
+							<TooltipTrigger
+								render={
+									<ToolbarButton
+										aria-label="Formatting tools"
+										aria-pressed={toolbar}
+										onClick={() => setToolbar(t => !t)}
+										render={
+											<Button
+												variant="ghost"
+												size="icon"
+												className="text-muted-foreground aria-pressed:bg-(--nv-raised-2)"
+											/>
+										}
+									/>
+								}
+							>
+								<IconTextMicro />
+							</TooltipTrigger>
+							<TooltipContent>{toolbar ? "Hide tools" : "Show tools"}</TooltipContent>
+						</Tooltip>
+					</ToolbarGroup>
+				)}
+		</Toolbar>
 	);
 }
 
-function ComposerSend({ state }: { state: ComposerState }) {
-	let {
-		mic,
-		voice,
-		busy,
-		edit,
-		filled,
-		ace,
-		recording,
-		submitBusy,
-		submitLabel,
-		planning,
-		record,
-		setRecording,
-		send,
-		sendable,
-		canSend,
-	} = state;
+/** A ref for a button that goes while the box stays: the keyboard it had goes `on` instead of to the page. */
+function leaving(on: () => void) {
+	return (button: HTMLButtonElement | null) => () => {
+		let had = document.activeElement === button;
+		queueMicrotask(() => had && !button?.isConnected && on());
+	};
+}
+
+/** One of the round buttons at the end of the footer, named by its tooltip's words. */
+function RoundButton({ label, className, ...props }: ComponentProps<typeof Button> & { label: string }) {
 	return (
-		<Composer.Submit
-			empty={voice}
-			ready={edit ? filled : filled && !ace}
-			recording={mic && recording}
-			editing={edit}
-			busy={submitBusy}
-			busyLabel={submitLabel}
-			plan={planning}
-			className="relative z-10"
-			onRecord={mic ? record : undefined}
-			onStop={mic ? () => setRecording(false) : undefined}
-			onSend={send}
-			disabled={!sendable && (!mic || busy || !canSend)}
-			data-beam={ace ? "ace" : planning ? "plan" : undefined}
+		<Tooltip>
+			<TooltipTrigger render={<Button size="icon" aria-label={label} className={cn("rounded-full", className)} {...props} />} />
+			<TooltipContent>{label}</TooltipContent>
+		</Tooltip>
+	);
+}
+
+const SUBMIT_ICONS = {
+	mic: IconMicMicro,
+	send: IconArrowUpMicro,
+	plan: IconListTodoMicro,
+	stop: IconStopFilledMicro,
+	edit: IconCheckMicro,
+	loading: Spinner,
+};
+
+/** The button that sends, records or saves, drawn and marked busy by `mode`. */
+export function SubmitButton({ mode, ...props }: ComponentProps<typeof RoundButton> & { mode: keyof typeof SUBMIT_ICONS }) {
+	let Icon = SUBMIT_ICONS[mode];
+	return (
+		<RoundButton
+			aria-busy={mode === "loading" || undefined}
+			onKeyDown={pressOnce}
+			className={mode === "stop" ? "bg-destructive text-destructive-foreground hover:bg-destructive" : undefined}
+			{...props}
+		>
+			<Icon className={mode === "stop" ? "size-3.5" : "size-4"} />
+		</RoundButton>
+	);
+}
+
+function ComposerSubmit({ state }: { state: ComposerState }) {
+	let { mic, voice, busy, editing, recording, submitBusy, submitLabel, planning, record, setRecording, send, sendable, canSend, submit } = state;
+	let { mode, label } = submitState({
+		busy: submitBusy,
+		busyLabel: submitLabel,
+		recording: mic && recording,
+		editing,
+		empty: voice,
+		plan: planning,
+	});
+	return (
+		<SubmitButton
+			ref={submit}
+			mode={mode}
+			label={label}
+			disabled={mode !== "stop" && (mode === "loading" || (!sendable && (!mic || busy || !canSend)))}
+			onClick={mode === "mic" ? record : mode === "stop" ? () => setRecording(false) : send}
 		/>
 	);
 }
 
 function ComposerButtons({ state }: { state: ComposerState }) {
-	let { terminal, sendable, send, tip, stop, onStop, exit, edit, cancel, accessory } = state;
+	let { stop, onStop, editing, cancel, accessory, regain } = state;
 	return (
-		<Composer.End>
-			{/* Above the actions' hover halo, which reaches over it. */}
-			{accessory && <span className="relative z-10 flex">{accessory}</span>}
-			{terminal
-				? (
-					<Composer.Actions
-						primary={
-							<Tooltip>
-								<TooltipTrigger
-									render={
-										<button
-											type="button"
-											aria-label="Run"
-											disabled={!sendable}
-											onClick={send}
-											className={cn(
-												"relative z-10 flex size-7 items-center justify-center rounded-full! contain-content motion-safe:active:scale-[0.96]",
-												"transition-[background-color,color,box-shadow,scale] duration-150 motion-reduce:transition-colors",
-												"bg-foreground text-background",
-											)}
-										/>
-									}
-								>
-									<IconArrowUpMicro className="size-4" />
-								</TooltipTrigger>
-								<TooltipContent>{tip}</TooltipContent>
-							</Tooltip>
-						}
-						secondary={stop
-							? (
-								<Tooltip>
-									<TooltipTrigger render={<Stop onClick={onStop} />} />
-									<TooltipContent>Stop response</TooltipContent>
-								</Tooltip>
-							)
-							: (
-								<Tooltip>
-									<TooltipTrigger
-										render={<Cancel aria-label="Exit terminal" onClick={exit} />}
-									/>
-									<TooltipContent>Exit terminal</TooltipContent>
-								</Tooltip>
-							)}
-					/>
-				)
-				: (
-					<Composer.Actions
-						primary={
-							<Tooltip>
-								<TooltipTrigger
-									render={<ComposerSend state={state} />}
-								/>
-								<TooltipContent>{tip}</TooltipContent>
-							</Tooltip>
-						}
-						secondary={edit
-							? (
-								<Tooltip>
-									<TooltipTrigger render={<Cancel onClick={cancel} />} />
-									<TooltipContent>Cancel edit</TooltipContent>
-								</Tooltip>
-							)
-							: stop
-							? (
-								<Tooltip>
-									<TooltipTrigger render={<Stop onClick={onStop} />} />
-									<TooltipContent>Stop response</TooltipContent>
-								</Tooltip>
-							)
-							: undefined}
-					/>
-				)}
-		</Composer.End>
+		<div className="ml-auto flex items-center gap-0.5">
+			{accessory}
+			{editing
+				? <RoundButton label="Cancel edit" variant="outline" onClick={cancel}><IconXMicro className="size-4" /></RoundButton>
+				: stop && <RoundButton ref={leaving(regain)} label="Stop response" variant="outline" onClick={onStop}><IconStopFilledMicro className="size-3.5" /></RoundButton>}
+			<ComposerSubmit state={state} />
+		</div>
 	);
 }
 
 function ComposerLink({ state }: { state: ComposerState }) {
 	let { link, closeLink, setLinkState, saveLink, removeLink } = state;
+	let id = useId();
 	return (
 		<Popover
 			open={link.open}
@@ -1632,71 +1449,42 @@ function ComposerLink({ state }: { state: ComposerState }) {
 				side="bottom"
 				align="start"
 				sideOffset={6}
-				className="w-80 p-3"
+				className="w-78 max-w-[calc(100vw-2rem)] p-3"
+				initialFocus="[name=href]"
 			>
-				<div className="flex flex-col gap-3">
-					<label className="flex flex-col gap-1">
-						<span className="text-xs font-medium text-muted-foreground">Link</span>
-						<input
-							value={link.href}
-							onChange={(e) => setLinkState((prev) => ({ ...prev, href: e.target.value }))}
-							onKeyDown={(e) => {
-								if (e.key === "Enter") {
-									e.preventDefault();
-									saveLink();
-								}
-								if (e.key === "Escape") {
-									e.preventDefault();
-									closeLink();
-								}
-							}}
-							placeholder="https://example.com"
-							className="h-8 rounded-md border border-input bg-background px-3 text-sm touch:h-touch"
-						/>
-					</label>
-					<label className="flex flex-col gap-1">
-						<span className="text-xs font-medium text-muted-foreground">Name</span>
-						<input
+				<PopoverTitle className="sr-only">Link</PopoverTitle>
+				<form
+					className="flex flex-col gap-2.5"
+					onSubmit={(event) => {
+						event.preventDefault();
+						saveLink();
+					}}
+				>
+					<Field orientation="horizontal">
+						<FieldLabel htmlFor={`${id}-text`} className="w-9 flex-none!">Text</FieldLabel>
+						<Input
+							id={`${id}-text`}
+							name="text"
 							value={link.name}
-							onChange={(e) => setLinkState((prev) => ({ ...prev, name: e.target.value }))}
-							onKeyDown={(e) => {
-								if (e.key === "Enter") {
-									e.preventDefault();
-									saveLink();
-								}
-								if (e.key === "Escape") {
-									e.preventDefault();
-									closeLink();
-								}
-							}}
-							placeholder="Link label"
-							className="h-8 rounded-md border border-input bg-background px-3 text-sm touch:h-touch"
+							onChange={(event) => setLinkState((prev) => ({ ...prev, name: event.target.value }))}
 						/>
-					</label>
+					</Field>
+					<Field orientation="horizontal">
+						<FieldLabel htmlFor={`${id}-href`} className="w-9 flex-none!">Link</FieldLabel>
+						<Input
+							id={`${id}-href`}
+							name="href"
+							value={link.href}
+							onChange={(event) => setLinkState((prev) => ({ ...prev, href: event.target.value }))}
+							placeholder="https://example.com"
+						/>
+					</Field>
 					<div className="flex justify-end gap-2">
-						<button
-							type="button"
-							onClick={() => closeLink()}
-							className="rounded-md px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-muted"
-						>
-							Cancel
-						</button>
-						<button
-							type="button"
-							onClick={() => removeLink()}
-							className="rounded-md px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-muted"
-						>
-							Remove
-						</button>
-						<button
-							type="button"
-							onClick={() => saveLink()}
-							className="rounded-md bg-foreground px-2 py-1 text-xs font-medium text-background"
-						>
-							Apply
-						</button>
+						<Button variant="ghost" size="sm" type="button" onClick={closeLink}>Cancel</Button>
+						{link.linked && <Button variant="ghost" size="sm" type="button" onClick={removeLink}>Remove</Button>}
+						<Button size="sm" type="submit">Apply</Button>
 					</div>
-				</div>
+				</form>
 			</PopoverContent>
 		</Popover>
 	);
@@ -1705,7 +1493,12 @@ function ComposerLink({ state }: { state: ComposerState }) {
 function ComposerEmoji({ state }: { state: ComposerState }) {
 	let { emoji, closeEmoji, insertEmoji } = state;
 	return (
-		<Popover open={emoji.open} onOpenChange={(open) => !open && closeEmoji()}>
+		<Popover
+			open={emoji.open}
+			// A press on its own button is that button's to answer, which closes it.
+			onOpenChange={(open, { reason, event }) =>
+				open || (reason === "outside-press" && event?.composedPath().includes(emoji.anchor as HTMLElement)) || closeEmoji()}
+		>
 			<PopoverContent
 				anchor={emoji.anchor || undefined}
 				side="bottom"
@@ -1714,6 +1507,7 @@ function ComposerEmoji({ state }: { state: ComposerState }) {
 				className="flex max-h-(--available-height) flex-col overflow-hidden p-0"
 				initialFocus="none"
 			>
+				<PopoverTitle className="sr-only">Emoji</PopoverTitle>
 				<EmojiPicker onSelect={insertEmoji} />
 			</PopoverContent>
 		</Popover>

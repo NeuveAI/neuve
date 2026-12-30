@@ -362,7 +362,7 @@ export const FocusAtEdge: Story = {
     for (const part of [
       canvas.getByRole("link", { name: "The notes" }),
       canvas.getByRole("button", { name: /^read/i }),
-      canvas.getByRole("button", { name: /^Remove attachment/ }),
+      canvas.getByRole("button", { name: "Remove notes.txt" }),
       canvas.getByRole("button", { name: /^Changes/ }),
     ]) {
       part.focus()

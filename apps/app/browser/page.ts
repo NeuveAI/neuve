@@ -30,8 +30,8 @@ interface FrameTree {
 	childFrames?: FrameTree[];
 }
 
-const KEYS: Record<string, { code: string; key: string; windowsVirtualKeyCode: number }> = {
-	Enter: { code: "Enter", key: "Enter", windowsVirtualKeyCode: 13 },
+const KEYS: Record<string, { code: string; key: string; windowsVirtualKeyCode: number; text?: string }> = {
+	Enter: { code: "Enter", key: "Enter", windowsVirtualKeyCode: 13, text: "\r" },
 	Escape: { code: "Escape", key: "Escape", windowsVirtualKeyCode: 27 },
 	Backspace: { code: "Backspace", key: "Backspace", windowsVirtualKeyCode: 8 },
 	Delete: { code: "Delete", key: "Delete", windowsVirtualKeyCode: 46 },
@@ -475,9 +475,11 @@ export class Page {
 		for (const type of ["rawKeyDown", "keyUp"]) await this.tab.send("Input.dispatchKeyEvent", { type, modifiers, ...KEYS[name] });
 	}
 
-	/** Holds a key until it has repeated three times, then lifts it. */
-	async hold(name: keyof typeof KEYS, modifiers = 0): Promise<void> {
-		for (const autoRepeat of [false, true, true, true]) await this.tab.send("Input.dispatchKeyEvent", { type: "rawKeyDown", modifiers, autoRepeat, ...KEYS[name] });
+	/** Holds a key until it has repeated three times, then lifts it; Enter presses a button that has the keyboard. `pressed` is waited for before the first repeat. */
+	async hold(name: keyof typeof KEYS, modifiers = 0, pressed?: () => Promise<unknown>): Promise<void> {
+		await this.tab.send("Input.dispatchKeyEvent", { type: "keyDown", modifiers, ...KEYS[name] });
+		await pressed?.();
+		for (const autoRepeat of [true, true, true]) await this.tab.send("Input.dispatchKeyEvent", { type: "keyDown", modifiers, autoRepeat, ...KEYS[name] });
 		await this.tab.send("Input.dispatchKeyEvent", { type: "keyUp", modifiers, ...KEYS[name] });
 	}
 

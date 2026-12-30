@@ -3,6 +3,7 @@ import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from "@
 import { formatShortcut } from "@ui-sdk/react/shortcuts";
 
 import { useLocalAtom } from "../../hooks/use-local-atom";
+import { pressOnce } from "../../lib/press-once";
 import { cn } from "../../lib/utils";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "../../ui/dialog";
 import { menuLayer } from "../../ui/dropdown-menu";
@@ -131,8 +132,7 @@ export function CommandPalette({
 						aria-label={title}
 						placeholder={placeholder}
 						autoCorrect="off"
-						// A held Enter would also run what the first press led to.
-						onKeyDown={(event) => event.key === "Enter" && event.repeat && event.preventDefault()}
+						onKeyDown={pressOnce}
 						className="block w-full border-b border-border/70 bg-transparent px-4 py-3 text-sm text-foreground outline-none placeholder:text-muted-foreground"
 					/>
 					<CommandEmpty className="text-center not-empty:px-6 not-empty:py-10 text-sm text-muted-foreground">{emptyLabel}</CommandEmpty>

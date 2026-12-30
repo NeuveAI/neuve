@@ -85,7 +85,7 @@ async function line(user: string, chat: Partial<Chat>) {
 
 test("the owner's line opens the picker; a teammate's shows the same values as text", async () => {
 	const values = { model: { provider: "work", modelId: "m" }, effort: "high" } as const;
-	expect((await line("me", values)).buttons).toEqual(["m · work", "Reasoning effort: High"]);
+	expect((await line("me", values)).buttons).toEqual(["Model: m · work", "Reasoning effort: High"]);
 	const teammate = await line("sam", values);
 	expect(teammate.buttons).toEqual([]);
 	expect(teammate.text).toContain("m · work· High");
@@ -93,7 +93,7 @@ test("the owner's line opens the picker; a teammate's shows the same values as t
 
 test("a model from one provider is named alone, and a model with no effort levels shows no effort", async () => {
 	const { text, buttons } = await line("me", { model: { provider: "work", modelId: "solo" }, effort: "off" });
-	expect(buttons).toEqual(["solo"]);
+	expect(buttons).toEqual(["Model: solo"]);
 	expect(text).not.toContain("work");
 });
 
@@ -104,7 +104,7 @@ test("a pending change shows the running value and the pending one", async () =>
 		pending: { model: { provider: "home", modelId: "m" } },
 	});
 	expect(text).toContain("m · work· High→");
-	expect(buttons).toEqual(["m · home", "Reasoning effort: High"]);
+	expect(buttons).toEqual(["Model: m · home", "Reasoning effort: High"]);
 });
 
 // Why: a compiled chat showed a server route's fingerprint as its name. A server's model reads as
@@ -114,7 +114,7 @@ test("a connected server's model is named by its server, without the fingerprint
 		model: { provider: "endpoint:busy:58055a906fb394760b19", modelId: "router-test" },
 		effort: "off",
 	});
-	expect(buttons).toEqual(["router-test · busy"]);
+	expect(buttons).toEqual(["Model: router-test · busy"]);
 	expect(text).not.toContain("58055a906fb394760b19");
 });
 
@@ -123,5 +123,5 @@ test("a chat on an earlier setup of a server keeps showing that server", async (
 		model: { provider: "endpoint:busy:0000000000aaaaaaaaaa", modelId: "router-test" },
 		effort: "off",
 	});
-	expect(buttons).toEqual(["router-test · busy (earlier setup)"]);
+	expect(buttons).toEqual(["Model: router-test · busy (earlier setup)"]);
 });

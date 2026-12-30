@@ -10,7 +10,7 @@ import { describeAce } from "./setup";
 
 const AT = Date.UTC(2026, 0, 1);
 const MINUTE = 60_000;
-const say = (at: number, content: object[]): SeedItem => ({
+const say = (at: number, content: object[], end?: { stopReason: "error"; errorMessage: string }): SeedItem => ({
 	agent: {
 		kind: "pi.assistant",
 		model: [{
@@ -21,6 +21,7 @@ const say = (at: number, content: object[]): SeedItem => ({
 			model: "coder",
 			usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
 			stopReason: "stop",
+			...end,
 			timestamp: at,
 		}],
 	},
@@ -96,6 +97,17 @@ const ended: Seed = {
 				say(at + 3000, [{ type: "text", text: `End ${code}` }]),
 			];
 		}),
+	}],
+};
+
+/** A chat whose last run failed, so it offers Retry. */
+const refused: Seed = {
+	format: "ace-seed",
+	version: 1,
+	name: "refused",
+	chats: [{
+		model: { provider: "faux", modelId: "coder" },
+		items: [{ author: "owner", text: "Go", at: new Date(AT).toISOString(), invoke: true }, say(AT + 1000, [], { stopReason: "error", errorMessage: "Overloaded" })],
 	}],
 };
 
@@ -230,6 +242,14 @@ const misdrawn = (page: Page) =>
 		const { height } = each.getBoundingClientRect();
 		return Math.abs(height - counted) < 1 ? wrong : [...wrong, card + ", needs " + height + " and has " + counted];
 	})`);
+
+/** Whether the message box was drawn since this was last asked: React hands its elements new props each time it draws them. */
+const redrawn = (page: Page) =>
+	page.tab.evaluate<boolean>(`(() => {
+		const bar = document.querySelector("[aria-label='Composer options']"), before = globalThis.drawn;
+		globalThis.drawn = bar[Object.keys(bar).find((key) => key.startsWith("__reactProps"))];
+		return drawn !== before;
+	})()`);
 
 describeAce("Ace's chat", (use, ace) => {
 	const open = async (page: Page, channel: string, text: string) => {
@@ -463,28 +483,143 @@ describeAce("Ace's chat", (use, ace) => {
 		expect(await told(page)).toEqual([]);
 		ace().reply(null);
 		await page.wait("the end of the run", async () => (await told(page)).length > 0);
-		ace().play([
-			{ tool: "question", id: "ask", args: { questions: [{ header: "Scope", question: "Which part?", options: [{ label: "One", description: "" }, { label: "Two", description: "" }], multiple: false }] } },
-		]);
+		const args = { questions: [{ header: "Scope", question: "Which part?", options: [{ label: "One", description: "" }, { label: "Two", description: "" }], multiple: false }] };
+		ace().play([{ tool: "question", id: "ask", args }]);
 		await send(page, "again");
 		await page.find("button", "Submit answer");
 		await open(page, "wrapped", "quoted");
 		await page.press("button", "Channel short");
-		await page.press("button", "Skip");
+		// On a phone held sideways its keyboard leaves room for the message box alone, which the answer being typed needs.
+		const field = "[aria-label='Custom answer for Scope']";
+		await page.touch();
+		await page.rest();
+		await page.tap(await page.find("textbox", "Custom answer for Scope"));
+		await page.focuses("textbox", "Custom answer for Scope");
+		await page.size(220, 844);
+		await page.type("Both");
+		await page.rest();
+		expect(await page.tab.evaluate<number>(`(({ x, top, bottom }) => Array.from({ length: bottom - top }, (_, y) => document.elementFromPoint(x + 20, top + y)).filter((each) => each?.matches("${field}")).length)(document.querySelector("${field}").getBoundingClientRect())`)).toBeGreaterThan(20);
+		// A drag up on the card goes to its end, and one down on the message box then shows that end whole.
+		for (const [y, yDistance] of [[80, -300], [80, -300], [170, 300]]) await page.tab.send("Input.synthesizeScrollGesture", { x: 400, y, yDistance, speed: 1000, gestureSourceType: "touch" });
+		await page.rest();
+		await page.tap(await page.find("button", "Submit answer"));
 		await page.gone("button", "Submit answer");
+		await page.size(800);
 		await stream(page, "second");
 		ace().reply(null);
 		await page.wait("the end of the second run", async () => (await told(page)).length > 3);
 		await page.rest();
-		ace().play([{ tool: "bash", id: "push", args: { command: "git push origin main" } }]);
+		ace().play([{ tool: "question", id: "pass", args: { questions: [...args.questions, { ...args.questions[0]!, header: "Order" }] } }, { tool: "bash", id: "push", args: { command: "git push origin main" } }]);
 		await send(page, "push");
+		await page.find("button", "Skip");
+		await page.tab.evaluate(`(() => {
+			const { send } = WebSocket.prototype;
+			WebSocket.prototype.send = function (data) {
+				const { request } = JSON.parse(data);
+				if (request?.call) globalThis.answered = request;
+				return send.call(this, data);
+			};
+		})()`);
+		// Held on Next, Enter goes to the last question and submits nothing.
+		await page.press("radio", "One");
+		await page.press("button", "Next");
+		await page.press("radio", "One");
+		await page.press("button", "Previous");
+		await page.focus("button", "Next");
+		await page.hold("Enter");
+		await page.focuses("button", "Submit answers");
+		await page.press("button", "Skip");
 		await page.press("button", "Deny");
+		expect(await page.tab.evaluate<object>("answered")).toEqual({ op: "skip", chat: 1, call: "pass", author: "owner" });
 		await page.gone("button", "Deny");
 		await stream(page, "third");
 		await page.press("button", "Stop response");
-		await page.wait("the end of the third run", async () => (await told(page)).length > 5);
+		await page.wait("the end of the third run", async () => (await told(page)).length > 6);
 		await page.rest();
-		expect(await told(page)).toEqual(["Neuve replied", "Neuve needs your input", "Neuve needs your input", "Neuve replied", "Neuve needs permission: Asked to run a command", "Neuve stopped"]);
+		expect(await told(page)).toEqual(["Neuve replied", "Neuve needs your input", "Neuve needs your input", "Neuve replied", "Neuve needs your input", "Neuve needs permission: Asked to run a command", "Neuve stopped"]);
+	}));
+
+	test("on a short screen nothing moves under a press that answers a card or sends, though it moves the keyboard", use(async (page) => {
+		await page.tab.evaluate(`(() => {
+			globalThis.messageTop = () => [...document.querySelectorAll("[aria-label=Message]")].find((each) => each.checkVisibility()).getBoundingClientRect().top;
+			addEventListener("click", () => globalThis.clicked = messageTop(), true);
+		})()`);
+		/** Brings a button into view and notes where the message box is, as a press can move it before the page hears of the press. */
+		const shown = async (name: string) => {
+			await page.rest();
+			await page.wait(`${name} in view`, () => page.tab.evaluate<boolean>(`(() => {
+				const button = [...document.querySelectorAll("button")].find((each) => each.checkVisibility() && (each.ariaLabel ?? each.textContent) === "${name}");
+				button.scrollIntoView({ block: "nearest" });
+				const { x, y, width, height } = button.getBoundingClientRect();
+				return button.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+			})()`));
+			await page.tab.evaluate("void (globalThis.before = messageTop(), globalThis.clicked = undefined)");
+			return page.find("button", name);
+		};
+		/** How far the message box had moved when the press became a click. */
+		const moved = () => page.wait("a click", () => page.tab.evaluate<number[]>("clicked !== undefined && [clicked - before]"));
+		const args = { questions: [{ header: "Scope", question: "Which part?", options: [{ label: "One", description: "" }, { label: "Two", description: "" }], multiple: false }] };
+		await open(page, "other", "Answer 2");
+		ace().play([{ tool: "question", id: "first", args }, { tool: "bash", id: "command", args: { command: "git push origin main" } }, { tool: "question", id: "second", args }]);
+		await send(page, "go");
+		await page.find("button", "Skip");
+		await page.type("next");
+		await page.size(220, 844);
+		// An answer at the card's end is still under the pointer when the button is let go.
+		const { x, y } = await page.wait("an answer at the card's end", () => page.tab.evaluate<{ x: number; y: number }>(`(() => {
+			const label = [...document.querySelectorAll("label")].find((each) => each.checkVisibility() && each.textContent === "Two");
+			const area = label.closest("[data-slot=request-card]").closest(".overflow-y-auto");
+			area.scrollTop += label.getBoundingClientRect().bottom - area.getBoundingClientRect().bottom;
+			area.parentElement.scrollTop = 0;
+			const { x, width, bottom } = label.getBoundingClientRect(), at = { x: x + width / 2, y: bottom - 6 };
+			return label.contains(document.elementFromPoint(at.x, at.y)) && at;
+		})()`));
+		const chosen = () => page.tab.evaluate<string>(`document.querySelector("[data-slot=request-card] input:checked")?.closest("label").textContent ?? ""`);
+		expect(await chosen()).toBe("");
+		const mouse = (type: string) => page.tab.send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
+		await mouse("mousePressed");
+		await page.rest();
+		await mouse("mouseReleased");
+		await page.wait("the answer", async () => (await chosen()) === "Two");
+		await page.press("textbox", "Message");
+		await page.size(320, 360);
+		const skip = await shown("Skip");
+		await page.focuses("textbox", "Message");
+		await page.pressAt(skip.x, skip.y);
+		expect(await moved()).toEqual([0]);
+		await page.find("button", "Deny");
+		await page.press("textbox", "Message");
+		await page.touch();
+		await page.size(331, 667);
+		// A person sees what they are about to send, and can take it out again, while a card waits.
+		await page.tab.evaluate(`(() => {
+			const clipboardData = new DataTransfer();
+			clipboardData.items.add(new File(["x"], "note.txt", { type: "text/plain" }));
+			document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+		})()`);
+		await page.find("button", "Remove note.txt");
+		await page.tap(await shown("Remove note.txt"));
+		expect(await moved()).toEqual([0]);
+		await page.gone("button", "Remove note.txt");
+		const deny = await shown("Deny");
+		await page.focuses("textbox", "Message");
+		await page.tap(deny);
+		expect(await moved()).toEqual([0]);
+		await page.gone("button", "Deny");
+		await page.find("button", "Submit answer");
+		await page.size(400, 360);
+		await page.focus("textbox", "Custom answer for Scope");
+		await page.type("Both");
+		const button = await shown("Send");
+		await page.focuses("textbox", "Custom answer for Scope");
+		await page.tap(button);
+		expect(await moved()).toEqual([0]);
+		await page.wait("an empty message box", () => page.tab.evaluate<boolean>("![...document.querySelectorAll('[aria-label=Message]')].some((each) => each.textContent.includes('next'))"));
+		await page.size(800);
+		await page.press("button", "Stop response");
+		await page.gone("button", "Submit answer");
+		// A window as narrow as a phone closes the sidebar for the next one too.
+		await page.tab.evaluate("localStorage.clear()");
 	}));
 
 	test("a reply that ended while the person was in another chat is not told when they come back", use(async (page) => {
@@ -518,6 +653,7 @@ describeAce("Ace's chat", (use, ace) => {
 		await page.rest();
 		await page.press("button", "Stop response");
 		await page.gone("button", "Stop response");
+		await page.focuses("textbox", "Message");
 		await page.rest();
 		expect(await step(page, "slow")).toEqual(["Stopped", false]);
 		await page.tab.send("Page.reload");
@@ -587,6 +723,8 @@ describeAce("Ace's chat", (use, ace) => {
 		await page.text("line 199");
 		ace().play([]);
 		await send(page, "after it");
+		await page.find("button", "Stop response");
+		ace().reply(null);
 		await page.gone("button", "Stop response");
 		await page.rest();
 		await page.press("textbox", "Message");
@@ -636,7 +774,7 @@ describeAce("Ace's chat", (use, ace) => {
 		await forget(page);
 	}));
 
-	test("a reply being written leaves the message box alone", use(async (page) => {
+	test("a reply being written and a step's output leave the message box alone", use(async (page) => {
 		await open(page, "short", "Answer 2");
 		ace().play([]);
 		await send(page, "stream");
@@ -648,6 +786,102 @@ describeAce("Ace's chat", (use, ace) => {
 		ace().reply(null);
 		console.log(`[counts] piece ${JSON.stringify(cost)}`);
 		expect(cost.parts).toBeLessThan(400);
+		await page.gone("button", "Stop response");
+		// Every test starts at the last answer of the channel above, which more messages would scroll away.
+		await open(page, "helped", "End missing");
+		await page.tab.evaluate(`(() => {
+			globalThis.outputs = 0;
+			const { dispatchEvent } = WebSocket.prototype;
+			WebSocket.prototype.dispatchEvent = function (event) {
+				if (event.data?.includes('"kind":"progress"')) outputs++;
+				return dispatchEvent.call(this, event);
+			};
+		})()`);
+		const outputs = (least: number) => page.wait(`${least} pieces of output`, () => page.tab.evaluate<boolean>(`outputs >= ${least}`));
+		ace().play([{ tool: "bash", id: "count", args: { command: "for each in 1 2 3 4 5 6 7 8 9; do echo $each; sleep 0.4; done" } }]);
+		await send(page, "count");
+		await outputs(2);
+		expect(await redrawn(page)).toBe(true);
+		await outputs(5);
+		expect(await redrawn(page)).toBe(false);
+		ace().reply(null);
+		await page.gone("button", "Stop response");
+	}));
+
+	// Chrome hears nobody here, so the test stands in for its microphone and its recognizer.
+	test("a recording says how long it has run without drawing the box again, and another channel ends it and keeps what was said", use(async (page) => {
+		await open(page, "short", "Answer 2");
+		await page.tab.evaluate(`(() => {
+			const { prototype } = webkitSpeechRecognition, audio = new AudioContext();
+			prototype.start = function () { globalThis.recognizer = this; };
+			prototype.abort = () => void (globalThis.recognizer = undefined);
+			navigator.mediaDevices.getUserMedia = async () => globalThis.microphone = audio.createMediaStreamDestination().stream;
+		})()`);
+		await page.press("textbox", "Message");
+		await page.type("Look");
+		await page.press("button", "Record");
+		await page.focuses("button", "Stop recording");
+		await page.find("timer");
+		const time = () => page.tab.evaluate<string>(`document.querySelector("[role=timer]").textContent`);
+		const later = async (than: string) => {
+			await page.wait(`a time after ${than}`, async () => (await time()) !== than);
+			return time();
+		};
+		const first = await later("0:00");
+		expect(await redrawn(page)).toBe(true);
+		expect([first, await later(first)]).toEqual([expect.stringMatching(/^0:0\d$/), expect.stringMatching(/^0:0\d$/)]);
+		expect(await redrawn(page)).toBe(false);
+		await page.tab.evaluate(`recognizer.onresult({ results: [[{ transcript: "at the worker" }]] })`);
+		await page.text(" Look at the worker");
+		await open(page, "wrapped", "quoted");
+		expect(await page.tab.evaluate<unknown[]>("[globalThis.recognizer === undefined, ...microphone.getTracks().map((track) => track.readyState)]")).toEqual([true, "ended"]);
+		await open(page, "short", " Look at the worker");
+		// Held, Enter does what its first press did: Record leads to Stop recording, and that to Send.
+		await page.focus("button", "Record");
+		await page.hold("Enter");
+		await page.focuses("button", "Stop recording");
+		await page.hold("Enter");
+		await page.focuses("button", "Send");
+		await page.text(" Look at the worker");
+		await page.find("button", "Record");
+		expect(await page.all("timer")).toEqual([]);
+		await forget(page);
+		// A person can stop a microphone that has heard nothing yet, while a retry is on its way and with no connection too.
+		await page.tab.evaluate(`(() => {
+			const { send } = WebSocket.prototype;
+			WebSocket.prototype.send = function (data) {
+				globalThis.socket = this;
+				if (JSON.parse(data).request?.op !== "ask") return send.call(this, data);
+			};
+		})()`);
+		await open(page, "refused", "The last run failed.");
+		await page.press("button", "Record");
+		await page.focuses("button", "Stop recording");
+		await page.press("button", "Retry");
+		await page.wait("the retry on its way", () => page.tab.evaluate<boolean>("[...document.querySelectorAll('button')].some((each) => each.textContent === 'Retry' && each.disabled)"));
+		await page.find("button", "Stop recording");
+		await page.tab.evaluate("WebSocket = class extends WebSocket { constructor() { super('ws://127.0.0.1:9') } }, socket.close()");
+		await page.wait("the lost connection", () => page.tab.evaluate<boolean>("document.body.textContent.includes('Disconnected from')"));
+		await page.press("button", "Stop recording");
+		await page.gone("button", "Stop recording");
+		expect(await page.tab.evaluate<string[]>("microphone.getTracks().map((track) => track.readyState)")).toEqual(["ended"]);
+	}));
+
+	test("a card's button keeps the keyboard as the card narrows, and a question its height while its answer is on its way", use(async (page) => {
+		await drawAlone(page, "cards.tsx");
+		await page.wait("the cards", () => page.tab.evaluate<boolean>("!!document.querySelector('[data-card]')"));
+		await page.tab.evaluate("for (const last of document.querySelectorAll('[role=tab]:last-child')) last.click()");
+		await page.rest();
+		const height = (card: string) => page.tab.evaluate<number>(`document.querySelector("[data-card='question, ${card}, at 345']").getBoundingClientRect().height`);
+		expect(await height("on its way")).toBe(await height("one of several"));
+		const rows = () => page.tab.evaluate<number>(`new Set([...document.activeElement.closest("footer").querySelectorAll("a, button")].map((each) => each.getBoundingClientRect().top)).size`);
+		await page.tab.evaluate(`document.querySelector("[data-card='build, paused, at 600'] footer button:last-child").focus()`);
+		expect(await rows()).toBe(1);
+		const focused = await at(page);
+		await page.tab.evaluate(`dispatchEvent(new Event("narrow"))`);
+		await page.rest();
+		expect(await at(page)).toBe(focused);
+		expect(await rows()).toBeGreaterThan(1);
 	}));
 
 	test("a message's reactions fit under it for a finger when the browser's text is twice as large", use(async (page) => {
@@ -682,4 +916,4 @@ describeAce("Ace's chat", (use, ace) => {
 		}
 		await forget(page);
 	}));
-}, [wrapped, ended, helped, { ...wrapped, name: "blank", chats: [{ ...wrapped.chats[0]!, items: [], captions: undefined }] }]);
+}, [wrapped, ended, refused, helped, { ...wrapped, name: "blank", chats: [{ ...wrapped.chats[0]!, items: [], captions: undefined }] }]);

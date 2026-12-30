@@ -1,4 +1,4 @@
-type Marked = { id: string; mention?: string; kind?: "chat" | "terminal" };
+type Marked = { id: string; mention?: string };
 
 /** What can move the composer's mode. */
 type Cause<M> =
@@ -10,8 +10,6 @@ type Cause<M> =
 	| { kind: "restore" }
 	/** Escape, `double` when it follows another within the window. */
 	| { kind: "escape"; double: boolean }
-	/** `!` typed into an empty composer. */
-	| { kind: "bang" }
 	/** A sent message recalled from history, with the mode it was sent in. */
 	| { kind: "recall"; mode?: string };
 
@@ -39,8 +37,6 @@ function nextMode<M extends Marked>(modes: readonly M[], current: string, cause:
 		case "escape":
 			if (current !== first) return first;
 			return cause.double && modes.some(mode => mode.id === "ace") ? "ace" : current;
-		case "bang":
-			return modes.find(mode => mode.kind === "terminal")?.id ?? current;
 		case "recall":
 			return held(cause.mode) ? current : cause.mode || first;
 	}
