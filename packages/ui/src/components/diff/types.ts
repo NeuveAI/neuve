@@ -32,12 +32,9 @@ type DiffViewProps = {
 	base?: string;
 	head?: string;
 	pr?: DiffViewPr;
-	creatingPr?: boolean;
 	selected?: string;
 	selectedKey?: string | number;
 	onSelectedChange?: (file: string) => void;
-	onCreatePr?: () => void;
-	onCreateDraftPr?: () => void;
 	/** Git and pull request actions for the branch, each offered only while it can be taken. */
 	actions?: GitAction[];
 	onFileOpen?: (file: DiffViewFile) => void;

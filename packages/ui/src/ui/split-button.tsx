@@ -14,7 +14,8 @@ type SplitButtonProps =
 	& {
 		children: ReactNode;
 		contentClassName?: string;
-		menu: ReactNode;
+		/** What its second button opens; without it there is only the first. */
+		menu?: ReactNode;
 		menuLabel?: string;
 		primaryClassName?: string;
 		triggerClassName?: string;
@@ -38,14 +39,12 @@ function SplitButton({
 	...props
 }: SplitButtonProps) {
 	let ghost = variant === "ghost";
-	let ghostBorder = "border border-transparent";
 
 	return (
 		<div className={cn("group/split-button inline-flex shrink-0 items-stretch", className)}>
 			<Button
 				className={cn(
-					ghost ? "rounded-md" : "rounded-r-none",
-					ghost && ghostBorder,
+					ghost ? "rounded-md" : menu && "rounded-r-none",
 					primaryClassName,
 				)}
 				disabled={disabled}
@@ -55,36 +54,37 @@ function SplitButton({
 			>
 				{children}
 			</Button>
-			<DropdownMenu>
-				<DropdownMenuTrigger
-					render={
-						<Button
-							type="button"
-							aria-label={menuLabel}
-							className={cn(
-								ghost ? "rounded-md" : "rounded-l-none",
-								"px-1.5",
-								ghost && ghostBorder,
-								triggerClassName,
-							)}
-							disabled={disabled}
-							size={size}
-							variant={variant}
-						>
-							<IconChevronDown className="size-3.5" aria-hidden />
-						</Button>
-					}
-				/>
-				<DropdownMenuContent
-					align={align}
-					alignOffset={alignOffset}
-					className={contentClassName}
-					side={side}
-					sideOffset={sideOffset}
-				>
-					{menu}
-				</DropdownMenuContent>
-			</DropdownMenu>
+			{menu && (
+				<DropdownMenu>
+					<DropdownMenuTrigger
+						render={
+							<Button
+								type="button"
+								aria-label={menuLabel}
+								className={cn(
+									ghost ? "rounded-md" : "rounded-l-none",
+									"px-1.5",
+									triggerClassName,
+								)}
+								disabled={disabled}
+								size={size}
+								variant={variant}
+							>
+								<IconChevronDown className="size-3.5" aria-hidden />
+							</Button>
+						}
+					/>
+					<DropdownMenuContent
+						align={align}
+						alignOffset={alignOffset}
+						className={contentClassName}
+						side={side}
+						sideOffset={sideOffset}
+					>
+						{menu}
+					</DropdownMenuContent>
+				</DropdownMenu>
+			)}
 		</div>
 	);
 }

@@ -265,7 +265,7 @@ export function ChannelDetails({ channel, user, chat = 1 }: { channel: Listing; 
 		return items && links(items, channel.repo).filter((link) => !known.has(link.url));
 	}, [items, channel.repo, pull?.url, planPulls]);
 	useEffect(() => publish(channel.id, { pull }), [channel.id, pull]);
-	useAsked(channel.id, busy, pull);
+	useAsked(channel.id, pull);
 	const git = useGit(channel, chat, user);
 	const totals = useMemo(() => {
 		if (!changes) return;
@@ -316,10 +316,8 @@ export function ChannelDetails({ channel, user, chat = 1 }: { channel: Listing; 
 					links={shownLinks}
 					facts={facts(channel, info, chat, people, here)}
 					note={workspace(channel, channels)}
-					creatingPr={git.creatingPr}
 					onDiff={details.diff}
-					onCreatePr={git.createPr}
-					onCreateDraftPr={git.createDraftPr}
+					create={git.create}
 					actions={git.actions}
 					onClose={() => right.setOpen(false)}
 				/>

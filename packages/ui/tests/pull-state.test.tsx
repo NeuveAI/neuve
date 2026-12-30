@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 
-import { PrAction } from "../src/components/diff/diff-actions";
+import { PullChip } from "../src/components/diff/diff-actions";
 import type { PullState } from "../src/components/pull-state";
 import { BuildCard } from "../src/components/requests/build";
 import { SessionDetailsView } from "../src/components/session-details/session-details";
@@ -11,7 +11,7 @@ const pull = (state: PullState) => ({ number: 407, title: "Stop the retries", ur
 
 /** The pull request's link in each place that shows one: its name, and what its icon draws and in which color. */
 const PLACES = {
-	diff: (state: PullState) => <PrAction pr={pull(state)} />,
+	diff: (state: PullState) => <PullChip pull={pull(state)} />,
 	details: (state: PullState) => <SessionDetailsView pull={pull(state)} onClose={() => {}} />,
 	"a plan in the details": (state: PullState) => <SessionDetailsView plans={[{ id: "p", title: "Retry", pull: pull(state) }]} onClose={() => {}} />,
 	"the build card": (state: PullState) => <BuildCard view={{ status: "Working", agents: [], pull: pull(state) } as never} width={400} />,

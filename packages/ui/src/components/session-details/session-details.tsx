@@ -21,12 +21,9 @@ import {
 import { reviewPath, useReviewOpen } from "../../lib/review-link";
 import { cn } from "../../lib/utils";
 import { Button } from "../../ui/button";
-import { SplitButton } from "../../ui/split-button";
 import { type Check, CHECK_ICONS, checkSummary, sortChecks } from "../checks/checks";
-import { CreatePrMenu } from "../create-pr-menu";
-import { type GitAction, GitActionButton } from "../git-action";
+import { type GitAction, GitActionButton, useGitKeyboard } from "../git-action";
 import { PullIcon, pullName, type PullState } from "../pull-state";
-import { Spinner } from "../../ui/spinner";
 import { AGENT_STATE_ICONS, SUBAGENT_STATE_ICONS } from "../agents/agents";
 import { LaneGlyph, REVIEW_LANE_COLORS } from "../requests/review";
 
@@ -84,12 +81,9 @@ type SessionDetailsViewProps = {
 	facts?: DetailsFact[];
 	/** A line under the facts, such as what the channel depends on. */
 	note?: string;
-	/** Whether a pull request is being opened for the branch. */
-	creatingPr?: boolean;
 	onDiff?: () => void;
-	/** Offered in place of "No pull request" while one could be opened. */
-	onCreatePr?: () => void;
-	onCreateDraftPr?: () => void;
+	/** Opens a pull request; it takes the place of "No pull request" while one could be opened. */
+	create?: GitAction;
 	/** Rows after the pull request, each offered only while it can be taken. */
 	actions?: GitAction[];
 	onClose: () => void;
@@ -267,37 +261,6 @@ function Checks({ checks, summary: [Icon, color, label] }: {
 	);
 }
 
-function CreatePr({ creating, onCreate, onDraft }: {
-	creating: boolean;
-	onCreate?: () => void;
-	onDraft?: () => void;
-}) {
-	return (
-		<SplitButton
-			type="button"
-			variant="ghost"
-			size="sm"
-			className="-mx-2 w-[calc(100%+1rem)]"
-			primaryClassName="min-w-0 flex-1 justify-start gap-2 px-2 font-normal"
-			triggerClassName="text-muted-foreground"
-			contentClassName="inline-[max-content]"
-			disabled={creating || !onCreate}
-			onClick={onCreate}
-			menu={<CreatePrMenu onCreateDraftPr={onDraft} />}
-			menuLabel="Create PR options"
-		>
-			{creating
-				? (
-					<span className="grid size-4 shrink-0 place-items-center text-muted-foreground">
-						<Spinner />
-					</span>
-				)
-				: <IconPullRequest className={cn(GLYPH, "text-success")} aria-hidden />}
-			<span className="min-w-0 truncate">{creating ? "Creating PR" : "Create PR"}</span>
-		</SplitButton>
-	);
-}
-
 /** Clamped to four lines, with Show more only while the text doesn't fit. */
 function Summary({ text }: { text: string }) {
 	const [open, setOpen] = useLocalAtom(() => false);
@@ -426,16 +389,15 @@ export function SessionDetailsView(
 		links,
 		facts,
 		note,
-		creatingPr = false,
 		onDiff,
-		onCreatePr,
-		onCreateDraftPr,
-		actions,
+		create,
+		actions = [],
 		onClose,
 	}: SessionDetailsViewProps,
 ) {
 	const [all, setAll] = useLocalAtom(() => false);
 	const shown = all ? links : links?.slice(0, LINKS);
+	const keyboard = useGitKeyboard<HTMLElement>();
 	return (
 		<aside
 			aria-label="Channel details"
@@ -458,7 +420,7 @@ export function SessionDetailsView(
 			</section>
 
 			{(changes || branch || pull !== undefined) && (
-				<section className="flex min-w-0 flex-col gap-1 border-t pt-3">
+				<section {...keyboard} className="flex min-w-0 flex-col gap-1 border-t pt-3">
 					{changes?.map((value) => (
 						<Changes key={value.group || ""} changes={value} onDiff={onDiff} />
 					))}
@@ -469,18 +431,15 @@ export function SessionDetailsView(
 						</div>
 					)}
 					{pull && <Pull pull={pull} />}
-					{(creatingPr || onCreatePr) && (
-						<CreatePr creating={creatingPr} onCreate={onCreatePr} onDraft={onCreateDraftPr} />
-					)}
-					{pull === null && !creatingPr && !onCreatePr && (
+					{pull === null && !create && (
 						<div className={cn(ROW, "text-muted-foreground")}>
 							<IconPullRequest className={GLYPH} aria-hidden />
 							<span className="min-w-0 truncate">No pull request</span>
 						</div>
 					)}
-					{actions?.map((action) => (
+					{(create ? [create, ...actions] : actions).map((action) => (
 						<GitActionButton
-							key={action.label}
+							key={action.id}
 							action={action}
 							variant="ghost"
 							className="-mx-2 w-[calc(100%+1rem)]"

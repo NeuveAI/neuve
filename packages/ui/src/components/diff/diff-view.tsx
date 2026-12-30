@@ -8,8 +8,8 @@ import { Button } from "../../ui/button";
 
 import { NumberedSource } from "../code/numbered-source";
 import { FileTree } from "../file-tree/file-tree";
-import { GitActionButton } from "../git-action";
-import { PrAction, ToolButton } from "./diff-actions";
+import { GitActionButton, useGitKeyboard } from "../git-action";
+import { PullChip, ToolButton } from "./diff-actions";
 import { DiffCode } from "./diff-code";
 import { FileTreeShell } from "./diff-file-tree";
 import type { DiffViewFile, DiffViewMode, DiffViewPr, DiffViewProps } from "./types";
@@ -292,7 +292,8 @@ type Kept = {
 function DiffView(props: DiffViewProps) {
 	let key = useMemo(() => filesKey(props.files), [props.files]);
 	let kept = useMemo<Kept>(() => ({ tree: atom(false), mode: atom<DiffViewMode>("unified") }), []);
-	return <DiffViewContent key={key} {...props} kept={kept} />;
+	let keyboard = useGitKeyboard<HTMLDivElement>();
+	return <DiffViewContent key={key} {...props} kept={kept} keyboard={keyboard} />;
 }
 
 function useDiffView({
@@ -451,17 +452,15 @@ function useDiffView({
 	};
 }
 
-function DiffViewContent(props: DiffViewProps & { kept: Kept }) {
+function DiffViewContent(props: DiffViewProps & { kept: Kept; keyboard: ReturnType<typeof useGitKeyboard<HTMLDivElement>> }) {
 	let {
 		files,
 		base = "origin/main",
 		head = "Changes",
 		pr,
-		creatingPr,
-		onCreatePr,
-		onCreateDraftPr,
 		actions,
 		className,
+		keyboard,
 	} = props;
 	let {
 		summary,
@@ -481,14 +480,16 @@ function DiffViewContent(props: DiffViewProps & { kept: Kept }) {
 	} = useDiffView(props);
 	if (files.length === 0) {
 		return (
-			<section
+			<div
+				{...keyboard}
+				tabIndex={-1}
 				className={cn(
-					"grid h-full min-h-0 place-items-center rounded-lg border border-border bg-background text-sm text-muted-foreground",
+					"grid h-full min-h-0 place-items-center rounded-lg border border-border bg-background text-sm text-muted-foreground outline-none",
 					className,
 				)}
 			>
 				No file changes
-			</section>
+			</div>
 		);
 	}
 
@@ -499,17 +500,17 @@ function DiffViewContent(props: DiffViewProps & { kept: Kept }) {
 				className,
 			)}
 		>
-			<header className="touch:[--focus-offset:-2px] flex h-9 touch:h-auto shrink-0 touch:flex-wrap items-center gap-3 touch:gap-y-0 border-b border-border py-0.5 pr-1 pl-3">
-				{/* On a touch screen, the names take a line of their own once they would have less than this beside the buttons. */}
-				<div className="flex min-w-0 flex-1 touch:min-h-8 touch:basis-56 items-center gap-4">
+			<header className="touch:[--focus-offset:-2px] flex min-h-9 shrink-0 flex-wrap items-center gap-x-3 border-b border-border py-0.5 pr-1 pl-3">
+				{/* The names take a line of their own once they would have less than this beside the buttons. */}
+				<div className="flex min-h-7 min-w-0 flex-1 touch:min-h-8 basis-56 items-center">
 					<div className="flex min-w-0 items-center gap-2 text-xs font-medium">
 						<IconFileDiff className="size-4 shrink-0 text-muted-foreground" aria-hidden />
 						<span className="min-w-0 truncate">{head}</span>
 						<span className="shrink-0 text-muted-foreground">-&gt;</span>
 						<span className="min-w-0 truncate text-muted-foreground">{base}</span>
 					</div>
-					{/* One line tall, so totals that don't fit wrap out of sight instead of under the toolbar. */}
-					<div className="flex h-4 min-w-0 flex-1 basis-0 flex-wrap items-center gap-x-4 overflow-hidden">
+					{/* One line tall, so totals that don't fit wrap out of sight; the empty first item lets the first of them wrap too. */}
+					<div className="flex h-4 min-w-0 flex-1 basis-0 flex-wrap items-center gap-x-4 overflow-hidden before:h-4">
 						{summary.map(sum => (
 							<div
 								key={sum.group || ""}
@@ -533,16 +534,11 @@ function DiffViewContent(props: DiffViewProps & { kept: Kept }) {
 						))}
 					</div>
 				</div>
-				<div className="flex shrink-0 touch:ml-auto touch:max-w-full touch:flex-wrap items-center touch:justify-end gap-1.5">
+				<div {...keyboard} className="ml-auto flex max-w-full shrink-0 flex-wrap items-center justify-end gap-1.5">
 					{actions?.map((action) => (
-						<GitActionButton key={action.label} action={action} variant="outline" />
+						<GitActionButton key={action.id} action={action} variant="outline" />
 					))}
-					<PrAction
-						pr={pr}
-						creatingPr={creatingPr}
-						onCreatePr={onCreatePr}
-						onCreateDraftPr={onCreateDraftPr}
-					/>
+					{pr && <PullChip pull={pr} />}
 					<ToolButton
 						label={view === "unified" ? "Switch to split diff" : "Switch to unified diff"}
 						pressed={view === "split"}

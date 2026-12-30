@@ -24,7 +24,8 @@ export type Ask =
 	| "review"
 	| "ready"
 	| "merge"
-	| "close";
+	| "close"
+	| "fix";
 
 /** A step in chat `chat`: its call, and the entry that made it. */
 export type ShownStep = { chat: number; entry: number; call: string };
@@ -35,8 +36,8 @@ export type Details = {
 	changes?: Changes;
 	/** The chat branch's newest pull request; `null` once read and none exists. */
 	pull?: GithubPull | null;
-	/** What the chat's agent was asked to do and hasn't finished; `null` once it has. */
-	asked?: Ask | null;
+	/** What a chat's agent was asked to do and hasn't finished; `null` once it has. */
+	asked?: { what: Ask; chat: number } | null;
 	items?: Item[];
 	/** The turn the shown chat's newest input started. */
 	turn?: number;
