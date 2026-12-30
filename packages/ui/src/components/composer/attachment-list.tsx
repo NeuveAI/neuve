@@ -21,6 +21,7 @@ type Attachment = {
 
 /**
  * The files waiting to be sent, each a chip that shows its picture, or its kind's icon when there is none to show, its whole name, and a button that removes it.
+ * They scroll once they take a quarter of the window that a phone's keyboard leaves, so that the text and Send stay in it.
  * Removing one with a key moves focus to the next chip's button. `onDone` runs after a press, or when that was the last, to take the focus back.
  */
 function AttachmentList({ attachments, onRemove, onDone }: {
@@ -31,7 +32,7 @@ function AttachmentList({ attachments, onRemove, onDone }: {
 	if (!attachments.length) return null;
 
 	return (
-		<ul aria-label="Attachments" className="flex max-h-44 flex-wrap gap-1.5 overflow-y-auto px-2 pt-2">
+		<ul aria-label="Attachments" className="flex max-h-[min(--spacing(44),calc(var(--viewport-height,100dvh)/4))] shrink-0 flex-wrap gap-1.5 overflow-y-auto px-2 pt-2 pb-1">
 			{attachments.map(({ id, name, preview }) => {
 				let Icon = iconFor(name);
 				return (

@@ -595,6 +595,8 @@ describeAce("Ace's chat", (use, ace) => {
 		await page.text("line 199");
 		ace().play([]);
 		await send(page, "after it");
+		await page.find("button", "Stop response");
+		ace().reply(null);
 		await page.gone("button", "Stop response");
 		await page.rest();
 		await page.press("textbox", "Message");
