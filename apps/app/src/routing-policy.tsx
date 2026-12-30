@@ -20,7 +20,7 @@ import { useLocalAtom } from "@ace/ui/local-atom";
 import { host } from "./host";
 import { routeLabel } from "./route-label";
 import { decimalNumber, decisionLines, modelName, routeKey, wholeNumber } from "./routing-data";
-import { Group, Problem, Row, Status } from "./settings-layout";
+import { Group, Labeled, Page, Problem, Row, Status } from "./settings-layout";
 
 type Role = NonNullable<RouteRule["role"]>;
 /** A rule as edited, with the text typed for its numbers kept as typed. A number that does not read is NaN. */
@@ -161,10 +161,10 @@ function RouteList({ refs, models, policy, onChange, label, disabled }: {
 					{refs.map((ref, index) => (
 						<li
 							key={routeKey(ref)}
-							className="flex min-h-7 items-center gap-2 rounded-md bg-muted/50 pr-1 pl-2 text-xs"
+							className="flex min-h-7 flex-wrap items-center gap-x-2 rounded-md bg-muted/50 pr-1 pl-2 text-xs"
 						>
 							<span className="w-4 shrink-0 tabular-nums text-muted-foreground">{index + 1}</span>
-							<span className="min-w-0 flex-1 truncate">{name(ref)}</span>
+							<span className="min-w-0 flex-[1_1_6rem] py-1 wrap-anywhere">{name(ref)}</span>
 							<Order
 								name={name(ref)}
 								index={index}
@@ -201,7 +201,7 @@ function Order({ name, index, count, disabled, onMove, onRemove }: {
 }) {
 	if (disabled) return null;
 	return (
-		<span className="flex shrink-0 items-center">
+		<span className="ml-auto flex shrink-0 items-center">
 			<Button
 				variant="ghost"
 				size="icon-sm"
@@ -226,15 +226,6 @@ function Order({ name, index, count, disabled, onMove, onRemove }: {
 				<IconXMicro className="size-3" />
 			</Button>
 		</span>
-	);
-}
-
-function Labeled({ label, children, id }: { label: string; children: ReactNode; id: string }) {
-	return (
-		<div className="flex min-w-0 flex-col gap-1">
-			<label htmlFor={id} className="text-xs text-muted-foreground">{label}</label>
-			{children}
-		</div>
 	);
 }
 
@@ -263,17 +254,17 @@ function RuleCard({ rule, index, count, open, models, policy, disabled, onOpen, 
 	};
 	const roles = !rule.purpose || rule.purpose === "implement";
 	return (
-		<li className="flex flex-col rounded-lg border border-border/80">
-			<div className="flex items-start gap-2 py-2 pr-1 pl-3">
+		<li className="flex flex-col">
+			<div className="flex flex-wrap items-start gap-x-2 py-2 pr-1 pl-3.5">
 				<span className="pt-0.5 text-xs tabular-nums text-muted-foreground">{index + 1}</span>
 				<button
 					type="button"
 					aria-expanded={open}
 					onClick={() => onOpen(!open)}
-					className="flex min-w-0 flex-1 flex-col items-start gap-0.5 rounded-sm text-left "
+					className="flex min-w-0 flex-[1_1_10rem] flex-col items-start gap-0.5 rounded-sm text-left touch:min-h-touch"
 				>
-					<span className="text-sm">{rule.name || "Untitled rule"}</span>
-					<span className="text-xs/relaxed text-muted-foreground">{ruleSummary(rule, name)}</span>
+					<span className="text-sm font-medium">{rule.name || "Untitled rule"}</span>
+					<span className="text-xs/relaxed text-(--nv-ink-2)">{ruleSummary(rule, name)}</span>
 				</button>
 				<Order
 					name={rule.name || `rule ${index + 1}`}
@@ -285,7 +276,7 @@ function RuleCard({ rule, index, count, open, models, policy, disabled, onOpen, 
 				/>
 			</div>
 			{open && (
-				<div className="flex flex-col gap-3 border-t border-border/60 p-3">
+				<div className="flex flex-col gap-3 border-t border-border px-3.5 py-3">
 					<div className="grid gap-3 @md:grid-cols-2">
 						<Labeled id={`${id}-name`} label="Name">
 							<Input
@@ -353,8 +344,8 @@ function RuleCard({ rule, index, count, open, models, policy, disabled, onOpen, 
 							/>
 						</Labeled>
 					</div>
-					<div className="flex flex-col gap-1">
-						<span id={`${id}-below`} className="text-xs text-muted-foreground">When an account runs low</span>
+					<div className="flex flex-col gap-1.5">
+						<span id={`${id}-below`} className="text-xs font-medium">When an account runs low</span>
 						<div role="group" aria-labelledby={`${id}-below`} className="flex flex-wrap items-center gap-2">
 							<RouteSelect
 								label="Account model to watch"
@@ -392,8 +383,8 @@ function RuleCard({ rule, index, count, open, models, policy, disabled, onOpen, 
 							)}
 						</div>
 					</div>
-					<div className="flex flex-col gap-1">
-						<span className="text-xs text-muted-foreground">Prefer, in order</span>
+					<div className="flex flex-col gap-1.5">
+						<span className="text-xs font-medium">Prefer, in order</span>
 						<RouteList
 							label={`${rule.name || "this rule"}'s models`}
 							refs={rule.prefer}
@@ -490,7 +481,7 @@ export function PolicyEditor({ view, onView, disabled, override, live }: {
 	}
 
 	return (
-		<div className="flex flex-col gap-8">
+		<Page>
 			<Group title="Selection">
 				<Row
 					id="routing-enabled"
@@ -550,7 +541,7 @@ export function PolicyEditor({ view, onView, disabled, override, live }: {
 			</Group>
 
 			<Group title="Automatic models">
-				<div className="flex flex-col gap-2 pt-1">
+				<div className="py-2.5">
 					<RouteList
 						label="Automatic models"
 						refs={policy.automatic}
@@ -566,10 +557,10 @@ export function PolicyEditor({ view, onView, disabled, override, live }: {
 				title="Rules"
 				action={!locked && <Button variant="outline" size="sm" onClick={addRule}>Add rule</Button>}
 			>
-				<div className="pt-1">
+				<div>
 					{policy.rules.length
 						? (
-							<ol aria-label="Rules, first match wins" className="flex flex-col gap-2">
+							<ol aria-label="Rules, first match wins" className="-mx-3.5 flex flex-col divide-y divide-border">
 								{policy.rules.map((rule, index) => (
 									<RuleCard
 										key={index}
@@ -597,7 +588,7 @@ export function PolicyEditor({ view, onView, disabled, override, live }: {
 								))}
 							</ol>
 						)
-						: <Status>No rules. The default and Automatic models decide.</Status>}
+						: <div className="py-2.5"><Status>No rules. The default and Automatic models decide.</Status></div>}
 				</div>
 			</Group>
 
@@ -606,7 +597,7 @@ export function PolicyEditor({ view, onView, disabled, override, live }: {
 				<div
 					role="region"
 					aria-label={dirty ? "Unsaved routing changes" : "Routing save"}
-					className="flex flex-col gap-2 rounded-lg border border-border bg-background p-3 @md:flex-row @md:items-center @md:justify-between"
+					className="flex flex-col gap-2 rounded-lg border border-edge bg-card p-3 @md:flex-row @md:items-center @md:justify-between"
 				>
 					<div className="flex min-w-0 flex-col gap-0.5">
 						{dirty && <p className="text-xs font-medium">Unsaved changes</p>}
@@ -615,10 +606,7 @@ export function PolicyEditor({ view, onView, disabled, override, live }: {
 						{action.error && <Problem>{action.error}</Problem>}
 					</div>
 					{dirty && (
-						<div className="flex shrink-0 gap-2">
-							<Button disabled={locked || !!problem || stale} onClick={() => void save()}>
-								{action.busy ? "Saving…" : "Save"}
-							</Button>
+						<div className="flex shrink-0 justify-end gap-2">
 							<Button
 								variant="ghost"
 								disabled={!!action.busy}
@@ -628,6 +616,9 @@ export function PolicyEditor({ view, onView, disabled, override, live }: {
 								}}
 							>
 								Discard
+							</Button>
+							<Button disabled={locked || !!problem || stale} onClick={() => void save()}>
+								{action.busy ? "Saving…" : "Save"}
 							</Button>
 						</div>
 					)}
@@ -641,7 +632,7 @@ export function PolicyEditor({ view, onView, disabled, override, live }: {
 				version={view.version}
 				live={live}
 			/>
-		</div>
+		</Page>
 	);
 }
 
@@ -741,8 +732,8 @@ function Preview({ policy, blocked, models, version, live }: {
 
 	return (
 		<Group title="Preview">
-			<div className="flex flex-col gap-4 pt-1">
-				<div className="grid grid-cols-2 gap-3 @md:grid-cols-3">
+			<div className="flex flex-col gap-4 py-3">
+				<div className="grid gap-3 @xs:grid-cols-2 @md:grid-cols-3">
 					<Labeled id={`${id}-purpose`} label="Work">
 						<Select
 							id={`${id}-purpose`}
@@ -837,7 +828,7 @@ function Preview({ policy, blocked, models, version, live }: {
 								{lines.reason && <p className="text-xs/relaxed">{lines.reason}</p>}
 								{decision.excluded.length > 0 && (
 									<details className="text-xs">
-										<summary className="cursor-pointer rounded-sm select-none">
+										<summary className="cursor-pointer rounded-sm select-none touch:py-3.5">
 											Why not the others ({decision.excluded.length})
 										</summary>
 										<ul className="mt-1.5 flex flex-col gap-1">

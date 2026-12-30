@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 
+import { DESTRUCTIVE_ACTION } from "../lib/control";
 import { cn } from "../lib/utils";
 import { Button } from "./button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "./dialog";
@@ -43,7 +44,7 @@ function ConfirmDialog({ open = true, title, description, children, action, vari
 							// Long enough to name what it does to how many, so it may need a second line.
 							className={cn(
 								"h-auto min-h-7 min-w-0 shrink whitespace-normal",
-								variant === "destructive" && "bg-destructive text-destructive-foreground hover:bg-destructive/90",
+								variant === "destructive" && DESTRUCTIVE_ACTION,
 							)}
 							onClick={onConfirm}
 						>

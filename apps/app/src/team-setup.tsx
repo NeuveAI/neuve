@@ -17,7 +17,7 @@ import {
 	toast,
 	Spinner,
 } from "@ace/ui";
-import { IconArrowUpRight, IconCheck, IconUsers } from "@ace/ui/icons";
+import { IconArrowUpRight, IconCheck, IconCircleAlert, IconCircleDashed, IconUsers } from "@ace/ui/icons";
 import { recordTime } from "@ace/ui/time";
 import { type Diagnostics, TEAM_ASK_EXPIRES, type TeamPeer } from "@ace/host/protocol";
 import { useLocalAtom } from "@ace/ui/local-atom";
@@ -111,7 +111,7 @@ export function TeamSetup({ github, invite, inviting, onClose }: {
 								? "This Mac serves your team's directory. Teammates on the tailnet join it on their own."
 								: `This Mac is in your team's directory at ${new URL(directory.url!).host}.`}
 						/>
-						<div className="rounded-md border border-border/70 px-3">
+						<div className="rounded-lg border bg-card px-3.5">
 							<OpenTeamLink />
 						</div>
 						<Checks github={github} />
@@ -119,7 +119,7 @@ export function TeamSetup({ github, invite, inviting, onClose }: {
 				)}
 				{step === "fork" && directory && (
 					<>
-						<div className="flex flex-col divide-y divide-border/60 rounded-md border border-border/70 px-3">
+						<div className="flex flex-col divide-y divide-border rounded-lg border bg-card px-3.5">
 							<DirectoryHosts directory={directory} self={checked?.tailscale.name} />
 						</div>
 						<Nearby peers={peers} onJoined={onClose} team={new URL(directory.url!).host} />
@@ -423,13 +423,12 @@ function Deploy({ command, back, onJoined }: {
 							? <IconCheck className="size-3.5 text-primary" aria-hidden />
 							: index === stage && busy
 							? <Spinner />
-							: <span className="size-3.5 text-center text-muted-foreground">·</span>}
-						<span
-							className={index > stage || (index === stage && !busy)
-								? "text-muted-foreground"
-								: ""}
-						>
+							: index === stage
+							? <IconCircleAlert className="size-3.5 text-destructive" aria-hidden />
+							: <IconCircleDashed className="size-3.5" aria-hidden />}
+						<span>
 							{index === stage && waiting || label}
+							{index === stage && error && <span className="text-destructive">{" "}Failed</span>}
 						</span>
 					</li>
 				))}
@@ -559,7 +558,7 @@ function Nearby({ peers: all, onJoined, team }: {
 			{peers.map((peer) => (
 				<div
 					key={peer.host}
-					className="flex items-center justify-between gap-3 rounded-md border border-border/70 px-3 py-2 text-sm"
+					className="flex items-center justify-between gap-3 rounded-lg border bg-card px-3.5 py-2 text-sm"
 				>
 					<span className="min-w-0">
 						<span className="font-medium">{peer.github || peer.login}</span>
@@ -718,7 +717,7 @@ function Check({ ok, children }: { ok: boolean; children: ReactNode }) {
 
 function Steps({ current }: { current: Step }) {
 	return (
-		<ol className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+		<ol className="flex flex-wrap items-center gap-x-2 gap-y-1 pr-9 text-xs text-muted-foreground">
 			{Object.entries(STEPS).map(([step, label], index) => (
 				<li
 					key={step}
@@ -747,7 +746,7 @@ export function Footer({ back, next }: { back?: ReactNode; next: ReactNode }) {
 	return (
 		<DialogFooter className="flex-row flex-wrap items-center justify-between sm:justify-between">
 			<div className="flex items-center gap-1">{back}</div>
-			{next}
+			<div className="ml-auto">{next}</div>
 		</DialogFooter>
 	);
 }

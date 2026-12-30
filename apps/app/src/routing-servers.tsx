@@ -9,7 +9,7 @@ import { destinationRefusal, EndpointName, endpointRef, EndpointUrl, loopback } 
 import { host } from "./host";
 import { routeLabel } from "./route-label";
 import { compact, decimalNumber, exact, wholeNumber } from "./routing-data";
-import { Confirm, Group, holdEnter, Problem, Row, Status } from "./settings-layout";
+import { Confirm, Group, holdEnter, Labeled, Page, Problem, Row, Status } from "./settings-layout";
 
 const NAME_LENGTH = 48;
 const SCHEME = /^[a-z][a-z0-9+.-]*:\/\//i;
@@ -270,7 +270,7 @@ export function Servers({ view, onView, disabled, edit, onEdit }: {
 	}
 
 	return (
-		<div className="flex flex-col gap-6">
+		<Page>
 			<Group
 				title="Servers"
 				action={!connecting && !disabled && endpoints.length > 0 && (
@@ -293,13 +293,13 @@ export function Servers({ view, onView, disabled, edit, onEdit }: {
 								key={endpoint.id}
 								label={
 									<span className="flex flex-wrap items-baseline gap-x-2">
-										<span className="font-medium">{endpoint.id}</span>
-										<span className="text-muted-foreground">{endpoint.modelId}</span>
+										<span>{endpoint.id}</span>
+										<span className="font-normal text-(--nv-ink-2)">{endpoint.modelId}</span>
 									</span>
 								}
 								description={
 									<>
-										<span className="block truncate">
+										<span className="block">
 											{endpoint.location === "local" ? "Runs on this machine" : "Remote or gateway"}
 											{" · "}
 											{endpoint.auth === "key" ? "API key" : "No key"} · {endpoint.baseUrl}
@@ -368,29 +368,19 @@ export function Servers({ view, onView, disabled, edit, onEdit }: {
 			</Group>
 			{action.error && <Problem>{action.error}</Problem>}
 			{action.message && <Status>{action.message}</Status>}
-		</div>
+		</Page>
 	);
 }
 
 /** Says routing changed since an edit began, with a way to continue from the latest version. */
 function Stale({ onReload, onCancel }: { onReload: () => void; onCancel: () => void }) {
 	return (
-		<div className="flex flex-col gap-2 rounded-md bg-muted/50 p-3 text-xs @md:flex-row @md:items-center @md:justify-between">
+		<div className="flex flex-col gap-2 rounded-md border bg-muted/50 p-3 text-xs @md:flex-row @md:items-center @md:justify-between">
 			<Problem>Routing changed since you started. Load the latest to continue.</Problem>
 			<div className="flex shrink-0 gap-2">
 				<Button variant="outline" onClick={onReload}>Load latest</Button>
 				<Button variant="ghost" onClick={onCancel}>Cancel</Button>
 			</div>
-		</div>
-	);
-}
-
-function Field({ label, hint, children, id }: { label: string; hint?: ReactNode; children: ReactNode; id: string }) {
-	return (
-		<div className="flex min-w-0 flex-col gap-1">
-			<label htmlFor={id} className="text-xs text-foreground">{label}</label>
-			{children}
-			{hint && <p className="text-xs/relaxed text-muted-foreground">{hint}</p>}
 		</div>
 	);
 }
@@ -570,7 +560,7 @@ export function ServerForm({ view, initial, from, offline, onDone }: {
 				onDone();
 			}}
 		>
-			<Field id={`${id}-url`} label="Base URL" hint="Include the API prefix, such as /v1.">
+			<Labeled id={`${id}-url`} label="Base URL" hint="Include the API prefix, such as /v1.">
 				<Input
 					id={`${id}-url`}
 					autoFocus={!initial}
@@ -588,11 +578,11 @@ export function ServerForm({ view, initial, from, offline, onDone }: {
 						destination({ baseUrl: value, key: "", ...(next && loopback(new URL(next)) ? {} : { location: "remote" }) });
 					}}
 				/>
-			</Field>
+			</Labeled>
 
 			<div className="flex flex-wrap gap-x-6 gap-y-3">
-				<div className="flex flex-col gap-1">
-					<span id={`${id}-where`} className="text-xs">Inference runs</span>
+				<div className="flex flex-col gap-1.5">
+					<span id={`${id}-where`} className="text-xs font-medium">Inference runs</span>
 					<Segmented
 						aria-labelledby={`${id}-where`}
 						value={draft.location}
@@ -601,8 +591,8 @@ export function ServerForm({ view, initial, from, offline, onDone }: {
 						onValueChange={(value) => !busy && set("location", value)}
 					/>
 				</div>
-				<div className="flex flex-col gap-1">
-					<span id={`${id}-auth`} className="text-xs">Authentication</span>
+				<div className="flex flex-col gap-1.5">
+					<span id={`${id}-auth`} className="text-xs font-medium">Authentication</span>
 					<Segmented
 						aria-labelledby={`${id}-auth`}
 						value={draft.auth}
@@ -617,7 +607,7 @@ export function ServerForm({ view, initial, from, offline, onDone }: {
 			)}
 
 			{draft.auth === "key" && (
-				<Field id={`${id}-key`} label="API key" hint="Kept in this host's keychain.">
+				<Labeled id={`${id}-key`} label="API key" hint="Kept in this host's keychain.">
 					<Input
 						id={`${id}-key`}
 						type="password"
@@ -630,10 +620,10 @@ export function ServerForm({ view, initial, from, offline, onDone }: {
 						onKeyDown={holdEnter}
 						onChange={(event) => destination({ key: event.target.value })}
 					/>
-				</Field>
+				</Labeled>
 			)}
 
-			<Field
+			<Labeled
 				id={`${id}-model`}
 				label="Model"
 				hint={found && (found.length ? undefined : "The server listed no models. Enter its name.")}
@@ -721,11 +711,11 @@ export function ServerForm({ view, initial, from, offline, onDone }: {
 						</div>
 					</div>
 				)}
-			</Field>
+			</Labeled>
 
 			<div className="grid grid-cols-2 gap-3 @md:max-w-xl @md:grid-cols-[minmax(0,10rem)_minmax(0,8rem)_minmax(0,8rem)]">
 				<div className="col-span-2 @md:col-span-1">
-					<Field id={`${id}-name`} label="Name">
+					<Labeled id={`${id}-name`} label="Name">
 						<Input
 							id={`${id}-name`}
 							spellCheck={false}
@@ -738,9 +728,9 @@ export function ServerForm({ view, initial, from, offline, onDone }: {
 								set("id", event.target.value.toLowerCase());
 							}}
 						/>
-					</Field>
+					</Labeled>
 				</div>
-				<Field
+				<Labeled
 					id={`${id}-window`}
 					label="Context window"
 					hint={unreported && "Not reported. Enter the server's limit per request."}
@@ -754,8 +744,8 @@ export function ServerForm({ view, initial, from, offline, onDone }: {
 						value={draft.contextWindow}
 						onChange={(event) => set("contextWindow", event.target.value)}
 					/>
-				</Field>
-				<Field id={`${id}-output`} label="Output cap">
+				</Labeled>
+				<Labeled id={`${id}-output`} label="Output cap">
 					<Input
 						id={`${id}-output`}
 						inputMode="numeric"
@@ -765,7 +755,7 @@ export function ServerForm({ view, initial, from, offline, onDone }: {
 						value={draft.maxOutputTokens}
 						onChange={(event) => set("maxOutputTokens", event.target.value)}
 					/>
-				</Field>
+				</Labeled>
 			</div>
 
 			<div className="flex flex-col gap-3">
@@ -773,13 +763,13 @@ export function ServerForm({ view, initial, from, offline, onDone }: {
 					type="button"
 					aria-expanded={more}
 					onClick={() => setMore((value) => !value)}
-					className="self-start text-xs text-foreground underline-offset-2 hover:underline"
+					className="self-start text-xs text-foreground underline-offset-2 hover:underline touch:min-h-touch"
 				>
 					{more ? "Hide review and pricing" : "Review and pricing"}
 				</button>
 				{more && (
 					<>
-						<Field
+						<Labeled
 							id={`${id}-revision`}
 							label="Pinned revision"
 							hint="Required for final reviews."
@@ -792,12 +782,12 @@ export function ServerForm({ view, initial, from, offline, onDone }: {
 								value={draft.revision}
 								onChange={(event) => set("revision", event.target.value)}
 							/>
-						</Field>
+						</Labeled>
 						<fieldset className="flex flex-col gap-1">
-							<legend className="pb-1 text-xs">USD per million tokens</legend>
+							<legend className="pb-1.5 text-xs font-medium">USD per million tokens</legend>
 							<div className="grid grid-cols-2 gap-3 @md:grid-cols-4">
 								{RATES.map(([field, label]) => (
-									<Field key={field} id={`${id}-rate-${field}`} label={label}>
+									<Labeled key={field} id={`${id}-rate-${field}`} label={label}>
 										<Input
 											id={`${id}-rate-${field}`}
 											inputMode="decimal"
@@ -810,7 +800,7 @@ export function ServerForm({ view, initial, from, offline, onDone }: {
 													rates: { ...last.rates, [field]: event.target.value },
 												}))}
 										/>
-									</Field>
+									</Labeled>
 								))}
 							</div>
 						</fieldset>
@@ -819,16 +809,16 @@ export function ServerForm({ view, initial, from, offline, onDone }: {
 			</div>
 
 			{stale && !busy && <Stale onReload={reload} onCancel={() => onDone()} />}
-			<div className="flex flex-col gap-2 rounded-md bg-muted/50 p-3 text-xs @md:flex-row @md:items-center @md:justify-between">
+			<div className="flex flex-col gap-2 rounded-md border bg-muted/50 p-3 text-xs @md:flex-row @md:items-center @md:justify-between">
 				<p className="text-xs/relaxed">
 					Testing can incur charges. It makes up to four synthetic calls of 192 output tokens each, and may
 					repeat once with reasoning off.
 				</p>
-				<div className="flex shrink-0 gap-2">
+				<div className="flex shrink-0 flex-wrap justify-end gap-2">
+					<Button type="button" variant="ghost" disabled={busy} onClick={() => onDone()}>Cancel</Button>
 					<Button type="submit" disabled={busy || stale || offline}>
 						{action.busy === "test" ? "Testing…" : "Test and save"}
 					</Button>
-					<Button type="button" variant="ghost" disabled={busy} onClick={() => onDone()}>Cancel</Button>
 				</div>
 			</div>
 			{action.error && <div ref={problem}><Problem>{action.error}</Problem></div>}

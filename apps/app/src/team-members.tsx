@@ -1,7 +1,7 @@
 import { atom, useAtom } from "jotai";
 import { type FormEvent, type ReactNode, type RefObject, useEffect, useId, useMemo, useRef } from "react";
 
-import { Button, CopyField, Dialog, DialogContent, Field, FieldLabel, Input } from "@ace/ui";
+import { Button, CopyField, DESTRUCTIVE_ACTION, Dialog, DialogContent, Field, FieldLabel, Input } from "@ace/ui";
 
 import { account, ours, restart } from "./hosted";
 import { Link, Problem, Status } from "./settings-layout";
@@ -258,8 +258,7 @@ export function InviteTeammate({ channel, opener, onClose }: {
 				</Button>
 				<Button
 					focusableWhenDisabled
-					variant={adding ? "default" : "destructive"}
-					className="max-w-full"
+					className={adding ? "max-w-full" : `max-w-full ${DESTRUCTIVE_ACTION}`}
 					disabled={!!busy}
 					onClick={() => void confirm(change)}
 				>

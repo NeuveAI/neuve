@@ -549,7 +549,7 @@ function Manage({ stores, state, offline }: {
 											))}
 											{placed.length > 0 && (
 												<details className="py-1 pr-2 pl-6 text-xs text-muted-foreground">
-													<summary className="cursor-pointer rounded-sm select-none">
+													<summary className="cursor-pointer rounded-sm select-none touch:py-3.5">
 														Paths
 													</summary>
 													<ul className="mt-1.5 flex flex-col gap-1 wrap-anywhere">

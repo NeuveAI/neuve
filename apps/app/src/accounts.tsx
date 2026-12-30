@@ -89,7 +89,7 @@ export function Accounts({
               label={label}
               description={accountDescription(account.kind, account.signIn)}
               footer={
-                <div className="flex min-w-0 flex-col gap-2">
+                <div className="flex min-w-0 flex-col gap-2 empty:hidden">
                   {currentLimits(account.limits).map((window, index) => {
                     return (
                       <p

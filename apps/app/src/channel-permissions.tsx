@@ -129,7 +129,7 @@ export function PermissionsDialog({ channel, user, owner, access, people, onClos
 
 	return (
 		<Dialog open onOpenChange={(value) => value || saving || onClose()}>
-			<DialogContent className="gap-3 sm:max-w-md" initialFocus={owner ? undefined : "content"}>
+			<DialogContent className="scroll-pb-20 gap-3 sm:max-w-md" initialFocus={owner ? undefined : "content"}>
 				<DialogHeader>
 					<DialogTitle>Permissions</DialogTitle>
 					{!owner && <DialogDescription className="text-foreground">Only the channel owner can change this.</DialogDescription>}
@@ -191,7 +191,8 @@ export function PermissionsDialog({ channel, user, owner, access, people, onClos
 					</fieldset>
 				</form>
 				{owner && stale && staleNotice}
-				<DialogFooter className="items-center">
+				{/* Stays in view while the rules scroll under it. */}
+				<DialogFooter className="sticky -bottom-4 -mx-4 -mb-4 flex-row items-center justify-end border-t bg-popover px-4 py-3">
 					{!owner
 						? <Button type="button" variant="outline" onClick={onClose}>Close</Button>
 						: (

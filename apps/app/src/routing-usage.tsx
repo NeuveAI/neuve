@@ -319,7 +319,7 @@ function Summary({ sum, gaps }: { sum: Totals; gaps: readonly Gap[] }) {
 					type="button"
 					aria-expanded={expanded}
 					onClick={() => setExpanded(!expanded)}
-					className="flex min-h-6 w-fit flex-wrap items-center gap-x-1.5 rounded-sm text-foreground hover:underline @md:col-start-1 @md:row-start-2 @md:-mt-3"
+					className="flex min-h-6 touch:min-h-touch w-fit flex-wrap items-center gap-x-1.5 rounded-sm text-foreground hover:underline @md:col-start-1 @md:row-start-2 @md:-mt-3"
 				>
 					Breakdown
 					{gaps.length > 0 && (

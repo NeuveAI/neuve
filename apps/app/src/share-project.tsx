@@ -63,7 +63,8 @@ type Props = {
 export function ShareProject({ project, name, user, channels, onClose }: Props) {
 	const [access, setAccess] = useLocalAtom<ProjectAccess | undefined>(() => undefined);
 	const [pending, setPending] = useLocalAtom<{ person: string; name: string } | undefined>(() => undefined);
-	const [busy, setBusy] = useLocalAtom(() => false);
+	/** Whose access is being changed. */
+	const [busy, setBusy] = useLocalAtom(() => "");
 	const everyone = useId();
 
 	async function load() {
@@ -82,7 +83,7 @@ export function ShareProject({ project, name, user, channels, onClose }: Props) 
 	}, [project]);
 
 	async function change(person: string, shared: boolean) {
-		setBusy(true);
+		setBusy(person);
 		try {
 			await host.request({ op: "project-share", project, person, shared });
 			setPending(undefined);
@@ -92,7 +93,7 @@ export function ShareProject({ project, name, user, channels, onClose }: Props) 
 				description: (error as Error).message,
 			});
 		} finally {
-			setBusy(false);
+			setBusy("");
 		}
 	}
 
@@ -126,7 +127,7 @@ export function ShareProject({ project, name, user, channels, onClose }: Props) 
 					</>
 				}
 				action="Share"
-				busy={busy && "Sharing…"}
+				busy={!!busy && "Sharing…"}
 				onConfirm={() => change(pending.person, true)}
 				onCancel={() => setPending(undefined)}
 			/>
@@ -154,12 +155,12 @@ export function ShareProject({ project, name, user, channels, onClose }: Props) 
 							)}
 							<div className="flex items-center gap-3">
 								<label htmlFor={everyone} className="flex-1">Everyone on the team</label>
-								{busy && <Status>Saving…</Status>}
+								{busy === TEAM && <Status>Saving…</Status>}
 								<Switch
 									id={everyone}
 									checked={shared.has(TEAM)}
 									disabled={!access.direct}
-									readOnly={busy}
+									readOnly={!!busy}
 									onCheckedChange={(next) =>
 										next
 											? setPending({ person: TEAM, name: "the team" })
@@ -185,7 +186,7 @@ export function ShareProject({ project, name, user, channels, onClose }: Props) 
 													type="button"
 													size="sm"
 													variant="outline"
-													disabled={busy}
+													disabled={!!busy}
 													onClick={() =>
 														value.via
 															? void change(value.person, false)

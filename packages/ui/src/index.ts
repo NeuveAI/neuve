@@ -38,6 +38,7 @@ export {
 	QuestionView,
 	type QuestionViewHandle,
 } from "./components/requests/question";
+export { DESTRUCTIVE_ACTION } from "./lib/control";
 export { OPTION, QuestionInput } from "./components/requests/question-input";
 export { NOT_ALLOWED_TO_APPROVE, PlanActionsProvider } from "./components/requests/plan";
 export { BuildActionsProvider } from "./components/requests/build";

@@ -1,6 +1,6 @@
 import { type ComponentProps, type ComponentType, type KeyboardEvent, type ReactNode } from "react";
 
-import { Button, Input } from "@ace/ui";
+import { Button, DESTRUCTIVE_ACTION, Input } from "@ace/ui";
 import type { CredentialStatus } from "@ace/host/protocol";
 import { useLocalAtom } from "@ace/ui/local-atom";
 
@@ -23,10 +23,10 @@ export function holdEnter(event: KeyboardEvent) {
 }
 
 export function Page({ children }: { children: ReactNode }) {
-	return <div className="flex flex-col gap-8">{children}</div>;
+	return <div className="flex flex-col gap-5">{children}</div>;
 }
 
-/** A titled list of rows separated by hairlines, with an optional control beside the title. */
+/** A titled card of rows separated by hairlines, with an optional control beside the title. */
 export function Group({ title, action, children }: {
 	title?: string;
 	action?: ReactNode;
@@ -35,12 +35,12 @@ export function Group({ title, action, children }: {
 	return (
 		<section className="flex flex-col" aria-label={title}>
 			{(title || action) && (
-				<div className="flex min-h-7 items-center justify-between gap-2 pb-1">
-					{title && <h3 className="text-sm font-medium text-foreground">{title}</h3>}
+				<div className="flex min-h-7 items-center justify-between gap-2 pb-1.5">
+					{title && <h3 className="text-xs font-semibold text-(--nv-ink-2)">{title}</h3>}
 					{action && <div className="ml-auto">{action}</div>}
 				</div>
 			)}
-			<div className="flex flex-col divide-y divide-border/60">{children}</div>
+			<div className="flex flex-col divide-y divide-border rounded-lg border border-edge bg-card *:px-3.5 empty:hidden">{children}</div>
 		</section>
 	);
 }
@@ -57,12 +57,12 @@ export function Row({ label, description, children, busy, footer, id }: {
 	id?: string;
 }) {
 	return (
-		<div className="flex flex-col gap-2 py-3">
-			<div className="flex flex-col gap-2 @md:flex-row @md:items-center @md:justify-between @md:gap-6">
+		<div className="flex flex-col gap-2 py-2.5">
+			<div className="flex flex-col gap-2 @md:min-h-8 @md:flex-row @md:items-center @md:justify-between @md:gap-6">
 				<div className="flex min-w-0 flex-col gap-0.5">
-					<div id={id} className="text-sm text-foreground">{label}</div>
+					<div id={id} className="text-sm font-medium text-foreground">{label}</div>
 					{description && (
-						<div data-slot="value" className="text-xs/relaxed break-words text-pretty text-muted-foreground">
+						<div data-slot="value" className="text-xs/relaxed break-words text-pretty text-(--nv-ink-2)">
 							{description}
 						</div>
 					)}
@@ -80,9 +80,20 @@ export function Row({ label, description, children, busy, footer, id }: {
 	);
 }
 
+/** A field under its visible label, with what else to know about it below. */
+export function Labeled({ label, hint, children, id }: { label: string; hint?: ReactNode; children: ReactNode; id: string }) {
+	return (
+		<div className="flex min-w-0 flex-col gap-1.5">
+			<label htmlFor={id} className="text-xs font-medium text-foreground">{label}</label>
+			{children}
+			{hint && <p className="text-xs/relaxed text-(--nv-ink-2)">{hint}</p>}
+		</div>
+	);
+}
+
 /** A read-only value in a row's control slot. */
 export function Value({ children }: { children: ReactNode }) {
-	return <span role="status" data-slot="value" className="text-xs text-muted-foreground">{children}</span>;
+	return <span role="status" data-slot="value" className="text-xs text-(--nv-ink-2)">{children}</span>;
 }
 
 /** A text setting saved explicitly; Save appears once the draft differs from the saved value. */
@@ -251,10 +262,7 @@ export function KeyRow({ id, label, subject, status, disabled, onSave, onRemove,
 									setValue("");
 								}}
 							/>
-							<div className="flex shrink-0 gap-2">
-								<Button type="submit" disabled={locked || !value.trim()}>
-									{onCheck ? "Check and save" : "Save"}
-								</Button>
+							<div className="flex shrink-0 justify-end gap-2">
 								<Button
 									type="button"
 									variant="ghost"
@@ -265,6 +273,9 @@ export function KeyRow({ id, label, subject, status, disabled, onSave, onRemove,
 									}}
 								>
 									Cancel
+								</Button>
+								<Button type="submit" disabled={locked || !value.trim()}>
+									{onCheck ? "Check and save" : "Save"}
 								</Button>
 							</div>
 						</form>
@@ -337,18 +348,18 @@ export function Confirm({ children, action, busy, onConfirm, onCancel }: {
 	onCancel: () => void;
 }) {
 	return (
-		<div className="flex flex-col gap-2 rounded-md bg-muted/50 p-3 text-xs @md:flex-row @md:items-center @md:justify-between">
+		<div className="flex flex-col gap-2 rounded-md border bg-muted/50 p-3 text-ui @md:flex-row @md:items-center @md:justify-between">
 			<p>{children}</p>
-			<div className="flex shrink-0 gap-2">
-				<Button variant="destructive" disabled={busy} onClick={onConfirm}>{action}</Button>
+			<div className="flex shrink-0 flex-wrap justify-end gap-2">
 				<Button variant="ghost" disabled={busy} onClick={onCancel}>Cancel</Button>
+				<Button className={DESTRUCTIVE_ACTION} disabled={busy} onClick={onConfirm}>{action}</Button>
 			</div>
 		</div>
 	);
 }
 
 export function Status({ children }: { children: ReactNode }) {
-	return <p role="status" className="text-xs/relaxed text-muted-foreground">{children}</p>;
+	return <p role="status" className="text-xs/relaxed text-(--nv-ink-2)">{children}</p>;
 }
 
 export function Problem({ children }: { children: ReactNode }) {

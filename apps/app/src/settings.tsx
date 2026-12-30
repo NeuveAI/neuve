@@ -405,10 +405,10 @@ export function Settings(
 		>
 			<DialogContent
 				initialFocus={() => current.current}
-				className="grid h-[min(40rem,var(--dialog-max))] w-[min(56rem,calc(100vw-2rem))] max-w-none grid-rows-[auto_minmax(0,1fr)] gap-0 overflow-hidden p-0 sm:max-w-none sm:grid-cols-[11.5rem_minmax(0,1fr)] sm:grid-rows-1"
+				className="grid h-[min(40rem,var(--dialog-max))] w-[min(56rem,calc(100vw-2rem))] max-w-none grid-rows-[auto_minmax(0,1fr)] gap-0 overflow-hidden p-0 sm:max-w-none bg-background sm:grid-cols-[13rem_minmax(0,1fr)] sm:grid-rows-1"
 			>
-				<div className="flex min-w-0 flex-col gap-3 border-b border-border/60 bg-muted/40 p-3 sm:border-r sm:border-b-0">
-					<DialogTitle className="px-2 pt-1">Settings</DialogTitle>
+				<div className="flex min-w-0 flex-col gap-3 border-b border-border p-2 pt-3 sm:border-r sm:border-b-0">
+					<DialogTitle className="px-2 pt-1 text-base font-semibold">Settings</DialogTitle>
 					<nav
 						aria-label="Settings sections"
 						className="flex flex-wrap gap-0.5 sm:flex-col sm:flex-nowrap sm:gap-4"
@@ -419,7 +419,7 @@ export function Settings(
 								className="contents sm:flex sm:shrink-0 sm:flex-col sm:gap-0.5"
 							>
 								{group.label && (
-									<h3 className="hidden px-2 pb-1 text-xs text-muted-foreground sm:block">
+									<h3 className="hidden px-2 pb-1 text-xs text-(--nv-ink-2) sm:block">
 										{group.label}
 									</h3>
 								)}
@@ -436,7 +436,7 @@ export function Settings(
 													event.currentTarget.focus();
 													show(id);
 												}}
-												className="flex h-7 w-full items-center gap-2 rounded-md px-2 text-left text-xs font-medium text-muted-foreground transition-colors duration-100 hover:bg-foreground/5 hover:text-foreground aria-[current=page]:bg-foreground/[0.07] aria-[current=page]:text-foreground motion-reduce:transition-none"
+												className="flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-ui font-medium text-(--nv-ink-2) transition-colors duration-100 hover:bg-muted hover:text-foreground aria-[current=page]:bg-(--nv-raised-2) aria-[current=page]:text-foreground touch:h-touch motion-reduce:transition-none"
 											>
 												<Icon className="size-3.5 shrink-0" aria-hidden />
 												{label}
@@ -450,7 +450,7 @@ export function Settings(
 				</div>
 				<div className="grid min-h-0 min-w-0 grid-rows-[auto_minmax(0,1fr)]">
 					<header className="py-4 pr-12 pl-6">
-						<h2 className="text-base font-semibold">{labels[section]}</h2>
+						<h2 className="text-xl font-semibold">{labels[section]}</h2>
 					</header>
 					<div className="@container -mt-1 min-h-0 overflow-y-auto overscroll-contain px-6 pt-1 pb-6">
 						{visited.has("general") && (

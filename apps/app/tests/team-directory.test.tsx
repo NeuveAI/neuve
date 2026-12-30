@@ -330,6 +330,7 @@ test("stopping a directory whose drive is present warns that its shares are dele
 	expect(text()).toContain(DELETED);
 	expect(text()).not.toContain(LEFT);
 	expect(changes()).toEqual([]);
+	expect([...find("Stop serving")!.parentElement!.children].map(({ textContent }) => textContent)).toEqual(["Cancel", "Stop serving"]);
 	await click("Stop serving");
 	expect(changes()).toStrictEqual([STOP]);
 	expect(text()).toContain("Stopped serving the directory.");

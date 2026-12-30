@@ -2,7 +2,8 @@
 // which group an arrow moves in, whether Enter reaches the form around it, and whether the chosen
 // option's mark moves the options beside it. Only a browser selects text, so what a person may need
 // to take elsewhere is dragged over and copied here, and a secret looked for in the page. A question asked before an action must not be
-// dismissed once that action runs, whatever is pressed.
+// dismissed once that action runs, whatever is pressed. Only a browser lays text out, so what runs past the edge of a narrow
+// phone, or is hidden under a bar that stays in view, is looked for here.
 import { expect, test } from "bun:test";
 
 import type { Page } from "./page";
@@ -203,7 +204,7 @@ describeAce("Ace's choices and questions", (use) => {
 		await page.press("button", "Copy invite link");
 		await page.press("button", "Copy team secret");
 		await page.wait("both refusals", async () => (await page.count("Your browser didn't allow copying.")) === 2);
-		expect(await page.tab.evaluate<string>("String(getSelection())")).toBe("");
+		expect(await page.tab.evaluate<boolean>("getSelection().isCollapsed")).toBe(true);
 		const [link, secret] = await page.tab.evaluate<string[]>("tried");
 		expect(link).toContain("made-up-secret");
 		expect(secret).toBe("made-up-secret");
@@ -236,11 +237,77 @@ describeAce("Ace's choices and questions", (use) => {
 		expect(await asked(page)).toEqual(["delete"]);
 		await page.tab.send("Page.reload");
 		await page.wait("the page after its reload", () => page.tab.evaluate<boolean>("!('asked' in globalThis)"));
+		// The team directory's card comes late and moves the channels.
+		await page.find("button", "Create directory");
 		await page.press("button", "Show archived channels");
 		await page.find("button", "Archived channel other");
 		await page.rest();
 		await page.press("button", "Archived channel other", "right");
 		await page.press("menuitem", "Unarchive channel");
 		await page.find("button", "Channel other");
+	}));
+
+	test("every section of Settings fits a narrow phone with large text", use(async (page) => {
+		await page.touch();
+		await page.size(800, 320);
+		await openSettings(page);
+		await page.tab.evaluate(`document.documentElement.style.setProperty("--font-size", "20px")`);
+		/** What in the dialog holds more than its width shows, apart from text cut on purpose and fields, which scroll their own text. */
+		const wide = () => page.tab.evaluate<string[]>(`[...document.querySelectorAll("[role=dialog], [role=dialog] *")].filter((each) => {
+			const { overflowX, textOverflow, display } = getComputedStyle(each);
+			return each.checkVisibility() && each.scrollWidth > each.clientWidth + 1 && display !== "inline" && overflowX !== "visible" && textOverflow !== "ellipsis" && !each.matches("input, select, textarea, .sr-only");
+		}).map((each) => (each.className || each.tagName) + " holds " + each.scrollWidth + " in " + each.clientWidth)`);
+		const sections = await page.tab.evaluate<string[]>(`[...document.querySelectorAll("nav[aria-label='Settings sections'] button")].map(({ textContent }) => textContent)`);
+		expect(sections).toHaveLength(8);
+		for (const section of sections) {
+			await page.press("button", section);
+			const tabs = section === "Usage & routing" ? ["Usage", "Limits", "Routing", "Servers"] : [undefined];
+			for (const tab of tabs) {
+				if (tab) await page.press("radio", tab);
+				await page.rest();
+				expect({ section, tab, wide: await wide() }).toEqual({ section, tab, wide: [] });
+			}
+		}
+		// Ace remembers what a narrow window put away.
+		await page.tab.evaluate("localStorage.clear()");
+	}));
+
+	test("a long title leaves Close its room on a narrow phone with large text", use(async (page) => {
+		await page.touch();
+		await page.size(800, 320);
+		await page.tab.evaluate(`document.documentElement.style.setProperty("--font-size", "20px"), dispatchEvent(new Event("ace:create-directory"))`);
+		await page.find("dialog", "Create your team's directory");
+		await page.rest();
+		const close = await page.find("button", "Close");
+		expect(await page.tab.evaluate<number>(`(() => {
+			const text = document.createRange();
+			text.selectNodeContents(document.querySelector("[role=dialog] h2"));
+			return text.getBoundingClientRect().right;
+		})()`)).toBeLessThanOrEqual(close.x - 22);
+		await page.tab.evaluate("localStorage.clear()");
+	}));
+
+	test("Permissions keeps Cancel and Save in view on a phone, and the line being written above them", use(async (page) => {
+		await page.touch();
+		await page.size(640, 320);
+		await page.press("button", "Permissions: Default");
+		await page.find("dialog", "Permissions");
+		await page.rest();
+		for (const name of ["Cancel", "Save"]) {
+			const { x, y } = await page.find("button", name);
+			expect(await page.tab.evaluate<boolean>(`!!document.elementFromPoint(${x}, ${y})?.closest("[data-slot=dialog-footer]")`)).toBe(true);
+		}
+		await page.press("textbox", "Allow");
+		await page.tab.send("Input.insertText", { text: "\nbun run made-up *".repeat(5) });
+		await page.rest();
+		const { line, bar } = await page.tab.evaluate<{ line: number; bar: number }>(`(() => {
+			const field = document.activeElement, { paddingTop, lineHeight } = getComputedStyle(field);
+			return {
+				line: field.getBoundingClientRect().top + parseFloat(paddingTop) + parseFloat(lineHeight) * field.value.slice(0, field.selectionStart).split("\\n").length,
+				bar: document.querySelector("[role=dialog] [data-slot=dialog-footer]").getBoundingClientRect().top,
+			};
+		})()`);
+		expect(line).toBeLessThanOrEqual(bar);
+		await page.tab.evaluate("localStorage.clear()");
 	}));
 });

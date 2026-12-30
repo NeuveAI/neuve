@@ -96,19 +96,20 @@ function name(member: Member): string {
 	return member.github || member.login.split("@")[0]!;
 }
 
-export function People({ roster, status }: {
+export function People({ roster, status, className = "rounded-lg border bg-card" }: {
 	roster: Member[] | undefined;
+	className?: string;
 	status?: (member: Member) => string;
 }) {
 	if (!roster) return <p className="text-xs text-muted-foreground">Looking for your team…</p>;
 	return (
-		<ul className="flex flex-col divide-y divide-border/60 rounded-lg border bg-card">
+		<ul className={`flex flex-col divide-y divide-border ${className}`}>
 			{roster.map(member => (
 				<li key={member.host} className="flex items-center gap-3 px-3.5 py-2.5">
 					<Person member={member} />
 					<div className="flex min-w-0 flex-1 flex-col">
 						<span className="truncate text-sm font-medium">{name(member)}</span>
-						<span className="truncate text-xs text-muted-foreground">{member.host}</span>
+						<span className="text-xs wrap-anywhere text-muted-foreground">{member.host}</span>
 					</div>
 					<span className="text-xs text-muted-foreground">
 						{status?.(member) || (member.self ? "This Mac" : member.online ? "Online" : "Offline")}
@@ -472,7 +473,7 @@ export function CreateDirectory({ onAdd, onClose }: { onAdd: () => void; onClose
 							]}
 						/>
 						{where === "here" && !placed && (
-							<div className="@container px-3.5">
+							<div className="@container rounded-lg border bg-card px-3.5">
 								<Row label="Storage folder" description={folder ?? "Default"}>
 									<ChooseFolder
 										title="Storage folder"

@@ -186,7 +186,7 @@ function TeamPeople() {
 			}
 		>
 			<div className="py-3">
-				<People roster={roster} />
+				<People roster={roster} className="-mx-3.5 -my-3" />
 			</div>
 		</Group>
 	);
@@ -230,9 +230,6 @@ const directoryState = () => ({
 	/** Where the last move put the directory, shown until the host reports again. */
 	moved: atom<{ from: Diagnostics["directory"]; folder: string | null } | undefined>(undefined),
 });
-
-const link =
-	"rounded-sm underline hover:text-foreground";
 
 /** Join, change, move, or leave the team's directory, and save or remove the team's shared secret. */
 function TeamDirectory(
@@ -312,18 +309,7 @@ function TeamDirectory(
 					? directory.url
 						? `Served by this Mac at ${directory.url}`
 						: "Served by this Mac, which isn't in it"
-					: directory.url || (
-						<>
-							None yet. Teammates see channels only while their Mac is online.{" "}
-							<button
-								type="button"
-								onClick={() => window.dispatchEvent(new Event(CREATE_DIRECTORY))}
-								className={link}
-							>
-								Create directory
-							</button>
-						</>
-					)}
+					: directory.url || "None yet. Teammates see channels only while their Mac is online."}
 				footer={
 					<>
 						{editing && (
@@ -378,15 +364,15 @@ function TeamDirectory(
 									disabled={!!action.busy}
 									onChange={(event) => setSecret(event.target.value)}
 								/>
-								<div className="flex gap-2">
+								<div className="flex justify-end gap-2">
+									<Button type="button" variant="ghost" disabled={!!action.busy} onClick={close}>
+										Cancel
+									</Button>
 									<Button
 										type="submit"
 										disabled={!!action.busy || !url.trim()}
 									>
 										Check and join
-									</Button>
-									<Button type="button" variant="ghost" disabled={!!action.busy} onClick={close}>
-										Cancel
 									</Button>
 								</div>
 							</form>
@@ -476,6 +462,11 @@ function TeamDirectory(
 						onClick={() => window.dispatchEvent(new Event("ace:team-invite"))}
 					>
 						Invite…
+					</Button>
+				)}
+				{!directory.url && !directory.serving && (
+					<Button variant="outline" onClick={() => window.dispatchEvent(new Event(CREATE_DIRECTORY))}>
+						Create directory
 					</Button>
 				)}
 				{!editing && !directory.serving && (

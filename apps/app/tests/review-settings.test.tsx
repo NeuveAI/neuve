@@ -171,7 +171,7 @@ test("a refused change says why beside its own option, keeps what was saved and 
 	refusing = { "review-settings": "Neuve's settings file can't be written. Check its permissions, then try again." };
 	await click(toggle(USE));
 	expect(alert()).toBe("Neuve's settings file can't be written. Check its permissions, then try again.");
-	expect(toggle(USE).closest("div.py-3")!.textContent).toContain("can't be written");
+	expect(toggle(USE).closest("div:has([role=alert])")!.contains(toggle(PREPARE))).toBe(false);
 	expect(on(USE)).toBe(false);
 	refusing = {};
 	await click(toggle(USE));
