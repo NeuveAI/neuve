@@ -390,6 +390,44 @@ test("a second Start joins a queued submission, and a stopped Start can be sent 
 	}
 });
 
+test("a Start joins work that ends while the new press is checking the chat", async () => {
+	let harness!: Harness;
+	const { watch, panel } = await open({ extension: { attach: async value => { harness = value; } } });
+	const running = Promise.withResolvers<void>();
+	const finish = Promise.withResolvers<void>();
+	const checking = Promise.withResolvers<void>();
+	const checked = Promise.withResolvers<void>();
+	const before = fixture.faux.state.callCount;
+	fixture.script(async () => {
+		running.resolve();
+		await finish.promise;
+		return fauxAssistantMessage("Done");
+	}, fauxAssistantMessage("Ran again"));
+	try {
+		const first = await fixture.request<{ submission: number }>(startRequest(panel));
+		await running.promise;
+		const conversation = harness.conversation.bind(harness);
+		spyOn(harness, "conversation").mockImplementationOnce(async (id, scope) => {
+			checking.resolve();
+			await checked.promise;
+			return conversation(id, scope);
+		});
+		const second = fixture.request<{ submission: number }>(startRequest(panel));
+		await checking.promise;
+		finish.resolve();
+		expect(await fixture.request({ op: "wait", submission: first.submission })).toBe("done");
+		checked.resolve();
+		const joined = await second;
+		expect(await fixture.request({ op: "wait", submission: joined.submission })).toBe("done");
+		expect(joined.submission).toBe(first.submission);
+		expect(fixture.faux.state.callCount - before).toBe(1);
+	} finally {
+		finish.resolve();
+		checked.resolve();
+		await watch.stop();
+	}
+});
+
 test.each(["running", "waiting for admission"])("Stop settles both Starts when the first is %s at the second press", async state => {
 	let harness!: Harness;
 	let hold = false;

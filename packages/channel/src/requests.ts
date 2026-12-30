@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { JsonValue } from "@earendil-works/chord";
 import {
 	type ConversationId,
@@ -34,6 +35,11 @@ function canonical(value: JsonValue | Payload): string {
 
 export async function digest(value: Payload): Promise<string> {
 	return sha256(utf8.encode(canonical(value)));
+}
+
+/** The stored request digest for callers that claim work before yielding. */
+export function digestSync(value: Payload): string {
+	return createHash("sha256").update(canonical(value)).digest("hex");
 }
 
 /**

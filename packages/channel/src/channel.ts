@@ -6,7 +6,7 @@ import { type ApprovalAdmission, ApprovalRequestsDoc, Approvals, requirePerson, 
 import { copyJson, type Context } from "@earendil-works/chord";
 import { SharedWork } from "@neuve/records-core/shared-work";
 import { type ChannelExtension, install, observe, chatUsage, toolRefusal, usageReceipt, type UsageReceipt } from "./extensions";
-import { admitted, claim, digest } from "./requests";
+import { admitted, claim, digest, digestSync } from "./requests";
 import { conversationPages, pages } from "./pages";
 import {
 	type AssistantMessage,
@@ -1541,22 +1541,29 @@ export class Channel {
 		if (!request.canvas) return this.#admitted(request.chat, settled => this.#admit(request, settled));
 		if (room.isAgent(request.author)) throw new ChannelRefusal("person_required", "Only a person can ask from a canvas.");
 		const { id, part } = request.canvas;
-		const received = await this.#harness.commit(async tx => {
+		if (part === undefined) {
+			this.#author(request.author);
+			const refusal = this.#invokeRefusal(request.author, this.#settings.shared);
+			if (refusal) throw refusal;
+		}
+		const key = part === undefined ? CANVAS_REQUEST_PREFIX + digestSync({ version: 1, canvas: id, text: request.text }) : undefined;
+		// Read queued and running Starts on the same commit line that settles them.
+		const received = this.#harness.commit(async tx => {
 			const panel = await findPanel(tx, id);
-			if (panel) return { chat: panel.chat, title: panel.title, suggestionOpen: !!panel.suggestion };
+			if (!panel) throw new Error(unknownCanvas);
+			const chat = panel.chat as ConversationId;
+			const submission = key === undefined ? undefined : await this.#activeCanvasStart(chat, key);
+			return { chat, title: panel.title, suggestionOpen: !!panel.suggestion, submission };
 		}, context);
-		if (!received) throw new Error(unknownCanvas);
-		const { chat, title, suggestionOpen } = received;
-		const ask = { ...request, chat };
-		if (part !== undefined) return this.#admitted(chat, settled => this.#admit(ask, settled, { point: { id, part, title } }));
+		if (key === undefined) {
+			const { chat, title } = await received;
+			return this.#admitted(chat, settled => this.#admit({ ...request, chat }, settled, { point: { id, part: part!, title } }));
+		}
 
-		this.#author(request.author);
-		await this.#mayInvoke(request.author);
-		const key = CANVAS_REQUEST_PREFIX + await digest({ version: 1, canvas: id, text: request.text });
-		const { outcome } = await this.#canvasStarts.run({
+		const work = this.#canvasStarts.run({
 			scope: "canvas-start", key,
 			run: async () => {
-				const task = this.#startCanvas(ask, key, suggestionOpen);
+				const task = received.then(receipt => this.#startCanvas(request, key, receipt));
 				this.#backgroundTasks.add(task);
 				try {
 					return { kind: "succeeded", value: await task };
@@ -1565,22 +1572,29 @@ export class Channel {
 				}
 			},
 		});
+		const [{ outcome }] = await Promise.all([work, received]);
 		if (outcome.kind === "failed") throw outcome.error;
 		return outcome.value;
 	}
 
-	async #startCanvas(request: Extract<ChannelRequest, { op: "ask" }>, key: string, suggestionOpen: boolean) {
-		const { id: conversationId } = await this.#writableChat(request.chat);
+	async #activeCanvasStart(conversationId: ConversationId, key: string): Promise<SubmissionId | undefined> {
 		for (const status of ["queued", "placed"] as const) {
 			const query = { conversationId, status };
 			for await (const submissions of pages(cursor => this.#options.storage.scanSubmissions(query, 256, cursor, context))) {
 				const existing = submissions.find(item => item.requestId?.startsWith(key));
-				if (existing) return this.#messagePosted(existing.id);
+				if (existing) return existing.id;
 			}
 		}
+	}
+
+	async #startCanvas(request: Extract<ChannelRequest, { op: "ask" }>, key: string,
+		{ chat, suggestionOpen, submission }: { chat: ConversationId; suggestionOpen: boolean; submission: SubmissionId | undefined },
+	) {
+		await this.#writableChat(chat);
+		if (submission !== undefined) return this.#messagePosted(submission);
 		if (suggestionOpen) throw new Error("Keep or put back the suggestion first.");
 		const startRequestId = `${key}:${crypto.randomUUID()}`;
-		return this.#admitted<MessagePosted>(conversationId, settled => this.#admit(request, settled, { startRequestId }));
+		return this.#admitted<MessagePosted>(chat, settled => this.#admit({ ...request, chat }, settled, { startRequestId }));
 	}
 
 	async #recordPlanCommentSend(
