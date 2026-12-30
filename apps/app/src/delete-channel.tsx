@@ -1,12 +1,4 @@
-import {
-	Button,
-	Dialog,
-	DialogContent,
-	DialogDescription,
-	DialogFooter,
-	DialogHeader,
-	DialogTitle,
-} from "@ace/ui";
+import { ConfirmDialog } from "@ace/ui";
 import { useLocalAtom } from "@ace/ui/local-atom";
 
 type Props = {
@@ -29,29 +21,19 @@ export function DeleteChannel({ name, onDelete, onCancel }: Props) {
 	}
 
 	return (
-		<Dialog open onOpenChange={next => (next || busy ? undefined : onCancel())}>
-			<DialogContent className="gap-3 sm:max-w-80" showCloseButton={false}>
-				<DialogHeader>
-					<DialogTitle className="break-all">Delete #{name}?</DialogTitle>
-					<DialogDescription>
-						This permanently removes the channel's messages, runs, chats, and tool results. Run{" "}
-						<code>ace backup</code> first to keep a copy.
-					</DialogDescription>
-				</DialogHeader>
-				<DialogFooter>
-					<Button type="button" variant="outline" disabled={busy} onClick={onCancel}>
-						Cancel
-					</Button>
-					<Button
-						type="button"
-						variant="destructive"
-						disabled={busy}
-						onClick={() => void confirm()}
-					>
-						{busy ? "Deleting…" : "Delete channel"}
-					</Button>
-				</DialogFooter>
-			</DialogContent>
-		</Dialog>
+		<ConfirmDialog
+			title={`Delete #${name}?`}
+			description={
+				<>
+					This permanently removes the channel's messages, runs, chats, and tool results. Run{" "}
+					<code>ace backup</code> first to keep a copy.
+				</>
+			}
+			action="Delete channel"
+			variant="destructive"
+			busy={busy && "Deleting…"}
+			onConfirm={confirm}
+			onCancel={onCancel}
+		/>
 	);
 }

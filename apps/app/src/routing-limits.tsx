@@ -4,7 +4,7 @@ import { accountDescription, accountsCopy, accountTime, currentLimits } from "@n
 import { freshReport, remainingPercent } from "@neuve/runtime/allowance";
 import type { AccountStatus, LimitWindow } from "@neuve/runtime/status";
 
-import { Status } from "./settings-layout";
+import { Group, Page, Status } from "./settings-layout";
 
 /**
  * A share left as text that never shows more than was reported: at most three decimals, cut toward
@@ -49,7 +49,7 @@ export function Limits({ accounts, loading, now = Date.now() }: {
 	);
 	if (!shown.length) return <Status>No account reports limits.</Status>;
 	return (
-		<div className="flex flex-col gap-6">
+		<Page>
 			{shown.map((account) => {
 				const windows = currentLimits(account.limits, now);
 				const kind = shown.filter((value) => value.kind === account.kind).length > 1;
@@ -57,18 +57,14 @@ export function Limits({ accounts, loading, now = Date.now() }: {
 					? `${accountsCopy.providers[account.kind]} · ${account.name}`
 					: accountsCopy.providers[account.kind];
 				return (
-					<section key={`${account.kind}:${account.name}`} aria-label={label} className="flex flex-col gap-2">
-						<div className="flex flex-wrap items-baseline justify-between gap-x-4">
-							<h3 className="text-sm font-medium">{label}</h3>
-							<p className="text-xs text-muted-foreground">{accountDescription(account.kind, account.signIn)}</p>
-						</div>
+					<Group key={`${account.kind}:${account.name}`} title={label} action={<p className="text-xs text-(--nv-ink-2)">{accountDescription(account.kind, account.signIn)}</p>}>
 						{windows.length
 							? windows.map((window, index) => <Window key={index} window={window} now={now} />)
-							: <Status>No current window reported.</Status>}
-					</section>
+							: <div className="py-2.5"><Status>No current window reported.</Status></div>}
+					</Group>
 				);
 			})}
-		</div>
+		</Page>
 	);
 }
 
@@ -77,7 +73,7 @@ function Window({ window, now }: { window: LimitWindow; now: number }) {
 	const used = window.status === "rejected" ? 100 : facts.left === undefined ? undefined : 100 - facts.left;
 	const place = "col-span-2 @md:col-span-1";
 	return (
-		<div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 text-xs @md:grid-cols-[9rem_minmax(0,1fr)_8rem]">
+		<div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 py-2.5 text-xs @md:grid-cols-[9rem_minmax(0,1fr)_8rem]">
 			<span className="min-w-0 [overflow-wrap:anywhere]">{facts.label}</span>
 			<span
 				className={`tabular-nums @md:col-start-3 @md:row-start-1 @md:text-right ${window.status === "rejected" ? "text-destructive" : ""}`}
@@ -97,7 +93,7 @@ function Window({ window, now }: { window: LimitWindow; now: number }) {
 					className={place}
 				/>
 			)}
-			<span className="col-span-2 text-muted-foreground @md:col-start-2 @md:col-end-4">
+			<span className="col-span-2 text-(--nv-ink-2) @md:col-start-2 @md:col-end-4">
 				{window.resetsAt && (
 					<>
 						Resets <time dateTime={window.resetsAt}>{accountTime(window.resetsAt)}</time>

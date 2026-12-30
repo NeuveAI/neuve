@@ -57,6 +57,10 @@ mock.module("../src/host", () => ({
 			asked.push(request);
 			return request.op in answers ? Promise.resolve(answers[request.op]) : new Promise(() => {});
 		},
+		deployTeam: async (waiting: (text: string) => void) => {
+			waiting("Deploying the directory");
+			throw new Error("Cloudflare didn't accept the deploy.");
+		},
 	},
 	onOpen: () => () => {},
 	refused: async () => undefined,
@@ -350,4 +354,22 @@ test.each([
 	expect(layers()).toEqual([title]);
 	expect(document.activeElement?.closest("[role=dialog]")).not.toBeNull();
 	expect(document.activeElement?.closest("[aria-hidden=true]")).toBeNull();
+});
+
+// A mark alone would leave the stage that stopped to its colour and shape.
+test("a deploy that fails says so beside the stage that stopped, and nowhere else", async () => {
+	answers = { hello: { user: "ana", host: "laptop" }, diagnostics: { tailscale: { state: "running", name: "laptop" }, tools: [], directory: { secret: {} }, shell: { state: "ready" } } };
+	await show(<TeamSetup onClose={() => {}} />);
+	const click = async (name: string) => {
+		const button = [...document.querySelectorAll("button")].find(({ textContent }) => textContent === name)!;
+		await act(async () => button.click());
+		await settle();
+	};
+	await click("Continue");
+	await click("Continue");
+	const stages = () => [...document.querySelectorAll("[role=dialog] ol")].at(-1)!.querySelectorAll("li");
+	expect([...stages()].map(({ textContent }) => textContent)).toEqual(["Sign in to Cloudflare", "Deploy the directory", "Join this Mac"]);
+	await click("Deploy");
+	expect([...stages()].map(({ textContent }) => textContent)).toEqual(["Sign in to Cloudflare", "Deploy the directory Failed", "Join this Mac"]);
+	expect(document.querySelector("[role=alert]")!.textContent).toBe("Cloudflare didn't accept the deploy.");
 });

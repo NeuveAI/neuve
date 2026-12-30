@@ -1,7 +1,6 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
 
-import { Button } from "@ace/ui";
-import { IconCheck, IconCopy } from "@ace/ui/icons";
+import { Button, CopyField } from "@ace/ui";
 import type { HelperAction, HelperState } from "@ace/desktop/protocol";
 import type { Diagnostics } from "@ace/host/protocol";
 import { useLocalAtom } from "@ace/ui/local-atom";
@@ -268,7 +267,6 @@ export function HostStatus({ active }: { active: boolean }) {
  * else plain HTTP, which works except for the microphone.
  */
 function Phone({ web: secure, http }: { web?: string; http?: string }) {
-	const [copied, setCopied] = useLocalAtom(() => false);
 	const web = secure || http;
 	if (!web) {
 		return (
@@ -287,18 +285,8 @@ function Phone({ web: secure, http }: { web?: string; http?: string }) {
 			footer={
 				<div className="flex flex-wrap items-center gap-4">
 					<Qr value={web} label={`QR code for ${web}`} className="size-36 rounded-md" />
-					<div className="flex min-w-0 items-center gap-1">
-						<code className="truncate text-xs text-muted-foreground">{web}</code>
-						<Button
-							variant="ghost"
-							size="icon-sm"
-							aria-label="Copy address"
-							onClick={() => {
-								void navigator.clipboard.writeText(web).then(() => setCopied(true));
-							}}
-						>
-							{copied ? <IconCheck /> : <IconCopy />}
-						</Button>
+					<div className="min-w-0 flex-[1_1_12rem]">
+						<CopyField value={web} name="Copy address" />
 					</div>
 				</div>
 			}

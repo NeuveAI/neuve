@@ -302,6 +302,8 @@ describeAce("A live canvas", (use, ace) => {
 			words.selectNodeContents(group.querySelector("[role=radio]:nth-last-of-type(1)"));
 			return words.getBoundingClientRect().bottom - group.getBoundingClientRect().bottom;
 		})()`)).toBeLessThan(0);
+		// On two lines an option is as high as on one.
+		expect(await page.inside<number[]>("Lanes", `[...document.querySelectorAll("[role=radiogroup] [role=radio]")].map((each) => each.getBoundingClientRect().height)`)).toEqual([24, 24, 24, 24]);
 		// With room to spare it is as wide as they are, though a grid stretches what is in it.
 		expect(await page.inside<number>("Lanes", `(() => {
 			const group = document.querySelector("[role=radiogroup]");
