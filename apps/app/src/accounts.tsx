@@ -1,9 +1,9 @@
 import { useSyncExternalStore } from "react";
-import { Button } from "@ace/ui";
+import { CopyField } from "@ace/ui";
 import { signInCommand } from "@neuve/runtime/sign-in-command";
 import type { AccountStatus } from "@neuve/runtime/status";
 import type { GatewayClient } from "@ace/host/gateway-client";
-import { Group, Row, Status } from "./settings-layout";
+import { Group, Row } from "./settings-layout";
 import {
   accountDescription,
   accountHint,
@@ -14,34 +14,6 @@ import {
   limitDescription,
   showsCheckTime,
 } from "@neuve/runtime/account-wording";
-
-const copyListeners = new Set<() => void>();
-let confirmation = "";
-let clear: ReturnType<typeof setTimeout> | undefined;
-const copySnapshot = () => confirmation;
-function subscribeCopy(listener: () => void) {
-  copyListeners.add(listener);
-  return () => {
-    copyListeners.delete(listener);
-    if (copyListeners.size) return;
-    clearTimeout(clear);
-    confirmation = "";
-  };
-}
-async function copy(command: string) {
-  try {
-    await navigator.clipboard.writeText(command);
-    confirmation = accountsCopy.copied;
-  } catch {
-    confirmation = accountsCopy.copyFailed;
-  }
-  clearTimeout(clear);
-  for (const listener of copyListeners) listener();
-  clear = setTimeout(() => {
-    confirmation = "";
-    for (const listener of copyListeners) listener();
-  }, 2_000);
-}
 
 const email = ({ signIn }: AccountStatus) =>
   signIn.state === "signed-in" ? signIn.email : undefined;
@@ -86,7 +58,6 @@ export function Accounts({
   accounts: readonly AccountStatus[] | undefined;
   loading?: boolean;
 }) {
-  const copied = useSyncExternalStore(subscribeCopy, copySnapshot);
   const subscriptions =
     accounts &&
     signIns(
@@ -118,11 +89,12 @@ export function Accounts({
               label={label}
               description={accountDescription(account.kind, account.signIn)}
               footer={
-                <div className="flex min-w-0 flex-col gap-2">
+                <div className="flex min-w-0 flex-col gap-2 empty:hidden">
                   {currentLimits(account.limits).map((window, index) => {
                     return (
                       <p
                         key={index}
+                        data-slot="value"
                         className={
                           window.status === "rejected"
                             ? "text-xs/relaxed break-words text-destructive"
@@ -156,21 +128,11 @@ export function Accounts({
                     </p>
                   )}
                   {command && (
-                    <div className="flex min-w-0 items-start gap-3">
-                      <code
-                        translate="no"
-                        className="min-w-0 flex-1 break-all rounded-md bg-muted/50 p-2 text-xs"
-                      >
-                        {command}
-                      </code>
-                      <Button
-                        variant="outline"
-                        aria-label={`${accountsCopy.copy} ${label}`}
-                        onClick={() => void copy(command)}
-                      >
-                        {accountsCopy.copy}
-                      </Button>
-                    </div>
+                    <CopyField
+                      value={command}
+                      name={`${accountsCopy.copy} ${label}`}
+                      refused={accountsCopy.copyFailed}
+                    />
                   )}
                 </div>
               }
@@ -178,7 +140,6 @@ export function Accounts({
           );
         })
       )}
-      <Status>{copied}</Status>
     </Group>
   );
 }

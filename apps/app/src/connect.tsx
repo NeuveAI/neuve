@@ -1,6 +1,6 @@
-import { type ReactNode } from "react";
+import { type ReactNode, useId } from "react";
 
-import { Button, Input, ThemeProvider } from "@ace/ui";
+import { Button, Field, FieldLabel, Input, ThemeProvider } from "@ace/ui";
 import { IconGlobe } from "@ace/ui/icons";
 import { useLocalAtom } from "@ace/ui/local-atom";
 
@@ -26,6 +26,7 @@ export function Front({ children }: { children: ReactNode }) {
 export function Connect({ previous }: { previous?: string }) {
 	const [value, setValue] = useLocalAtom(() => previous ?? "");
 	const target = normalize(value);
+	const id = useId();
 
 	return (
 		<Front>
@@ -46,18 +47,21 @@ export function Connect({ previous }: { previous?: string }) {
 							: "Enter the address your Neuve host prints for HTTPS, such as mac.tailnet.ts.net:5140. This device must be on your tailnet."}
 					</p>
 				</div>
-				<Input
-					aria-label="Host address"
-					placeholder="mac.tailnet.ts.net:5140"
-					autoCapitalize="none"
-					autoCorrect="off"
-					spellCheck={false}
-					inputMode="url"
-					enterKeyHint="go"
-					className="h-11 text-base"
-					value={value}
-					onChange={(event) => setValue(event.target.value)}
-				/>
+				<Field>
+					<FieldLabel htmlFor={id}>Host address</FieldLabel>
+					<Input
+						id={id}
+						placeholder="mac.tailnet.ts.net:5140"
+						autoCapitalize="none"
+						autoCorrect="off"
+						spellCheck={false}
+						inputMode="url"
+						enterKeyHint="go"
+						className="h-11 text-base"
+						value={value}
+						onChange={(event) => setValue(event.target.value)}
+					/>
+				</Field>
 				<Button type="submit" size="lg" className="h-11" disabled={!target}>
 					{previous && target === previous ? "Try again" : "Connect"}
 				</Button>

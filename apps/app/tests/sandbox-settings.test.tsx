@@ -30,6 +30,7 @@ Object.assign(globalThis, {
 	IS_REACT_ACT_ENVIRONMENT: true,
 });
 Object.assign(window, { matchMedia: globalThis.matchMedia });
+Object.assign(window.Element.prototype, { scrollIntoView() {} });
 pageGlobals(window);
 Object.assign(globalThis, { customElements: window.customElements });
 Object.assign(globalThis, { PointerEvent: window.MouseEvent });
@@ -560,7 +561,7 @@ test("on another device both folders can be chosen, and stored work is neither s
 		picked = "/Volumes/Work";
 		await click("Choose projects folder…");
 		expect(of("preferences").at(-1)).toEqual({ folder: "/Volumes/Work" });
-		await click("Choose lanes folder…");
+		await click("Choose work lanes folder…");
 		expect(of("preferences").at(-1)).toEqual({ lanesFolder: "/Volumes/Work" });
 		await act(async () => root?.unmount());
 		document.body.replaceChildren();

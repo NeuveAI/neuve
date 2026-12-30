@@ -4,6 +4,8 @@ import { type ReactNode, useEffect, useId, useMemo } from "react";
 import {
 	Button,
 	buttonVariants,
+	ChoiceCards,
+	CopyField,
 	Dialog,
 	DialogContent,
 	DialogDescription,
@@ -11,10 +13,11 @@ import {
 	DialogHeader,
 	DialogTitle,
 	Input,
+	Segmented,
 	toast,
 	Spinner,
 } from "@ace/ui";
-import { IconArrowUpRight, IconCheck, IconCopy, IconUsers } from "@ace/ui/icons";
+import { IconArrowUpRight, IconCheck, IconCircleAlert, IconCircleDashed, IconUsers } from "@ace/ui/icons";
 import { recordTime } from "@ace/ui/time";
 import { type Diagnostics, TEAM_ASK_EXPIRES, type TeamPeer } from "@ace/host/protocol";
 import { useLocalAtom } from "@ace/ui/local-atom";
@@ -28,15 +31,15 @@ import { parseTeamLink } from "./team-link";
 
 const DOCS = "https://github.com/githubnext/ace/blob/main/docs/setup.md";
 export const TEAM_SETUP = "ace:team-setup";
-const PROVIDERS = {
-	cloudflare: { label: "Cloudflare" },
-	fly: { label: "Fly.io" },
-};
+const PROVIDERS = [
+	{ value: "cloudflare" as const, label: "Cloudflare" },
+	{ value: "fly" as const, label: "Fly.io" },
+];
 
 // Names, URLs, and secrets are typed exactly; macOS would otherwise capitalize and correct them.
 const RAW = { autoCorrect: "off", autoCapitalize: "off", spellCheck: false } as const;
 
-type Provider = keyof typeof PROVIDERS;
+type Provider = (typeof PROVIDERS)[number]["value"];
 type Step = "fork" | "join" | "directory" | "setup" | "invite" | "solo";
 const STEPS: Partial<Record<Step, string>> = {
 	directory: "Directory",
@@ -108,7 +111,7 @@ export function TeamSetup({ github, invite, inviting, onClose }: {
 								? "This Mac serves your team's directory. Teammates on the tailnet join it on their own."
 								: `This Mac is in your team's directory at ${new URL(directory.url!).host}.`}
 						/>
-						<div className="rounded-md border border-border/70 px-3">
+						<div className="rounded-lg border bg-card px-3.5">
 							<OpenTeamLink />
 						</div>
 						<Checks github={github} />
@@ -116,7 +119,7 @@ export function TeamSetup({ github, invite, inviting, onClose }: {
 				)}
 				{step === "fork" && directory && (
 					<>
-						<div className="flex flex-col divide-y divide-border/60 rounded-md border border-border/70 px-3">
+						<div className="flex flex-col divide-y divide-border rounded-lg border bg-card px-3.5">
 							<DirectoryHosts directory={directory} self={checked?.tailscale.name} />
 						</div>
 						<Nearby peers={peers} onJoined={onClose} team={new URL(directory.url!).host} />
@@ -133,25 +136,26 @@ export function TeamSetup({ github, invite, inviting, onClose }: {
 				{step === "fork" && !pending && !directory && (
 					<>
 						<Nearby peers={peers} onJoined={onClose} />
-						<div role="radiogroup" className="flex flex-col gap-2">
-							<Choice
-								selected={starting}
-								onSelect={() => setStarting(true)}
-								title={team ? "Set up a separate directory" : "Get your team started"}
-							>
-								{team
-									? "Your tailnet already has a team. Only list your channels apart from theirs if you mean to."
-									: "You're the first on this tailnet. Pick where the team's channels are listed. You can change it later."}
-							</Choice>
-							<Choice
-								selected={!starting}
-								onSelect={() => setStarting(false)}
-								title="Join your team"
-							>
-								Someone already set Neuve up. Ask them to let you in, or use the directory URL they
-								sent you.
-							</Choice>
-						</div>
+						<ChoiceCards
+							label="Set up Neuve for your team"
+							labelHidden
+							value={starting ? "start" : "join"}
+							onValueChange={(value) => setStarting(value === "start")}
+							choices={[
+								{
+									value: "start",
+									title: team ? "Set up a separate directory" : "Get your team started",
+									detail: team
+										? "Your tailnet already has a team. Only list your channels apart from theirs if you mean to."
+										: "You're the first on this tailnet. Pick where the team's channels are listed. You can change it later.",
+								},
+								{
+									value: "join",
+									title: "Join your team",
+									detail: "Someone already set Neuve up. Ask them to let you in, or use the directory URL they sent you.",
+								},
+							]}
+						/>
 						<Footer
 							back={<Button variant="ghost" onClick={onClose}>Just me for now</Button>}
 							next={
@@ -178,47 +182,35 @@ export function TeamSetup({ github, invite, inviting, onClose }: {
 							title="Where should your team's channels be listed?"
 							description="A directory lists every channel, so they stay visible while their Mac sleeps, and lets you share projects and see who's here."
 						/>
-						<div role="radiogroup" className="flex flex-col gap-2">
-							<Choice
-								selected={listed === "hosted"}
-								onSelect={() => setListed("hosted")}
-								title={
-									<>
-										Hosted directory <Pill recommended>Recommended</Pill>
-									</>
-								}
-							>
-								Runs in your own cloud account.
-								<div className="mt-2 flex gap-1.5">
-									{(Object.keys(PROVIDERS) as Provider[]).map(id => (
-										<Button
-											key={id}
-											size="sm"
-											variant="outline"
-											aria-pressed={listed === "hosted" && provider === id}
-											className={`border ${
-												listed === "hosted" && provider === id ? "border-primary text-primary" : ""
-											}`}
-											onClick={(event) => {
-												event.stopPropagation();
+						<ChoiceCards
+							label="Where should your team's channels be listed?"
+							labelHidden
+							value={listed}
+							onValueChange={setListed}
+							choices={[
+								{
+									value: "hosted",
+									title: <>Hosted directory <Pill recommended>Recommended</Pill></>,
+									detail: "Runs in your own cloud account.",
+									children: (
+										<Segmented
+											aria-label="Provider"
+											value={listed === "hosted" ? provider : null}
+											options={PROVIDERS}
+											onValueChange={(value) => {
 												setListed("hosted");
-												setProvider(id);
+												setProvider(value);
 											}}
-										>
-											{PROVIDERS[id].label}
-										</Button>
-									))}
-								</div>
-							</Choice>
-							<Choice
-								selected={listed === "peers"}
-								onSelect={() => setListed("peers")}
-								title="Peer to peer only"
-							>
-								Nothing to deploy. Teammates on the tailnet see your channels only while your Mac is
-								awake, with no shared projects or presence.
-							</Choice>
-						</div>
+										/>
+									),
+								},
+								{
+									value: "peers",
+									title: "Peer to peer only",
+									detail: "Nothing to deploy. Teammates on the tailnet see your channels only while your Mac is awake, with no shared projects or presence.",
+								},
+							]}
+						/>
 						<Footer
 							back={
 								<>
@@ -368,7 +360,7 @@ function Setup({ provider, back, onJoined }: {
 					</>
 				}
 			/>
-			<Copyable value={command} />
+			<CopyField value={command} />
 			<Join deployed onJoined={onJoined} back={back} />
 		</>
 	);
@@ -431,19 +423,18 @@ function Deploy({ command, back, onJoined }: {
 							? <IconCheck className="size-3.5 text-primary" aria-hidden />
 							: index === stage && busy
 							? <Spinner />
-							: <span className="size-3.5 text-center text-muted-foreground">·</span>}
-						<span
-							className={index > stage || (index === stage && !busy)
-								? "text-muted-foreground"
-								: ""}
-						>
+							: index === stage
+							? <IconCircleAlert className="size-3.5 text-destructive" aria-hidden />
+							: <IconCircleDashed className="size-3.5" aria-hidden />}
+						<span>
 							{index === stage && waiting || label}
+							{index === stage && error && <span className="text-destructive">{" "}Failed</span>}
 						</span>
 					</li>
 				))}
 			</ol>
 			{error && <p role="alert" className="text-xs text-destructive">{error}</p>}
-			{commands && <Copyable value={command} />}
+			{commands && <CopyField value={command} />}
 			<Footer
 				back={
 					<>
@@ -479,21 +470,22 @@ function Members({ team }: { team: Team }) {
 				<li>
 					Open the invite link, or paste it into Join your team
 					<div className="mt-2 flex flex-col gap-1.5">
-						<Copyable
+						<CopyField
 							value={link(team)}
-							label={`${page.replace("https://", "")} · ${new URL(team.url).host}`}
+							name="Copy invite link"
+							shown={`${page.replace("https://", "")} · ${new URL(team.url).host}`}
 						/>
 						{separate && (
 							<>
-								<Copyable value={team.url} />
-								<Copyable value={team.secret} secret />
+								<CopyField value={team.url} />
+								<CopyField value={team.secret} name="Copy team secret" shown={"•".repeat(12)} />
 							</>
 						)}
 					</div>
 					<Button
 						variant="link"
 						size="sm"
-						className="h-auto px-0 text-xs"
+						className="h-auto shrink px-0 text-left text-xs whitespace-normal"
 						onClick={() => setSeparate(!separate)}
 					>
 						{separate ? "Hide the URL and secret" : "Copy the URL and secret separately"}
@@ -566,7 +558,7 @@ function Nearby({ peers: all, onJoined, team }: {
 			{peers.map((peer) => (
 				<div
 					key={peer.host}
-					className="flex items-center justify-between gap-3 rounded-md border border-border/70 px-3 py-2 text-sm"
+					className="flex items-center justify-between gap-3 rounded-lg border bg-card px-3.5 py-2 text-sm"
 				>
 					<span className="min-w-0">
 						<span className="font-medium">{peer.github || peer.login}</span>
@@ -725,7 +717,7 @@ function Check({ ok, children }: { ok: boolean; children: ReactNode }) {
 
 function Steps({ current }: { current: Step }) {
 	return (
-		<ol className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+		<ol className="flex flex-wrap items-center gap-x-2 gap-y-1 pr-9 text-xs text-muted-foreground">
 			{Object.entries(STEPS).map(([step, label], index) => (
 				<li
 					key={step}
@@ -752,38 +744,10 @@ export function Header({ title, description }: { title: string; description: Rea
 
 export function Footer({ back, next }: { back?: ReactNode; next: ReactNode }) {
 	return (
-		<DialogFooter className="flex-row items-center justify-between sm:justify-between">
+		<DialogFooter className="flex-row flex-wrap items-center justify-between sm:justify-between">
 			<div className="flex items-center gap-1">{back}</div>
-			{next}
+			<div className="ml-auto">{next}</div>
 		</DialogFooter>
-	);
-}
-
-export function Choice({ selected, onSelect, title, children }: {
-	selected: boolean;
-	onSelect: () => void;
-	title: ReactNode;
-	children: ReactNode;
-}) {
-	return (
-		<div
-			role="radio"
-			aria-checked={selected}
-			tabIndex={0}
-			onClick={onSelect}
-			onKeyDown={(event) => {
-				if (event.key === " " || event.key === "Enter") {
-					event.preventDefault();
-					onSelect();
-				}
-			}}
-			className={`cursor-pointer rounded-lg border bg-card px-3.5 py-3 text-left ${
-				selected ? "border-primary ring-1 ring-primary" : ""
-			}`}
-		>
-			<div className="flex items-center gap-2 text-sm font-medium">{title}</div>
-			<div className="mt-0.5 text-xs leading-5 text-muted-foreground">{children}</div>
-		</div>
 	);
 }
 
@@ -804,30 +768,6 @@ function Invite({ children }: { children: ReactNode }) {
 		<ol className="flex list-decimal flex-col gap-2 pl-5 text-sm marker:text-muted-foreground">
 			{children}
 		</ol>
-	);
-}
-
-/** `label` shows in place of a value that carries a secret. */
-export function Copyable(
-	{ value, secret, label }: { value: string; secret?: boolean; label?: string },
-) {
-	const [copied, setCopied] = useLocalAtom(() => false);
-	return (
-		<div className="flex min-w-0 items-center gap-2 rounded-md border bg-card py-1 pr-1 pl-3 font-mono text-xs">
-			<span className="min-w-0 flex-1 truncate">{secret ? "•".repeat(24) : label || value}</span>
-			<Button
-				size="sm"
-				variant="ghost"
-				aria-label={secret ? "Copy team secret" : label ? "Copy invite link" : "Copy"}
-				onClick={() =>
-					void navigator.clipboard.writeText(value).then(() => {
-						setCopied(true);
-						setTimeout(() => setCopied(false), 1500);
-					})}
-			>
-				{copied ? <IconCheck aria-hidden /> : <IconCopy aria-hidden />}
-			</Button>
-		</div>
 	);
 }
 

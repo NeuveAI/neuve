@@ -201,6 +201,8 @@ test("patterns past the host's limits can't be saved", async () => {
 test("anyone but the owner reads the permissions and can't change them", async () => {
 	await render("guest");
 	await click(button());
+	expect(description()).toBe("Only the channel owner can change this.");
+	expect(document.activeElement!.getAttribute("role")).toBe("dialog");
 	expect(field("Allow").readOnly).toBe(true);
 	expect(field("Allow").value).toBe("git status *");
 	expect(mode("full-access").disabled).toBe(true);

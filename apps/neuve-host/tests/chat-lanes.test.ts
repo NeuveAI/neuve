@@ -127,7 +127,7 @@ test.each(["new lane", "fork", "reopen"])("a missing lanes root is not created o
 	await rename(lanes, offline);
 	const act = () => mode === "fork" ? forkLane(record, "HEAD", "chat-1")
 		: buildWorktree(place, "chat-1", BACKGROUND_CONTEXT, undefined, lane);
-	await expect(act()).rejects.toThrow(`Reconnect the lanes folder at ${lanes}`);
+	await expect(act()).rejects.toThrow(`Reconnect the work lanes folder at ${lanes}`);
 	expect(existsSync(lanes)).toBe(false);
 	await rename(offline, lanes);
 	await act();
@@ -251,7 +251,7 @@ test.each(["link", "case", "checkout"])("an archived draft reopens after a lanes
 	const place = { name: record.prefix, project, lanes: catalog.paths(record).lanes!, env: (dir: string) => scratchEnv(dir, root), ensureRoot: projects.prepareLaneRoot };
 	const reopen = () => buildWorktree(place, "chat-1", BACKGROUND_CONTEXT, undefined, { path });
 	if (!existsSync(folder)) {
-		await expect(reopen()).rejects.toThrow("Reconnect the lanes folder");
+		await expect(reopen()).rejects.toThrow("Reconnect the work lanes folder");
 		expect(existsSync(folder)).toBe(false);
 		return;
 	}
@@ -274,7 +274,9 @@ test.each(["project", "host"])("a moved lanes folder cannot create a fork inside
 	await rename(folder, join(root, "away"));
 	const target = kind === "project" ? project : home;
 	await symlink(target, folder);
-	await expect(forkLane(record, "HEAD", "chat-1")).rejects.toThrow(kind === "project" ? "outside Git checkouts" : "separate from the host");
+	await expect(forkLane(record, "HEAD", "chat-1")).rejects.toThrow(kind === "project"
+		? "Choose a work lanes folder outside Git checkouts"
+		: "Choose a work lanes folder separate from the host's state folder");
 	expect(existsSync(join(target, record.id))).toBe(false);
 });
 
@@ -893,9 +895,9 @@ test("lane preferences choose new worktree locations and branch namespaces witho
 	catalog.write(old);
 	const custom = join(root, "custom");
 	await mkdir(custom);
-	await expect(setLanePreferences({ lanesFolder: home })).rejects.toThrow("separate from the host's state folder");
-	await expect(setLanePreferences({ lanesFolder: root })).rejects.toThrow("separate from the host's state folder");
-	await expect(setLanePreferences({ lanesFolder: project })).rejects.toThrow("outside Git checkouts");
+	await expect(setLanePreferences({ lanesFolder: home })).rejects.toThrow("Choose a work lanes folder separate from the host's state folder");
+	await expect(setLanePreferences({ lanesFolder: root })).rejects.toThrow("Choose a work lanes folder separate from the host's state folder");
+	await expect(setLanePreferences({ lanesFolder: project })).rejects.toThrow("Choose a work lanes folder outside Git checkouts");
 	await expect(setLanePreferences({ lanesFolder: "relative" })).rejects.toThrow("Enter a full folder path");
 	await expect(setLanePreferences({ lanesFolder: join(custom, "missing") })).rejects.toThrow("Choose an existing directory");
 	await setLanePreferences({ lanesFolder: custom, branchPrefix: "Agent_ops.1" });
@@ -960,7 +962,7 @@ test("a lanes folder inside the project is refused, whichever path names the pro
 	const linked = join(root, "linked");
 	await symlink(project, linked);
 	for (const path of [project, linked])
-		expect(() => catalog.create(path, undefined, "inside")).toThrow("Choose a lanes folder outside the project checkout");
+		expect(() => catalog.create(path, undefined, "inside")).toThrow("Choose a work lanes folder outside the project checkout");
 });
 
 test("after the branch prefix changes, a new channel avoids both segments of other channels' prefixes", async () => {
@@ -2314,7 +2316,7 @@ for (const kind of ["forked", "relocated", "named", "sandboxed"]) test.skipIf(ki
 			await turn(source.id);
 			const moved = join(place.root, "more space");
 			await rename(place.lanes, moved);
-			await expect(client.request({ op: "fork", channel: source.id })).rejects.toThrow("Reconnect the lanes folder");
+			await expect(client.request({ op: "fork", channel: source.id })).rejects.toThrow("Reconnect the work lanes folder");
 			await symlink(moved, place.lanes);
 		} else if (!isolates) await rm(place.lanes, { recursive: true });
 		if (kind === "forked") await turn(source.id);

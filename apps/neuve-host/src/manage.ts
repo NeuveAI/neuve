@@ -312,7 +312,7 @@ async function settled(record: catalog.Listing): Promise<{ left: catalog.Listing
 		if (error.code !== "ENOENT") throw error;
 		return undefined;
 	})) {
-		return { left: record, offline: `The lanes folder at ${dirname(folder)} is offline. Its worktrees were left untouched.` };
+		return { left: record, offline: `The work lanes folder at ${dirname(folder)} is offline. Its worktrees were left untouched.` };
 	}
 	if (!record.isolated || host.isolates) return { left: record };
 	return { left: await leaveIsolates(record.id) };

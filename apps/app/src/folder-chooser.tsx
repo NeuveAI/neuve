@@ -26,11 +26,11 @@ export function PathInput({ className = "", ...props }: ComponentProps<typeof In
 		<div className={`relative min-w-0 ${className}`}>
 			<Input
 				{...props}
-				className="peer transition-none not-focus:text-transparent forced-colors:not-focus:text-[FieldText]"
+				className="peer transition-none not-focus:text-transparent disabled:text-transparent forced-colors:not-focus:text-[FieldText]"
 			/>
 			<span
 				aria-hidden
-				className="pointer-events-none absolute inset-x-2.25 inset-y-0 flex items-center text-base peer-focus:hidden peer-disabled:opacity-50 md:text-xs/relaxed forced-colors:hidden"
+				className="pointer-events-none absolute inset-x-2.25 inset-y-0 flex items-center text-ui peer-focus:hidden peer-disabled:text-(--nv-ink-2) touch:text-base forced-colors:hidden"
 			>
 				<PathEnd className="flex-1">{String(props.value ?? "")}</PathEnd>
 			</span>
@@ -217,7 +217,7 @@ export function FolderRow({ footer, onSave, reset, ...props }:
 		<TextRow
 			{...props}
 			field={PathInput}
-			className="w-48 *:text-xs @min-[40rem]:w-64"
+			className="w-48 @min-[40rem]:w-64"
 			title={props.saved}
 			footer={(footer || error) && (
 				<>

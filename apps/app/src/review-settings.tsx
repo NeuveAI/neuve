@@ -145,6 +145,7 @@ export function ReviewOptions({ settings, active, offline }: {
 						id={`${id}-label`}
 						label={label}
 						description={<span id={`${id}-about`}>{about}</span>}
+						busy={saving === key && "Saving…"}
 						footer={refused?.key === key && <Problem>{refused.error}</Problem>}
 					>
 						<Switch
@@ -163,7 +164,7 @@ export function ReviewOptions({ settings, active, offline }: {
 				label="Review deadline (minutes)"
 				description={`For new reviews. A whole number from ${MIN_DEADLINE} to ${MAX_DEADLINE}, ${MIN_DEADLINE} by default.`}
 				inputMode="numeric"
-				className="h-7 w-24 text-xs tabular-nums"
+				className="w-24 tabular-nums"
 				saved={options && String(options.deadline)}
 				disabled={locked}
 				onSave={(value) => change({ key: "review.deadline", value: deadlineOf(value) })}

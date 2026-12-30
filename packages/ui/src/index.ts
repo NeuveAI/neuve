@@ -39,7 +39,8 @@ export {
 	QuestionView,
 	type QuestionViewHandle,
 } from "./components/requests/question";
-export { QuestionInput } from "./components/requests/question-input";
+export { DESTRUCTIVE_ACTION } from "./lib/control";
+export { OPTION, QuestionInput } from "./components/requests/question-input";
 export { NOT_ALLOWED_TO_APPROVE, PlanActionsProvider } from "./components/requests/plan";
 export { BuildActionsProvider } from "./components/requests/build";
 export { CanvasBar, type CanvasChangeView, CanvasPointer } from "./components/canvas/canvas";
@@ -87,6 +88,10 @@ export { buttonVariants } from "./lib/button-variants";
 export { Alert, AlertDescription } from "./ui/alert";
 export { Badge } from "./ui/badge";
 export { Button } from "./ui/button";
+export { Checkbox } from "./ui/checkbox";
+export { ChoiceCards } from "./ui/choice-card";
+export { ConfirmDialog } from "./ui/confirm-dialog";
+export { CopyField } from "./ui/copy-field";
 export {
 	ContextMenu,
 	ContextMenuContent,
@@ -122,9 +127,11 @@ export {
 export { Progress } from "./ui/progress";
 export { ResizeGrip, type Resizing } from "./ui/resize-grip";
 export { Segmented } from "./ui/segmented";
+export { Select } from "./ui/select";
 export { Spinner } from "./ui/spinner";
 export { Toaster } from "./ui/toast";
 export { Switch } from "./ui/switch";
+export { Textarea } from "./ui/textarea";
 export { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 
 // Hooks

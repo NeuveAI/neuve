@@ -1,6 +1,6 @@
-import { type ComponentProps, type ComponentType, type ReactNode } from "react";
+import { type ComponentProps, type ComponentType, type KeyboardEvent, type ReactNode } from "react";
 
-import { Button, Input } from "@ace/ui";
+import { Button, DESTRUCTIVE_ACTION, Input } from "@ace/ui";
 import type { CredentialStatus } from "@ace/host/protocol";
 import { useLocalAtom } from "@ace/ui/local-atom";
 
@@ -17,11 +17,16 @@ export function Link({ href, children }: { href: string; children: ReactNode }) 
 	);
 }
 
-export function Page({ children }: { children: ReactNode }) {
-	return <div className="flex flex-col gap-8">{children}</div>;
+/** Keeps Enter from submitting the form around a field or a choice, where that would test or save before the person asks. */
+export function holdEnter(event: KeyboardEvent) {
+	if (event.key === "Enter") event.preventDefault();
 }
 
-/** A titled list of rows separated by hairlines, with an optional control beside the title. */
+export function Page({ children }: { children: ReactNode }) {
+	return <div className="flex flex-col gap-5">{children}</div>;
+}
+
+/** A titled card of rows separated by hairlines, with an optional control beside the title. */
 export function Group({ title, action, children }: {
 	title?: string;
 	action?: ReactNode;
@@ -30,46 +35,65 @@ export function Group({ title, action, children }: {
 	return (
 		<section className="flex flex-col" aria-label={title}>
 			{(title || action) && (
-				<div className="flex min-h-7 items-center justify-between gap-2 pb-1">
-					{title && <h3 className="text-sm font-medium text-foreground">{title}</h3>}
+				<div className="flex min-h-7 items-center justify-between gap-2 pb-1.5">
+					{title && <h3 className="text-xs font-semibold text-(--nv-ink-2)">{title}</h3>}
 					{action && <div className="ml-auto">{action}</div>}
 				</div>
 			)}
-			<div className="flex flex-col divide-y divide-border/60">{children}</div>
+			<div className="flex flex-col divide-y divide-border rounded-lg border border-edge bg-card *:px-3.5 empty:hidden">{children}</div>
 		</section>
 	);
 }
 
 /** Label and at most one line of description on the left, controls on the right. */
-export function Row({ label, description, children, footer, id }: {
+export function Row({ label, description, children, busy, footer, id }: {
 	label: ReactNode;
 	description?: ReactNode;
 	children?: ReactNode;
+	/** What the row does with a change just made, such as "Saving…", beside its controls until that ends. */
+	busy?: string | false;
 	/** Full-width content under the row: inline forms, confirmations, and action results. */
 	footer?: ReactNode;
 	id?: string;
 }) {
 	return (
-		<div className="flex flex-col gap-2 py-3">
-			<div className="flex flex-col gap-2 @md:flex-row @md:items-center @md:justify-between @md:gap-6">
+		<div className="flex flex-col gap-2 py-2.5">
+			<div className="flex flex-col gap-2 @md:min-h-8 @md:flex-row @md:items-center @md:justify-between @md:gap-6">
 				<div className="flex min-w-0 flex-col gap-0.5">
-					<div id={id} className="text-sm text-foreground">{label}</div>
+					<div id={id} className="text-sm font-medium text-foreground">{label}</div>
 					{description && (
-						<div className="text-xs/relaxed break-words text-pretty text-muted-foreground">
+						<div data-slot="value" className="text-xs/relaxed break-words text-pretty text-(--nv-ink-2)">
 							{description}
 						</div>
 					)}
 				</div>
-				{children && <div className="flex shrink-0 flex-wrap items-center gap-2">{children}</div>}
+				{children && (
+					<div className="flex shrink-0 flex-wrap items-center gap-2">
+						{children}
+						{/* Before the controls where they sit at the right end, so that they stay where they were pressed. */}
+						{busy && <div className="@md:order-first"><Status>{busy}</Status></div>}
+					</div>
+				)}
 			</div>
 			{footer}
 		</div>
 	);
 }
 
+/** A field under its visible label, with what else to know about it below. */
+export function Labeled({ label, hint, children, id }: { label: string; hint?: ReactNode; children: ReactNode; id: string }) {
+	return (
+		<div className="flex min-w-0 flex-col gap-1.5">
+			<label htmlFor={id} className="text-xs font-medium text-foreground">{label}</label>
+			{children}
+			{hint && <p className="text-xs/relaxed text-(--nv-ink-2)">{hint}</p>}
+		</div>
+	);
+}
+
 /** A read-only value in a row's control slot. */
 export function Value({ children }: { children: ReactNode }) {
-	return <span role="status" className="text-xs text-muted-foreground">{children}</span>;
+	return <span role="status" data-slot="value" className="text-xs text-(--nv-ink-2)">{children}</span>;
 }
 
 /** A text setting saved explicitly; Save appears once the draft differs from the saved value. */
@@ -114,7 +138,7 @@ export function TextRow({ label, description, saved, onSave, field: Field = Inpu
 			<Field
 				spellCheck={false}
 				aria-label={label}
-				className="h-7 w-64 text-xs"
+				className="w-64"
 				value={value}
 				disabled={locked}
 				onChange={(event) => setDraft(event.target.value)}
@@ -126,7 +150,7 @@ export function TextRow({ label, description, saved, onSave, field: Field = Inpu
 				}}
 				{...props}
 			/>
-			{dirty && <Button type="submit" disabled={locked}>Save</Button>}
+			{dirty && <Button type="submit" disabled={locked}>{action.busy ? "Saving…" : "Save"}</Button>}
 		</form>
 	);
 
@@ -134,6 +158,7 @@ export function TextRow({ label, description, saved, onSave, field: Field = Inpu
 		<Row
 			label={label}
 			description={description}
+			busy={action.busy && !dirty && "Saving…"}
 			footer={(footer || action.error) && (
 				<>
 					{footer}
@@ -176,11 +201,11 @@ export function KeyRow({ id, label, subject, status, disabled, onSave, onRemove,
 	const [value, setValue] = useLocalAtom(() => "");
 	const [editing, setEditing] = useLocalAtom(() => false);
 	const [confirm, setConfirm] = useLocalAtom(() => false);
-	const [action, setAction] = useLocalAtom<{ busy?: boolean; error?: string; message?: string }>(() => ({}));
-	const locked = disabled || action.busy;
+	const [action, setAction] = useLocalAtom<{ busy?: string; error?: string; message?: string }>(() => ({}));
+	const locked = disabled || !!action.busy;
 
 	async function run(op: "save" | "check" | "remove") {
-		setAction({ busy: true });
+		setAction({ busy: op === "remove" ? "Removing…" : onCheck ? "Checking…" : "Saving…" });
 		try {
 			await (op === "save" ? onSave(value) : op === "check" ? onCheck!() : onRemove());
 			if (op === "save") {
@@ -237,20 +262,20 @@ export function KeyRow({ id, label, subject, status, disabled, onSave, onRemove,
 									setValue("");
 								}}
 							/>
-							<div className="flex shrink-0 gap-2">
-								<Button type="submit" disabled={locked || !value.trim()}>
-									{onCheck ? "Check and save" : "Save"}
-								</Button>
+							<div className="flex shrink-0 justify-end gap-2">
 								<Button
 									type="button"
 									variant="ghost"
-									disabled={action.busy}
+									disabled={!!action.busy}
 									onClick={() => {
 										setEditing(false);
 										setValue("");
 									}}
 								>
 									Cancel
+								</Button>
+								<Button type="submit" disabled={locked || !value.trim()}>
+									{onCheck ? "Check and save" : "Save"}
 								</Button>
 							</div>
 						</form>
@@ -267,7 +292,7 @@ export function KeyRow({ id, label, subject, status, disabled, onSave, onRemove,
 					)}
 					{status.waiting && <Status>{status.waiting}…</Status>}
 					{status.error && <Problem>{status.error}</Problem>}
-					{action.busy && onCheck && <Status>Checking…</Status>}
+					{action.busy && <Status>{action.busy}</Status>}
 					{action.error && <Problem>{action.error}</Problem>}
 					{action.message && <Status>{action.message}</Status>}
 				</>
@@ -314,17 +339,6 @@ export function KeyRow({ id, label, subject, status, disabled, onSave, onRemove,
 	);
 }
 
-export function Select({ className, ...props }: ComponentProps<"select">) {
-	return (
-		<select
-			className={`h-7 touch:h-touch max-w-full min-w-28 rounded-md border border-input bg-background px-2 text-xs text-foreground transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
-				className || ""
-			}`}
-			{...props}
-		/>
-	);
-}
-
 /** An inline confirmation for a destructive action, shown in a row's footer. */
 export function Confirm({ children, action, busy, onConfirm, onCancel }: {
 	children: ReactNode;
@@ -334,18 +348,18 @@ export function Confirm({ children, action, busy, onConfirm, onCancel }: {
 	onCancel: () => void;
 }) {
 	return (
-		<div className="flex flex-col gap-2 rounded-md bg-muted/50 p-3 text-xs @md:flex-row @md:items-center @md:justify-between">
+		<div className="flex flex-col gap-2 rounded-md border bg-muted/50 p-3 text-ui @md:flex-row @md:items-center @md:justify-between">
 			<p>{children}</p>
-			<div className="flex shrink-0 gap-2">
-				<Button variant="destructive" disabled={busy} onClick={onConfirm}>{action}</Button>
+			<div className="flex shrink-0 flex-wrap justify-end gap-2">
 				<Button variant="ghost" disabled={busy} onClick={onCancel}>Cancel</Button>
+				<Button className={DESTRUCTIVE_ACTION} disabled={busy} onClick={onConfirm}>{action}</Button>
 			</div>
 		</div>
 	);
 }
 
 export function Status({ children }: { children: ReactNode }) {
-	return <p role="status" className="text-xs/relaxed text-muted-foreground">{children}</p>;
+	return <p role="status" className="text-xs/relaxed text-(--nv-ink-2)">{children}</p>;
 }
 
 export function Problem({ children }: { children: ReactNode }) {

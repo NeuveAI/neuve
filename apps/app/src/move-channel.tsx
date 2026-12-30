@@ -1,13 +1,4 @@
-import {
-	Button,
-	Dialog,
-	DialogContent,
-	DialogDescription,
-	DialogFooter,
-	DialogHeader,
-	DialogTitle,
-	type MoveTarget,
-} from "@ace/ui";
+import { ConfirmDialog, type MoveTarget } from "@ace/ui";
 
 const OUTCOMES = {
 	local: "The channel runs on this host again. It keeps its chats, messages, and lanes.",
@@ -28,23 +19,12 @@ type Props = {
 /** A move changes where a channel runs and closes it until the move finishes, so it asks first. */
 export function MoveChannel({ name, place, label, onMove, onCancel }: Props) {
 	return (
-		<Dialog open onOpenChange={next => next || onCancel()}>
-			<DialogContent className="gap-3 sm:max-w-80" showCloseButton={false}>
-				<DialogHeader>
-					<DialogTitle className="break-all">Move #{name} to {label}?</DialogTitle>
-					<DialogDescription>
-						{OUTCOMES[place]} Nobody can open it while it moves.
-					</DialogDescription>
-				</DialogHeader>
-				<DialogFooter>
-					<Button type="button" variant="outline" onClick={onCancel}>
-						Cancel
-					</Button>
-					<Button type="button" onClick={onMove}>
-						Move channel
-					</Button>
-				</DialogFooter>
-			</DialogContent>
-		</Dialog>
+		<ConfirmDialog
+			title={`Move #${name} to ${label}?`}
+			description={`${OUTCOMES[place]} Nobody can open it while it moves.`}
+			action="Move channel"
+			onConfirm={onMove}
+			onCancel={onCancel}
+		/>
 	);
 }

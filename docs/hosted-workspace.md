@@ -11,7 +11,7 @@ On a shared browser, sign out before handing it over. Ace clears local message d
 ## Invite a teammate
 
 1. **Admit the person.** In the hosted workspace, the team owner opens the account menu and chooses **Invite teammate**. Enter the GitHub username, choose **Find**, check the profile and confirm **Add** for that username. For an operator-managed team, ask the operator to add the account.
-2. **Send the link.** Choose **Copy link** in the invite dialog or **Copy channel link** in the channel header. Send it to the teammate on the team's network. A link grants no access. Membership covers the project and all its hosted channels.
+2. **Send the link.** Use the copy button beside **Team link** in the invite dialog, or **Copy channel link** in the channel header. Send it to the teammate on the team's network. A link grants no access. Membership covers the project and all its hosted channels.
 3. **Allow agent work if needed.** The channel creator controls **Agent access**. With it off, teammates can still read and chat. Turning it off leaves active turns running and can [start a plan the channel owner approved](#start-an-approved-plan).
 
 **Remove from team** closes the person's sessions and blocks sign-in. Work already running continues. The [access flow](../architecture/state-flows/ace/hosted-workspace.md#sign-in-and-membership) shows which changes require a fresh session.

@@ -1,7 +1,7 @@
 import { atom, useAtom } from "jotai";
 import { useEffect, useId, useMemo, useSyncExternalStore } from "react";
 
-import { Button, Dialog, DialogContent, Input, Spinner, Tooltip, TooltipContent, TooltipTrigger } from "@ace/ui";
+import { Button, ChoiceCards, CopyField, Dialog, DialogContent, Input, Segmented, Spinner, Tooltip, TooltipContent, TooltipTrigger } from "@ace/ui";
 import { IconCheck, IconDatabase, IconLaptop, IconX } from "@ace/ui/icons";
 import type { Diagnostics, Member, ProviderId, Settings } from "@ace/host/protocol";
 import { useLocalAtom } from "@ace/ui/local-atom";
@@ -10,8 +10,8 @@ import { here } from "./desktop";
 import { ChooseFolder } from "./folder-chooser";
 import { host } from "./host";
 import { hosted } from "./hosted";
-import { Link, Row } from "./settings-layout";
-import { Checks, Choice, Copyable, Footer, Header, OpenTeamLink, Pill } from "./team-setup";
+import { holdEnter, Link, Row } from "./settings-layout";
+import { Checks, Footer, Header, OpenTeamLink, Pill } from "./team-setup";
 
 const DOWNLOAD = "https://ace.githubnext.com";
 const TAILSCALE_USERS = "https://login.tailscale.com/admin/users";
@@ -96,19 +96,20 @@ function name(member: Member): string {
 	return member.github || member.login.split("@")[0]!;
 }
 
-export function People({ roster, status }: {
+export function People({ roster, status, className = "rounded-lg border bg-card" }: {
 	roster: Member[] | undefined;
+	className?: string;
 	status?: (member: Member) => string;
 }) {
 	if (!roster) return <p className="text-xs text-muted-foreground">Looking for your team…</p>;
 	return (
-		<ul className="flex flex-col divide-y divide-border/60 rounded-lg border bg-card">
+		<ul className={`flex flex-col divide-y divide-border ${className}`}>
 			{roster.map(member => (
 				<li key={member.host} className="flex items-center gap-3 px-3.5 py-2.5">
 					<Person member={member} />
 					<div className="flex min-w-0 flex-1 flex-col">
 						<span className="truncate text-sm font-medium">{name(member)}</span>
-						<span className="truncate text-xs text-muted-foreground">{member.host}</span>
+						<span className="text-xs wrap-anywhere text-muted-foreground">{member.host}</span>
 					</div>
 					<span className="text-xs text-muted-foreground">
 						{status?.(member) || (member.self ? "This Mac" : member.online ? "Online" : "Offline")}
@@ -119,9 +120,9 @@ export function People({ roster, status }: {
 	);
 }
 
-const PROVIDERS: { id: ProviderId; label: string; placeholder: string }[] = [
-	{ id: "anthropic", label: "Anthropic", placeholder: "sk-ant-…" },
-	{ id: "openai", label: "OpenAI", placeholder: "sk-…" },
+const PROVIDERS: { value: ProviderId; label: string; placeholder: string }[] = [
+	{ value: "anthropic", label: "Anthropic", placeholder: "sk-ant-…" },
+	{ value: "openai", label: "OpenAI", placeholder: "sk-…" },
 ];
 
 /**
@@ -161,7 +162,7 @@ export function Welcome({ github, onClose }: { github?: string; onClose: () => v
 		}
 	}
 
-	const label = (id: ProviderId) => PROVIDERS.find(entry => entry.id === id)!.label;
+	const label = (id: ProviderId) => PROVIDERS.find(({ value }) => value === id)!.label;
 	return (
 		<Dialog open onOpenChange={next => next || onClose()}>
 			<DialogContent className="gap-4 sm:max-w-[34rem]">
@@ -188,21 +189,13 @@ export function Welcome({ github, onClose }: { github?: string; onClose: () => v
 									Channels here use your own model key. You can add it later in Settings.
 								</p>
 							</div>
-							<div className="flex gap-1.5">
-								{PROVIDERS.map(({ id, label }) => (
-									<Button
-										key={id}
-										type="button"
-										size="sm"
-										variant="outline"
-										aria-pressed={provider === id}
-										className={`border ${provider === id ? "border-primary text-primary" : ""}`}
-										onClick={() => setProvider(id)}
-									>
-										{label}
-									</Button>
-								))}
-							</div>
+							<Segmented
+								aria-label="Provider"
+								value={provider}
+								options={PROVIDERS}
+								onKeyDownCapture={holdEnter}
+								onValueChange={setProvider}
+							/>
 							<div className="flex gap-2">
 								<Input
 									type="password"
@@ -212,7 +205,7 @@ export function Welcome({ github, onClose }: { github?: string; onClose: () => v
 									className="font-mono text-xs"
 									placeholder={saving.saved
 										? `${label(saving.saved)} key saved. Paste another to replace it`
-										: PROVIDERS.find(entry => entry.id === provider)!.placeholder}
+										: PROVIDERS.find(({ value }) => value === provider)!.placeholder}
 									value={value}
 									disabled={saving.busy}
 									onChange={(event) => setValue(event.target.value)}
@@ -467,28 +460,22 @@ export function CreateDirectory({ onAdd, onClose }: { onAdd: () => void; onClose
 							title="Create your team's directory"
 							description="It lists every channel, shares projects, and shows who's around. It runs on your tailnet, so only your team can reach it."
 						/>
-						<div role="radiogroup" className="flex flex-col gap-2">
-							<Choice
-								selected={where === "here"}
-								onSelect={() => setWhere("here")}
-								title="This Mac"
-							>
-								Nothing to deploy. Pauses while this Mac is offline.
-							</Choice>
-							<Choice
-								selected={where === "machine"}
-								onSelect={() => setWhere("machine")}
-								title={
-									<>
-										A machine that stays on <Pill recommended>Best for teams</Pill>
-									</>
-								}
-							>
-								A Mac mini or server on your tailnet that runs Neuve.
-							</Choice>
-						</div>
+						<ChoiceCards
+							label="Create your team's directory"
+							labelHidden
+							value={where}
+							onValueChange={setWhere}
+							choices={[
+								{ value: "here", title: "This Mac", detail: "Nothing to deploy. Pauses while this Mac is offline." },
+								{
+									value: "machine",
+									title: <>A machine that stays on <Pill recommended>Best for teams</Pill></>,
+									detail: "A Mac mini or server on your tailnet that runs Neuve.",
+								},
+							]}
+						/>
 						{where === "here" && !placed && (
-							<div className="@container px-3.5">
+							<div className="@container rounded-lg border bg-card px-3.5">
 								<Row label="Storage folder" description={folder ?? "Default"}>
 									<ChooseFolder
 										title="Storage folder"
@@ -533,7 +520,7 @@ export function CreateDirectory({ onAdd, onClose }: { onAdd: () => void; onClose
 								<div>
 									Install Ace on that machine and sign it in to your tailnet
 									<div className="mt-2">
-										<Copyable value={DOWNLOAD} />
+										<CopyField value={DOWNLOAD} />
 									</div>
 								</div>
 							</li>
@@ -554,7 +541,7 @@ export function CreateDirectory({ onAdd, onClose }: { onAdd: () => void; onClose
 							title="Your team's directory is running"
 							description="Teammates' Macs find it on the tailnet. There's nothing to send."
 						/>
-						<Copyable value={url} />
+						<CopyField value={url} />
 						<People
 							roster={roster}
 							status={(member) =>
@@ -588,7 +575,7 @@ export function AddTeammate({ onClose }: { onClose: () => void }) {
 						<div>
 							Send them the download
 							<div className="mt-2">
-								<Copyable value={DOWNLOAD} />
+								<CopyField value={DOWNLOAD} />
 							</div>
 						</div>
 					</li>

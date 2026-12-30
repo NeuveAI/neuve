@@ -189,8 +189,8 @@ export async function inCheckout(path: string) {
 }
 
 export async function checkLanesFolder(path: string) {
-	if (!separateDirectories(path, host.home)) throw new Error("Choose a lanes folder separate from the host's state folder");
-	if (await inCheckout(path)) throw new Error("Choose a lanes folder outside Git checkouts");
+	if (!separateDirectories(path, host.home)) throw new Error("Choose a work lanes folder separate from the host's state folder");
+	if (await inCheckout(path)) throw new Error("Choose a work lanes folder outside Git checkouts");
 }
 
 /** A moved root must satisfy the same placement rules as a newly selected folder. */

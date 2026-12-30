@@ -3,12 +3,15 @@ import { useEffect, useMemo } from "react";
 
 import {
 	Button,
+	Checkbox,
+	ConfirmDialog,
 	Dialog,
 	DialogContent,
 	DialogDescription,
 	DialogFooter,
 	DialogHeader,
 	DialogTitle,
+	OPTION,
 	Switch,
 } from "@ace/ui";
 import type {
@@ -300,7 +303,7 @@ export function StorageSettings({ settings, active, offline }: {
 			action={operator && <Manage stores={stores} state={state} offline={offline} />}
 		>
 			<FolderRow
-				label="Lanes folder"
+				label="Work lanes folder"
 				description="Where new channels keep their worktrees. Existing ones stay where they are."
 				placeholder="Default"
 				saved={settings?.lanesFolder}
@@ -315,6 +318,7 @@ export function StorageSettings({ settings, active, offline }: {
 						id="sandboxes-label"
 						label="Run agents in sandboxes"
 						description={storage && effect(storage)}
+						busy={toggled.at === "saving" && "Saving…"}
 						footer={toggled.at === "refused" && <Problem>{toggled.error}</Problem>}
 					>
 						<Switch
@@ -346,7 +350,7 @@ export function StorageSettings({ settings, active, offline }: {
 						description="Worktrees don't count. Once it is full, no new or stopped sandbox starts. Running ones continue."
 						placeholder="No limit"
 						inputMode="decimal"
-						className="h-7 w-24 text-xs tabular-nums"
+						className="w-24 tabular-nums"
 						saved={storage && (budget === null ? "" : String(Number((budget / GIB).toPrecision(6))))}
 						disabled={offline}
 						onSave={async (value) => configure({ budgetBytes: budgetOf(value) })}
@@ -545,7 +549,7 @@ function Manage({ stores, state, offline }: {
 											))}
 											{placed.length > 0 && (
 												<details className="py-1 pr-2 pl-6 text-xs text-muted-foreground">
-													<summary className="cursor-pointer rounded-sm select-none">
+													<summary className="cursor-pointer rounded-sm select-none touch:py-3.5">
 														Paths
 													</summary>
 													<ul className="mt-1.5 flex flex-col gap-1 wrap-anywhere">
@@ -607,22 +611,16 @@ function Manage({ stores, state, offline }: {
 						</Button>
 					</DialogFooter>
 					{/* Inside the list's dialog, so Escape closes only the question. */}
-					<Dialog open={view.at === "confirming"} onOpenChange={(open) => open || dismiss()}>
-						<DialogContent className="gap-3 sm:max-w-80" showCloseButton={false}>
-							<DialogHeader>
-								<DialogTitle>Purge {summary}?</DialogTitle>
-								<DialogDescription className="flex flex-col gap-2 text-foreground">
-									{cleaning.map(({ words }) => <span key={words.title}>{words.purge}</span>)}
-								</DialogDescription>
-							</DialogHeader>
-							<DialogFooter>
-								<Button variant="outline" onClick={dismiss}>Cancel</Button>
-								<Button variant="destructive" disabled={locked} onClick={() => void clean("purge")}>
-									Purge {summary}
-								</Button>
-							</DialogFooter>
-						</DialogContent>
-					</Dialog>
+					<ConfirmDialog
+						open={view.at === "confirming"}
+						title={`Purge ${summary}?`}
+						description={cleaning.map(({ words }) => <span key={words.title} className="block not-first:mt-2">{words.purge}</span>)}
+						action={`Purge ${summary}`}
+						variant="destructive"
+						disabled={locked}
+						onConfirm={() => clean("purge")}
+						onCancel={dismiss}
+					/>
 				</DialogContent>
 			</Dialog>
 		</>
@@ -647,13 +645,10 @@ function Pick({ label, state, about, detail, strong, checked, partly, disabled, 
 }) {
 	return (
 		<label
-			className={`flex items-start gap-2 rounded-md px-2 py-1 text-xs hover:bg-foreground/5 ${
-				strong ? "font-medium" : "pl-6"
-			}`}
+			className={`${OPTION} text-xs ${strong ? "font-medium" : "ml-4"}`}
 		>
-			<input
-				type="checkbox"
-				className="mt-0.5 size-3.5 shrink-0 accent-foreground"
+			<Checkbox
+				className="mt-px"
 				ref={(input) => {
 					if (input) input.indeterminate = !!partly;
 				}}
