@@ -192,6 +192,7 @@ jobs:
             const plan = await ciPlan(process.cwd());
             const [group, shard] = process.env.NEUVE_CI_GROUP.split("-");
             const parts = plan.filter(({ id }) => {
+              if (id === "test-browser-ace-app") return false; // Ace browser tests run locally.
               if (id.startsWith("test-browser-")) return group === "browser";
               if (id === "test-ace-host") return group === "host";
               if (id === "test-neuve-cli") return group === "cli";
