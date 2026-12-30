@@ -830,7 +830,7 @@ export type Request =
 	/** Fetch the lane's remote base so `Changes.behind` counts what landed since; no-op otherwise. */
 	| { op: "fetch"; chat?: ChatId }
 	/** One listed file's unified diff; without `state`, its worktree against the base. */
-	| { op: "patch"; chat?: ChatId; file: string; state?: Change["state"] }
+	| { op: "patch"; chat?: ChatId; file: string; state?: Change["state"]; whole?: true }
 	/** Answer one open approval request by its runtime `requestId`. The host stamps the verified author. */
 	| { op: "approval-answer"; chat?: ChatId; author: string; requestId: string; decision: ApprovalDecision }
 	| { op: "tool-image"; chat: ChatId; call: string; index: number }
