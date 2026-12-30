@@ -243,6 +243,8 @@ export function Composer(
 		const text = doc ? serialize(doc) : "";
 		if (hasAgentMention(text)) composer.current?.set(withoutAgentMentions(text));
 	}, [blocked]);
+	// An edit hides this box and takes the keyboard, which has nowhere else to go when the edit closes.
+	useEffect(() => canAttach === false ? () => composer.current?.regain() : undefined, [canAttach]);
 	// Each withdrawn message returns once, ahead of whatever the user has typed since.
 	const restored = useRef(new Set<number>());
 	useEffect(() => {

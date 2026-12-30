@@ -25,6 +25,7 @@ import { useHistory } from "../../hooks/use-history";
 import { useLocalAtom } from "../../hooks/use-local-atom";
 import { useMic } from "../../hooks/use-mic";
 import { lookupCustomEmoji } from "../../lib/emoji";
+import { touchScreen } from "../../lib/control-height";
 import { parse } from "../../lib/markdown";
 import { cn, isUrl } from "../../lib/utils";
 import { Button } from "../../ui/button";
@@ -32,7 +33,7 @@ import { CHEVRON, ChoiceItem, ChoiceMenu } from "../../ui/dropdown-menu";
 import { type Emoji, EmojiPicker } from "../../ui/emoji-picker";
 import { Field, FieldLabel } from "../../ui/field";
 import { Input } from "../../ui/input";
-import { Popover, PopoverContent } from "../../ui/popover";
+import { Popover, PopoverContent, PopoverTitle } from "../../ui/popover";
 import { Spinner } from "../../ui/spinner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../../ui/tooltip";
 import { Waveform } from "../../ui/waveform";
@@ -127,6 +128,8 @@ type SendPayload = {
 /** Imperative handle exposed via `ref`. */
 type ChatComposerHandle = {
 	focus: () => void;
+	/** Give the text the keyboard that nothing on the page has, without opening a phone's. */
+	regain: () => void;
 	/** Read the current document without changing the editor or its saved draft. */
 	get: () => ProseMirrorNode | undefined;
 	/**
@@ -592,6 +595,7 @@ function useComposer({
 	let view = useRef<EditorView | null>(null);
 	let picker = useMemo(createFileInputController, []);
 	let selection = useRef<{ from: number; to: number } | null>(null);
+	let submit = useRef<HTMLButtonElement>(null);
 
 	let inputs = {
 		modes,
@@ -704,6 +708,7 @@ function useComposer({
 
 	useImperativeHandle(ref, () => ({
 		focus: () => view.current?.focus(),
+		regain,
 		get: () => view.current?.state.doc,
 		accepted: draft.accepted,
 		set: (text: string) => {
@@ -792,6 +797,10 @@ function useComposer({
 	function focusText() {
 		view.current?.focus();
 		return view.current?.dom;
+	}
+
+	function regain() {
+		if (document.activeElement === document.body && !touchScreen()?.matches) focusText();
 	}
 
 	/** Readies the text for a popup, which gives the keyboard back to what had it: the text, unless a key pressed the button. */
@@ -1053,6 +1062,8 @@ function useComposer({
 		view,
 		draft,
 		focusText,
+		regain,
+		submit,
 		change,
 		keydown,
 		update,
@@ -1173,6 +1184,7 @@ function ComposerMode({ state }: { state: ComposerState }) {
 			finalFocus={focusText}
 			trigger={
 				<ToolbarButton
+					aria-label={current && `Mode: ${current.name}`}
 					disabled={editing}
 					focusableWhenDisabled={false}
 					render={<Button variant="ghost" className="text-muted-foreground" />}
@@ -1273,6 +1285,7 @@ function ComposerOptions({ state }: { state: ComposerState }) {
 		mic,
 		voice,
 		record,
+		submit,
 	} = state;
 	return (
 		<Toolbar
@@ -1300,6 +1313,7 @@ function ComposerOptions({ state }: { state: ComposerState }) {
 								<TooltipTrigger
 									render={
 										<ToolbarButton
+											ref={leaving(() => submit.current?.focus())}
 											aria-label="Record"
 											onClick={record}
 											render={
@@ -1344,6 +1358,14 @@ function ComposerOptions({ state }: { state: ComposerState }) {
 	);
 }
 
+/** A ref for a button that goes while the box stays: the keyboard it had goes `on` instead of to the page. */
+function leaving(on: () => void) {
+	return (button: HTMLButtonElement | null) => () => {
+		let had = document.activeElement === button;
+		queueMicrotask(() => had && !button?.isConnected && on());
+	};
+}
+
 /** One of the round buttons at the end of the footer, named by its tooltip's words. */
 function RoundButton({ label, className, ...props }: ComponentProps<typeof Button> & { label: string }) {
 	return (
@@ -1364,7 +1386,7 @@ const SUBMIT_ICONS = {
 };
 
 function ComposerSubmit({ state }: { state: ComposerState }) {
-	let { mic, voice, busy, editing, recording, submitBusy, submitLabel, planning, record, setRecording, send, sendable, canSend } = state;
+	let { mic, voice, busy, editing, recording, submitBusy, submitLabel, planning, record, setRecording, send, sendable, canSend, submit } = state;
 	let { mode, label } = submitState({
 		busy: submitBusy,
 		busyLabel: submitLabel,
@@ -1376,8 +1398,9 @@ function ComposerSubmit({ state }: { state: ComposerState }) {
 	let Icon = SUBMIT_ICONS[mode];
 	return (
 		<RoundButton
+			ref={submit}
 			label={label}
-			disabled={mode === "loading" || (!sendable && (!mic || busy || !canSend))}
+			disabled={mode !== "stop" && (mode === "loading" || (!sendable && (!mic || busy || !canSend)))}
 			className={mode === "stop" ? "bg-destructive text-destructive-foreground hover:bg-destructive" : undefined}
 			onClick={mode === "mic" ? record : mode === "stop" ? () => setRecording(false) : send}
 		>
@@ -1387,13 +1410,13 @@ function ComposerSubmit({ state }: { state: ComposerState }) {
 }
 
 function ComposerButtons({ state }: { state: ComposerState }) {
-	let { stop, onStop, editing, cancel, accessory } = state;
+	let { stop, onStop, editing, cancel, accessory, regain } = state;
 	return (
 		<div className="ml-auto flex items-center gap-0.5">
 			{accessory}
 			{editing
 				? <RoundButton label="Cancel edit" variant="outline" onClick={cancel}><IconXMicro className="size-4" /></RoundButton>
-				: stop && <RoundButton label="Stop response" variant="outline" onClick={onStop}><IconStopFilledMicro className="size-3.5" /></RoundButton>}
+				: stop && <RoundButton ref={leaving(regain)} label="Stop response" variant="outline" onClick={onStop}><IconStopFilledMicro className="size-3.5" /></RoundButton>}
 			<ComposerSubmit state={state} />
 		</div>
 	);
@@ -1416,6 +1439,7 @@ function ComposerLink({ state }: { state: ComposerState }) {
 				className="w-78 max-w-[calc(100vw-2rem)] p-3"
 				initialFocus="[name=href]"
 			>
+				<PopoverTitle className="sr-only">Link</PopoverTitle>
 				<form
 					className="flex flex-col gap-2.5"
 					onSubmit={(event) => {
@@ -1470,6 +1494,7 @@ function ComposerEmoji({ state }: { state: ComposerState }) {
 				className="flex max-h-(--available-height) flex-col overflow-hidden p-0"
 				initialFocus="none"
 			>
+				<PopoverTitle className="sr-only">Emoji</PopoverTitle>
 				<EmojiPicker onSelect={insertEmoji} />
 			</PopoverContent>
 		</Popover>

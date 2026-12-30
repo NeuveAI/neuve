@@ -514,6 +514,7 @@ describeAce("Ace's layers", (use, ace) => {
 		for (const leave of [() => page.key("Escape"), () => page.press("button", "Cancel")]) {
 			await page.tab.evaluate("document.activeElement.blur()");
 			await open();
+			await page.find("dialog", "Link");
 			expect(await page.all("button", "Remove")).toHaveLength(0);
 			await leave();
 			await page.focuses("textbox", "Message");
@@ -547,6 +548,7 @@ describeAce("Ace's layers", (use, ace) => {
 		for (const close of ["Escape", "Emoji"]) {
 			await page.tab.evaluate("document.activeElement.blur()");
 			await page.press("button", "Emoji");
+			await page.find("dialog", "Emoji");
 			await page.find("button", "Dark skin tone");
 			await page.rest();
 			if (close === "Emoji") await page.press("button", "Emoji");
@@ -836,7 +838,7 @@ describeAce("Ace's layers", (use, ace) => {
 	test("the mode menu checks the chosen mode, and a choice there or of the same model closes the list and gives the keyboard to the text where its caret was", use(async (page) => {
 		const checked = () => page.tab.evaluate<string[]>(`[...document.querySelectorAll("[role=menuitemradio][aria-checked=true]")].map((each) => each.textContent)`);
 		const choose = async (now: string, next: string, keys: ("ArrowUp" | "ArrowDown")[]) => {
-			await page.focus("button", now);
+			await page.focus("button", `Mode: ${now}`);
 			await page.key("Space");
 			await page.find("menuitemradio", now);
 			expect(await checked()).toEqual([now]);
@@ -846,7 +848,7 @@ describeAce("Ace's layers", (use, ace) => {
 			await page.key("Enter");
 			await page.gone("menuitemradio", next);
 			await page.focuses("textbox", "Message");
-			await page.find("button", next);
+			await page.find("button", `Mode: ${next}`);
 		};
 		await page.press("textbox", "Message");
 		await page.type("ac");
@@ -862,6 +864,23 @@ describeAce("Ace's layers", (use, ace) => {
 		await page.press("option", "coder");
 		await page.gone("listbox");
 		await page.focuses("textbox", "Message");
+		// Sent while the list still closes, the message would run on the model that was there before. Nothing the page asks here reaches the host.
+		await page.tab.evaluate(`(() => {
+			const { send } = WebSocket.prototype;
+			globalThis.asked = [];
+			WebSocket.prototype.send = function (data) {
+				const { request } = JSON.parse(data);
+				if (request?.op === "select" || request?.op === "ask") asked.push(request.op);
+				else send.call(this, data);
+			};
+		})()`);
+		await page.press("combobox", "Model: coder");
+		await page.focuses("combobox", "Search models");
+		await page.type("automatic");
+		await page.rest();
+		for (const _ of ["the model", "the message"]) await page.key("Enter");
+		await page.gone("listbox");
+		expect(await page.tab.evaluate<string[]>("asked")).toEqual(["select"]);
 		await page.key("End");
 		for (const _ of "abc") await page.key("Backspace");
 	}));
@@ -871,7 +890,7 @@ describeAce("Ace's layers", (use, ace) => {
 		await twoComposers(page);
 		const move = (to: string) => page.tab.evaluate(`void dispatchEvent(new Event("${to}"))`);
 		await move("Plan");
-		await page.press("button", "Plan");
+		await page.press("button", "Mode: Plan");
 		await page.find("menuitemradio", "Plan");
 		await page.rest();
 		await move("Chat");

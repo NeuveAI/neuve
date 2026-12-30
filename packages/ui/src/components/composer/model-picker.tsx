@@ -118,7 +118,8 @@ function ModelMenu(
 ) {
 	let search = useRef<HTMLInputElement | null>(null);
 	let menu = useMemo(() => createSelectController<string>(), []);
-	// A pick applies once the menu has closed, so the trigger's label doesn't change under the closing menu.
+	// A pick applies once the menu has closed, which would follow a trigger that the change moves. Where
+	// `finalFocus` takes the keyboard it applies just before that, so no Enter there overtakes it.
 	let picked = useRef<string | undefined>(undefined);
 	let tapped = useRef(false);
 	let chose = useRef(false);
@@ -167,7 +168,11 @@ function ModelMenu(
 				container={menuLayer()}
 				// A tap focuses the menu, so no on-screen keyboard appears. Left to its default, a tapped menu doesn't scroll to the selected model.
 				initialFocus={() => tapped.current ? null : search.current}
-				finalFocus={() => chose.current ? finalFocus?.() : null}
+				finalFocus={() => {
+					if (!chose.current) return null;
+					if (finalFocus) commit();
+					return finalFocus?.();
+				}}
 				align="start"
 				alignOffset={2}
 				sideOffset={6}

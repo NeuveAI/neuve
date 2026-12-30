@@ -121,6 +121,7 @@ export function RequestCard(
 ) {
 	return (
 		<section
+			data-slot="request-card"
 			{...props}
 			className={cn("rounded-xl border border-edge bg-card text-ui", counted && "overflow-hidden", className)}
 			style={counted ? { ...COUNTED, inlineSize: counted.width, blockSize: counted.height, ...style } : style}

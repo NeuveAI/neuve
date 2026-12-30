@@ -660,7 +660,11 @@ export const Conversation = memo(function Conversation(
 					onCancel={() => setDeleting(undefined)}
 				/>
 			)}
-			<div className="utils:max-width relative z-20 grid min-h-0 grid-cols-1 grid-rows-[minmax(0,max-content)_auto_auto_1fr_auto] px-3 pb-3">
+			{/*
+			 * The message box keeps its height before what stands above it, except while a person answers a card there.
+			 * `:active` too, as a press on a button in WebKit takes the keyboard off the card and gives it to nothing.
+			 */}
+			<div className="utils:max-width relative z-20 grid min-h-0 grid-cols-1 grid-rows-[minmax(0,max-content)_auto_auto_1fr_auto] px-3 pb-3 has-[[data-slot=request-card]_:is(:focus,:active)]:grid-rows-[minmax(--spacing(30),max-content)_auto_auto_1fr_auto]">
 				{typing.length > 0 && (
 					<ChatStatus data-typing className="absolute inset-x-5 bottom-full" typing={typing} disclaimer="" />
 				)}

@@ -463,6 +463,9 @@ describeAce("Ace's buttons", (use, ace) => {
 		expect(await page.missed(footer)).toEqual([]);
 		await page.tap(await page.find("button", "Cancel edit"));
 		await page.gone("button", "Cancel edit");
+		await page.rest();
+		// The text would open a phone's keyboard.
+		expect(await page.tab.evaluate<string>("document.activeElement.tagName")).toBe("BODY");
 		// A queued message above a long draft, over a phone's keyboard.
 		ace().play([]);
 		await page.tap(await page.find("button", "Send"));

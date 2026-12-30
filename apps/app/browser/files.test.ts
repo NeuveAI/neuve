@@ -119,6 +119,7 @@ describeAce("Files in the message box", (use, ace) => {
 		await drop(page, 700, 200, ["notes", "note.txt"]);
 		await page.press("button", "Cancel edit");
 		await page.gone("button", "Cancel edit");
+		await page.focuses("textbox", "Message");
 		expect(await held(page, "body")).toEqual([0]);
 	}));
 

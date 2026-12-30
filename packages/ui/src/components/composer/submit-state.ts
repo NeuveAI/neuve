@@ -9,10 +9,10 @@ export function submitState(
 		recording: boolean;
 	},
 ) {
-	let mode: "loading" | "stop" | "edit" | "mic" | "plan" | "send" = busy
-		? "loading"
-		: recording
+	let mode: "loading" | "stop" | "edit" | "mic" | "plan" | "send" = recording
 		? "stop"
+		: busy
+		? "loading"
 		: editing
 		? "edit"
 		: empty

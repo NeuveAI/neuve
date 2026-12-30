@@ -478,8 +478,21 @@ describeAce("Ace's chat", (use, ace) => {
 		await page.find("button", "Submit answer");
 		await open(page, "wrapped", "quoted");
 		await page.press("button", "Needs you: the agent is waiting for your answer short");
-		await page.press("button", "Skip");
+		// On a phone held sideways its keyboard leaves room for the message box alone, which the answer being typed needs.
+		const field = "[aria-label='Custom answer for Scope']";
+		await page.touch();
+		await page.rest();
+		await page.tap(await page.find("textbox", "Custom answer for Scope"));
+		await page.focuses("textbox", "Custom answer for Scope");
+		await page.size(220, 844);
+		await page.type("Both");
+		await page.rest();
+		expect(await page.tab.evaluate<number>(`(({ x, top, bottom }) => Array.from({ length: bottom - top }, (_, y) => document.elementFromPoint(x + 20, top + y)).filter((each) => each?.matches("${field}")).length)(document.querySelector("${field}").getBoundingClientRect())`)).toBeGreaterThan(20);
+		for (const _ of ["the question", "the card"]) await page.tab.send("Input.synthesizeScrollGesture", { x: 400, y: 80, yDistance: -300, speed: 1000, gestureSourceType: "touch" });
+		await page.rest();
+		await page.tap(await page.find("button", "Submit answer"));
 		await page.gone("button", "Submit answer");
+		await page.size(800);
 		await stream(page, "second");
 		ace().reply(null);
 		await page.wait("the end of the second run", async () => (await told(page)).length > 3);
@@ -526,6 +539,7 @@ describeAce("Ace's chat", (use, ace) => {
 		await page.rest();
 		await page.press("button", "Stop response");
 		await page.gone("button", "Stop response");
+		await page.focuses("textbox", "Message");
 		await page.rest();
 		expect(await step(page, "slow")).toEqual(["Stopped", false]);
 		await page.tab.send("Page.reload");
@@ -692,7 +706,7 @@ describeAce("Ace's chat", (use, ace) => {
 		await page.press("textbox", "Message");
 		await page.type("Look");
 		await page.press("button", "Record");
-		await page.find("button", "Stop recording");
+		await page.focuses("button", "Stop recording");
 		await page.find("timer");
 		const time = () => page.tab.evaluate<string>(`document.querySelector("[role=timer]").textContent`);
 		const later = async (than: string) => {
@@ -711,6 +725,22 @@ describeAce("Ace's chat", (use, ace) => {
 		await page.find("button", "Record");
 		expect(await page.all("timer")).toEqual([]);
 		await forget(page);
+		// A person can stop a microphone that has heard nothing yet, with no connection too.
+		await page.tab.evaluate(`(() => {
+			const { send } = WebSocket.prototype;
+			WebSocket.prototype.send = function (data) {
+				globalThis.socket = this;
+				return send.call(this, data);
+			};
+		})()`);
+		await open(page, "wrapped", "quoted");
+		await page.press("button", "Record");
+		await page.focuses("button", "Stop recording");
+		await page.tab.evaluate("WebSocket = class extends WebSocket { constructor() { super('ws://127.0.0.1:9') } }, socket.close()");
+		await page.wait("the lost connection", () => page.tab.evaluate<boolean>("document.body.textContent.includes('Disconnected from')"));
+		await page.press("button", "Stop recording");
+		await page.gone("button", "Stop recording");
+		expect(await page.tab.evaluate<string[]>("microphone.getTracks().map((track) => track.readyState)")).toEqual(["ended"]);
 	}));
 
 	test("a card's button keeps the keyboard as the card narrows, and a question its height while its answer is on its way", use(async (page) => {
