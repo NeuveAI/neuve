@@ -368,7 +368,7 @@ test("an archived build can be stopped by the verified person", async () => {
 });
 
 // Why: An unknown tab kind can leave the host listing the previous layout even when the CLI succeeds.
-test("ace tabs lists published Work log and canvas tabs", async () => {
+test("ace tabs lists work, canvas and requests tabs", async () => {
 	const at = await setup();
 	const running = await host(at);
 	const client = await connect(running);
@@ -377,6 +377,7 @@ test("ace tabs lists published Work log and canvas tabs", async () => {
 		tabs: [
 			{ id: "work", name: "Work log", type: "work", active: true },
 			{ id: "queue", name: "Queue", type: "canvas", active: false },
+			{ id: "requests", name: "Permission requests", type: "requests", active: false },
 		],
 	} });
 	const output = Bun.spawn([process.execPath, join(import.meta.dir, "../src/cli.ts"), "tabs", "--port", String(running.port)], {
@@ -386,6 +387,7 @@ test("ace tabs lists published Work log and canvas tabs", async () => {
 	expect({ exit, stderr }).toEqual({ exit: 0, stderr: "" });
 	expect(stdout).toContain('\twork\twork\tyes\t"Work log"');
 	expect(stdout).toContain('\tqueue\tcanvas\tno\t"Queue"');
+	expect(stdout).toContain('\trequests\trequests\tno\t"Permission requests"');
 });
 
 describe("channels through the gateway", () => {

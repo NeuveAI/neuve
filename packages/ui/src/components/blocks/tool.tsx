@@ -4,7 +4,7 @@ import { Fragment } from "react";
 import type { Block } from "../../lib/block";
 import { CARD, detailsLine } from "../requests/card";
 import { CODE_LINE_HEIGHT, SMALL_CODE_FONT, SMALL_FONT, SMALL_LINE_HEIGHT } from "./constants";
-import { image as imageBlock } from "./image";
+import { stepImage } from "./image";
 import { Wrap } from "./text";
 import { agentPreview, detailsId, mark, recordHeight, RESULT_INSET, RESULT_PAD_X, RESULT_PAD_Y, resultFrame, rowHeight, type ToolData } from "./tool-layout";
 import { ToolRequestDetails, ToolResult, ToolView } from "./tool-view";
@@ -110,10 +110,7 @@ function wrapped(text: string): Block {
 }
 
 function imageResult(data: ToolData): Block[] {
-	return (data.images ?? []).map(src =>
-		// A tool image on another origin is the host's, which allows this page to read it (CORS).
-		imageBlock(src, 0, 0, `Image returned by ${data.name}`, "contain", /^https?:\/\//.test(src))
-	);
+	return (data.images ?? []).map(src => stepImage(src, data.name));
 }
 
 export { tool };

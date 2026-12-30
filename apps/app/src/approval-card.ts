@@ -84,7 +84,7 @@ export function filesLine(paths: string[]) {
 }
 
 /** The viewer's word for a person: "you", their current name, or the one stored with what they did. */
-type Name = (author: string, label?: string) => string;
+export type Name = (author: string, label?: string) => string;
 
 const CLOSED = {
 	"turn-ended": "the turn ended",
@@ -254,7 +254,7 @@ export function approvalView(request: ApprovalRequest): ApprovalCardView {
 }
 
 /** What a request is about, in the few words its row has room for. */
-function subject({ asked, unreadable }: ApprovalRequest): string | undefined {
+export function subject({ asked, unreadable }: ApprovalRequest): string | undefined {
 	if (unreadable) return undefined;
 	switch (asked.kind) {
 		case "command":
@@ -287,15 +287,15 @@ function requestText(request: ApprovalRequest, view: ApprovalCardView, name: Nam
 	].map((lines) => lines.filter(Boolean).join("\n")).filter(Boolean).join("\n\n");
 }
 
-/**
- * Whether `tool` never began: it has no result but an error, every request about it asked before the
- * work could start, and nobody allowed one. A command stopped at the network was already running.
- */
+/** Whether a request asked before its work could start and nobody allowed it. A command stopped at the network was already running. */
+export function unstarted({ asked, state }: ApprovalRequest): boolean {
+	return state.decision !== "allow"
+		&& (asked.kind === "command" ? !asked.network : asked.kind === "file-change" || asked.kind === "unrecognised");
+}
+
+/** Whether `tool` never began: it has no result but an error, and every request about it left it unstarted. */
 function refused(tool: Tool, about: ApprovalRequest[]): boolean {
-	return !!about.length && (!tool.result || tool.result.error) && about.every(({ asked, state }) =>
-		state.decision !== "allow"
-		&& (asked.kind === "command" ? !asked.network : asked.kind === "file-change" || asked.kind === "unrecognised")
-	);
+	return !!about.length && (!tool.result || tool.result.error) && about.every(unstarted);
 }
 
 /**

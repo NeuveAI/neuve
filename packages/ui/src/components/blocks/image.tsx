@@ -27,6 +27,11 @@ function image(
 	};
 }
 
+/** An image a step returned. One on another origin is the host's, which allows this page to read it (CORS). */
+function stepImage(src: string, step: string): Block {
+	return image(src, 0, 0, `Image returned by ${step}`, "contain", /^https?:\/\//.test(src));
+}
+
 function grid(images: Picture[]): Block {
 	let scale = images.length ? ratio(images) : 0;
 	let items = keys(images);
@@ -49,4 +54,4 @@ function grid(images: Picture[]): Block {
 	};
 }
 
-export { grid, image };
+export { grid, image, stepImage };

@@ -55,12 +55,15 @@ const forget = (page: Page) => page.tab.evaluate("localStorage.clear()");
 const guest = async (page: Page) => {
 	await page.tab.send("Page.addScriptToEvaluateOnNewDocument", { source: `(() => {
 		const dispatch = WebSocket.prototype.dispatchEvent;
+		// The channel's list of permission requests is a watch too, and passes over this.
+		const shares = [];
+		window.__share = () => shares.forEach((share) => share());
 		WebSocket.prototype.dispatchEvent = function (event) {
 			if (event.type !== "message") return dispatch.call(this, event);
 			const send = (data) => dispatch.call(this, new MessageEvent("message", { data }));
 			send(event.data.replaceAll('"owner":"owner"', '"owner":"ines"'));
 			const { id, event: { kind, chat } = {} } = JSON.parse(event.data);
-			if (kind === "live") window.__share = () => send(JSON.stringify({ id, event: { kind: "metadata", chat, shared: true, name: "other", summary: "Work", revision: 1 } }));
+			if (kind === "live") shares.push(() => send(JSON.stringify({ id, event: { kind: "metadata", chat, shared: true, name: "other", summary: "Work", revision: 1 } })));
 			if (kind === "live") send(JSON.stringify({ id, event: { kind: "neuve:review:new-commits", chat, entry: 9999, at: Date.now(), review: "review", branch: "fix", reviewedHead: "a".repeat(40), head: "b".repeat(40), label: "fix against main" } }));
 			return true;
 		};

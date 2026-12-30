@@ -46,6 +46,7 @@ import {
 	IconFileDiff,
 	IconFork,
 	IconListTree,
+	IconLock,
 	IconMessage,
 	IconMonitor,
 	IconPencil,
@@ -100,8 +101,10 @@ type Item = {
 	fresh?: boolean;
 };
 
-/** A tab to show: the chat's Diff, its Plan at a plan, the Work log at an agent's chat, or a canvas. */
+/** A tab to show: the chat's Diff, its Plan at a plan, the Work log at an agent's chat, a canvas, or what the channel has one of. */
 export type Asked =
+	| { type: "chat" }
+	| { type: "requests" }
 	| { type: "diff" }
 	| { type: "plan"; plan?: string }
 	| { type: "work"; chat?: number }
@@ -144,6 +147,8 @@ type Props = {
 	 * build, when Work log is not offered. The first agent opens a Work log tab behind the chat, once.
 	 */
 	work?: number;
+	/** Whether the host sends the channel's permission requests. Their tab is offered once it does, and closed when it can't. */
+	requests?: boolean;
 	/** The channel's canvases, oldest first, each offered as a tab. */
 	canvases?: { id: string; title: string }[];
 	/** The chat's newest canvas, once known; one the layout hasn't opened a tab for opens one. */
@@ -157,7 +162,7 @@ type Props = {
 const MIN = 350;
 const CHAT_MIN = 450;
 // The old app also offered Browse and Browser Preview; they return when their backends do.
-const CHOICES: Choice[] = ["chat", "plan", "work", "diff", "terminal", "review"];
+const CHOICES: Choice[] = ["chat", "plan", "work", "requests", "diff", "terminal", "review"];
 const ICONS: Record<Kind, Icon> = {
 	blank: IconSplitView,
 	chat: IconMessage,
@@ -168,6 +173,7 @@ const ICONS: Record<Kind, Icon> = {
 	review: IconListTree,
 	work: IconFork,
 	canvas: IconCanvas,
+	requests: IconLock,
 };
 const TITLES: Record<Kind, string> = {
 	blank: "Blank",
@@ -179,6 +185,7 @@ const TITLES: Record<Kind, string> = {
 	review: "Review",
 	work: "Work log",
 	canvas: "Canvas",
+	requests: "Permission requests",
 };
 
 /** An atom's value and its setter. A write made while the layout mounts is not missed. */
@@ -912,6 +919,7 @@ function useLayout(
 		reviews,
 		shells,
 		work,
+		requests,
 		canvases,
 		canvas,
 	}: Props,
@@ -1042,12 +1050,12 @@ function useLayout(
 		return uid;
 	}
 
-	/** The open tab of what has one: Plan and Diff for each chat, Work log for the channel, and each canvas. */
+	/** The open tab of what has one: Plan and Diff for each chat, Work log and Permission requests for the channel, and each canvas. */
 	function find(asked: Asked) {
 		return api.get().tabs.find((uid) => {
 			const value = meta[uid];
 			if (value?.type === "canvas") return asked.type === "canvas" && value.panel === asked.panel;
-			return value?.type === asked.type && (value.type === "work" || value.chat === chat);
+			return value?.type === asked.type && (value.type === "work" || !("chat" in value) || value.chat === chat);
 		});
 	}
 
@@ -1118,7 +1126,13 @@ function useLayout(
 		return open ?? put({ type: "canvas", panel }, pane ? { to: { pane } } : place("beside"));
 	}
 
+	useEffect(() => {
+		const open = requests === false && find({ type: "requests" });
+		if (open) close(open);
+	}, [requests, meta]);
+
 	const ask = useEffectEvent((asked: Asked) => {
+		if (asked.type === "chat") return activate(CHAT);
 		if (asked.type === "canvas") {
 			const uid = draw(asked.panel);
 			if (uid) activate(uid);
@@ -1295,9 +1309,9 @@ function useLayout(
 	}
 
 	function add(pane: Split.Pane, offer: Offer | { type: "blank" }, side?: "right" | "bottom") {
-		// There is one Chat tab per chat, one Work log per channel and one tab per canvas, so choosing one shows it.
+		// There is one Chat tab per chat, one Work log and one Permission requests per channel, and one tab per canvas, so choosing one shows it.
 		if (offer.type === "chat") return activate(CHAT);
-		if (offer.type === "work") return ask({ type: "work" });
+		if (offer.type === "work" || offer.type === "requests") return ask({ type: offer.type });
 		if (offer.type === "canvas") return ask({ type: "canvas", panel: offer.panel });
 		const uid = put(
 			content(offer.type, chat),
@@ -1327,8 +1341,8 @@ function useLayout(
 			close(uid);
 			return activate(CHAT);
 		}
-		const asked: Asked | undefined = offer.type === "work"
-			? { type: "work" }
+		const asked: Exclude<Asked, { type: "chat" | "diff" | "plan" }> | undefined = offer.type === "work" || offer.type === "requests"
+			? { type: offer.type }
 			: offer.type === "canvas"
 			? { type: "canvas", panel: offer.panel }
 			: undefined;
@@ -1442,6 +1456,7 @@ export function Layout(props: Props) {
 			onSelect: (uid: string) => choose(uid, pane),
 			choices: [...CHOICES.filter((choice) =>
 				(choice !== "terminal" || props.terminals) && (choice !== "work" || props.work !== undefined)
+				&& (choice !== "requests" || props.requests)
 				// A hosted service has no review desk, and may refuse to read a lane's changes.
 				&& (!hosted || (choice !== "review" && (choice !== "diff" || props.changed !== undefined)))
 			).map((type) => ({ type, title: TITLES[type] })), ...(props.canvases ?? []).map(({ id, title }) => ({ type: "canvas" as const, panel: id, title }))],
