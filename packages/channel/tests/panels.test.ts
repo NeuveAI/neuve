@@ -818,6 +818,13 @@ test("live_canvas gives agents the visual, suggestion and Start guidance in the 
 		"properties.change.properties.text.description",
 		"Past-tense edit with new values. For suggestions, name each field and its proposed value.",
 	);
+	expect(tool?.parameters).toHaveProperty("properties.source.description", expect.stringContaining(
+		"Ace controls outside named parts use their own names. Give other targets plain `data-part` names. Keep part names unique.",
+	));
+	expect(tool?.parameters).toHaveProperty(
+		"properties.change.properties.part.description",
+		"A displayed data-part or an Ace control's name to point at.",
+	);
 });
 
 // Why: A stale write can lose a neighbour's work, and a missed undo can invent history.
