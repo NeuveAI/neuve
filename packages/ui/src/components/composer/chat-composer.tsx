@@ -1385,6 +1385,20 @@ const SUBMIT_ICONS = {
 	loading: Spinner,
 };
 
+/** The button that sends, records or saves, drawn and marked busy by `mode`. */
+export function SubmitButton({ mode, ...props }: ComponentProps<typeof RoundButton> & { mode: keyof typeof SUBMIT_ICONS }) {
+	let Icon = SUBMIT_ICONS[mode];
+	return (
+		<RoundButton
+			aria-busy={mode === "loading" || undefined}
+			className={mode === "stop" ? "bg-destructive text-destructive-foreground hover:bg-destructive" : undefined}
+			{...props}
+		>
+			<Icon className={mode === "stop" ? "size-3.5" : "size-4"} />
+		</RoundButton>
+	);
+}
+
 function ComposerSubmit({ state }: { state: ComposerState }) {
 	let { mic, voice, busy, editing, recording, submitBusy, submitLabel, planning, record, setRecording, send, sendable, canSend, submit } = state;
 	let { mode, label } = submitState({
@@ -1395,17 +1409,14 @@ function ComposerSubmit({ state }: { state: ComposerState }) {
 		empty: voice,
 		plan: planning,
 	});
-	let Icon = SUBMIT_ICONS[mode];
 	return (
-		<RoundButton
+		<SubmitButton
 			ref={submit}
+			mode={mode}
 			label={label}
 			disabled={mode !== "stop" && (mode === "loading" || (!sendable && (!mic || busy || !canSend)))}
-			className={mode === "stop" ? "bg-destructive text-destructive-foreground hover:bg-destructive" : undefined}
 			onClick={mode === "mic" ? record : mode === "stop" ? () => setRecording(false) : send}
-		>
-			<Icon className={mode === "stop" ? "size-3.5" : "size-4"} />
-		</RoundButton>
+		/>
 	);
 }
 

@@ -69,6 +69,9 @@ const openPermissions = async (page: Page) => {
 /** The text in the message box, with its mode's mention. */
 const written = (page: Page) => page.tab.evaluate<string>(`document.querySelector("[aria-label=Message]")?.textContent`);
 
+/** Forgets that a narrow window closed the channels sidebar, which Ace may keep for the tabs opened after it. */
+const forgetSidebar = (page: Page) => page.tab.evaluate(`localStorage.removeItem("panel:left")`);
+
 describeAce("Ace's layers", (use, ace) => {
 	// The confirmation is a dialog inside a dialog: one Escape reaching both would drop the edit.
 	test("Escape closes the top dialog only, and focus goes back a step each time", use(async (page) => {
@@ -1500,11 +1503,7 @@ describeAce("Ace's layers", (use, ace) => {
 		await page.find("button", "Close toast");
 		await page.press("button", "Close toast");
 		await page.gone("button", "Close toast");
-		// Ace remembers for the tabs after it that so narrow a window closed the sidebar.
-		await page.size(HEIGHT);
-		await page.press("button", "Toggle channels sidebar");
-		await page.find("button", "Channel short");
-		await page.rest();
+		await forgetSidebar(page);
 	}));
 
 	// A person must see what they are about to confirm, with a toast there first or brought by the dialog.
@@ -1537,10 +1536,7 @@ describeAce("Ace's layers", (use, ace) => {
 		await page.gone("button", "Close toast");
 		await page.press("textbox", "Message");
 		for (let letter = 0; letter < 2; letter++) await page.key("Backspace");
-		// Ace remembers for the tabs after it that so narrow a window closed the sidebar.
-		await page.press("button", "Toggle channels sidebar");
-		await page.find("button", "Channel short");
-		await page.rest();
+		await forgetSidebar(page);
 	}));
 
 	// The list goes with its last reaction, which must not keep other messages from showing their buttons.
@@ -1608,10 +1604,7 @@ describeAce("Ace's layers", (use, ace) => {
 		await page.press("button", "\u{1F44D}");
 		await page.gone("button", "Dark skin tone");
 		await reacted("\u{1F44D}");
-		// Ace remembers for the tabs after it that so narrow a window closed the sidebar.
-		await page.size(800);
-		await page.press("button", "Toggle channels sidebar");
-		await page.find("button", "Channel short");
+		await forgetSidebar(page);
 	}));
 
 	// The menu gives focus back to its button as the picker opens, which must not close the picker.
@@ -1627,10 +1620,7 @@ describeAce("Ace's layers", (use, ace) => {
 		await page.tap(await page.find("button", "\u{1F600}"));
 		await page.gone("button", "Dark skin tone");
 		await reacted("\u{1F600}");
-		// Ace remembers for the tabs after it that so narrow a window closed the sidebar.
-		await page.size(800);
-		await page.press("button", "Toggle channels sidebar");
-		await page.find("button", "Channel short");
+		await forgetSidebar(page);
 	}));
 
 	// The popup goes with its message's buttons, which must not keep other messages from showing theirs.
