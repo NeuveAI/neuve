@@ -142,12 +142,13 @@ type CanvasStripProps = {
 /** The time most systems allow between a double-click's presses, in milliseconds. A page cannot read the person's own. */
 const DOUBLE_CLICK = 500;
 
-/** Words under a live canvas that wait for a person's press, and take none from a pointer until longer than a double-click after they opened, changed or moved. Where they are longer than there is room for, they scroll and the buttons stay in view. */
+/** Words under a live canvas that wait for a person's press, and take none from a pointer until longer than a double-click after they opened, changed or moved, or after the last press they did not take. Where they are longer than there is room for, they scroll and the buttons stay in view. */
 export function CanvasStrip({ label, name, avatar, text, above, error, onEscape, returnFocus, children }: CanvasStripProps) {
 	const strip = useRef<HTMLDivElement>(null);
-	const moved = useRef(0);
+	/** When it last opened, changed or moved, or kept a press from its buttons. */
+	const since = useRef(0);
 	useLayoutEffect(() => {
-		moved.current = performance.now();
+		since.current = performance.now();
 	}, [text, above]);
 	useReturnFocus(strip, returnFocus);
 	return (
@@ -156,9 +157,11 @@ export function CanvasStrip({ label, name, avatar, text, above, error, onEscape,
 			role="group"
 			aria-label={label}
 			className="flex flex-wrap items-center justify-end gap-x-3 border-t border-(--edge) bg-(--nv-agt-tint) pr-3 pl-4 text-sm leading-5 text-foreground"
-			// It can open or move under a pointer already pressing. A click from the keyboard has no detail.
+			// It can open or move under a pointer already pressing, and quick presses that go on are not meant for it either. A click from the keyboard has no detail.
 			onClickCapture={(event) => {
-				if (event.detail && event.timeStamp - moved.current < DOUBLE_CLICK) event.stopPropagation();
+				if (!event.detail || event.detail === 1 && event.timeStamp - since.current >= DOUBLE_CLICK) return;
+				event.stopPropagation();
+				since.current = event.timeStamp;
 			}}
 			onKeyDown={(event) => {
 				if (event.key !== "Escape" || event.defaultPrevented || !onEscape) return;

@@ -931,6 +931,10 @@ describeAce("A live canvas", (use, ace) => {
 		}
 		expect(await first.tab.evaluate(`document.elementFromPoint(${offer.x}, ${offer.y})?.textContent`)).toBe("Start");
 		await first.rest();
+		// Presses that go on past the strip's wait are still not meant for it: close together, though a moved pointer counts each as one, or further apart where the system still counts on.
+		for (const [after, clickCount] of [[0.5, 1], [0.9, 1], [1.6, 3]] as const) await click(first, offer.x, offer.y, at + after, clickCount);
+		await first.rest();
+		expect(await sent(first, "Clean up the queue")).toBe(1);
 		await first.find("group", "Start");
 		await first.focus("button", "Cancel");
 		await first.key("Escape");
