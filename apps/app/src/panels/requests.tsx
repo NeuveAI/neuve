@@ -314,7 +314,7 @@ export function Requests({ channel, channels, user }: { channel: Listing; channe
 			>
 				<Segmented
 					aria-label="Permission requests"
-					className="tabular-nums"
+					className="flex-nowrap tabular-nums"
 					value={filter}
 					options={options}
 					onValueChange={(value) => {
