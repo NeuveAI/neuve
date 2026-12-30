@@ -86,8 +86,9 @@ export function ShareProject({ project, name, user, channels, onClose }: Props) 
 		setBusy(person);
 		try {
 			await host.request({ op: "project-share", project, person, shared });
-			setPending(undefined);
 			await load();
+			// Closes as the buttons come back on, so the one that asked can take the keyboard.
+			setPending(undefined);
 		} catch (error) {
 			toast.error(shared ? "Could not share the project" : "Could not unshare the project", {
 				description: (error as Error).message,
@@ -112,28 +113,6 @@ export function ShareProject({ project, name, user, channels, onClose }: Props) 
 		return names.length ? `, including ${list(names)},` : "";
 	}
 
-	if (pending) {
-		const team = pending.person === TEAM;
-		return (
-			<ConfirmDialog
-				className="sm:max-w-96"
-				title={`Share ${name} with ${team ? "the whole team" : pending.name}?`}
-				description={
-					<>
-						{team ? "Everyone on the team" : pending.name} will see every channel in it
-						{exposed(pending.person)}{" "}
-						and any created later, and can post in them. Whether they can invoke a channel's agent
-						stays that channel's agent access setting.
-					</>
-				}
-				action="Share"
-				busy={!!busy && "Sharing…"}
-				onConfirm={() => change(pending.person, true)}
-				onCancel={() => setPending(undefined)}
-			/>
-		);
-	}
-
 	return (
 		<Dialog open onOpenChange={(next) => next || busy ? undefined : onClose()}>
 			<DialogContent className="gap-4 sm:max-w-md">
@@ -147,7 +126,7 @@ export function ShareProject({ project, name, user, channels, onClose }: Props) 
 				{!access
 					? <p className="text-sm text-muted-foreground">Checking who can see it…</p>
 					: (
-						<div className="flex flex-col gap-3 text-sm">
+						<div className="flex min-w-0 flex-col gap-3 text-sm">
 							{!access.direct && (
 								<p className="text-muted-foreground">
 									Only people who can read it on GitHub, or whose folder it is, can share it.
@@ -206,6 +185,25 @@ export function ShareProject({ project, name, user, channels, onClose }: Props) 
 							)}
 						</div>
 					)}
+				{/* Inside this dialog, so the keyboard returns to what asked, and then to what opened this. */}
+				{pending && (
+					<ConfirmDialog
+						className="sm:max-w-96"
+						title={`Share ${name} with ${pending.person === TEAM ? "the whole team" : pending.name}?`}
+						description={
+							<>
+								{pending.person === TEAM ? "Everyone on the team" : pending.name} will see every channel in it
+								{exposed(pending.person)}{" "}
+								and any created later, and can post in them. Whether they can invoke a channel's agent
+								stays that channel's agent access setting.
+							</>
+						}
+						action="Share"
+						busy={!!busy && "Sharing…"}
+						onConfirm={() => change(pending.person, true)}
+						onCancel={() => setPending(undefined)}
+					/>
+				)}
 			</DialogContent>
 		</Dialog>
 	);

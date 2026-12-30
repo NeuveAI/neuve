@@ -301,20 +301,29 @@ export function Settings(
 		setVisited((seen) => seen.has(next) ? seen : new Set(seen).add(next));
 	}
 
+	const [led, setLed] = useLocalAtom(() => 0);
+	/** Shows a section asked for anywhere but in the list, and gives the keyboard to its name there, which brings the list into view. */
+	function lead(next: Section) {
+		show(next);
+		setLed((count) => count + 1);
+	}
+	// A frame later, since the command palette gives focus back to the section it was opened over as it closes.
+	useEffect(() => {
+		if (!led) return;
+		const frame = requestAnimationFrame(() => current.current?.focus());
+		return () => cancelAnimationFrame(frame);
+	}, [led]);
+
 	const [servers, setServers] = useLocalAtom(() => 0);
 	function showServers() {
 		setServers((count) => count + 1);
-		show("routing");
+		lead("routing");
 	}
-	// The pressed button is hidden with Providers, so focus moves to the section now shown.
-	useEffect(() => {
-		if (servers) current.current?.focus();
-	}, [servers]);
 
 	useEffect(() => {
 		if (!desktop) return;
-		const updates = () => show("updates");
-		const helper = () => show("host");
+		const updates = () => lead("updates");
+		const helper = () => lead("host");
 		window.addEventListener("ace:updates", updates);
 		window.addEventListener("ace:helper", helper);
 		return () => {
@@ -325,11 +334,7 @@ export function Settings(
 
 	useEffect(() => {
 		if (hosted) return;
-		const team = () => {
-			show("team");
-			// The command palette gives focus back to the section it was opened over as it closes.
-			requestAnimationFrame(() => current.current?.focus());
-		};
+		const team = () => lead("team");
 		window.addEventListener("ace:team", team);
 		return () => window.removeEventListener("ace:team", team);
 	}, []);
@@ -501,7 +506,7 @@ export function Settings(
 													offline={offline}
 												/>
 												<Group title="Models">
-													<DefaultModel settings={result.settings} disabled={offline} onRouting={() => show("routing")} />
+													<DefaultModel settings={result.settings} disabled={offline} onRouting={() => lead("routing")} />
 												</Group>
 											</>
 										)}

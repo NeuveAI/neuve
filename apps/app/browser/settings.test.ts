@@ -9,9 +9,9 @@ import { expect, test } from "bun:test";
 import type { Page } from "./page";
 import { describeAce } from "./setup";
 
-/** Answers these requests in the page, in place of the host, and never those without an answer. `asked()` lists the requests kept from the host. */
-const intercept = (page: Page, answers: Record<string, unknown>) =>
-	page.tab.evaluate(`(() => {
+/** What answers these requests in the page, in place of the host, and never those without an answer. `asked()` lists the requests kept from the host. */
+const answering = (answers: Record<string, unknown>) =>
+	`(() => {
 		const answers = ${JSON.stringify(answers)}, send = WebSocket.prototype.send, kept = [];
 		globalThis.asked = () => kept;
 		WebSocket.prototype.send = function (data) {
@@ -20,7 +20,8 @@ const intercept = (page: Page, answers: Record<string, unknown>) =>
 			kept.push(op);
 			if (answers[op] !== null) setTimeout(() => this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ id, ok: true, value: answers[op] }) })));
 		};
-	})()`);
+	})()`;
+const intercept = (page: Page, answers: Record<string, unknown>) => page.tab.evaluate(answering(answers));
 const asked = (page: Page) => page.tab.evaluate<string[]>("asked()");
 
 /** Presses Enter as a keyboard does, with the character by which Chrome submits a form. */
@@ -286,6 +287,40 @@ describeAce("Ace's choices and questions", (use) => {
 		await page.find("button", "Channel other");
 	}));
 
+	test("the keyboard returns from Share project's question to what asked it, and then to what opened Share project", use(narrow(async (page) => {
+		const name = "made-up-name-as-long-as-github-lets-be";
+		await page.tab.send("Page.addScriptToEvaluateOnNewDocument", {
+			source: answering({
+				diagnostics: { tools: [], tailscale: { state: "running", name: "made-up" }, directory: { url: "https://directory.example.test", secret: { source: "missing" }, services: {}, serving: false, shares: [] }, shell: { state: "adopted" } },
+				"project-access": { direct: true, shares: [], people: [{ person: "made-up", github: name }] },
+				"project-share": {},
+			}),
+		});
+		await page.tab.send("Page.reload");
+		await page.press("button", "More options");
+		await page.press("menuitem", "Share project…");
+		for (const end of ["Escape", "Cancel", "Share"]) {
+			await page.focus("button", "Share");
+			await enter(page);
+			await page.find("dialog", `Share project with ${name}?`);
+			await page.rest();
+			if (end === "Escape") await page.key("Escape");
+			else await page.press("button", end);
+			await page.gone("dialog", `Share project with ${name}?`);
+			await page.focuses("button", "Share");
+		}
+		expect(await asked(page)).toContain("project-share");
+		await page.key("Escape");
+		await page.gone("dialog", "Share project");
+		await page.focuses("button", "More options");
+		await enter(page);
+		await page.press("menuitem", "Share project…");
+		await page.find("button", "Share");
+		await page.size(568, 320);
+		await page.rest();
+		expect(await page.tab.evaluate<number>(`(({ scrollWidth, clientWidth }) => scrollWidth - clientWidth)(document.querySelector("[role=dialog]"))`)).toBe(0);
+	})));
+
 	test("every section of Settings fits a narrow phone with large text", use(narrow(async (page) => {
 		await page.touch();
 		await page.size(800, 320);
@@ -309,9 +344,11 @@ describeAce("Ace's choices and questions", (use) => {
 
 	test("a finger reaches every section of Settings on a short phone, upright or sideways, and Tab brings the list back", use(narrow(async (page) => {
 		await page.touch();
-		await intercept(page, { routing: ROUTING, "routing-usage": { rows: usage(), gaps: [] } });
+		const worktree = { key: "made-up", project: "/made-up/shop", channel: "short", chat: 1, folder: "/made-up/work", path: "/made-up/work/shop", branch: "made-up", state: "ready", bytes: 4096 };
+		await intercept(page, { routing: ROUTING, "routing-usage": { rows: usage(), gaps: [] }, "worktree-storage": { folder: "/made-up/work", worktrees: [worktree] } });
 		for (const [height, width] of [[390, 844], [568, 320]] as const) {
 			await page.size(height, width);
+			if (width < height) await intercept(page, { settings: { providers: [], plugins: [], models: [], routingDefault: true } });
 			await openSettings(page);
 			if (width < height) await largeText(page);
 			await page.rest();
@@ -326,6 +363,16 @@ describeAce("Ace's choices and questions", (use) => {
 				await touch("touchMove", from - 10 * by);
 				await touch("touchEnd");
 				await page.rest();
+			};
+			/** Scrolls to a button and taps it. */
+			const reach = async (name: string) => {
+				await page.wait(name, () => page.tab.evaluate<boolean>(`(() => {
+					const found = [...document.querySelectorAll("[role=dialog] button")].find(({ textContent }) => textContent === ${JSON.stringify(name)});
+					found?.scrollIntoView({ block: "end" });
+					return !!found;
+				})()`));
+				await page.rest();
+				await page.tap(await page.find("button", name));
 			};
 			const list = () => page.tab.evaluate<string>(`(() => {
 				let box = document.querySelector("nav[aria-label='Settings sections']");
@@ -342,8 +389,15 @@ describeAce("Ace's choices and questions", (use) => {
 					expect({ section, tab, missed: await page.missed("[role=dialog]") }).toEqual({ section, tab, missed: [] });
 				}
 			}
-			await page.tap(await page.find("button", "General"));
-			if (width < height) {
+			await reach("General");
+			if (width > height) {
+				await reach("Manage storage…");
+				await page.wait("the worktree's path", () => page.tab.evaluate<boolean>(`!!document.querySelector("[role=dialog] summary")?.checkVisibility()`));
+				await page.rest();
+				expect(await page.missed("[role=dialog]:has(summary)")).toEqual([]);
+				await page.key("Escape");
+				await page.gone("dialog", "Manage storage");
+			} else {
 				await pan(160);
 				// The list has left with the scroll, so the section has the room.
 				expect((await page.find("button", "Host")).bottom, await list()).toBeLessThan(y);
@@ -352,6 +406,16 @@ describeAce("Ace's choices and questions", (use) => {
 				await page.focuses("button", "General");
 				await page.rest();
 				expect((await page.find("button", "General")).top).toBeGreaterThanOrEqual((await page.find("heading", "Settings")).bottom);
+				// Pressed at the end of one section, the way to another shows that one's name in the list and over it.
+				await reach("Open Usage & routing");
+				await page.focuses("button", "Usage & routing");
+				await page.rest();
+				const title = await page.find("heading", "Settings");
+				for (const [role, name] of [["button", "Usage & routing"], ["heading", "Usage & routing"]] as const) {
+					const { top, bottom: end } = await page.find(role, name);
+					expect(top, `the ${role}, ${await list()}`).toBeGreaterThanOrEqual(title.bottom);
+					expect(end, `the ${role}, ${await list()}`).toBeLessThanOrEqual(bottom);
+				}
 			}
 			await page.tap(await page.find("button", "Close"));
 			await page.gone("dialog", "Settings");
