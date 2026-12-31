@@ -59,7 +59,7 @@ import { CodingTools } from "@earendil-works/pi-durable/tools";
 
 import { type Directory, messaging, subagent } from "./agents";
 import { type Browser, browser } from "./browser";
-import { Builds, BuildsDoc, buildSummary, buildTools, isMentionSubmission, isWorkMessageSubmission, MentionStopping, waitForBrief, workLog, type BuildHost, type BuildsState, type Mention } from "./build";
+import { Builds, BuildsDoc, buildSummary, buildTools, isMentionSubmission, isWorkMessageSubmission, MentionStopping, waitForBrief, workLogFailures, type BuildHost, type BuildsState, type Mention } from "./build";
 import {
 	AuxiliaryUsageEntry,
 	caption,
@@ -2550,7 +2550,7 @@ export class Channel {
 				const sendBuilds = (value: Readonly<BuildsState> | null) => send({
 					kind: "builds", chat: conversation.id,
 					builds: Object.values(value?.records ?? {}).map(buildSummary),
-					messages: workLog(value),
+					messages: workLogFailures(value),
 					...(value?.agentThread === undefined ? {} : { agentThread: value.agentThread }),
 				});
 				sendBuilds(builds.value);
