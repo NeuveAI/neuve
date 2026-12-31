@@ -244,29 +244,24 @@ function compactMention(mentions: StoredMention[], index: number, mention: Pendi
 	}
 }
 
-export function workLog(value: Readonly<BuildsState> | null): WorkMessage[] {
+export function workLogFailures(value: Readonly<BuildsState> | null): WorkMessage[] {
 	const failures = new Map<string, Extract<WorkMessage, { kind: "agent-failure" }>>();
-	const messages = (value?.messages ?? [])
-		.flatMap(({ requestId, message, submission, failure, deliveryFailed }) => {
-			if (!failure) return submission === undefined ? [] : [{ message, submission }];
-			const key = JSON.stringify([message.build, message.from, failure.turn]);
-			let entry = failures.get(key);
-			if (!entry) {
-				entry = { ...message, kind: "agent-failure", failure, deliveries: [] };
-				failures.set(key, entry);
-			}
-			if (requestId.startsWith(messagePrefix)) {
-				entry.deliveries.push({
-					to: message.to,
-					status: submission !== undefined ? "sent" : deliveryFailed ? "failed" : "pending",
-				});
-			}
-			return [];
-		})
-		.sort((a, b) => a.submission - b.submission)
-		.map(({ message }) => message);
-	if (!failures.size) return messages;
-	return [...messages, ...failures.values()].sort((a, b) => a.at - b.at);
+	for (const { requestId, message, submission, failure, deliveryFailed } of value?.messages ?? []) {
+		if (!failure) continue;
+		const key = JSON.stringify([message.build, message.from, failure.turn]);
+		let entry = failures.get(key);
+		if (!entry) {
+			entry = { ...message, kind: "agent-failure", failure, deliveries: [] };
+			failures.set(key, entry);
+		}
+		if (requestId.startsWith(messagePrefix)) {
+			entry.deliveries.push({
+				to: message.to,
+				status: submission !== undefined ? "sent" : deliveryFailed ? "failed" : "pending",
+			});
+		}
+	}
+	return [...failures.values()].sort((a, b) => a.at - b.at);
 }
 
 function agentMessage(from: number, to: string | undefined, text: string, at: number) {
@@ -281,9 +276,10 @@ function appendAgentMessage(tx: Tx, thread: ConversationId, { from, to, at, text
 async function createAgentThread(tx: Tx, document: BuildsState) {
 	if (document.agentThread !== undefined) return;
 	const { id } = await tx.createConversation({ ownership: { kind: "ownerless" } });
-	for (const message of workLog(document)) {
-		if (!message.kind) await appendAgentMessage(tx, id, message);
-	}
+	const delivered = document.messages
+		.flatMap(({ failure, message, submission }) => failure || submission === undefined ? [] : [{ message, submission }])
+		.sort((a, b) => a.submission - b.submission);
+	for (const { message } of delivered) await appendAgentMessage(tx, id, message);
 	document.agentThread = id;
 }
 
