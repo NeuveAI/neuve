@@ -11,7 +11,7 @@ function Progress({ className, ...props }: ComponentProps<typeof ProgressPrimiti
 			className={cn("h-1 w-full overflow-hidden rounded-full bg-muted", className)}
 			{...props}
 		>
-			<ProgressIndicator className="h-full rounded-full bg-primary data-indeterminate:w-full data-indeterminate:bg-muted-foreground motion-safe:data-indeterminate:animate-pulse" />
+			<ProgressIndicator className="h-full rounded-full bg-primary data-indeterminate:w-full data-indeterminate:bg-(--nv-muted) motion-safe:data-indeterminate:animate-pulse" />
 		</ProgressPrimitive>
 	);
 }

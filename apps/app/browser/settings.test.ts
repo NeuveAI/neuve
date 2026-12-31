@@ -324,7 +324,13 @@ describeAce("Ace's choices and questions", (use) => {
 	test("every section of Settings fits a narrow phone with large text", use(narrow(async (page) => {
 		await page.touch();
 		await page.size(800, 320);
-		await intercept(page, { routing: ROUTING, "routing-usage": { rows: [], gaps: [] } });
+		// A team's services are named by the address each one got, which has nowhere to break.
+		const services = { hosted: "https://hosted.madeupconsultingpartners.workers.dev", app: "https://app.madeupconsultingpartners.workers.dev" };
+		await intercept(page, {
+			routing: ROUTING,
+			"routing-usage": { rows: [], gaps: [] },
+			diagnostics: { tools: [{ name: "git", path: "/opt/made-up/bin/git", version: "2.52.0" }, { name: "gh", path: "/opt/made-up/bin/gh", account: "a-made-up-person-with-the-longest-name" }, { name: "docker", error: "Install Docker to use it." }], tailscale: { state: "running", name: "made-up" }, shell: { state: "adopted" }, directory: { url: "https://directory.example.test", synced: 1, secret: { source: "keychain", stored: true }, services, serving: false, shares: [] } },
+		});
 		await openSettings(page);
 		await largeText(page);
 		const sections = await sectionNames(page);
@@ -337,6 +343,8 @@ describeAce("Ace's choices and questions", (use) => {
 				await page.rest();
 				if (tab === "Routing") await page.find("button", "Move Local recaps up");
 				if (tab === "Servers") await page.find("button", "Remove studio…");
+				if (section === "Team") await page.text("hosted.madeupconsultingpartners.workers.dev");
+				if (section === "Host") await page.text("Signed in as a-made-up-person-with-the-longest-name");
 				expect({ section, tab, wide: await wide(page) }).toEqual({ section, tab, wide: [] });
 			}
 		}
@@ -467,6 +475,24 @@ describeAce("Ace's choices and questions", (use) => {
 			await page.key("Escape");
 			await page.gone("dialog", name);
 		}
+		// The button that clones names the folder, which is as long as the repository's name makes it.
+		await page.palette();
+		await page.type("Clone from URL");
+		await page.key("Enter");
+		await page.find("dialog", "Clone from URL");
+		for (const name of ["create-react-app", "a-very-long-repository-name-for-the-queue-worker"]) {
+			await page.press("textbox", "Repository URL");
+			await page.tab.evaluate("document.activeElement.select()");
+			await page.type(`https://github.com/made-up/${name}`);
+			for (const width of [320, 1280]) {
+				await page.size(800, width);
+				await page.rest();
+				expect(await page.tab.evaluate<string>(`document.querySelector("[role=dialog] [type=submit]").textContent`)).toEndWith(`/${name}`);
+				expect({ name, width, wide: await wide(page) }).toEqual({ name, width, wide: [] });
+			}
+		}
+		await page.key("Escape");
+		await page.gone("dialog", "Clone from URL");
 	})));
 
 	test("Permissions keeps Cancel and Save in view on a phone, and the line being written above them", use(narrow(async (page) => {

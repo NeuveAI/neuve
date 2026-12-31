@@ -8,6 +8,7 @@ import {
 	Nav,
 	NavList,
 	NavListLink,
+	NeuveMark,
 	Tooltip,
 	TooltipContent,
 	TooltipTrigger,
@@ -57,6 +58,7 @@ export function Navigation({ page, user, github, repo, channel, needy, onPage, o
 	const [inviting, setInviting] = useAtom(useMemo(() => atom(false), []));
 	return (
 		<Nav
+			header={<NeuveMark size={22} className="ml-1 touch:ml-2.75" />}
 			footer={
 				<>
 					<Tooltip>
@@ -80,7 +82,7 @@ export function Navigation({ page, user, github, repo, channel, needy, onPage, o
 						{/* Across a narrow window it would cover the bar's links. */}
 						<TooltipContent side="right" className="max-sm:hidden">{SEARCH}</TooltipContent>
 					</Tooltip>
-					{/* Until the host names its user, any initials would be a placeholder's, so Neuve's mark holds the place. */}
+					{/* Until the host names its user, any initials would be a placeholder's, so Neuve's mark holds the place. A phone has no other. */}
 					{user
 						? (
 							<UserMenu ref={menu} name={user} handle={github} side="right" onSettings={onSettings}>
@@ -89,11 +91,8 @@ export function Navigation({ page, user, github, repo, channel, needy, onPage, o
 							</UserMenu>
 						)
 						: (
-							<span role="img" aria-label="Neuve" className="grid size-7.75 touch:size-touch place-items-center">
-								<span
-									className="size-5 bg-muted-foreground"
-									style={{ mask: "url(/favicon.svg) center / contain no-repeat" }}
-								/>
+							<span role="img" aria-label="Neuve" className="grid size-8 touch:size-touch place-items-center text-(--nv-muted) sm:*:invisible">
+								<NeuveMark size={20} />
 							</span>
 						)}
 				</>

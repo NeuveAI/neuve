@@ -913,7 +913,7 @@ function Pane(props: PaneProps) {
 						data-layout-drop={hover.side || "center"}
 						className={`pointer-events-none absolute z-20 flex items-center justify-center rounded-md border text-xs font-medium backdrop-blur-sm contain-content ${
 							blocked
-								? "border-muted-foreground/45 bg-muted/30 text-muted-foreground"
+								? "border-(--nv-muted)/45 bg-muted/30 text-muted-foreground"
 								: "border-primary bg-primary/20"
 						} ${hint(hover.side)}`}
 					>

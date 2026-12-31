@@ -31,11 +31,11 @@ function ConfirmDialog({ open = true, title, description, children, action, vari
 		<Dialog open={open} onOpenChange={(next) => next || busy || onCancel()}>
 			<DialogContent className={cn("gap-3 sm:max-w-80", className)} showCloseButton={false}>
 				<DialogHeader>
-					<DialogTitle className="wrap-anywhere">{title}</DialogTitle>
-					<DialogDescription className="text-foreground wrap-anywhere">{description}</DialogDescription>
+					<DialogTitle>{title}</DialogTitle>
+					<DialogDescription>{description}</DialogDescription>
 				</DialogHeader>
 				{children}
-				<DialogFooter className="flex-row flex-wrap justify-end">
+				<DialogFooter>
 					<Button type="button" variant="outline" disabled={!!busy} onClick={onCancel}>{action ? "Cancel" : "OK"}</Button>
 					{action && (
 						<Button

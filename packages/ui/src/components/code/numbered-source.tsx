@@ -19,7 +19,7 @@ function NumberedSource({ source, html, className }: NumberedSourceProps) {
 		<div
 			className={cn(
 				"overflow-x-auto tab-2 [counter-reset:line] [&_code]:block [&_code]:w-max [&_code]:min-w-full [&_pre]:m-0! [&_pre]:bg-transparent! [&_pre]:[font-family:inherit] [&_pre]:whitespace-pre [&_code]:[font-family:inherit]",
-				"[&_.line]:before:sticky [&_.line]:before:left-0 [&_.line]:before:mr-[1ch] [&_.line]:before:inline-block [&_.line]:before:w-[calc(var(--digits)*1ch+26px)] [&_.line]:before:bg-code [&_.line]:before:pr-2.5 [&_.line]:before:text-right [&_.line]:before:text-muted-foreground/75 [&_.line]:before:content-[counter(line)] [&_.line]:before:[counter-increment:line]",
+				"[&_.line]:before:sticky [&_.line]:before:left-0 [&_.line]:before:mr-[1ch] [&_.line]:before:inline-block [&_.line]:before:w-[calc(var(--digits)*1ch+26px)] [&_.line]:before:bg-code [&_.line]:before:pr-2.5 [&_.line]:before:text-right [&_.line]:before:text-muted-foreground [&_.line]:before:content-[counter(line)] [&_.line]:before:[counter-increment:line]",
 				className,
 			)}
 			style={{ "--digits": String(lines.length).length } as CSSProperties}

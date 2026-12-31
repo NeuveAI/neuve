@@ -38,7 +38,7 @@ function initials(name: string) {
 	return (head + tail).toUpperCase() || "?";
 }
 
-/** Avatar trigger that opens a dropdown with account actions. */
+/** Avatar that opens a dropdown with account actions, beside the name where the navigation is wide. */
 function UserMenu({
 	name,
 	handle,
@@ -63,7 +63,7 @@ function UserMenu({
 				ref={ref}
 				aria-label={label}
 				className={cn(
-					"group flex size-8 touch:size-touch shrink-0 items-center justify-center overflow-hidden rounded-full select-none",
+					"group flex h-8 min-w-8 touch:h-touch touch:min-w-touch items-center justify-center gap-2 overflow-hidden rounded-full select-none sm:@min-[5rem]/nav:flex-1 sm:@min-[5rem]/nav:justify-start sm:@min-[5rem]/nav:touch:pl-1.5 sm:@min-[5rem]/nav:hover:bg-background/50",
 					"transition-[scale] duration-150 ease-out will-change-transform active:scale-[0.96] data-open:scale-[0.98] motion-reduce:scale-100 motion-reduce:transition-none",
 					"-outline-offset-2",
 					className,
@@ -74,6 +74,7 @@ function UserMenu({
 					{avatar && <AvatarImage src={avatar} alt={name} />}
 					<AvatarFallback className="bg-(--nv-own)">{initials(name)}</AvatarFallback>
 				</Avatar>
+				<span className="hidden min-w-0 truncate pr-2 text-sm font-medium sm:@min-[5rem]/nav:block">{name}</span>
 			</DropdownMenuTrigger>
 			<DropdownMenuContent
 				align={align}

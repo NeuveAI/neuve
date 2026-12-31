@@ -1,5 +1,6 @@
 // Components
 export { Nav } from "./components/app-layout/nav";
+export { NeuveMark } from "./components/neuve-mark/neuve-mark";
 export { NavList } from "./components/app-layout/nav-list";
 export { NavListLink } from "./components/app-layout/nav-list-link";
 export { stepImage } from "./components/blocks/image";
@@ -40,7 +41,7 @@ export {
 	QuestionView,
 	type QuestionViewHandle,
 } from "./components/requests/question";
-export { DESTRUCTIVE_ACTION } from "./lib/control";
+export { DESTRUCTIVE_ACTION, LIST } from "./lib/control";
 export { OPTION, QuestionInput } from "./components/requests/question-input";
 export { NOT_ALLOWED_TO_APPROVE, PlanActionsProvider } from "./components/requests/plan";
 export { BuildActionsProvider } from "./components/requests/build";
@@ -92,6 +93,7 @@ export { Badge } from "./ui/badge";
 export { Button } from "./ui/button";
 export { Checkbox } from "./ui/checkbox";
 export { ChoiceCards } from "./ui/choice-card";
+export { CodeChip } from "./ui/code-chip";
 export { ConfirmDialog } from "./ui/confirm-dialog";
 export { CopyField } from "./ui/copy-field";
 export {

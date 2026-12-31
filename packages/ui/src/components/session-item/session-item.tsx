@@ -132,7 +132,7 @@ export function SessionItem(
 							"rounded-lg border border-transparent bg-clip-padding",
 							"data-[status=active]:z-1 data-[status=active]:bg-background",
 							"data-[status=active]:selected-surface",
-							"data-[status=active]:text-accent-text data-[status=active]:font-medium",
+							"data-[status=active]:font-medium",
 							"-outline-offset-2 motion-safe:group-data-[primary=true]/menu:active:translate-y-px group-data-[primary=true]/menu:active:brightness-95",
 							className,
 						)}

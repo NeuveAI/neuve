@@ -1,4 +1,4 @@
-import { ConfirmDialog } from "@ace/ui";
+import { CodeChip, ConfirmDialog } from "@ace/ui";
 
 type Props = {
 	name: string;
@@ -17,7 +17,7 @@ export function ArchiveChannel({ name, commands, onArchive, onCancel }: Props) {
 			title={`Archive #${name}?`}
 			description={
 				<>
-					{count} still running <code>{list}</code>. Archiving ends {commands.length === 1
+					{count} still running <CodeChip>{list}</CodeChip>. Archiving ends {commands.length === 1
 						? "it"
 						: "them"}.
 				</>

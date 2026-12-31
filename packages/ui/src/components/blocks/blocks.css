@@ -7,7 +7,7 @@
 	--content-table-border: color-mix(
 		in oklch,
 		var(--border) 82%,
-		var(--muted-foreground)
+		var(--nv-muted)
 	);
 
 	&,
