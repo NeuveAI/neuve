@@ -6,6 +6,7 @@ import {
 	countNeedingPerson,
 	Layout,
 	Main,
+	needOf,
 	SessionSidebar,
 	type SessionSidebarGroup,
 	type SessionSidebarGroupId,
@@ -659,7 +660,7 @@ export function App() {
 			const recent = (byProject.get(value.id) || []).sort((a, b) =>
 				(b.active || b.created) - (a.active || a.created)
 				|| b.created - a.created || b.id.localeCompare(a.id)
-			).filter((value, index) => index < RECENT_CHANNELS || value.id === channel?.id || countNeedingPerson([rowOf(value)]) > 0);
+			).filter((value, index) => index < RECENT_CHANNELS || value.id === channel?.id || needOf(rowOf(value)));
 			for (const channel of recent) {
 				const next = rowOf(channel);
 				if (channel.owner === hello.user) {
@@ -1391,7 +1392,7 @@ export function App() {
 				host={hello.host}
 				project={current?.id}
 				github={linked}
-				attention={attention}
+				rowOf={rowOf}
 				onChannel={select}
 				onCreate={current && creatable && startable
 					? { name: current.label, run: () => void create() }

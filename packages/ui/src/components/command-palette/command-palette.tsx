@@ -14,8 +14,7 @@ import type { CommandPaletteItem } from "./types";
 function chip(item: CommandPaletteItem) {
 	if (item.kind !== "session") return item.shortcut && formatShortcut(item.shortcut);
 	if (item.archived) return "Archived";
-	if (item.status === "waiting") return "Waiting on you";
-	if (item.status === "failed") return "A run you started failed";
+	if (item.need) return item.need;
 	if (item.status === "mention") return "Mention";
 	if (item.status === "unread") return "Unread";
 	if (item.status === "busy") return "Busy";
@@ -77,11 +76,11 @@ export function CommandPalette({
 						className={cn(
 							"shrink-0 rounded-sm border border-border/70 bg-background/80 px-1.5 py-0.5 text-xs/none text-muted-foreground",
 							item.kind === "session"
-								&& (item.status === "mention" || item.status === "waiting" || item.status === "failed")
+								&& (item.need || item.status === "mention")
 								&& "text-person",
-							item.kind === "session" && item.status === "unread"
+							item.kind === "session" && !item.need && item.status === "unread"
 								&& "text-accent-text",
-							item.kind === "session" && item.status === "busy"
+							item.kind === "session" && !item.need && item.status === "busy"
 								&& "text-success",
 						)}
 					>

@@ -44,12 +44,12 @@ export type Draft = { channel: Listing; chat: number; id: string; title: string 
 
 /**
  * The plans in the viewer's channels that wait for approval, newest first in each channel. A channel
- * with an open pull request of theirs already stands in the list with it.
+ * with an open pull request of theirs already stands in the list with it, and nobody can approve one offline.
  */
 export function draftPlans(channels: Listing[], user: string, work: Work[]): Draft[] {
 	const pulled = new Set(work.map(({ item, channel }) => item.kind === "prs" ? channel?.id : undefined));
 	return channels.flatMap((channel) =>
-		pulled.has(channel.id) ? [] : awaiting(channel, user).map((draft) => ({ channel, ...draft })).reverse()
+		pulled.has(channel.id) || channel.state === "offline" ? [] : awaiting(channel, user).map((draft) => ({ channel, ...draft })).reverse()
 	);
 }
 

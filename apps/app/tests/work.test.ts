@@ -51,6 +51,7 @@ test("only your own open channels' draft plans wait, newest first, and not besid
 		made("mine", { plans }),
 		made("theirs", { plans, owner: "teammate" }),
 		made("archived", { plans, state: "archived" }),
+		made("offline", { plans, state: "offline" }),
 		made("pulled", { plans }),
 		made("on-an-issue", { plans, items: [itemRef(item("issues", 7))] }),
 	];
@@ -58,9 +59,10 @@ test("only your own open channels' draft plans wait, newest first, and not besid
 	expect(draftPlans(channels, "owner", work).map(({ channel, chat, id }) => [channel.id, chat, id])).toEqual([
 		["mine", 2, "new"], ["mine", 1, "old"], ["on-an-issue", 2, "new"], ["on-an-issue", 1, "old"],
 	]);
-	// Their rows ask the same person, and never call a plan to approve a pull request to merge.
+	// Their rows know of the same plans, an offline one's too, and never call a plan to approve a pull request to merge.
 	expect(channels.map((channel) => [channel.id, row(channel, "owner", "laptop", []).plans])).toEqual([
 		["mine", { ready: false, humanRequired: 0, draft: true }], ["theirs", undefined], ["archived", undefined],
+		["offline", { ready: false, humanRequired: 0, draft: true }],
 		["pulled", { ready: false, humanRequired: 0, draft: true }], ["on-an-issue", { ready: false, humanRequired: 0, draft: true }],
 	]);
 });

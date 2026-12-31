@@ -27,24 +27,33 @@ function halt(data: SidebarRow): [word: string, reason: string] | undefined {
 	if (data.stopped) return ["Stopped", "Stopped: its cloud workspace isn't running"];
 }
 
-type Asks = Pick<SidebarRow, "waiting" | "failed" | "plans">;
+/** Whether nobody can act in the channel now. A stopped one can be started again. */
+const stuck = ({ connection }: SidebarRow) => connection === "offline" || connection === "starting" || connection === "stopping";
 
-/** What a channel needs a person for, first what to act on first. The open channel leaves out what only asks the person to open it. */
-function asks(data: Asks, selected: boolean): string[] {
+/**
+ * What a channel's work waits on a person for, first what to act on first, and whether it is `yours` to do:
+ * units and a pull request are the owner's, and a stuck channel's are nobody's. An archived channel is put away,
+ * so it asks for nothing. The open one leaves out what only asks the person to open it.
+ */
+function asks(data: SidebarRow, selected: boolean): { line: string; yours: boolean }[] {
+	if (data.lifecycle === "archived") return [];
 	const units = data.plans?.humanRequired ?? 0;
+	const ask = (line: string, yours = true) => ({ line, yours: yours && !stuck(data) });
 	return [
-		...(data.waiting && !selected ? ["Waiting on you"] : []),
-		...(data.failed && !selected ? ["A run you started failed"] : []),
-		...(units ? [needPerson(units)] : []),
-		...(data.plans?.draft ? ["Plan ready"] : []),
-		...(data.plans?.ready ? ["Pull request ready to merge"] : []),
+		...(data.waiting && !selected ? [ask("Waiting on you")] : []),
+		...(data.failed && !selected ? [ask("A run you started failed")] : []),
+		...(units ? [ask(needPerson(units), data.mine)] : []),
+		...(data.plans?.draft ? [ask("Plan ready")] : []),
+		...(data.plans?.ready ? [ask("Pull request ready to merge", data.mine)] : []),
 	];
 }
 
-/** How many of these channels need a person, by the lines their rows show. An archived channel is put away, so it never counts. */
-export function countNeedingPerson(rows: readonly (Asks & Pick<SidebarRow, "uid" | "lifecycle">)[], selected?: SidebarRow["uid"]): number {
-	return rows.filter((row) => row.lifecycle !== "archived" && asks(row, row.uid === selected).length > 0).length;
-}
+/** The first thing a channel needs this person for, by which every list and count tells that it needs them. */
+export const needOf = (data: SidebarRow, selected = false) => asks(data, selected).find(({ yours }) => yours)?.line;
+
+/** How many of these channels need this person. */
+export const countNeedingPerson = (rows: readonly SidebarRow[], selected?: SidebarRow["uid"]) =>
+	rows.filter((row) => needOf(row, row.uid === selected)).length;
 
 /** A count of channels that need a person, in words that hold for whatever each needs one for. */
 export const channelsNeedPerson = (count: number) => count === 1 ? "1 needs a person" : `${count} need a person`;
@@ -58,27 +67,28 @@ function read(data: SidebarRow, selected: boolean) {
 	const working = data.connection === "connected" && data.agent !== "idle";
 	const unread = data.unreadCount > 0;
 	const halted = halt(data);
-	const reasons = asks(data, selected);
+	const asked = asks(data, selected);
 	const states = [
 		...(halted ? [halted[1]] : []),
-		...reasons,
+		...asked.map(({ line }) => line),
 		...(working ? ["Working"] : []),
 		...(mentions ? [`${mentions} direct ${mentions === 1 ? "mention" : "mentions"}`] : []),
 		...(unread ? ["Unread"] : []),
 	];
-	return { halted, working, mentions, unread, reasons, states };
+	return { halted, working, mentions, unread, asked, states };
 }
 
 /**
  * A channel's button, in the channel list and on the Dashboard: its name, then what is going on, then a line
- * for each thing that needs a person, the first in the person colour. A long name is cut to keep what is going
- * on beside it, so the row's height stays as work starts and ends; only where that would leave the name less
- * than 5rem does the rest go under it. The name is bold while there is something new to read.
+ * for each thing that needs this person, the first in the person colour. A stuck channel shows only why. A long
+ * name is cut to keep what is going on beside it, so the row's height stays as work starts and ends; only where
+ * that would leave the name less than 5rem does the rest go under it. The name is bold while there is something
+ * new to read.
  *
  * Resting on it, by pointer or keyboard, shows its states in full, its summary and who is here; a screen reader
  * hears the same as its description. A `wide` row has room for a line of its summary, for its `owner` after its
- * name and, unless that would leave the name less than 6rem, for what needs a person at its end; its card says
- * only what the row doesn't. There is none while the row is `quiet`, as under its open menu.
+ * name, for what waits on somebody else and, unless that would leave the name less than 6rem, for those lines at
+ * its end; its card says only what the row doesn't. There is none while the row is `quiet`, as under its open menu.
  */
 export function SessionRow({ data, selected = false, quiet = false, wide = false, owner, className, ...props }: Omit<ComponentPropsWithRef<"button">, "children"> & {
 	data: SidebarRow;
@@ -87,13 +97,14 @@ export function SessionRow({ data, selected = false, quiet = false, wide = false
 	wide?: boolean;
 	owner?: string;
 }) {
-	const { halted, working, mentions, unread, reasons, states } = read(data, selected);
+	const { halted, working, mentions, unread, asked, states } = read(data, selected);
+	const shown = asked.filter(({ yours }) => yours || (wide && !stuck(data)));
 	const summary = data.summary && data.summary.length > 180
 		? `${data.summary.slice(0, 177).trimEnd()}…`
 		: data.summary;
 	const here = data.online.length ? [`Here: ${names(data.online, HERE)}`] : [];
 	const more = [...states, ...(owner ? [`Owner: ${owner}`] : []), ...(summary ? [summary] : []), ...here];
-	const card = wide ? [...(halted ? [halted[1]] : []), ...here] : more;
+	const card = wide ? [...(halted ? [halted[1]] : []), ...asked.filter((ask) => !shown.includes(ask)).map(({ line }) => line), ...here] : more;
 	const Place = data.lifecycle === "archived" ? undefined : data.cloud ? IconCloud : data.hosted ? IconGlobe : undefined;
 	const end = (
 		<span data-row-end className="ml-auto flex shrink-0 items-center gap-1.5 self-stretch text-xs leading-4 empty:hidden">
@@ -114,9 +125,9 @@ export function SessionRow({ data, selected = false, quiet = false, wide = false
 			{!wide && end}
 		</span>
 	);
-	const needs = reasons.map((reason, index) => (
-		<span key={reason} data-row-need className={cn("text-xs", index === 0 ? "font-medium text-person" : "font-normal text-foreground")}>
-			{reason}
+	const needs = shown.map(({ line, yours }, index) => (
+		<span key={line} data-row-need className={cn("text-xs", yours && index === 0 ? "font-medium text-person" : "font-normal text-foreground")}>
+			{line}
 		</span>
 	));
 	return (
