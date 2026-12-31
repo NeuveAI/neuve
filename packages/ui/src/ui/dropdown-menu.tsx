@@ -94,7 +94,7 @@ function DropdownMenuLabel({
 		<MenuGroupLabel
 			data-inset={inset}
 			className={cn(
-				"px-2 py-1.5 text-xs text-muted-foreground data-inset:pl-7.5",
+				"px-2 py-1.5 text-xs font-semibold text-muted-foreground data-inset:pl-7.5",
 				className,
 			)}
 			{...props}
@@ -104,7 +104,7 @@ function DropdownMenuLabel({
 
 /** What every row of a menu that can be chosen looks like. */
 const ROW =
-	"group/dropdown-menu-item relative flex min-h-7 touch:min-h-touch cursor-default items-center gap-2 rounded-sm px-2 py-1 text-xs/relaxed outline-hidden select-none hover:bg-muted hover:text-foreground focus:bg-muted focus:text-foreground data-disabled:pointer-events-none data-disabled:text-muted-foreground! [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5";
+	"group/dropdown-menu-item relative flex min-h-7 touch:min-h-touch cursor-default items-center gap-2 rounded-sm px-2 py-1 text-xs/relaxed outline-hidden select-none hover:bg-muted hover:text-foreground focus:bg-muted focus:text-foreground data-disabled:pointer-events-none data-disabled:text-(--nv-muted)! [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5";
 
 /**
  * Interactive menu item. Supports destructive variant for dangerous actions. `onClick` runs however the

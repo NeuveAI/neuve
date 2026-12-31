@@ -14,7 +14,7 @@ import { ToolbarButton } from "@ui-sdk/react/toolbar";
 import * as fuzzysort from "fuzzysort";
 import { type ReactElement, useMemo, useRef } from "react";
 
-import { IconCheck, IconChevronDownMicro, IconX } from "../../icons";
+import { IconCheck, IconChevronDownMicro, IconSearch, IconX } from "../../icons";
 import { cn } from "../../lib/utils";
 import { Button } from "../../ui/button";
 import { Input } from "../../ui/input";
@@ -181,7 +181,8 @@ function ModelMenu(
 					motion,
 				)}
 			>
-				<div className="m-1 mb-0 flex h-7 touch:h-touch items-center rounded-md bg-muted outline-ring -outline-offset-2 has-[input[data-ring]:focus]:outline-2">
+				<div className="m-1 mb-0 flex h-7 touch:h-touch items-center rounded-md border border-input bg-card outline-ring -outline-offset-2 has-[input[data-ring]:focus]:outline-2">
+					<IconSearch aria-hidden className="ms-2 size-3.5 shrink-0 text-muted-foreground" />
 					<SelectInput
 						ref={search}
 						aria-label="Search models"

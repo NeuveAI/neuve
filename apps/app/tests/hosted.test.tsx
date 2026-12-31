@@ -1453,7 +1453,7 @@ test("a company's people appear by name, and none of them reaches GitHub", async
 		const read = [...document.querySelectorAll("[title], [aria-label]")].flatMap((element) => [element.getAttribute("title"), element.getAttribute("aria-label")]);
 		expect([document.body.textContent, ...read].filter((words) => words?.includes("oidc-"))).toEqual([]);
 		await act(async () => button("Open account menu")!.click());
-		expect(button("Open account menu")!.textContent).toBe("AS");
+		expect(document.querySelector("[aria-label='Open account menu'] [data-slot=avatar-fallback]")!.textContent).toBe("AS");
 		expect(document.body.textContent).not.toContain("GitHub");
 		expect(visited).not.toHaveBeenCalled();
 	} finally {

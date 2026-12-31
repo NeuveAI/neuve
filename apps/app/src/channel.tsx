@@ -237,7 +237,7 @@ function workspace(channel: Listing, channels: Listing[]): string | undefined {
 function StoppedCloud({ className }: { className?: string }) {
 	return (
 		<Badge
-			style={{ "--badge-color": "var(--muted-foreground)", "--s": "5px" } as CSSProperties}
+			style={{ "--badge-color": "var(--nv-muted)", "--s": "5px" } as CSSProperties}
 		>
 			<IconCloud className={className} />
 		</Badge>
@@ -301,7 +301,6 @@ export function ChannelDetails({ channel, user, chat = 1 }: { channel: Listing; 
 		<Sidebar
 			side="right"
 			id="channel-details"
-			className="-my-2 h-[calc(100%+1rem)]"
 			innerClassName="h-full min-h-0"
 		>
 			<ReviewLinkProvider value={review}>

@@ -399,6 +399,23 @@ describeAce("Ace's layers", (use, ace) => {
 		await page.press("link", "Dashboard");
 		await page.find("button", "New channel");
 		expect(await link()).toEqual(["6", "6 need a person"]);
+		// A wide navigation has room for the name, the key and the count in one row, and none may cover another.
+		await page.press("button", "Channel other");
+		await page.tab.send("Input.dispatchKeyEvent", { type: "rawKeyDown", modifiers: CTRL, code: "KeyB", key: "b", windowsVirtualKeyCode: 66 });
+		await page.wait("a wide navigation", () => page.tab.evaluate<boolean>(`document.querySelector("[data-nav]").dataset.nav === "expanded"`));
+		await page.rest();
+		await page.hover("link", "Channels");
+		for (const count of ["5", "42"]) {
+			await page.tab.evaluate(`document.querySelector("nav a[href='#channels'] [data-badge]").firstChild.data = "${count}"`);
+			await page.rest();
+			const [row, ...parts] = await page.tab.evaluate<[number, number][]>(`(() => {
+				const link = document.querySelector("nav a[href='#channels']"), key = link.querySelector("kbd");
+				return [link, key.previousElementSibling, key, link.querySelector("[data-badge]")].map((part) => part.getBoundingClientRect()).map(({ left, right }) => [left, right]);
+			})()`);
+			expect(parts.flat()).toEqual(parts.flat().toSorted((a, b) => a - b));
+			expect(parts.at(-1)![1]).toBeLessThanOrEqual(row![1]);
+		}
+		await page.tab.send("Input.dispatchKeyEvent", { type: "rawKeyDown", modifiers: CTRL, code: "KeyB", key: "b", windowsVirtualKeyCode: 66 });
 		await page.tab.evaluate("localStorage.removeItem('ace:collapsed-groups')");
 	}));
 
@@ -1627,6 +1644,28 @@ describeAce("Ace's layers", (use, ace) => {
 		await page.gone("button", "Close toast");
 		await page.press("textbox", "Message");
 		for (let letter = 0; letter < 2; letter++) await page.key("Backspace");
+		await forgetSidebar(page);
+	}));
+
+	// Stacked, the filled button would stand where the hand expects Cancel.
+	test("a dialog's two buttons share a line on the narrowest phone, the filled one last, also with larger text", use(async (page) => {
+		await page.press("button", "Channel other", "right");
+		await page.press("menuitem", "Rename channel");
+		await page.find("dialog", "Rename channel");
+		await page.size(HEIGHT, 320);
+		for (const text of ["16px", "20px"]) {
+			await page.tab.evaluate(`document.documentElement.style.fontSize = "${text}"`);
+			await page.rest();
+			const [cancel, rename] = await page.tab.evaluate<Record<"top" | "left" | "right", number>[]>(`["Cancel", "Rename"].map((name) => {
+				const { top, left, right } = [...document.querySelectorAll("[role=dialog] button")].find((button) => button.textContent === name).getBoundingClientRect();
+				return { top, left, right };
+			})`);
+			expect(rename!.top).toBe(cancel!.top);
+			expect(rename!.left).toBeGreaterThan(cancel!.right);
+			expect(rename!.right).toBeLessThanOrEqual(320);
+		}
+		await page.key("Escape");
+		await page.gone("dialog", "Rename channel");
 		await forgetSidebar(page);
 	}));
 

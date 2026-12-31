@@ -54,7 +54,7 @@ function NavListLink(
 							// layout
 							"group relative inline-flex items-center gap-0.5 whitespace-nowrap contain-layout cursor-default",
 							// sizing
-							"max-sm:h-8 max-sm:px-1 sm:m-px sm:h-[calc(var(--spacing)*8-2px)] sm:w-[calc(var(--spacing)*8-2px)] sm:@min-[5rem]/nav:w-[calc(100%-2px)]",
+							"max-sm:h-8 max-sm:px-1 sm:m-px sm:shrink-0 sm:h-[calc(var(--spacing)*8-2px)] sm:w-[calc(var(--spacing)*8-2px)] sm:@min-[5rem]/nav:w-[calc(100%-2px)]",
 							"touch:m-0 touch:h-touch touch:min-w-touch touch:px-0",
 							// appearance
 							"rounded-lg border border-transparent bg-clip-padding select-none",
@@ -66,7 +66,6 @@ function NavListLink(
 							// active
 							"data-[status=active]:bg-background",
 							"data-[status=active]:selected-surface",
-							"data-[status=active]:text-accent-text",
 							// focus is drawn inside: nav's contain:paint would clip it
 							"-outline-offset-2",
 							// transition
@@ -90,24 +89,25 @@ function NavListLink(
 							"max-sm:@max-[18.5rem]/nav:sr-only! max-sm:touch:@max-[22rem]/nav:sr-only!",
 							badge && "max-sm:pr-4!",
 							"transition-opacity duration-200 ease-in-out",
+							"sm:@min-[5rem]/nav:flex-1 sm:@min-[5rem]/nav:pr-0",
 						)}
 					>
 						{children}
 					</span>
 				)}
+				{shortcut && (
+					<kbd className="relative z-1 mr-1 group-has-data-badge:mr-0 hidden h-4.5 shrink-0 items-center justify-center rounded-sm border border-edge bg-background px-0.75 text-2xs text-muted-foreground font-medium leading-none sm:@min-[5rem]/nav:group-hover:inline-flex sm:@min-[5rem]/nav:group-focus-visible:inline-flex sm:@min-[5rem]/nav:group-data-hover:inline-flex">
+						{formatShortcut(shortcut)}
+					</kbd>
+				)}
 				{badge && (
 					<span
 						aria-hidden
 						data-badge
-						className="pointer-events-none absolute -top-0.5 -right-1 z-2 grid h-4 min-w-4 place-items-center rounded-full bg-person px-1 text-2xs leading-none font-semibold text-person-foreground tabular-nums ring-2 ring-sidebar group-data-[status=active]:ring-background max-sm:right-0"
+						className="pointer-events-none absolute -top-0.5 -right-1 z-2 grid h-4 min-w-4 shrink-0 place-items-center rounded-full bg-person px-0.75 text-2xs leading-none font-semibold text-person-foreground tabular-nums ring-2 ring-sidebar group-data-[status=active]:ring-background max-sm:right-0 sm:@min-[5rem]/nav:static sm:@min-[5rem]/nav:mr-1 sm:@min-[5rem]/nav:ring-0"
 					>
 						{badge.count}
 					</span>
-				)}
-				{shortcut && (
-					<kbd className="relative z-1 ml-auto mr-1 hidden h-4.5 items-center justify-center rounded-sm border border-edge bg-background px-1.5 text-2xs text-muted-foreground font-medium leading-none sm:@min-[5rem]/nav:group-hover:inline-flex sm:@min-[5rem]/nav:group-focus-visible:inline-flex sm:@min-[5rem]/nav:group-data-hover:inline-flex">
-						{formatShortcut(shortcut)}
-					</kbd>
 				)}
 			</TooltipTrigger>
 			<TooltipContent side="right" sideOffset={8}>

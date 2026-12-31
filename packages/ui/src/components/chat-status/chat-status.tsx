@@ -73,7 +73,7 @@ function ChatStatus(
 			</div>
 			{disclaimer && (
 				<p
-					className="min-w-0 truncate text-center text-muted-foreground/65"
+					className="min-w-0 truncate text-center text-muted-foreground"
 					aria-label={disclaimer === DISCLAIMER ? disclaimer : undefined}
 				>
 					{disclaimer === DISCLAIMER
@@ -94,7 +94,7 @@ function ChatStatus(
 							<button
 								type="button"
 								onClick={onDisclaimerClose}
-								className="inline rounded-sm text-inherit underline underline-offset-2 transition-colors duration-100 hover:text-muted-foreground/80"
+								className="inline rounded-sm text-inherit underline underline-offset-2 transition-colors duration-100 hover:text-foreground"
 							>
 								<span aria-hidden="true">ok</span>
 								<span className="sr-only">Hide AI disclaimer</span>

@@ -91,7 +91,7 @@ export function GithubSidebar(
 			onAddRepo={connected ? onOpen : undefined}
 			onCloneRepo={connected ? onClone : undefined}
 		>
-			<h2 className="px-3 pt-2 pb-1.5 text-xs font-medium text-muted-foreground">{NAMES[kind]}</h2>
+			<h2 className="px-3 pt-2 pb-1.5 text-xs font-semibold text-muted-foreground">{NAMES[kind]}</h2>
 			<nav className="flex flex-col gap-0.5 px-1.5" aria-label={`${NAMES[kind]} state`}>
 				{(["open", "closed", "all"] as const).map((state) => {
 					const Icon = state === "all" ? IconListTree : (kind === "prs" ? PULL_ICONS : ISSUE_ICONS)[state][0];
@@ -100,7 +100,7 @@ export function GithubSidebar(
 							key={state}
 							variant="ghost"
 							size="sm"
-							className="h-7 justify-start gap-2 rounded-lg border border-transparent px-2 text-muted-foreground aria-pressed:selected-surface aria-pressed:bg-popover/35 aria-pressed:text-accent-text aria-pressed:hover:text-accent-text "
+							className="h-7 justify-start gap-2 rounded-lg border border-transparent px-2 text-muted-foreground aria-pressed:selected-surface aria-pressed:bg-background"
 							aria-pressed={filter.state === state}
 							onClick={() => {
 								setFilter({ ...filter, state, limit: 50 });
@@ -662,9 +662,9 @@ export function Github(
 						<IconSidebar className="size-4" aria-hidden />
 					</Button>
 				</div>
-				<h1 ref={heading} tabIndex={-1} className="shrink-0 rounded-sm text-sm font-medium">{NAMES[kind]}</h1>
+				<h1 ref={heading} tabIndex={-1} className="shrink-0 rounded-sm text-base font-semibold">{NAMES[kind]}</h1>
 				<span className="min-w-0 truncate font-mono text-xs">{repo.value}</span>
-				<div className="ml-auto flex electrobun-webkit-app-region-no-drag">
+				<div className="-ml-2 flex shrink-0 electrobun-webkit-app-region-no-drag">
 					<Refresh loading={loading} onClick={refresh} />
 				</div>
 			</header>
@@ -686,7 +686,7 @@ export function Github(
 								placeholder={`Search ${NAMES[kind].toLowerCase()}…`}
 								aria-label={`Search ${NAMES[kind].toLowerCase()}`}
 							/>
-							<Button type="submit" variant="outline" size="icon" aria-label="Search GitHub">
+							<Button type="submit" variant="outline" size="icon" className="border-input" aria-label="Search GitHub">
 								<IconSearch aria-hidden />
 							</Button>
 						</div>

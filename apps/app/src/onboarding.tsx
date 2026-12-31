@@ -1,7 +1,7 @@
 import { atom, useAtom } from "jotai";
 import { useEffect, useId, useMemo, useSyncExternalStore } from "react";
 
-import { Button, ChoiceCards, CopyField, Dialog, DialogContent, Input, Segmented, Spinner, Tooltip, TooltipContent, TooltipTrigger } from "@ace/ui";
+import { Button, ChoiceCards, CopyField, Dialog, DialogContent, Input, LIST, Segmented, Spinner, Tooltip, TooltipContent, TooltipTrigger } from "@ace/ui";
 import { IconCheck, IconDatabase, IconLaptop, IconX } from "@ace/ui/icons";
 import type { Diagnostics, Member, ProviderId, Settings } from "@ace/host/protocol";
 import { useLocalAtom } from "@ace/ui/local-atom";
@@ -85,7 +85,7 @@ function Person({ member }: { member: Member }) {
 				)}
 			<span
 				className={`absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full border-2 border-background ${
-					member.online ? "bg-primary" : "bg-muted-foreground/50"
+					member.online ? "bg-primary" : "bg-(--nv-muted)/50"
 				}`}
 			/>
 		</span>
@@ -172,7 +172,7 @@ export function Welcome({ github, onClose }: { github?: string; onClose: () => v
 							title="Welcome to Neuve"
 							description={`Open your hosted team from its link, or run agents on ${here} with your own model key.`}
 						/>
-						<div className="rounded-lg border bg-card px-3.5">
+						<div className={LIST}>
 							<OpenTeamLink />
 						</div>
 						<form

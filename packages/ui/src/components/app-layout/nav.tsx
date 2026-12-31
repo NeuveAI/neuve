@@ -14,7 +14,8 @@ type Props = ComponentPropsWithRef<"nav"> & {
 };
 
 /**
- * Application nav with grouped navigation and optional footer.
+ * Application nav with grouped navigation, an optional footer, and an optional header above it all, which gives way
+ * to the window's own buttons where the desktop app shows them, and to the links on a phone.
  * Must be used within a Layout component.
  */
 function Nav({
@@ -40,10 +41,10 @@ function Nav({
 			)}
 			{...props}
 		>
-			{header && <header>{header}</header>}
+			{header && <header className="flex h-8 shrink-0 items-center max-sm:hidden">{header}</header>}
 			{children}
 			{footer && (
-				<footer className="flex shrink-0 touch:gap-1 max-sm:relative max-sm:z-1 sm:flex-col sm:gap-2 sm:mt-auto sm:row-start-3 sm:self-end">
+				<footer className="flex shrink-0 touch:gap-1 max-sm:relative max-sm:z-1 sm:flex-col sm:items-start sm:gap-2 sm:mt-auto sm:@min-[5rem]/nav:flex-row-reverse sm:@min-[5rem]/nav:items-center sm:@min-[5rem]/nav:pr-0.5">
 					{footer}
 				</footer>
 			)}

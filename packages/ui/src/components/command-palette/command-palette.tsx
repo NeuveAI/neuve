@@ -66,7 +66,7 @@ export function CommandPalette({
 				key={item.id}
 				value={item.id}
 				disabled={item.disabled}
-				className="grid w-full touch:min-h-touch grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-md px-2 py-1.5 text-left text-sm/5 text-foreground outline-none transition-[background-color,color] duration-150 ease-out data-disabled:cursor-not-allowed data-disabled:text-muted-foreground"
+				className="grid w-full touch:min-h-touch grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-md px-2 py-1.5 text-left text-sm/5 text-foreground outline-none transition-[background-color,color] duration-150 ease-out data-disabled:cursor-not-allowed data-disabled:text-(--nv-muted)"
 			>
 				<span className="min-inline-size-0 truncate">
 					<span className="text-muted-foreground">{item.group}:</span>{" "}

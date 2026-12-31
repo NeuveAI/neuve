@@ -70,7 +70,7 @@ function DialogFooter({
 	return (
 		<div
 			data-slot="dialog-footer"
-			className={cn("flex flex-col-reverse gap-2 sm:flex-row sm:justify-end", className)}
+			className={cn("flex flex-wrap items-center justify-end gap-2", className)}
 			{...props}
 		>
 			{children}
@@ -86,7 +86,7 @@ function DialogFooter({
 function DialogTitle({ className, ...props }: ComponentProps<typeof DialogTitlePrimitive>) {
 	return (
 		<DialogTitlePrimitive
-			className={cn("text-sm font-medium", className)}
+			className={cn("text-base font-semibold wrap-anywhere", className)}
 			{...props}
 		/>
 	);
@@ -96,7 +96,7 @@ function DialogDescription({ className, ...props }: ComponentProps<typeof Dialog
 	return (
 		<DialogDescriptionPrimitive
 			className={cn(
-				"text-xs/relaxed text-muted-foreground *:[a]:underline *:[a]:underline-offset-3 *:[a]:hover:text-foreground",
+				"text-sm wrap-anywhere *:[a]:underline *:[a]:underline-offset-3",
 				className,
 			)}
 			{...props}

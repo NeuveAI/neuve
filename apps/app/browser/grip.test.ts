@@ -124,6 +124,28 @@ describeAce("Ace's grips", (use, ace) => {
 		expect(await page.tab.evaluate<string[]>("__asked.filter((message) => message.includes('zoom'))")).toEqual([]);
 	}));
 
+	// The window's own buttons lie over that corner while the navigation is wide, where a mark would show through them.
+	test("in the desktop app, the Neuve mark leaves the window's corner to its buttons while the navigation is wide", use(async (page) => {
+		const token = new URLSearchParams(new URL(ace().url).hash.slice(1)).get("token");
+		await page.tab.send("Page.addScriptToEvaluateOnNewDocument", {
+			source: `__ACE_DESKTOP__ = true; __ACE_TOKEN__ = ${JSON.stringify(token)}; __asked = []; __electrobun = {}; __electrobunBunBridge = { postMessage: (message) => __asked.push(message) }`,
+		});
+		await page.tab.send("Page.reload");
+		await page.find("separator", "Resize sidebar");
+		const marked = () => page.tab.evaluate<boolean>(`document.querySelector("nav > header svg").checkVisibility({ visibilityProperty: true })`);
+		const toggle = async (wide: boolean) => {
+			// The desktop app's own menu holds the key, and tells the page so.
+			await page.tab.evaluate(`dispatchEvent(new Event("ace:nav-toggle"))`);
+			await page.wait(`a navigation that is ${wide ? "wide" : "narrow"}`, () => page.tab.evaluate<boolean>(`document.querySelector("[data-nav]").dataset.nav === "${wide ? "expanded" : "collapsed"}"`));
+			await page.rest();
+		};
+		expect(await marked()).toBe(true);
+		await toggle(true);
+		expect(await marked()).toBe(false);
+		await toggle(false);
+		expect(await marked()).toBe(true);
+	}));
+
 	// Last, as it leaves the sidebar closed.
 	test("a key on the sidebar's edge moves it at once, and the navigation and the sidebar still slide from there", use(async (page) => {
 		await page.focus("separator", "Resize sidebar");

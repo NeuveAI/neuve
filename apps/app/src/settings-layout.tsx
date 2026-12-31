@@ -1,6 +1,6 @@
 import { type ComponentProps, type ComponentType, type KeyboardEvent, type ReactNode } from "react";
 
-import { Button, DESTRUCTIVE_ACTION, Input } from "@ace/ui";
+import { Button, DESTRUCTIVE_ACTION, Input, LIST } from "@ace/ui";
 import type { CredentialStatus } from "@ace/host/protocol";
 import { useLocalAtom } from "@ace/ui/local-atom";
 
@@ -10,7 +10,7 @@ export function Link({ href, children }: { href: string; children: ReactNode }) 
 			href={href}
 			target="_blank"
 			rel="noopener noreferrer"
-			className="text-primary underline-offset-2 hover:underline"
+			className="text-primary underline underline-offset-2"
 		>
 			{children}
 		</a>
@@ -26,31 +26,32 @@ export function Page({ children }: { children: ReactNode }) {
 	return <div className="flex flex-col gap-5">{children}</div>;
 }
 
-/** A titled card of rows separated by hairlines, with an optional control beside the title. */
+/** A titled list of rows. */
 export function Group({ title, action, children }: {
 	title?: string;
+	/** A control beside the title. */
 	action?: ReactNode;
 	children: ReactNode;
 }) {
 	return (
 		<section className="flex flex-col" aria-label={title}>
-			{(title || action) && (
+			{title && (
 				<div className="flex min-h-7 items-center justify-between gap-2 pb-1.5">
-					{title && <h3 className="text-xs font-semibold text-(--nv-ink-2)">{title}</h3>}
-					{action && <div className="ml-auto">{action}</div>}
+					<h3 className="text-xs font-semibold text-(--nv-ink-2)">{title}</h3>
+					{action}
 				</div>
 			)}
-			<div className="flex flex-col divide-y divide-border rounded-lg border border-edge bg-card *:px-3.5 empty:hidden">{children}</div>
+			<div className={`${LIST} empty:hidden`}>{children}</div>
 		</section>
 	);
 }
 
-/** Label and at most one line of description on the left, controls on the right. */
+/** Label and at most one line of description on the left, controls on the right, or under it where they don't fit beside it. */
 export function Row({ label, description, children, busy, footer, id }: {
 	label: ReactNode;
 	description?: ReactNode;
 	children?: ReactNode;
-	/** What the row does with a change just made, such as "Saving…", beside its controls until that ends. */
+	/** What the row does with a change just made, such as "Saving…", placed so that the controls stay where they were pressed. */
 	busy?: string | false;
 	/** Full-width content under the row: inline forms, confirmations, and action results. */
 	footer?: ReactNode;
@@ -58,22 +59,17 @@ export function Row({ label, description, children, busy, footer, id }: {
 }) {
 	return (
 		<div className="flex flex-col gap-2 py-2.5">
-			<div className="flex flex-col gap-2 @md:min-h-8 @md:flex-row @md:items-center @md:justify-between @md:gap-6">
-				<div className="flex min-w-0 flex-col gap-0.5">
+			<div className="flex min-h-8 flex-wrap items-center gap-2 @md:flex-nowrap">
+				<div className="flex min-w-0 grow basis-28 flex-col gap-0.5 wrap-anywhere @md:pr-4">
 					<div id={id} className="text-sm font-medium text-foreground">{label}</div>
 					{description && (
-						<div data-slot="value" className="text-xs/relaxed break-words text-pretty text-(--nv-ink-2)">
+						<div data-slot="value" className="text-xs/relaxed text-pretty text-(--nv-ink-2)">
 							{description}
 						</div>
 					)}
 				</div>
-				{children && (
-					<div className="flex shrink-0 flex-wrap items-center gap-2">
-						{children}
-						{/* Before the controls where they sit at the right end, so that they stay where they were pressed. */}
-						{busy && <div className="@md:order-first"><Status>{busy}</Status></div>}
-					</div>
-				)}
+				{busy && <div className="order-last basis-full @md:order-none @md:basis-auto"><Status>{busy}</Status></div>}
+				{children && <div className="flex max-w-full shrink-0 flex-wrap items-center gap-2">{children}</div>}
 			</div>
 			{footer}
 		</div>

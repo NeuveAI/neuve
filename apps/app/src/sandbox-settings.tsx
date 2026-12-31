@@ -502,7 +502,7 @@ function Manage({ stores, state, offline }: {
 				<DialogContent className="flex flex-col gap-3 sm:max-w-lg">
 					<DialogHeader>
 						<DialogTitle>Manage storage</DialogTitle>
-						<DialogDescription className="text-foreground">
+						<DialogDescription>
 							Prune removes only items with no unsaved changes or commits. Purge saves those in the project
 							first, then removes the items too. Branches stay. Both delete ignored files and caches, and
 							a sandbox's files outside the project. A worktree that holds another Git repository may be kept.
@@ -584,8 +584,8 @@ function Manage({ stores, state, offline }: {
 							))}
 						</div>
 					)}
-					<DialogFooter className="sm:items-center">
-						<div className="flex items-center gap-2 sm:mr-auto">
+					<DialogFooter>
+						<div className="flex items-center gap-2 mr-auto">
 							<Button
 								variant="outline"
 								disabled={offline || !!busy}

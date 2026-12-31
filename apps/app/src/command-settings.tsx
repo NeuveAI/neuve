@@ -1,17 +1,15 @@
 import { useEffect } from "react";
 
-import { Button } from "@ace/ui";
+import { Button, CodeChip } from "@ace/ui";
 import type { CommandAction, CommandState } from "@ace/desktop/protocol";
 import { useLocalAtom } from "@ace/ui/local-atom";
 
 import { desktop } from "./desktop";
 import { Problem, Row, Status } from "./settings-layout";
 
-const code = (text: string) => <code className="font-mono">{text}</code>;
-
 function describe({ name, path, link, shell }: CommandState) {
 	const dir = path.slice(0, -name.length - 1);
-	if (link === "missing") return <>Run Neuve from Terminal as {code(name)}</>;
+	if (link === "missing") return <>Run Neuve from Terminal as <CodeChip>{name}</CodeChip></>;
 	if (link === "other") return <>{path} belongs to something else</>;
 	if (link === "stale") return <>{path} points to another copy of Neuve</>;
 	if (shell === path) return path;
@@ -54,6 +52,7 @@ export function CommandLine({ active }: { active: boolean }) {
 		>
 			{current && current.link !== "installed" && current.link !== "other" && (
 				<Button
+					variant="outline"
 					disabled={!!busy}
 					onClick={() => void run("install")}
 				>

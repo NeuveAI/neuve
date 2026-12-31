@@ -104,7 +104,7 @@ const LINK_ICONS: Record<DetailsLink["kind"], Icon> = {
 function Section({ title, children }: { title: string; children: ReactNode }) {
 	return (
 		<section className="flex min-w-0 flex-col gap-1 border-t pt-3">
-			<h3 className="mb-1 text-xs font-medium text-muted-foreground">{title}</h3>
+			<h3 className="mb-1 text-xs font-semibold text-muted-foreground">{title}</h3>
 			{children}
 		</section>
 	);
@@ -401,11 +401,11 @@ export function SessionDetailsView(
 	return (
 		<aside
 			aria-label="Channel details"
-			className="flex h-full w-full min-w-0 max-w-full flex-col gap-3 overflow-y-auto py-2.5 pr-2 pl-4"
+			className="flex h-full w-full min-w-0 max-w-full flex-col gap-3 overflow-y-auto px-4 py-2.5"
 		>
 			<section className="flex min-w-0 flex-col gap-1">
 				<div className="flex min-w-0 items-center justify-between gap-2">
-					<h2 className="text-xs font-medium text-muted-foreground">Summary</h2>
+					<h2 className="text-xs font-semibold text-muted-foreground">Summary</h2>
 					<Button
 						type="button"
 						variant="ghost"
