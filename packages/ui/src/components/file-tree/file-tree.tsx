@@ -1,5 +1,5 @@
 import { type MouseEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
-import type { FileTreeRowDecorationContext } from "@pierre/trees";
+import { type FileTreeRowDecorationContext, prepareFileTreeInput } from "@pierre/trees";
 import { FileTree as PierreFileTree, useFileTree } from "@pierre/trees/react";
 
 import { cn } from "../../lib/utils";
@@ -12,6 +12,8 @@ type Decoration = {
 type FileTreeProps = {
 	/** Flat list of file paths to render as a tree. */
 	paths: string[];
+	/** The folders at the top, in the order to list them. Without it they go by name, as all inside them does. */
+	order?: string[];
 	/** Selected path; its row is selected and scrolled into view. */
 	selected?: string;
 	/** Initial expansion: every folder (`all`) or only the ancestors of `selected`. */
@@ -94,6 +96,7 @@ function Tree({
 	onSelect,
 	onOpenTab,
 	className,
+	order,
 }: FileTreeProps) {
 	let lookup = useMemo(() => new Set(paths), [paths]);
 	let pathRef = useRef(selected);
@@ -116,7 +119,13 @@ function Tree({
 		flattenEmptyDirectories: true,
 		icons: { colored: true, set: "standard" },
 		search: true,
-		paths,
+		...(order
+			? {
+				// The sort is stable, so all inside a folder stays as the tree itself orders it.
+				paths: prepareFileTreeInput(paths).paths,
+				sort: (left, right) => order.indexOf(left.segments[0]!) - order.indexOf(right.segments[0]!),
+			}
+			: { paths }),
 		initialSelectedPaths: selected ? [selected] : undefined,
 		...(expand === "all"
 			? { initialExpansion: "open" as const }

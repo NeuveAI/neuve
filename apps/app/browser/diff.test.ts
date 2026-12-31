@@ -649,6 +649,7 @@ describeAce("Ace's Diff tab", (use, ace) => {
 		const LONG = "a-file-whose-name-is-wider-than-a-phone.ts";
 		write("src/logo.png", "\0");
 		write(LONG, "export {};\n");
+		write("src/many.ts", tall(1, 1387));
 		await openGap(page);
 		await page.press("button", "Hide file tree");
 		await page.touch();
@@ -664,7 +665,7 @@ describeAce("Ace's Diff tab", (use, ace) => {
 				return { name: size(name), whole: name.scrollWidth <= name.clientWidth, code: size(section.querySelector("diffs-container").shadowRoot.querySelector("[data-line]")) };
 			})()`)).toEqual({ name: `${text * 0.75}px`, whole: true, code: "12px" });
 		}
-		for (const text of [16, 20, 24]) {
+		for (const text of [16, 20, 24] as const) {
 			await page.tab.evaluate(`void (document.documentElement.style.fontSize = "${text}px")`);
 			await page.rest();
 			expect(await page.tab.evaluate(`Object.fromEntries(["src/logo.png", ${JSON.stringify(LONG)}].map((file) => {
@@ -688,11 +689,24 @@ describeAce("Ace's Diff tab", (use, ace) => {
 					reach: parts.slice(1).every(({ width, height }) => width >= 44 && height >= 44),
 				}];
 			}))`)).toEqual({
-				"src/logo.png": { shown: text === 16 ? "logo.png Binary" : "logo.png", cut: false, title: "src/logo.png (Binary)", apart: true, reach: true },
+				"src/logo.png": { shown: { 16: "src/ logo.png Binary", 20: "src/ logo.png", 24: "logo.png" }[text], cut: false, title: "src/logo.png (Binary)", apart: true, reach: true },
 				[LONG]: { shown: LONG, cut: true, title: `${LONG} (+1 -0)`, apart: true, reach: true },
 			});
+			// The actions lie beside the sums or below them, and never over them.
+			expect(await page.tab.evaluate(`(() => {
+				const commit = [...document.querySelectorAll("button")].find((element) => element.textContent.trim() === "Commit").getBoundingClientRect();
+				const words = document.createTreeWalker(document.querySelector("section header").firstElementChild.firstElementChild, NodeFilter.SHOW_TEXT), covered = [], broken = [];
+				while (words.nextNode()) {
+					const range = document.createRange();
+					range.selectNodeContents(words.currentNode);
+					const { left, top, right, bottom } = range.getBoundingClientRect();
+					if (right > commit.left && left < commit.right && bottom > commit.top && top < commit.bottom) covered.push(words.currentNode.data);
+					if (bottom - top > ${text} * 1.5) broken.push(words.currentNode.data);
+				}
+				return { covered, broken };
+			})()`)).toEqual({ covered: [], broken: [] });
 		}
-		for (const file of ["src/logo.png", LONG]) rmSync(join(ace().project, file));
+		for (const file of ["src/logo.png", "src/many.ts", LONG]) rmSync(join(ace().project, file));
 		// A window as narrow as a phone closes the sidebar for the next page too.
 		await page.tab.evaluate("localStorage.clear()");
 	}));
@@ -726,6 +740,10 @@ describeAce("Ace's Diff tab", (use, ace) => {
 		// The work nearest to hand comes first.
 		expect(await listed("Uncommitted")).toEqual(["src/gap.ts Uncommitted", "src/other.ts Untracked", ...viewed("Committed")]);
 		for (const group of ["Uncommitted", "Untracked", "Committed"]) await page.find("heading", group);
+		await page.press("button", "Show file tree");
+		await page.find("treeitem", "other.ts");
+		expect(await page.tab.evaluate<string[]>(`[...document.querySelector("file-tree-container").shadowRoot.querySelectorAll("[role=treeitem]")].map((row) => row.ariaLabel)`))
+			.toEqual(["Uncommitted / src", "gap.ts", "Untracked / src", "other.ts", "Committed / src", "gap.ts", "new.ts", "picture.bin"]);
 		rmSync(join(lane, "src/other.ts"));
 		await commit();
 		await page.wait("one list", () => page.tab.evaluate<boolean>(`!document.body.textContent.includes("Uncommitted")`));

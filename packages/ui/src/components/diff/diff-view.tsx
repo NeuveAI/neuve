@@ -1,4 +1,4 @@
-import { Fragment, memo, type ReactNode, type RefObject, useCallback, useLayoutEffect, useMemo, useRef } from "react";
+import { Fragment, memo, type RefObject, useCallback, useLayoutEffect, useMemo, useRef } from "react";
 import { type FileDiff, type FileDiffOptions, holdEdges, Virtualizer } from "@workspace/diffs";
 import { atom, type PrimitiveAtom, useAtom } from "jotai";
 import { toast } from "@ui-sdk/react/toast";
@@ -261,23 +261,7 @@ function option(view: DiffViewMode, wrap: boolean): FileDiffOptions<undefined, u
 	};
 }
 
-/** Words on one line, out of sight where there isn't room for them. */
-function Whole({ className, children }: { className?: string; children: ReactNode }) {
-	return (
-		<span className={cn("h-5 min-w-0 overflow-hidden", className)}>
-			{/* They wrap out of sight, as something before them holds the line. */}
-			<span className="flex flex-wrap before:h-5 before:content-['']">{children}</span>
-		</span>
-	);
-}
-
-/** Takes the room its content needs, and asks for none. */
-const SPARE = "grid grid-cols-[minmax(0,max-content)]";
-
-/**
- * A file's line: its name is whole while the line can hold it. Before it is cut, the folder gives way,
- * then its counts, then the word beside its mark, then what stands in for counts.
- */
+/** A file's line. What doesn't fit beside the name gives way to it. */
 function Header({
 	file,
 	open,
@@ -313,31 +297,30 @@ function Header({
 				)}
 			<button
 				type="button"
-				className="flex min-w-0 max-w-max grow basis-[min-content] rounded-md text-left font-mono text-xs/5"
+				// What comes after the name wraps out of sight where there isn't room for it.
+				className="flex h-5 min-w-0 flex-wrap overflow-hidden rounded-md text-left font-mono text-xs/5"
 				aria-expanded={fixed(file) ? undefined : open}
 				title={`${path} (${kind ?? `+${file.adds} -${file.dels}`})`}
 				onClick={() => onToggle(file, open)}
 			>
 				{before && (
-					<Whole className={cn(SPARE, "shrink-[1000000000]")}>
-						{/* Cut short, while there is room for a letter and the … after it. */}
-						<span className="max-w-max grow basis-[2ch] overflow-hidden text-ellipsis whitespace-pre text-(--nv-ink-2)">{before}</span>
-					</Whole>
-				)}
-				<span className="min-w-0 truncate font-semibold">{basename(file.file)}</span>
-				<Whole className={cn("shrink-[100000]", !kind && SPARE)}>
-					<span className="flex items-center gap-2 pl-2 whitespace-nowrap tabular-nums">
-						{kind
-							? <span className="text-(--nv-ink-2)">{kind}</span>
-							: (
-								<>
-									<span className="text-accent">+{file.adds}</span>
-									<span className="text-destructive">-{file.dels}</span>
-								</>
-							)}
-						{file.pending && <Spinner className="text-muted-foreground" />}
+					// So does the folder, where there isn't room for a letter of it and its …
+					<span className="flex h-5 max-w-max min-w-0 flex-1 flex-wrap overflow-hidden before:h-5 before:content-['']">
+						<span className="min-w-[2ch] flex-1 overflow-hidden text-ellipsis whitespace-pre text-(--nv-ink-2)">{before}</span>
 					</span>
-				</Whole>
+				)}
+				<span className="max-w-full shrink-0 truncate font-semibold">{basename(file.file)}</span>
+				<span className="flex shrink-0 items-center gap-2 pl-2 tabular-nums">
+					{kind
+						? <span className="text-(--nv-ink-2)">{kind}</span>
+						: (
+							<>
+								<span className="text-accent">+{file.adds}</span>
+								<span className="text-destructive">-{file.dels}</span>
+							</>
+						)}
+					{file.pending && <Spinner className="text-muted-foreground" />}
+				</span>
 			</button>
 			<CopyButton
 				value={file.file}
@@ -347,19 +330,15 @@ function Header({
 					if (!copied) toast.error("Could not copy the path");
 				}}
 			/>
-			<label className="ml-auto flex h-full max-w-max shrink-0 grow-[100000] basis-[min-content] cursor-pointer flex-wrap content-start justify-end overflow-hidden px-1.5 text-xs touch:min-w-touch">
-				<span className="flex h-11 items-center">
-					<Checkbox
-						className="accent-accent"
-						aria-label={`Viewed ${file.file}`}
-						checked={!!file.viewed}
-						disabled={file.pending}
-						onChange={(event) => onView(file, event.target.checked)}
-					/>
-				</span>
-				<span className={cn(SPARE, "h-11 items-center")}>
-					<span className="pl-1.5">Viewed</span>
-				</span>
+			<label className="ml-auto flex h-full shrink-0 cursor-pointer items-center justify-center gap-1.5 px-1.5 text-xs touch:min-w-touch">
+				<Checkbox
+					className="accent-accent"
+					aria-label={`Viewed ${file.file}`}
+					checked={!!file.viewed}
+					disabled={file.pending}
+					onChange={(event) => onView(file, event.target.checked)}
+				/>
+				<span className="@max-[20rem]:hidden">Viewed</span>
 			</label>
 		</div>
 	);
@@ -416,7 +395,7 @@ const FileSection = memo(function FileSection({
 		: null;
 	return (
 		<section className="isolate overflow-clip rounded-lg border border-border bg-card">
-			<div className={cn("touch:[--focus-offset:-2px] sticky top-0 z-1 h-11 overflow-hidden bg-card", lines && "shadow-[inset_0_-1px_var(--border)]")}>
+			<div className={cn("touch:[--focus-offset:-2px] @container sticky top-0 z-1 h-11 overflow-hidden bg-card", lines && "shadow-[inset_0_-1px_var(--border)]")}>
 				<Header
 					file={file}
 					open={open}
@@ -668,16 +647,17 @@ function DiffViewContent(props: DiffViewProps & { kept: Kept; keyboard: ReturnTy
 			)}
 		>
 			<header {...keyboard} className="touch:[--focus-offset:-2px] shrink-0">
-				<div className="flex min-h-10 gap-x-3 border-b border-border pr-1.5 pl-4">
-					<div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-1 py-2.5 text-xs font-medium">
-						<div className="flex min-w-0 items-center gap-2">
+				{/* The actions go below what is beside them where it doesn't fit, except in a window too short for that. */}
+				<div className="flex min-h-10 flex-wrap [@media(max-height:25rem)]:flex-nowrap gap-x-3 border-b border-border pr-1.5 pl-4">
+					<div className="flex max-w-full [@media(max-height:25rem)]:min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-1 py-2.5 text-xs font-medium">
+						<div className="grid min-w-0 grid-cols-[auto_minmax(0,max-content)_auto_minmax(0,max-content)] items-center gap-2">
 							<IconFileDiff className="size-4 shrink-0 text-muted-foreground" aria-hidden />
 							<span className="min-w-0 truncate">{head}</span>
 							<span className="shrink-0 text-muted-foreground">-&gt;</span>
 							<span className="min-w-0 truncate text-muted-foreground">{base}</span>
 						</div>
 						{summary.map(sum => (
-							<div key={sum.group || ""} className="flex items-center gap-2 tabular-nums">
+							<div key={sum.group || ""} className="flex w-max max-w-full flex-wrap items-center gap-x-2 whitespace-nowrap tabular-nums">
 								{sum.group ? <span className="text-muted-foreground">{sum.group}</span> : null}
 								{sum.fixed
 									? (
@@ -687,16 +667,16 @@ function DiffViewContent(props: DiffViewProps & { kept: Kept; keyboard: ReturnTy
 									)
 									: null}
 								{sum.fixed && !sum.adds && !sum.dels ? null : (
-									<>
+									<span className="flex gap-2">
 										<span className="text-accent">+{sum.adds}</span>
 										<span className="text-destructive">-{sum.dels}</span>
-									</>
+									</span>
 								)}
 							</div>
 						))}
 					</div>
 					{(actions?.length || pr) && (
-						<div className="flex max-w-[70%] shrink-0 flex-wrap items-center touch:py-1 justify-end gap-1.5 self-start py-2">
+						<div className="ml-auto flex max-w-full [@media(max-height:25rem)]:max-w-[70%] shrink-0 flex-wrap items-center touch:py-1 justify-end gap-1.5 self-start py-2">
 							{actions?.map((action) => (
 								<GitActionButton key={action.id} action={action} variant="outline" />
 							))}
@@ -766,6 +746,7 @@ function DiffViewContent(props: DiffViewProps & { kept: Kept; keyboard: ReturnTy
 						? (
 							<FileTree
 								paths={paths}
+								order={summary.flatMap(sum => sum.group ?? [])}
 								selected={active}
 								expand="all"
 								decorations={decorations}
