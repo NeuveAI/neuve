@@ -6,6 +6,7 @@ import { expect, test } from "bun:test";
 import { GatewayClient } from "@ace/host/gateway-client";
 
 import type { Seed, SeedItem } from "../../../packages/channel/src/seed";
+import { connect } from "./ace";
 import { drawAlone } from "./composers";
 import type { Page } from "./page";
 import { describeAce } from "./setup";
@@ -882,6 +883,8 @@ describeAce("Ace's chat", (use, ace) => {
 			return now === null ? "gone" : Math.round(now - from + by);
 		};
 		const moved: (number | string)[] = [];
+		// What two sections load comes at once, so the one above grows in the frame the one being read does.
+		await page.tab.evaluate("__host.hold = true");
 		for (let turns = 0; turns < 40 && !(await watched()).includes("worker"); turns++) moved.push(await read(-300));
 		expect(await watched()).toContain("worker");
 		// The agent asked for has loaded back to its start.
@@ -889,6 +892,7 @@ describeAce("Ace's chat", (use, ace) => {
 		const tall = (await place("export"))[1];
 		for (let turns = 0; turns < 10; turns++) moved.push(await read(-300));
 		expect(moved.filter((off) => typeof off === "string" || Math.abs(off) > 1)).toEqual([]);
+		await page.tab.evaluate("__host.hold = false");
 		// As tall as it was near the view.
 		expect((await place("export"))[1]).toBe(tall);
 		/** What a section says, brought to its end. */
@@ -913,6 +917,58 @@ describeAce("Ace's chat", (use, ace) => {
 		// Neuve's has its steps, and not what it or the person wrote, which the Chat tab shows.
 		const neuve = await page.wait("Neuve's steps", async () => /bun test/.test(await says("Neuve")) && says("Neuve"));
 		expect(/Go on with|is done with/.test(neuve)).toBe(false);
+		await forget(page);
+	}));
+
+	// Why: a person watches agents work at the end of the log, and reads up it while they go on.
+	test("the Work log follows its end while an agent writes, until the person scrolls up and again once they are back", use(async (page) => {
+		const of = await openTeam(page, ace().url);
+		// What loads and what the agent writes comes at once.
+		await page.tab.evaluate("__host.hold = true");
+		await page.press("tab", "Work log New");
+		await page.rest();
+		const { x, y } = await page.tab.evaluate<{ x: number; y: number }>(`(() => { const { left, top, width, height } = document.querySelector("[data-scroll-stack]").getBoundingClientRect(); return { x: left + width / 2, y: top + height / 2 }; })()`);
+		/** How far the log's end is below the view, and how much it holds. */
+		const at = () => page.tab.evaluate<[off: number, tall: number]>(`(({ scrollHeight, clientHeight, scrollTop }) => [Math.round(scrollHeight - clientHeight - scrollTop), scrollHeight])(document.querySelector("[data-scroll-stack]"))`);
+		const toEnd = async () => {
+			for (let turns = 0; turns < 30; turns++) {
+				const [, tall] = await at();
+				await page.wheel(x, y, 3000);
+				await page.rest();
+				const [off, now] = await at();
+				if (!off && now === tall) return;
+			}
+			throw new Error("The log has no end.");
+		};
+		/** Has the agent write until the log is taller, and gives how far its end is below the view then. */
+		const grow = async () => {
+			const [, tall] = await at();
+			for (let part = 0; part < 3; part++) ace().reply(`${"It goes on with the next part of the work. ".repeat(8)}\n\n`);
+			await page.wait("the log to grow", async () => (await at())[1] > tall + 60);
+			await page.rest();
+			return (await at())[0];
+		};
+		// Opening it shows its first section, not its end.
+		expect((await at())[0]).toBeGreaterThan(1000);
+		await toEnd();
+		const outside = await connect(ace().url);
+		const id = await page.wait("the channel", async () => outside.channels.find((each) => each.name === "team")?.id);
+		ace().play([{ tool: "bash", args: { command: "true" }, id: "again" }]);
+		await outside.channel(id, { op: "ask", chat: of[PARTS[4]!]!, author: "owner", text: "Go on", attended: true });
+		outside.close();
+		expect([await grow(), await grow()]).toEqual([0, 0]);
+
+		await page.wheel(x, y, -400);
+		await page.rest();
+		const [off, tall] = await at();
+		const after = await grow();
+		expect([off, after - off]).toEqual([400, (await at())[1] - tall]);
+
+		await toEnd();
+		expect(await grow()).toBe(0);
+		ace().reply(null);
+		await page.rest();
+		expect((await at())[0]).toBe(0);
 		await forget(page);
 	}));
 

@@ -57,6 +57,7 @@ export {
 export { ReviewActionsProvider, type ReviewActions } from "./components/requests/review";
 export { isAnswered } from "./components/requests/question-state";
 export { type Mention } from "./components/rich-text/rich-text";
+export { ScrollStack, useScrollStack } from "./components/scroll-view/scroll-stack";
 export { ScrollView, type ScrollViewHandle } from "./components/scroll-view/scroll-view";
 export {
 	type DetailsChanges,

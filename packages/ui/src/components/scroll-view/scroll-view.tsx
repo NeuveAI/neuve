@@ -12,6 +12,7 @@ import { createPortal, flushSync } from "react-dom";
 import { useLocalAtom } from "../../hooks/use-local-atom";
 import * as scroll from "../../lib/scroll";
 import { cn } from "../../lib/utils";
+import { useScrollStack } from "./scroll-stack";
 
 const EMPTY: scroll.Frame = { items: [], total: 0 };
 const QUIET = 200;
@@ -68,8 +69,8 @@ type ScrollViewProps = Omit<ComponentPropsWithRef<"div">, "children" | "onScroll
 };
 
 /**
- * Virtualized scroll container — imperative DOM positioning with React portals for content. Inside
- * an element marked `data-scroll-stack` it is as tall as its items, and that element scrolls it.
+ * Virtualized scroll container — imperative DOM positioning with React portals for content. In a
+ * `ScrollStack` it is as tall as its items, and the stack scrolls it and keeps the reader's place.
  */
 function ScrollView(
 	{
@@ -89,12 +90,13 @@ function ScrollView(
 		...props
 	}: ScrollViewProps,
 ) {
+	let stack = useScrollStack();
 	let viewport = useRef<HTMLDivElement>(null);
 	let canvas = useRef<HTMLDivElement>(null);
 	let cache = useRef(new Map<number, HTMLDivElement>());
 	let range = useRef({ start: 0, end: 0 });
 	let raf = useRef(0);
-	let pin = useRef(true);
+	let pin = useRef(!stack);
 	let manual = useRef((): boolean => false);
 	let pending = useRef<number | null>(null);
 	let measured = useRef(0);
@@ -135,12 +137,19 @@ function ScrollView(
 		report.current?.(range);
 	}
 
+	/** Goes along with what is read in the view, which `moved` down so far in it. */
+	let move = (el: HTMLElement, moved: number) => {
+		if (stack) stack.settle(el, moved);
+		else el.scrollTop += moved;
+	};
+
 	let jump = (index: number, flush: boolean) => {
 		let el = viewport.current;
 		let item = frameRef.current.items[index];
 		if (!el || !item) return false;
 
 		pin.current = false;
+		stack?.settle(el, 0);
 		let { by, top, height } = scroll.shown(el);
 		by.scrollTop += Math.max(0, item.top - Math.max(0, (height - item.height) / 2)) - top;
 		project.current(flush);
@@ -184,9 +193,6 @@ function ScrollView(
 			if (!ready) return;
 
 			let f = frameRef.current;
-			// A view in a stack never follows its end, which is not the stack's.
-			let stacked = scroll.scroller(el) !== el;
-			if (stacked) pin.current = false;
 			if (resized.current && pin.current) {
 				el.scrollTop = Math.max(0, f.total - el.clientHeight);
 			}
@@ -195,7 +201,7 @@ function ScrollView(
 			let { top, height } = scroll.shown(el);
 			let bottom = f.total - top - height < 1;
 			if (bottom || manual.current()) {
-				pin.current = bottom && !stacked;
+				pin.current = bottom && !stack;
 			} else if (pin.current) {
 				el.scrollTop = Math.max(0, f.total - el.clientHeight);
 				top = el.scrollTop;
@@ -334,8 +340,9 @@ function ScrollView(
 			schedule();
 		});
 		observer.observe(el);
-		let stack = new ResizeObserver(schedule);
-		if (by !== el) stack.observe(by);
+		// What changes around a view in a stack can bring other rows of it on screen.
+		let around = new ResizeObserver(schedule);
+		if (by !== el) for (let each of [by, by.firstElementChild!]) around.observe(each);
 		by.addEventListener("scroll", onscroll, { passive: true });
 		by.addEventListener("scrollend", done, { passive: true });
 		schedule();
@@ -348,7 +355,7 @@ function ScrollView(
 			active = false;
 			clearTimeout(quiet);
 			observer.disconnect();
-			stack.disconnect();
+			around.disconnect();
 			by.removeEventListener("scroll", onscroll);
 			by.removeEventListener("scrollend", done);
 			person.stop();
@@ -391,12 +398,12 @@ function ScrollView(
 			let was = found !== undefined && read ? prev.items[read.index] : undefined;
 			let now = found !== undefined && read ? frame.items[read.index + shift] : undefined;
 			let moved = was && now ? now.top + now.height - was.top - was.height : frame.total - prev.total;
-			scroll.scroller(el).scrollTop += moved;
+			move(el, moved);
 			// Older content can join the item at the top and leave the range as it was; reporting it
 			// again lets a reader still at the top ask for the page before.
 			reported.current = { start: -1, end: -1, pinned: false };
 		} else if (prev !== frame && prev.items.length > 0) {
-			let { by, top, height } = scroll.shown(el);
+			let { top, height } = scroll.shown(el);
 			let { start } = scroll.visible(prev, top, height);
 			let from = start;
 			let to = start;
@@ -409,7 +416,7 @@ function ScrollView(
 			}
 			let prevItem = prev.items[from];
 			let nextItem = frame.items[to];
-			if (prevItem && nextItem) by.scrollTop += nextItem.top - prevItem.top;
+			if (prevItem && nextItem) move(el, nextItem.top - prevItem.top);
 		}
 
 		project.current(false);

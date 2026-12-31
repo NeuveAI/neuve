@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 
 import type { Listing } from "@ace/host/protocol";
-import { AgentLine } from "@ace/ui";
+import { AgentLine, ScrollStack, useScrollStack } from "@ace/ui";
 import { useLocalAtom } from "@ace/ui/local-atom";
 
 import { useAgentAvatar } from "../agent-avatar";
@@ -31,14 +31,10 @@ const NOTHING = () => {};
 /** How far outside the view a section's chat is already watched, so that it has mostly loaded by the time it shows. */
 const NEAR = "300px 0px";
 
-/** What a person does to move, or to use what is on show. */
-const ACTS = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
-
 /**
  * An agent's line over its own work, which is watched while it is near the view. The line stays in
- * view as the work scrolls by. The section asked for is held at its end, where the newest work and
- * any request are, while it and the sections above it load, until the person does something. One
- * whose step was asked for is left to its chat, which finds the step.
+ * view as the work scrolls by. The section asked for is followed at its end, where the newest work
+ * and any request are. One whose step was asked for is left to its chat, which finds the step.
  */
 function Section(
 	{ line, sought, onShown, main, active, mayAsk, channel, channels, user, onOpen }:
@@ -47,7 +43,7 @@ function Section(
 ) {
 	const section = useRef<HTMLElement>(null);
 	const [near, setNear] = useLocalAtom(() => false);
-	const [held, setHeld] = useLocalAtom(() => false);
+	const stack = useScrollStack()!;
 	const step = useDetail(channel.id, "target")?.chat === line.chat;
 	useEffect(() => {
 		const observer = new IntersectionObserver((entries) => setNear(entries.at(-1)!.isIntersecting), {
@@ -61,28 +57,13 @@ function Section(
 		if (!sought || !active) return;
 		// After the tab has taken the keyboard for having been opened.
 		const frame = requestAnimationFrame(() => {
-			section.current!.scrollIntoView();
+			if (step) section.current!.scrollIntoView();
+			else stack.follow(section.current!);
 			section.current!.querySelector("header")!.focus({ preventScroll: true });
-			setHeld(!step);
 			onShown();
 		});
 		return () => cancelAnimationFrame(frame);
 	}, [sought, active]);
-	useEffect(() => {
-		if (!held || !active) return;
-		const log = section.current!.closest<HTMLElement>("[data-scroll-stack]")!;
-		const observer = new ResizeObserver(() =>
-			section.current!.scrollIntoView({ block: section.current!.offsetHeight > log.clientHeight ? "end" : "start" })
-		);
-		observer.observe(log);
-		observer.observe(log.firstElementChild!);
-		const release = () => setHeld(false);
-		for (const act of ACTS) log.addEventListener(act, release, { capture: true, passive: true });
-		return () => {
-			observer.disconnect();
-			for (const act of ACTS) log.removeEventListener(act, release, { capture: true });
-		};
-	}, [held, active]);
 	return (
 		<section ref={section} aria-label={line.name} className="flex flex-col rounded-lg border border-edge bg-card">
 			{/* In a narrow pane its second row holds what the agent is doing and its model. */}
@@ -124,7 +105,7 @@ export function WorkLog({ chat, sought, ...props }: Props) {
 	const other = !builds || working.some((line) => line.chat === chat) ? undefined : info?.chats.find((value) => value.id === chat);
 	const lines = other ? [...working, otherLine(other, avatar)] : working;
 	return (
-		<div role="region" aria-label="Agents" data-scroll-stack className="h-full overflow-y-auto bg-background">
+		<ScrollStack role="region" aria-label="Agents" className="h-full overflow-y-auto bg-background">
 			<div className="utils:max-width flex flex-col gap-4 px-3 pt-4 pb-6">
 				{lines.map((line) => (
 					<Section
@@ -136,6 +117,6 @@ export function WorkLog({ chat, sought, ...props }: Props) {
 					/>
 				))}
 			</div>
-		</div>
+		</ScrollStack>
 	);
 }

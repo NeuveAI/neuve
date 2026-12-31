@@ -646,6 +646,7 @@ export const Conversation = memo(function Conversation(
 			<div
 				className={`relative min-h-0 flex-1 ${log ? placed ? LOG : failed ? "grid min-h-40" : "grid min-h-[100cqh]" : ""}`}
 				hidden={log && transcript.live && !events.length}
+				data-placeholder={log && !placed && !failed || undefined}
 				onWheelCapture={target && (() => publish(channel.id, { target: null }))}
 			>
 				{transcript.live
