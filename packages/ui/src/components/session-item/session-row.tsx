@@ -36,6 +36,7 @@ function asks(data: Asks, selected: boolean): string[] {
 		...(data.waiting && !selected ? ["Waiting on you"] : []),
 		...(data.failed && !selected ? ["A run you started failed"] : []),
 		...(units ? [needPerson(units)] : []),
+		...(data.plans?.draft ? ["Plan ready"] : []),
 		...(data.plans?.ready ? ["Pull request ready to merge"] : []),
 	];
 }
@@ -75,23 +76,49 @@ function read(data: SidebarRow, selected: boolean) {
  * than 5rem does the rest go under it. The name is bold while there is something new to read.
  *
  * Resting on it, by pointer or keyboard, shows its states in full, its summary and who is here; a screen reader
- * hears the same as its description. A `wide` row has room for its summary, and its card says only what the row
- * doesn't. There is none while the row is `quiet`, as under its open menu.
+ * hears the same as its description. A `wide` row has room for a line of its summary, for its `owner` after its
+ * name and, unless that would leave the name less than 6rem, for what needs a person at its end; its card says
+ * only what the row doesn't. There is none while the row is `quiet`, as under its open menu.
  */
-export function SessionRow({ data, selected = false, quiet = false, wide = false, className, ...props }: Omit<ComponentPropsWithRef<"button">, "children"> & {
+export function SessionRow({ data, selected = false, quiet = false, wide = false, owner, className, ...props }: Omit<ComponentPropsWithRef<"button">, "children"> & {
 	data: SidebarRow;
 	selected?: boolean;
 	quiet?: boolean;
 	wide?: boolean;
+	owner?: string;
 }) {
 	const { halted, working, mentions, unread, reasons, states } = read(data, selected);
 	const summary = data.summary && data.summary.length > 180
 		? `${data.summary.slice(0, 177).trimEnd()}…`
 		: data.summary;
 	const here = data.online.length ? [`Here: ${names(data.online, HERE)}`] : [];
-	const more = [...states, ...(summary ? [summary] : []), ...here];
+	const more = [...states, ...(owner ? [`Owner: ${owner}`] : []), ...(summary ? [summary] : []), ...here];
 	const card = wide ? [...(halted ? [halted[1]] : []), ...here] : more;
 	const Place = data.lifecycle === "archived" ? undefined : data.cloud ? IconCloud : data.hosted ? IconGlobe : undefined;
+	const end = (
+		<span data-row-end className="ml-auto flex shrink-0 items-center gap-1.5 self-stretch text-xs leading-4 empty:hidden">
+			{halted?.[0] ?? (working && <Spinner />)}
+			{mentions > 0 && (
+				<span className="grid h-4 min-w-5 place-items-center rounded-md rounded-bl-none bg-person px-1 text-2xs leading-none font-semibold text-person-foreground tabular-nums">
+					{mentions}
+				</span>
+			)}
+			{unread && <span className="size-2 rounded-full bg-primary forced-colors:bg-[CanvasText]" />}
+		</span>
+	);
+	const title = (
+		<span data-row-line className="flex w-full flex-wrap items-center gap-x-1.5">
+			<span className={cn("max-w-max min-w-0 grow truncate leading-5", wide ? "basis-16" : "basis-20", (unread || mentions > 0) && "font-semibold")}>{data.name}</span>
+			{Place && <Place className="size-3.5 shrink-0" aria-hidden />}
+			{owner && <span className="max-w-full truncate text-xs">{owner}</span>}
+			{!wide && end}
+		</span>
+	);
+	const needs = reasons.map((reason, index) => (
+		<span key={reason} data-row-need className={cn("text-xs", index === 0 ? "font-medium text-person" : "font-normal text-foreground")}>
+			{reason}
+		</span>
+	));
 	return (
 		<Tooltip disabled={quiet || card.length === 0}>
 			<TooltipTrigger
@@ -99,34 +126,29 @@ export function SessionRow({ data, selected = false, quiet = false, wide = false
 					<button
 						type="button"
 						aria-current={selected ? "page" : undefined}
-						className={cn("flex w-full min-w-0 flex-col text-left", className)}
+						className={cn("flex w-full min-w-0 text-left", wide ? "flex-wrap content-center items-center gap-x-3" : "flex-col", className)}
 						{...props}
 						aria-label={`${kind(data)} ${data.name}`}
 						aria-description={more.map((line) => /[.!?…]$/.test(line) ? line : `${line}.`).join(" ") || undefined}
 					/>
 				}
 			>
-				<span data-row-line className="flex w-full flex-wrap items-center gap-x-1.5">
-					<span className={cn("max-w-max min-w-0 grow basis-20 truncate leading-5", (unread || mentions > 0) && "font-semibold")}>{data.name}</span>
-					{Place && <Place className="size-3.5 shrink-0" aria-hidden />}
-					<span data-row-end className="ml-auto flex shrink-0 items-center gap-1.5 self-stretch text-xs leading-4 empty:hidden">
-						{halted?.[0] ?? (working && <Spinner />)}
-						{mentions > 0 && (
-							<span className="grid h-4 min-w-5 place-items-center rounded-md rounded-bl-none bg-person px-1 text-2xs leading-none font-semibold text-person-foreground tabular-nums">
-								{mentions}
+				{wide
+					? (
+						<>
+							<span className="flex min-w-0 grow-999 basis-24 flex-col">
+								{title}
+								{data.summary && <span className="truncate text-xs leading-5 text-muted-foreground">{data.summary}</span>}
 							</span>
-						)}
-						{unread && <span className="size-2 rounded-full bg-primary forced-colors:bg-[CanvasText]" />}
-					</span>
-				</span>
-				{wide && data.summary && (
-					<span className="line-clamp-2 text-xs leading-5 break-words text-muted-foreground">{data.summary}</span>
-				)}
-				{reasons.map((reason, index) => (
-					<span key={reason} className={cn("text-xs", index === 0 ? "font-medium text-person" : "font-normal text-foreground")}>
-						{reason}
-					</span>
-				))}
+							{states.length > 0 && (
+								<span className="flex max-w-full grow items-center gap-3">
+									{needs.length > 0 && <span className="flex min-w-0 flex-col">{needs}</span>}
+									{end}
+								</span>
+							)}
+						</>
+					)
+					: <>{title}{needs}</>}
 			</TooltipTrigger>
 			<TooltipContent side={wide ? "top" : "right"} className="flex-col items-start gap-0.5">
 				{!wide && <span className="font-medium">{data.name}</span>}

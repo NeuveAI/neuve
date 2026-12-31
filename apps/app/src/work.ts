@@ -36,6 +36,10 @@ export function channelOn(channels: Listing[], user: string): (item: GithubItem)
 	};
 }
 
+/** A channel's plans that wait for `user` to approve them, newest last. Nobody approves one in an archived channel. */
+export const awaiting = (channel: Listing, user: string) =>
+	channel.owner === user && channel.state !== "archived" ? channel.plans?.drafts ?? [] : [];
+
 export type Draft = { channel: Listing; chat: number; id: string; title: string };
 
 /**
@@ -45,9 +49,7 @@ export type Draft = { channel: Listing; chat: number; id: string; title: string 
 export function draftPlans(channels: Listing[], user: string, work: Work[]): Draft[] {
 	const pulled = new Set(work.map(({ item, channel }) => item.kind === "prs" ? channel?.id : undefined));
 	return channels.flatMap((channel) =>
-		channel.owner !== user || channel.state === "archived" || pulled.has(channel.id)
-			? []
-			: (channel.plans?.drafts ?? []).map((draft) => ({ channel, ...draft })).reverse()
+		pulled.has(channel.id) ? [] : awaiting(channel, user).map((draft) => ({ channel, ...draft })).reverse()
 	);
 }
 

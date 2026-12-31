@@ -285,7 +285,7 @@ describeAce("Ace's layers", (use, ace) => {
 		await tell(page, [{ people: { owner: "owner" } }, list(needy)]);
 		await page.press("button", "Channel other");
 		const rows = (place: "aside" | "main") => page.tab.evaluate<Record<string, unknown>>(`Object.fromEntries([...document.querySelectorAll("${place} button:is([aria-label*='hannel made-'], [aria-current][aria-label$=other])")].map((row) => [row.ariaLabel, {
-			lines: [...row.children].slice(1).map(({ textContent }) => textContent),
+			lines: [...row.querySelectorAll("[data-row-need]")].map(({ textContent }) => textContent),
 			end: [...row.querySelector("[data-row-end]").childNodes].map(({ textContent }) => textContent),
 			says: row.getAttribute("aria-description"),
 		}]).sort())`);
@@ -347,6 +347,38 @@ describeAce("Ace's layers", (use, ace) => {
 		await page.wait("the Dashboard's last channel", () => page.tab.evaluate<boolean>("[...document.querySelectorAll('main button')].at(-1).getBoundingClientRect().bottom <= innerHeight"));
 	}));
 
+	// Cut short, a line at the row's end would hide what the channel wants of a person, and a name whose channel it is.
+	test("on the Dashboard a row says whose channel it is, and what needs a person beside its name, or under it in full where that would crowd the name", use(async (page) => {
+		const client = await connect(ace().url);
+		const channels = await client.request<Listing[]>({ op: "channels" }).finally(() => client.close());
+		const at = Date.now();
+		const made = (name: string, patch: Partial<Listing>): Listing => ({ ...channels[0]!, id: name, name, summary: "What this channel is for, in more words than a phone has room for on one line", state: "running", active: at, created: at, mentions: { owner: 1 }, ...patch });
+		await tell(page, [{ people: { owner: "owner", jonas: "Jonas" } }, { channels: [
+			...channels,
+			made("made-waiting-for-an-answer", { owner: "jonas", plans: { waiting: true } }),
+			made("made-ready-to-be-merged", { plans: { ready: true } }),
+		] }]);
+		await page.press("link", "Dashboard");
+		await page.find("button", "Channel made-ready-to-be-merged");
+		const rows = () => page.tab.evaluate<unknown>(`[...document.querySelectorAll("main button[aria-label*='hannel made-']")].map((row) => {
+			const [name, need, count] = [row.querySelector("[data-row-line]").firstElementChild, row.querySelector("[data-row-need]"), row.querySelector("[data-row-end]")];
+			const [box, first, asks, last] = [row, name, need, count].map((each) => each.getBoundingClientRect());
+			return [need.textContent, {
+				owner: name.nextElementSibling?.textContent,
+				said: /Owner: Jonas\\./.test(row.ariaDescription),
+				place: asks.left >= first.right ? "beside" : "under",
+				whole: need.scrollWidth <= need.clientWidth && asks.right < last.left && last.right <= box.right && first.width >= 64,
+			}];
+		}).sort()`);
+		const jonas = { owner: "Jonas", said: true, whole: true }, own = { said: false, whole: true };
+		const expected = (ready: string) => [["Pull request ready to merge", { ...own, place: ready }], ["Waiting on you", { ...jonas, place: "beside" }]];
+		expect(await rows()).toEqual(expected("beside"));
+		await page.size(HEIGHT, 320);
+		await page.rest();
+		expect(await rows()).toEqual(expected("under"));
+		await forgetSidebar(page);
+	}));
+
 	// A count by a rule of its own would send a person to look for a channel that no row marks.
 	test("the navigation and a folded group count the channels whose rows ask for a person", use(async (page) => {
 		const client = await connect(ace().url);
@@ -363,6 +395,8 @@ describeAce("Ace's layers", (use, ace) => {
 			made("made-ready", { plans: { ready: true } }),
 			made("made-unread", { busy: true, said: { at, author: "teammate" }, mentions: { owner: 1 } }),
 			made("made-archived", { state: "archived", plans: { waiting: true } }),
+			made("made-planned", { plans: { drafts: [{ chat: 1, id: "plan", title: "Stop the retries" }] } }),
+			made("made-planned-elsewhere", { owner: "teammate", plans: { drafts: [{ chat: 1, id: "plan", title: "Theirs to approve" }] } }),
 			elsewhere,
 		];
 		const link = () => page.tab.evaluate<unknown>(`(() => {
@@ -384,21 +418,21 @@ describeAce("Ace's layers", (use, ace) => {
 		await page.press("button", "Channel other");
 		await page.find("button", "Channel made-waiting");
 		// The open channel's own wait needs no one to find it.
-		await page.wait("the count beside the open channel", async () => JSON.stringify(await link()) === JSON.stringify(["5", "5 need a person"]));
-		expect([await marked("mine"), await marked("team:teammate")]).toEqual([3, 1]);
+		await page.wait("the count beside the open channel", async () => JSON.stringify(await link()) === JSON.stringify(["6", "6 need a person"]));
+		expect([await marked("mine"), await marked("team:teammate")]).toEqual([4, 1]);
 		await page.press("button", "Collapse Channels");
-		await page.find("button", "Expand Channels, 3 need a person");
+		await page.find("button", "Expand Channels, 4 need a person");
 		await page.rest();
 		await page.press("button", "Collapse teammate");
 		await page.find("button", "Expand teammate, 1 needs a person");
 		await page.rest();
-		await page.press("button", "Expand Channels, 3 need a person");
+		await page.press("button", "Expand Channels, 4 need a person");
 		await page.find("button", "Collapse Channels");
 		await page.rest();
 		await page.press("button", "Expand teammate, 1 needs a person");
 		await page.press("link", "Dashboard");
 		await page.find("button", "New channel");
-		expect(await link()).toEqual(["6", "6 need a person"]);
+		expect(await link()).toEqual(["7", "7 need a person"]);
 		// A wide navigation has room for the name, the key and the count in one row, and none may cover another.
 		await page.press("button", "Channel other");
 		await page.tab.send("Input.dispatchKeyEvent", { type: "rawKeyDown", modifiers: CTRL, code: "KeyB", key: "b", windowsVirtualKeyCode: 66 });
@@ -410,13 +444,39 @@ describeAce("Ace's layers", (use, ace) => {
 			await page.rest();
 			const [row, ...parts] = await page.tab.evaluate<[number, number][]>(`(() => {
 				const link = document.querySelector("nav a[href='#channels']"), key = link.querySelector("kbd");
-				return [link, key.previousElementSibling, key, link.querySelector("[data-badge]")].map((part) => part.getBoundingClientRect()).map(({ left, right }) => [left, right]);
+				return [link, key.previousElementSibling.lastElementChild, key, link.querySelector("[data-badge]")].map((part) => part.getBoundingClientRect()).map(({ left, right }) => [left, right]);
 			})()`);
 			expect(parts.flat()).toEqual(parts.flat().toSorted((a, b) => a - b));
 			expect(parts.at(-1)![1]).toBeLessThanOrEqual(row![1]);
 		}
 		await page.tab.send("Input.dispatchKeyEvent", { type: "rawKeyDown", modifiers: CTRL, code: "KeyB", key: "b", windowsVirtualKeyCode: 66 });
 		await page.tab.evaluate("localStorage.removeItem('ace:collapsed-groups')");
+	}));
+
+	// All Projects lists a project's latest ten channels, so one counted but older could not be found.
+	test("All Projects lists each channel that needs a person, however old, and keeps it there as it is opened", use(async (page) => {
+		const client = await connect(ace().url);
+		const channels = await client.request<Listing[]>({ op: "channels" }).finally(() => client.close());
+		const at = Date.now();
+		const old = channels.find(({ name }) => name === "other")!;
+		const all = [
+			...Array.from({ length: 10 }, (_, index): Listing => ({ ...channels[0]!, id: `made-${index}`, name: `made-${index}`, active: at, created: at })),
+			{ ...old, active: 2, created: 2, ran: { chat: 1, at, author: "owner", outcome: "failed" } },
+			{ ...channels.find(({ name }) => name === "long")!, active: 1, created: 1 },
+		] satisfies Listing[];
+		await page.press("link", "Dashboard");
+		await tell(page, [{ channels: all }]);
+		await page.press("link", "Channels");
+		await page.press("button", "Select project, currently project");
+		await page.press("menuitem", "All Projects");
+		await page.find("button", "Channel made-9");
+		expect(await page.all("button", "Channel other")).toHaveLength(1);
+		expect(await page.all("button", "Channel long")).toHaveLength(0);
+		await page.press("button", "Channel other");
+		// Opening it is all its failed run asks for.
+		await page.wait("nothing to count", () => page.tab.evaluate<boolean>("!document.querySelector('nav [data-badge]')"));
+		expect(await page.all("button", "Channel other")).toHaveLength(1);
+		await page.tab.evaluate("localStorage.removeItem('ace:all-projects')");
 	}));
 
 	// A row that grew and shrank as work starts and ends would move the list under the pointer.
@@ -747,7 +807,6 @@ describeAce("Ace's layers", (use, ace) => {
 		}
 	}));
 
-	// On a Mac, Control+K is the shell's own key: it deletes to the end of the line.
 	// A phone has no key for the palette, and a palette that kept the keyboard would leave it on nothing.
 	test("the navigation's search button opens the command palette by mouse, key and finger, and takes the keyboard back", use(async (page) => {
 		const name = "Search channels, tabs, and actions";
@@ -757,6 +816,10 @@ describeAce("Ace's layers", (use, ace) => {
 			await page.gone("dialog");
 			await page.focuses("button", name);
 		};
+		await page.press("button", name);
+		await opened();
+		// WebKit gives a pressed button no focus, as a browser does whose press is prevented.
+		await page.tab.evaluate("document.activeElement.blur(); addEventListener('mousedown', (event) => event.preventDefault(), { once: true })");
 		await page.press("button", name);
 		await opened();
 		await page.hold("Enter");
@@ -773,6 +836,7 @@ describeAce("Ace's layers", (use, ace) => {
 		await forgetSidebar(page);
 	}));
 
+	// On a Mac, Control+K is the shell's own key: it deletes to the end of the line.
 	test("a focused terminal gives up the system's key for the command palette, and keeps Control+K on a Mac", use(async (page) => {
 		for (const [platform, modifier] of [["Win32", CTRL], ["MacIntel", META]] as const) {
 			await loadOn(page, platform, ace().url);

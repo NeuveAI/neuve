@@ -3,6 +3,7 @@ import type { Listing } from "@ace/host/protocol";
 
 import type { Attention } from "./attention";
 import { placement } from "./placement";
+import { awaiting } from "./work";
 
 /**
  * What a channel wants of this person, for the channel list, the Dashboard and the command palette alike:
@@ -22,6 +23,7 @@ export function row(
 ): SidebarRow {
 	const { waiting, failed } = wants(channel, attention);
 	const { plans } = channel;
+	const draft = awaiting(channel, user).length > 0;
 	const place = placement(channel);
 	// A host's channels are all its owner's, so this is also the host's owner-only check.
 	const own = channel.owner === user && channel.host === host;
@@ -52,8 +54,8 @@ export function row(
 		stopped: place.kind === "cloud" && place.stopped,
 		// A run waiting on a question is still busy, but the row should show it waiting on them.
 		agent: channel.state === "running" && channel.busy && !waiting ? "thinking" : "idle",
-		...(plans?.ready || plans?.humanRequired
-			? { plans: { ready: !!plans.ready, humanRequired: plans.humanRequired ?? 0 } }
+		...(plans?.ready || plans?.humanRequired || draft
+			? { plans: { ready: !!plans?.ready, humanRequired: plans?.humanRequired ?? 0, draft } }
 			: {}),
 		unreadCount: attention?.unread ? 1 : 0,
 		waiting,

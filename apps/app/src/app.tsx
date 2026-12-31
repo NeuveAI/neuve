@@ -58,6 +58,7 @@ import { initialProject } from "./initial-selection";
 import { type Invite, parse } from "./invite";
 import { LASTING, refusal } from "./lasting";
 import { Rename } from "./layout/rename";
+import { frontChat } from "./layout/storage";
 import { MoveChannel } from "./move-channel";
 import { Navigation, type Page, type PageNavigationOrigin, RAIL, WindowControls } from "./navigation";
 import { EmptyProjects, InitGit } from "./open-project";
@@ -648,7 +649,8 @@ export function App() {
 			if (rows) rows.push(value);
 			else byProject.set(id, [value]);
 		}
-		// Like a project's own view, teammates' channels sit under their name, after the project's.
+		// Like a project's own view, teammates' channels sit under their name, after the project's. What
+		// needs a person is listed however old, so that each channel counted can be found; the open one stays.
 		groups = available.flatMap((value): SessionSidebarGroup[] => {
 			const id: SessionSidebarGroupId = `project:${value.id}`;
 			const name = label(value, hello.host);
@@ -657,7 +659,7 @@ export function App() {
 			const recent = (byProject.get(value.id) || []).sort((a, b) =>
 				(b.active || b.created) - (a.active || a.created)
 				|| b.created - a.created || b.id.localeCompare(a.id)
-			).slice(0, RECENT_CHANNELS);
+			).filter((value, index) => index < RECENT_CHANNELS || value.id === channel?.id || countNeedingPerson([rowOf(value)]) > 0);
 			for (const channel of recent) {
 				const next = rowOf(channel);
 				if (channel.owner === hello.user) {
@@ -724,9 +726,10 @@ export function App() {
 		setProject(id);
 	}
 
-	/** Opens a channel, at `chat` when one is given. */
+	/** Opens a channel where it was left, or with `chat` in front when one is given. */
 	function select(value: Pick<Listing, "id" | "host" | "project" | "root" | "repo">, chat?: number) {
 		setSelectedChat(chat === undefined ? undefined : { channel: value.id, chat });
+		if (chat !== undefined) frontChat(value.id);
 		leaveLink();
 		const id = channelProject(value);
 		setProject(id);

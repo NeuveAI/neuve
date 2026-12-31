@@ -664,8 +664,9 @@ export function Dashboard(
 								key={channel.id}
 								data={rowOf(channel)}
 								onClick={() => onChannel(channel)}
-								className="gap-1 py-2.5 touch:min-h-touch touch:justify-center text-sm hover:bg-muted/60"
+								className="min-h-14 py-2.5 text-sm hover:bg-muted/60"
 								wide
+								owner={owner(channel)}
 							/>
 						))
 						: <p className={EMPTY}>Your channels in this project will appear here.</p>}

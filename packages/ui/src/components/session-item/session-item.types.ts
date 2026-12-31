@@ -38,8 +38,8 @@ export type SidebarRow = {
 	// Agent (only meaningful while connection === "connected")
 	agent: "idle" | "thinking" | "tool" | "streaming" | "aborting";
 
-	/** What the channel's plans hold for a person: a pull request ready to merge, review units needing a person. */
-	plans?: { ready: boolean; humanRequired: number };
+	/** What the channel's plans hold for a person: a pull request `ready` to merge, review units needing a person, a `draft` they can approve. */
+	plans?: { ready: boolean; humanRequired: number; draft?: boolean };
 
 	// Conversation (viewer-relative)
 	unreadCount: number;

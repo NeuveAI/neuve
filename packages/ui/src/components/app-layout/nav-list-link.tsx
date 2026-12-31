@@ -54,7 +54,7 @@ function NavListLink(
 							// layout
 							"group relative inline-flex items-center gap-0.5 whitespace-nowrap contain-layout cursor-default",
 							// sizing
-							"max-sm:h-8 max-sm:px-1 sm:m-px sm:shrink-0 sm:h-[calc(var(--spacing)*8-2px)] sm:w-[calc(var(--spacing)*8-2px)] sm:@min-[5rem]/nav:w-[calc(100%-2px)]",
+							"max-sm:h-8 max-sm:min-w-10 max-sm:px-1 sm:m-px sm:shrink-0 sm:h-[calc(var(--spacing)*8-2px)] sm:w-[calc(var(--spacing)*8-2px)] sm:@min-[5rem]/nav:w-[calc(100%-2px)]",
 							"touch:m-0 touch:h-touch touch:min-w-touch touch:px-0",
 							// appearance
 							"rounded-lg border border-transparent bg-clip-padding select-none",
@@ -76,25 +76,26 @@ function NavListLink(
 					/>
 				}
 			>
-				<span className="relative z-1 @container grid h-full aspect-square place-items-center shrink-0 text-muted-foreground group-data-[status=active]:text-current [&>svg]:size-4.5 [&_svg]:pointer-events-none [&_svg]:shrink-0">
-					{icon}
-				</span>
-				{children && (
-					<span
-						className={cn(
-							"relative z-1 text-xs font-medium pr-2 sm:opacity-0 sm:@min-[5rem]/nav:opacity-100 sm:text-sm",
-							// A phone's tab bar fits every icon and the account button by naming only the current page.
-							"max-sm:@max-[28rem]/nav:sr-only max-sm:@max-[28rem]/nav:group-data-[status=active]:not-sr-only max-sm:@max-[28rem]/nav:group-data-[status=active]:pr-2",
-							// With larger text not even that name fits.
-							"max-sm:@max-[18.5rem]/nav:sr-only! max-sm:touch:@max-[22rem]/nav:sr-only!",
-							badge && "max-sm:pr-4!",
-							"transition-opacity duration-200 ease-in-out",
-							"sm:@min-[5rem]/nav:flex-1 sm:@min-[5rem]/nav:pr-0",
-						)}
-					>
-						{children}
+				{/* Across a phone, a name the bar has no room for wraps under the icon, where it is cut off: it stays for a screen reader. */}
+				<span className="flex h-full min-w-0 flex-wrap content-start items-center justify-center gap-x-0.5 overflow-hidden sm:contents">
+					<span className="relative z-1 @container grid h-full aspect-square place-items-center shrink-0 text-muted-foreground group-data-[status=active]:text-current [&>svg]:size-4.5 [&_svg]:pointer-events-none [&_svg]:shrink-0">
+						{icon}
 					</span>
-				)}
+					{children && (
+						<span
+							className={cn(
+								"relative z-1 text-xs font-medium pr-2 sm:opacity-0 sm:@min-[5rem]/nav:opacity-100 sm:text-sm",
+								// A phone's tab bar fits every icon and the account button by naming only the current page.
+								"max-sm:@max-[28rem]/nav:sr-only max-sm:@max-[28rem]/nav:group-data-[status=active]:not-sr-only max-sm:@max-[28rem]/nav:group-data-[status=active]:pr-2",
+								badge && "max-sm:pr-4!",
+								"transition-opacity duration-200 ease-in-out",
+								"sm:@min-[5rem]/nav:flex-1 sm:@min-[5rem]/nav:pr-0",
+							)}
+						>
+							{children}
+						</span>
+					)}
+				</span>
 				{shortcut && (
 					<kbd className="relative z-1 mr-1 group-has-data-badge:mr-0 hidden h-4.5 shrink-0 items-center justify-center rounded-sm border border-edge bg-background px-0.75 text-2xs text-muted-foreground font-medium leading-none sm:@min-[5rem]/nav:group-hover:inline-flex sm:@min-[5rem]/nav:group-focus-visible:inline-flex sm:@min-[5rem]/nav:group-data-hover:inline-flex">
 						{formatShortcut(shortcut)}

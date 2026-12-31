@@ -69,7 +69,11 @@ export function Navigation({ page, user, github, repo, channel, needy, onPage, o
 									size="icon-lg"
 									className="text-muted-foreground -outline-offset-2 hover:bg-background/50"
 									aria-label={SEARCH}
-									onClick={() => window.dispatchEvent(new Event("ace:palette"))}
+									// WebKit leaves the keyboard where it was when a button is pressed, and the palette gives it back there.
+									onClick={(event) => {
+										event.currentTarget.focus();
+										window.dispatchEvent(new Event("ace:palette"));
+									}}
 								>
 									<IconSearch aria-hidden />
 								</Button>
