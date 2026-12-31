@@ -323,25 +323,78 @@ describeAce("Ace on GitHub", (use, ace) => {
 			["Retries never stop", "#12 · Assigned to you · in #other", "Continue in #other"],
 			["CI", "#9 · Assigned to you", "Open #9 in a channel"],
 		]);
+		const front = (tab: string) => page.wait(`${tab} in front`, () => page.tab.evaluate<boolean>(`document.querySelector("main [role=tab][aria-selected=true]")?.textContent.trim() === "${tab}"`));
+		for (const width of [320, 1280]) {
+			await page.size(800, width);
+			await page.press("button", "Continue in #planned");
+			// The channel's second chat wrote the plan.
+			await page.text("Plan the retries");
+			await front("planned");
+			// Left on another tab, the channel comes back to that one, except to go on with the plan.
+			if (width === 320) {
+				await page.press("button", "Tabs");
+				await page.press("menuitem", "Diff");
+			} else await page.press("tab", "Diff");
+			await front("Diff");
+			await page.press("link", "Dashboard");
+			await page.press("link", "Channels");
+			await front("Diff");
+			await page.press("link", "Dashboard");
+		}
 		await page.press("button", "Continue in #planned");
-		// The channel's second chat wrote the plan.
-		await page.text("Plan the retries");
+		await front("planned");
 		await forget(page);
 	}));
 
-	// The bar names the page that is open: too long a name pushes the account button out of a narrow window.
-	test("with all its pages, the navigation fits the narrowest window beside the search and account buttons", use(async (page) => {
-		await onGithub(page, { pull: null, channels: { long: { plans: { ready: true } } } });
-		await page.find("link", "Channels");
-		await page.size(800, 320);
-		for (const name of ["Dashboard", "Issues", "PRs", "Channels"]) {
-			await page.press("link", name);
+	// Without the channel it was asked from, a past review would start a second channel on the same pull request.
+	test("a past review that names no channel opens in the one already on the pull request", use(async (page) => {
+		const review = { reference: "01KE0000000000000000000000", url: `/review/${"a".repeat(64)}/cycles/01KE0000000000000000000000` };
+		await onGithub(page, { pull: null, items: [pushed], reviews: [review], channels: working });
+		await page.press("link", "PRs");
+		const before = await sent(page, "create");
+		await page.press("button", "Neuve review history");
+		const { x, y } = await page.find("menuitem");
+		await page.pressAt(x, y);
+		await page.wait("the channel that pushed it", () => page.tab.evaluate<boolean>("document.title === 'short · Neuve'"));
+		await page.find("tab", "Review");
+		expect(await sent(page, "create")).toBe(before);
+		await forget(page);
+	}));
+
+	// The bar names the page that is open, beside a finger's buttons only where there is room: a name cut short, or
+	// a bar wider than the window, would take the account button away.
+	test("in the narrowest window the navigation names the open page where it fits, beside the search and account buttons", use(async (page) => {
+		const go = async (label: string) => {
+			await page.press("link", label);
+			await page.wait(`the ${label} page`, () => page.tab.evaluate<boolean>(`document.querySelector("nav a[aria-current=page]")?.hash === "#${label.toLowerCase()}"`));
 			// Off the link, whose tooltip opens over the buttons beside it.
 			await page.moveTo(160, 20);
 			await page.gone("tooltip");
 			await page.rest();
-			expect([name, await page.tab.evaluate("(({ scrollWidth, clientWidth }) => scrollWidth - clientWidth)(document.querySelector('nav'))")]).toEqual([name, 0]);
-		}
+			return page.tab.evaluate<string>(`(() => {
+				const nav = document.querySelector("nav"), link = nav.querySelector("a[aria-current=page]"), range = document.createRange();
+				range.selectNodeContents([...link.querySelectorAll("span")].findLast((each) => each.textContent.trim() && !each.matches("[data-badge]")));
+				const [box, name] = [link, range].map((each) => each.getBoundingClientRect());
+				if (nav.scrollWidth > nav.clientWidth) return "a bar wider than the window";
+				if (name.top >= box.top + link.clientTop + link.clientHeight) return "no name";
+				return name.width > 20 && name.left >= box.left && name.right <= box.right && name.bottom <= box.bottom ? "the name" : "a cut name";
+			})()`);
+		};
+		await page.size(800, 320);
+		for (const label of ["Dashboard", "Channels"]) expect([label, await go(label)]).toEqual([label, "the name"]);
+		await page.touch();
+		for (const label of ["Dashboard", "Channels"]) expect(["finger", label, await go(label)]).toEqual(["finger", label, "the name"]);
+		await page.tab.send("Emulation.setTouchEmulationEnabled", { enabled: false });
+		await onGithub(page, { pull: null, channels: { long: { plans: { ready: true } } } });
+		await page.find("link", "Channels");
+		const pages = ["Dashboard", "Issues", "PRs", "Channels"];
+		for (const label of pages) expect([label, await go(label)]).toEqual([label, "the name"]);
+		await page.touch();
+		for (const label of pages) expect(["finger", label, await go(label)]).toEqual(["finger", label, "no name"]);
+		await page.tab.evaluate("document.documentElement.style.setProperty('--font-size', '20px')");
+		for (const label of pages) expect(["finger, larger text", label, await go(label)]).toEqual(["finger, larger text", label, "no name"]);
+		await page.tab.evaluate("document.documentElement.style.removeProperty('--font-size')");
+		await page.tab.send("Emulation.setTouchEmulationEnabled", { enabled: false });
 		// What names the search button must not cover the links beside it.
 		await page.press("button", "Search channels, tabs, and actions");
 		await page.focuses("combobox", "Command Palette");

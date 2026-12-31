@@ -36,6 +36,7 @@ function asks(data: Asks, selected: boolean): string[] {
 		...(data.waiting && !selected ? ["Waiting on you"] : []),
 		...(data.failed && !selected ? ["A run you started failed"] : []),
 		...(units ? [needPerson(units)] : []),
+		...(data.plans?.draft ? ["Plan ready"] : []),
 		...(data.plans?.ready ? ["Pull request ready to merge"] : []),
 	];
 }

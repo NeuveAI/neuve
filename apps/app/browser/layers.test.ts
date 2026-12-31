@@ -363,6 +363,8 @@ describeAce("Ace's layers", (use, ace) => {
 			made("made-ready", { plans: { ready: true } }),
 			made("made-unread", { busy: true, said: { at, author: "teammate" }, mentions: { owner: 1 } }),
 			made("made-archived", { state: "archived", plans: { waiting: true } }),
+			made("made-planned", { plans: { drafts: [{ chat: 1, id: "plan", title: "Stop the retries" }] } }),
+			made("made-planned-elsewhere", { owner: "teammate", plans: { drafts: [{ chat: 1, id: "plan", title: "Theirs to approve" }] } }),
 			elsewhere,
 		];
 		const link = () => page.tab.evaluate<unknown>(`(() => {
@@ -384,22 +386,48 @@ describeAce("Ace's layers", (use, ace) => {
 		await page.press("button", "Channel other");
 		await page.find("button", "Channel made-waiting");
 		// The open channel's own wait needs no one to find it.
-		await page.wait("the count beside the open channel", async () => JSON.stringify(await link()) === JSON.stringify(["5", "5 need a person"]));
-		expect([await marked("mine"), await marked("team:teammate")]).toEqual([3, 1]);
+		await page.wait("the count beside the open channel", async () => JSON.stringify(await link()) === JSON.stringify(["6", "6 need a person"]));
+		expect([await marked("mine"), await marked("team:teammate")]).toEqual([4, 1]);
 		await page.press("button", "Collapse Channels");
-		await page.find("button", "Expand Channels, 3 need a person");
+		await page.find("button", "Expand Channels, 4 need a person");
 		await page.rest();
 		await page.press("button", "Collapse teammate");
 		await page.find("button", "Expand teammate, 1 needs a person");
 		await page.rest();
-		await page.press("button", "Expand Channels, 3 need a person");
+		await page.press("button", "Expand Channels, 4 need a person");
 		await page.find("button", "Collapse Channels");
 		await page.rest();
 		await page.press("button", "Expand teammate, 1 needs a person");
 		await page.press("link", "Dashboard");
 		await page.find("button", "New channel");
-		expect(await link()).toEqual(["6", "6 need a person"]);
+		expect(await link()).toEqual(["7", "7 need a person"]);
 		await page.tab.evaluate("localStorage.removeItem('ace:collapsed-groups')");
+	}));
+
+	// All Projects lists a project's latest ten channels, so one counted but older could not be found.
+	test("All Projects lists each channel that needs a person, however old, and keeps it there as it is opened", use(async (page) => {
+		const client = await connect(ace().url);
+		const channels = await client.request<Listing[]>({ op: "channels" }).finally(() => client.close());
+		const at = Date.now();
+		const old = channels.find(({ name }) => name === "other")!;
+		const all = [
+			...Array.from({ length: 10 }, (_, index): Listing => ({ ...channels[0]!, id: `made-${index}`, name: `made-${index}`, active: at, created: at })),
+			{ ...old, active: 2, created: 2, ran: { chat: 1, at, author: "owner", outcome: "failed" } },
+			{ ...channels.find(({ name }) => name === "long")!, active: 1, created: 1 },
+		] satisfies Listing[];
+		await page.press("link", "Dashboard");
+		await tell(page, [{ channels: all }]);
+		await page.press("link", "Channels");
+		await page.press("button", "Select project, currently project");
+		await page.press("menuitem", "All Projects");
+		await page.find("button", "Channel made-9");
+		expect(await page.all("button", "Channel other")).toHaveLength(1);
+		expect(await page.all("button", "Channel long")).toHaveLength(0);
+		await page.press("button", "Channel other");
+		// Opening it is all its failed run asks for.
+		await page.wait("nothing to count", () => page.tab.evaluate<boolean>("!document.querySelector('nav [data-badge]')"));
+		expect(await page.all("button", "Channel other")).toHaveLength(1);
+		await page.tab.evaluate("localStorage.removeItem('ace:all-projects')");
 	}));
 
 	// A row that grew and shrank as work starts and ends would move the list under the pointer.
@@ -730,7 +758,6 @@ describeAce("Ace's layers", (use, ace) => {
 		}
 	}));
 
-	// On a Mac, Control+K is the shell's own key: it deletes to the end of the line.
 	// A phone has no key for the palette, and a palette that kept the keyboard would leave it on nothing.
 	test("the navigation's search button opens the command palette by mouse, key and finger, and takes the keyboard back", use(async (page) => {
 		const name = "Search channels, tabs, and actions";
@@ -740,6 +767,10 @@ describeAce("Ace's layers", (use, ace) => {
 			await page.gone("dialog");
 			await page.focuses("button", name);
 		};
+		await page.press("button", name);
+		await opened();
+		// WebKit gives a pressed button no focus, as a browser does whose press is prevented.
+		await page.tab.evaluate("document.activeElement.blur(); addEventListener('mousedown', (event) => event.preventDefault(), { once: true })");
 		await page.press("button", name);
 		await opened();
 		await page.hold("Enter");
@@ -756,6 +787,7 @@ describeAce("Ace's layers", (use, ace) => {
 		await forgetSidebar(page);
 	}));
 
+	// On a Mac, Control+K is the shell's own key: it deletes to the end of the line.
 	test("a focused terminal gives up the system's key for the command palette, and keeps Control+K on a Mac", use(async (page) => {
 		for (const [platform, modifier] of [["Win32", CTRL], ["MacIntel", META]] as const) {
 			await loadOn(page, platform, ace().url);

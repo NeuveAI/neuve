@@ -3,6 +3,7 @@ import { expect, test } from "bun:test";
 import type { GithubItem } from "@ace/channel/protocol";
 import type { Listing } from "@ace/host/protocol";
 
+import { row } from "../src/row";
 import { channelOn, draftPlans, itemRef, pickBackUp } from "../src/work";
 
 const made = (id: string, patch: Partial<Listing> = {}): Listing => ({
@@ -56,5 +57,10 @@ test("only your own open channels' draft plans wait, newest first, and not besid
 	const work = pickBackUp([item("prs", 1, { head: "made-up/pulled/fix" })], [item("issues", 7)], channelOn(channels, "owner"));
 	expect(draftPlans(channels, "owner", work).map(({ channel, chat, id }) => [channel.id, chat, id])).toEqual([
 		["mine", 2, "new"], ["mine", 1, "old"], ["on-an-issue", 2, "new"], ["on-an-issue", 1, "old"],
+	]);
+	// Their rows ask the same person, and never call a plan to approve a pull request to merge.
+	expect(channels.map((channel) => [channel.id, row(channel, "owner", "laptop", []).plans])).toEqual([
+		["mine", { ready: false, humanRequired: 0, draft: true }], ["theirs", undefined], ["archived", undefined],
+		["pulled", { ready: false, humanRequired: 0, draft: true }], ["on-an-issue", { ready: false, humanRequired: 0, draft: true }],
 	]);
 });

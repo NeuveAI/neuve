@@ -14,14 +14,16 @@ test("a channel counts once, however much it asks for, and never while archived"
 		row("units", { plans: { ready: false, humanRequired: 1 } }),
 		row("ready", { plans: { ready: true, humanRequired: 0 } }),
 		row("none", { plans: { ready: false, humanRequired: 0 } }),
+		row("draft", { plans: { ready: false, humanRequired: 0, draft: true } }),
 		row("archived", { lifecycle: "archived", waiting: true, plans: { ready: true, humanRequired: 1 } }),
 	];
-	expect(countNeedingPerson(rows)).toBe(4);
+	expect(countNeedingPerson(rows)).toBe(5);
 });
 
 test("the open channel counts only for what opening it does not answer", () => {
 	expect(countNeedingPerson([row("open", { waiting: true, failed: true })], "open")).toBe(0);
 	expect(countNeedingPerson([row("open", { waiting: true, plans: { ready: true, humanRequired: 0 } })], "open")).toBe(1);
+	expect(countNeedingPerson([row("open", { plans: { ready: false, humanRequired: 0, draft: true } })], "open")).toBe(1);
 });
 
 test("the words agree with the number", () => {
