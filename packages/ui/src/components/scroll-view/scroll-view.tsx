@@ -22,6 +22,8 @@ type ScrollViewHandle = {
 	scrollTo: (index: number) => void;
 	/** Brings an element inside the view back into sight; if that scrolls, the view stops following its end. */
 	keep: (element: Element) => void;
+	/** Stops following the end, so that what is about to grow or shrink moves nothing above it. */
+	stay: () => void;
 	/** Goes to the end and follows it, as a view that starts there does. */
 	follow: () => void;
 	/** The viewport element — useful for translating screen coordinates into canvas-relative ones. */
@@ -52,6 +54,8 @@ type ScrollViewProps = Omit<ComponentPropsWithRef<"div">, "children" | "onScroll
 	children: ScrollViewRender;
 	/** Each item's identity, so the item in view stays in place when items arrive above it. */
 	itemKey?: (index: number) => string | undefined;
+	/** Whether an item cut off at the top that gets shorter keeps its end in place, and with it all after it, instead of its start. */
+	keepsEnd?: (index: number) => boolean;
 	/**
 	 * The identity of the oldest content. When it changes, older content arrived above everything
 	 * shown, so the reader keeps their distance from the end, even inside an item that grew, and the
@@ -77,6 +81,7 @@ function ScrollView(
 		overscan = 300,
 		children,
 		itemKey,
+		keepsEnd,
 		head,
 		onRangeChange,
 		onScrollStart,
@@ -154,6 +159,9 @@ function ScrollView(
 			if (viewport.current?.scrollTop === from) return;
 			pin.current = false;
 			project.current(false);
+		},
+		stay() {
+			pin.current = false;
 		},
 		follow() {
 			let el = viewport.current;
@@ -398,6 +406,7 @@ function ScrollView(
 			let nextItem = frame.items[to];
 			if (prevItem && nextItem) {
 				let offset = el.scrollTop - prevItem.top;
+				if (offset > 0 && nextItem.height < prevItem.height && keepsEnd?.(to)) offset -= prevItem.height - nextItem.height;
 				let max = Math.max(0, frame.total - el.clientHeight);
 				el.scrollTop = Math.max(0, Math.min(max, nextItem.top + offset));
 			}

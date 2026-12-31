@@ -4,6 +4,7 @@ import { toHtml } from 'hast-util-to-html';
 
 import type {
   AnnotationSide,
+  BaseDiffOptions,
   DiffLineEventBaseProps,
   DiffTokenEventBaseProps,
   ExpansionDirections,
@@ -256,7 +257,8 @@ export interface InteractionManagerBaseOptions<
 
 export interface InteractionManagerOptions<
   TMode extends InteractionManagerMode,
-> extends InteractionManagerBaseOptions<TMode> {
+> extends InteractionManagerBaseOptions<TMode>,
+    Pick<BaseDiffOptions, 'expandInPlace'> {
   usesCustomGutterUtility?: boolean;
   onHunkExpand?(
     hunkIndex: number,
@@ -2405,13 +2407,21 @@ export class InteractionManager<TMode extends InteractionManagerMode> {
         (element.hasAttribute('data-expand-button') ||
           element.hasAttribute('data-unmodified-lines'))
       ) {
+        // NEUVE FORK: in place, the count opens what the row's first button opens.
+        const button =
+          (this.options.expandInPlace === true &&
+          element.hasAttribute('data-unmodified-lines')
+            ? element
+                .closest('[data-separator-wrapper]')
+                ?.querySelector('[data-expand-button]')
+            : undefined) ?? element;
         expandInfo = {
           hunkIndex: undefined,
           direction: (() => {
-            if (element.hasAttribute('data-expand-up')) {
+            if (button.hasAttribute('data-expand-up')) {
               return 'up';
             }
-            if (element.hasAttribute('data-expand-down')) {
+            if (button.hasAttribute('data-expand-down')) {
               return 'down';
             }
             return 'both';
@@ -2558,7 +2568,7 @@ export class InteractionManager<TMode extends InteractionManagerMode> {
 }
 
 type InteractionPluckOptions<TMode extends InteractionManagerMode> =
-  InteractionManagerBaseOptions<TMode> & {
+  InteractionManagerBaseOptions<TMode> & Pick<BaseDiffOptions, 'expandInPlace'> & {
     renderGutterUtility?(
       getHoveredRow: () => GetHoveredLineResult<TMode> | undefined
     ): HTMLElement | null | undefined;
@@ -2589,6 +2599,7 @@ export function pluckInteractionOptions<TMode extends InteractionManagerMode>(
     onLineSelectionCommit,
     touchTapExtendsSelection,
     isLineCommentable,
+    expandInPlace,
   }: InteractionPluckOptions<TMode>,
   onHunkExpand?: (
     hunkIndex: number,
@@ -2631,6 +2642,7 @@ export function pluckInteractionOptions<TMode extends InteractionManagerMode>(
     onLineSelectionCommit,
     touchTapExtendsSelection,
     isLineCommentable,
+    expandInPlace,
 
     getLineIndex,
   };

@@ -5,37 +5,49 @@ import type { CanvasCardView } from "../../types";
 import { controlHeight } from "../../lib/control-height";
 import { Button } from "../../ui/button";
 
-import { CARD, CARD_HEAD, cardWidth, RequestCard, RequestCardHead } from "./card";
+import { ButtonRows, CARD, cardFooterHeight, RequestCardFooter } from "./card";
+import { type CardHead, cardHead, type Fold, FoldingCard } from "./folding-card";
 
 const CanvasOpenContext = createContext<((canvas: string) => void) | null>(null);
 /** Provides what a canvas's card does when it is opened. */
 export const CanvasOpenProvider = CanvasOpenContext.Provider;
 
-/** The card's height: its head, higher where the button beside its two lines is. */
-export function canvasCardHeight() {
-	const lines = CARD.titleLine + CARD.metaLine;
-	return CARD_HEAD - lines + Math.max(lines, controlHeight(CARD.button));
+function canvasHead(view: CanvasCardView, open: boolean): CardHead<{ label: string }> {
+	return { title: view.title, words: [{ text: view.meta }], pins: open ? [] : [{ label: "Open" }] };
+}
+
+/** The card's height at a given width: its head, and its footer while it is open. */
+export function canvasCardHeight(view: CanvasCardView, width: number, open: boolean) {
+	return CARD.border * 2 + cardHead(canvasHead(view, open), width).height
+		+ (open ? cardFooterHeight(controlHeight(CARD.button)) : 0);
 }
 
 /** A live canvas the chat's agent made: its title, who made it and when, and the way into it. */
-export function CanvasCard({ view, width }: { view: CanvasCardView; width: number }) {
-	const open = use(CanvasOpenContext);
-	return (
-		<RequestCard
-			aria-label={view.title}
-			counted={{ width: cardWidth(width), height: canvasCardHeight() }}
+export function CanvasCard({ view, width, fold }: { view: CanvasCardView; width: number; fold: Fold }) {
+	const show = use(CanvasOpenContext);
+	const button = (
+		<Button
+			key="open"
+			variant={fold.open ? "outline" : "ghost"}
+			aria-label={`Open ${view.title}`}
+			onClick={() => show?.(view.canvas)}
 		>
-			<RequestCardHead
-				icon={IconCanvas}
-				title={<span className="min-w-0 truncate">{view.title}</span>}
-				meta={view.meta}
-				metaProps={{ className: "truncate" }}
-				aside={
-					<Button variant="outline" aria-label={`Open ${view.title}`} onClick={() => open?.(view.canvas)}>
-						Open
-					</Button>
-				}
-			/>
-		</RequestCard>
+			Open
+		</Button>
+	);
+	return (
+		<FoldingCard
+			label={view.title}
+			fold={fold}
+			width={width}
+			height={canvasCardHeight(view, width, fold.open)}
+			icon={IconCanvas}
+			head={canvasHead(view, fold.open)}
+			pin={() => button}
+		>
+			<RequestCardFooter>
+				<ButtonRows>{[[button]]}</ButtonRows>
+			</RequestCardFooter>
+		</FoldingCard>
 	);
 }

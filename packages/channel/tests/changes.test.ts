@@ -178,6 +178,60 @@ test("real Git filenames survive committed, uncommitted, renamed, binary and unt
 	}
 });
 
+test("whole patches include all context from the two Git versions being compared", async () => {
+	const fixture = await Fixture.create();
+	try {
+		const { project, lane: { path: cwd } } = fixture;
+		const file = "README.md";
+		const before = ["first", "second", "third", "fourth", "fifth"];
+		const after = ["seventh", "eighth", "ninth", "tenth", "last"];
+		const version = (middle: string) => [...before, middle, ...after, ""].join("\n");
+		await writeFile(join(project, file), version("base"));
+		git(project, "commit", "-qam", "prepare the shared file");
+		git(cwd, "merge", "--ff-only", "main");
+		await writeFile(join(cwd, file), version("committed"));
+		git(cwd, "commit", "-qam", "edit the file");
+		await writeFile(join(cwd, file), version("on disk"));
+
+		const committed = { op: "patch", file, state: "committed" } as const;
+		expect(await fixture.request<string>(committed)).not.toContain("\n first\n");
+		const hunk = (from: string, to: string) => [
+			"@@ -1,11 +1,11 @@",
+			...before.map(line => ` ${line}`),
+			`-${from}`,
+			`+${to}`,
+			...after.map(line => ` ${line}`),
+			"",
+		].join("\n");
+		expect(await fixture.request<string>({ ...committed, whole: true })).toContain(hunk("base", "committed"));
+		expect(await fixture.request<string>({ ...committed, state: "uncommitted", whole: true }))
+			.toContain(hunk("committed", "on disk"));
+	} finally {
+		await fixture.dispose();
+	}
+});
+
+test("a whole patch over the size limit is refused even when the ordinary patch fits", async () => {
+	const fixture = await Fixture.create();
+	try {
+		const cwd = fixture.lane.path;
+		const file = "large.txt";
+		const context = `${"a".repeat(128)}\n`.repeat(4096);
+		await writeFile(join(cwd, file), `${context}before\n`);
+		git(cwd, "add", "--", file);
+		git(cwd, "commit", "-qm", "add the large file");
+		await writeFile(join(cwd, file), `${context}after\n`);
+
+		const request = { op: "patch", file, state: "uncommitted" } as const;
+		expect(await fixture.request<string>(request)).toContain("\n+after\n");
+		const wholePatch = async () => fixture.request({ ...request, whole: true });
+		await expect(wholePatch())
+			.rejects.toThrow("The whole patch is too large to display.");
+	} finally {
+		await fixture.dispose();
+	}
+});
+
 test("status-shaped filenames do not become rename headers for another file's patch", async () => {
 	const fixture = await Fixture.create();
 	try {
@@ -211,33 +265,63 @@ test("an isolated chat's changes are read from its refs in the project, not from
 	const env = scratchEnv(root, root);
 	try {
 		const { project: dir, lane } = await project(root);
-		const place = join(root, "only in the isolate");
+		const place = lane.path;
+		const file = "README.md";
+		const before = ["first", "second", "third", "fourth"];
+		const after = ["sixth", "seventh", "eighth", "last"];
+		const version = (middle: string) => [...before, middle, ...after, ""].join("\n");
+		await writeFile(join(dir, file), version("base"));
+		git(dir, "commit", "-qam", "prepare the shared file");
+		git(dir, "config", "diff.context", "3");
+		git(place, "merge", "--ff-only", "main");
+
 		const tip = { head: "refs/neuve/agents/chat-1", work: "refs/neuve/agents/chat-1-work", branch: "one/work" };
-		const read = () => changes(env, place, dir, lane, BACKGROUND_CONTEXT, tip);
-		const empty = await read();
-		expect(empty).toMatchObject({ cwd: place, lane: "work", files: [] });
+		const read = (cwd = place) => changes(env, cwd, dir, lane, BACKGROUND_CONTEXT, tip);
+		const missing = join(root, "only in the isolate");
+		const empty = await read(missing);
+		expect(empty).toMatchObject({ cwd: missing, lane: "work", files: [] });
 		expect(empty.base).toBe(empty.head);
 
-		await writeFile(join(lane.path, "README.md"), "committed\n");
+		await writeFile(join(lane.path, file), version("committed"));
 		git(lane.path, "commit", "-qam", "agent's commit");
 		const head = git(lane.path, "rev-parse", "HEAD").trim();
 		git(dir, "update-ref", tip.head, head);
-		await writeFile(join(lane.path, "README.md"), "uncommitted\n");
+		await writeFile(join(lane.path, file), version("uncommitted"));
 		await writeFile(join(lane.path, "loose.txt"), "loose\n");
 		git(lane.path, "add", "-A");
 		const work = git(dir, "commit-tree", git(lane.path, "write-tree").trim(), "-p", head, "-m", "work").trim();
 		git(dir, "update-ref", tip.work, work);
+		await writeFile(join(lane.path, file), version("on disk"));
 
 		const listed = await read();
 		expect(listed).toMatchObject({ cwd: place, head, against: "refs/heads/main" });
 		expect(listed.files.map(({ file, state }) => [file, state])).toEqual([
 			["README.md", "committed"], ["README.md", "uncommitted"], ["loose.txt", "uncommitted"],
 		]);
-		const patchOf = (file: string, state: "committed" | "uncommitted") =>
-			patch(env, place, dir, lane.base, file, state, BACKGROUND_CONTEXT, tip);
-		expect(await patchOf("README.md", "committed")).toContain("+committed");
-		expect(await patchOf("README.md", "uncommitted")).toContain("+uncommitted");
-		expect(await patchOf("loose.txt", "uncommitted")).toContain("+loose");
+		const patchOf = (file: string, state: "committed" | "uncommitted", whole?: true) =>
+			patch(env, place, dir, lane.base, file, state, BACKGROUND_CONTEXT, tip, whole);
+		const expectPlainPatches = async () => {
+			expect(await patchOf(file, "committed")).toContain("+committed");
+			expect(await patchOf(file, "uncommitted")).toContain("+uncommitted");
+			expect(await patchOf("loose.txt", "uncommitted")).toContain("+loose");
+		};
+		const hunk = (from: string, to: string) => [
+			"@@ -1,9 +1,9 @@",
+			...before.map(line => ` ${line}`),
+			`-${from}`,
+			`+${to}`,
+			...after.map(line => ` ${line}`),
+			"",
+		].join("\n");
+		const expectWholePatches = async () => {
+			expect(await patchOf(file, "committed", true)).toContain(hunk("base", "committed"));
+			expect(await patchOf(file, "uncommitted", true)).toContain(hunk("committed", "uncommitted"));
+		};
+		await expectPlainPatches();
+		await expectWholePatches();
+		git(dir, "worktree", "remove", "--force", lane.path);
+		await expectPlainPatches();
+		await expectWholePatches();
 
 		// The project has no remote initially. The first push counts from the fork, and later pushes count from the remote tip.
 		expect(listed.ahead).toBeUndefined();

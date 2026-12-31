@@ -511,7 +511,8 @@ export const LongFileVirtualized: Story = {
 /**
  * Hunk expansion: the play expands the 17 folded lines above revoke.ts's
  * hunk (the same button works with Enter/Space). Rows are inserted above the
- * markers and the overlay follows them.
+ * markers, the changed lines stay where the reader sees them and the overlay
+ * follows them. Pressing a count of 40 lines opens them from both ends.
  */
 export const HunkExpansion: Story = {
   play: async ({ canvasElement }) => {
@@ -525,12 +526,41 @@ export const HunkExpansion: Story = {
       },
       { timeout: 8000 }
     )
+    const changed = () =>
+      Math.round(
+        diffRoot(canvasElement)!
+          .querySelector("[data-line-type='change-deletion']")!
+          .getBoundingClientRect().top
+      )
+    const before = changed()
     button.click()
     await waitFor(
       () => {
         const root = diffRoot(canvasElement)
         expect(root?.querySelector("[data-separator='line-info']")).toBeNull()
       },
+      { timeout: 4000 }
+    )
+    await waitFor(() => expect(changed()).toBe(before))
+    const count = () =>
+      [...canvasElement.querySelectorAll("diffs-container")]
+        .flatMap((host) => [
+          ...host.shadowRoot!.querySelectorAll<HTMLElement>(
+            "[data-content] [data-unmodified-lines]"
+          ),
+        ])
+        .find((words) => words.textContent === "40 unchanged lines")
+    await waitFor(() => expect(count()).toBeTruthy(), { timeout: 4000 })
+    count()!.click()
+    await waitFor(
+      () =>
+        expect(
+          [...canvasElement.querySelectorAll("diffs-container")].flatMap(
+            (host) => [
+              ...host.shadowRoot!.querySelectorAll("[data-unmodified-lines]"),
+            ]
+          )
+        ).toHaveLength(0),
       { timeout: 4000 }
     )
   },

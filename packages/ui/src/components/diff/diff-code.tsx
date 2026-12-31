@@ -1,4 +1,4 @@
-import { type CSSProperties, useCallback, useLayoutEffect, useRef } from "react";
+import { type CSSProperties, type RefObject, useCallback, useLayoutEffect, useRef } from "react";
 import {
 	FileDiff,
 	type FileDiffMetadata,
@@ -8,6 +8,7 @@ import {
 	type Virtualizer,
 } from "@workspace/diffs";
 
+import { controlHeight } from "../../lib/control-height";
 import { cn } from "../../lib/utils";
 
 declare module "react" {
@@ -23,8 +24,7 @@ declare module "react" {
 const METRICS = {
 	diffHeaderHeight: 0,
 	hunkLineCount: 8,
-	hunkSeparatorHeight: 32,
-	lineHeight: 20,
+	lineHeight: 24,
 	paddingTop: 0,
 	spacing: 0,
 };
@@ -35,40 +35,46 @@ type DiffCodeProps = {
 	options: FileDiffOptions<undefined, undefined>;
 	/** Draws only the lines near its view. Without one, every line is drawn. */
 	virtualizer?: Virtualizer;
+	/** Keeps what draws the lines once this is gone, so that drawn again they are as the reader left them. */
+	drawn?: RefObject<FileDiff | null>;
 	className?: string;
 	style?: CSSProperties;
 };
 
 /** One file's changed lines, drawn by @workspace/diffs into an element React keeps. */
-function DiffCode({ file, options, virtualizer, className, style }: DiffCodeProps) {
+function DiffCode({ file, options, virtualizer, drawn: kept, className, style }: DiffCodeProps) {
 	let host = useRef<HTMLElement | null>(null);
-	let drawn = useRef<FileDiff | null>(null);
+	let own = useRef<FileDiff | null>(null);
+	let drawn = kept ?? own;
 
 	let attach = useCallback((element: HTMLElement) => {
 		host.current = element;
+		drawn.current?.virtualizedSetup();
 		return () => {
-			drawn.current?.cleanUp();
-			drawn.current = null;
+			drawn.current?.cleanUp(!!kept);
+			if (!kept) drawn.current = null;
 			// The next diff drawn here starts from an empty element.
 			for (let child of [...element.shadowRoot!.children]) {
 				if (!(child instanceof HTMLSlotElement)) child.remove();
 			}
 		};
-	}, [virtualizer]);
+	}, [virtualizer, drawn, kept]);
 
 	useLayoutEffect(() => {
-		// The sideways scrollbar takes height below the lines, unless it lies over them.
-		let bar = getMeasuredScrollbarGutter(host.current!.shadowRoot!) ?? 0;
+		// The sideways scrollbar takes height below the lines, unless it lies over them. Wrapped lines have none.
+		let bar = options.overflow === "wrap" ? 0 : getMeasuredScrollbarGutter(host.current!.shadowRoot!) ?? 0;
+		let metrics = { ...METRICS, hunkSeparatorHeight: controlHeight(32), paddingBottom: bar };
 		let diff = drawn.current ??= virtualizer
-			? new VirtualizedFileDiff(options, virtualizer, { ...METRICS, paddingBottom: bar }, undefined, true)
+			? new VirtualizedFileDiff(options, virtualizer, metrics, undefined, true)
 			: new FileDiff(options, undefined, true);
 		// Changed in place, so that the virtualizer can keep the reader's line.
 		if (diff.options !== options) virtualizer?.keepPlace();
+		if (diff instanceof VirtualizedFileDiff) diff.setMetrics(metrics);
 		diff.setOptions(options);
 		diff.render({ fileContainer: host.current!, fileDiff: file });
 		// Its lines can wait for a language to load, and mustn't push what is below them once drawn.
 		if (diff instanceof VirtualizedFileDiff) host.current!.style.minBlockSize = `${diff.height}px`;
-	}, [virtualizer, options, file]);
+	}, [virtualizer, options, file, drawn]);
 
 	return (
 		<diffs-container

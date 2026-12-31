@@ -997,7 +997,7 @@ export class Channel {
 			case "patch": {
 				const { cwd, lane, tip } = await this.#place(request.chat);
 				const { env, project } = this.#options;
-				return patch(env(cwd), cwd, project, lane?.base, request.file, request.state, context, tip);
+				return patch(env(cwd), cwd, project, lane?.base, request.file, request.state, context, tip, request.whole);
 			}
 			case "wait": {
 				const submission = await this.#harness.submission(

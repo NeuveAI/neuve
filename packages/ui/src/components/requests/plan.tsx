@@ -5,7 +5,8 @@ import type { PlanCardView } from "../../types";
 import { IconTasks } from "../../icons";
 import { Button } from "../../ui/button";
 
-import { buttonRows, ButtonRows, CARD, CARD_HEAD, cardFooterHeight, cardInner, cardWidth, RequestCard, RequestCardFooter, RequestCardHead, StatePill } from "./card";
+import { buttonRows, ButtonRows, CARD, cardFooterHeight, cardInner, RequestCardFooter, StatePill } from "./card";
+import { type CardHead, cardHead, type Fold, FoldingCard } from "./folding-card";
 
 /** What the plan card's controls do; the app provides them around the timeline. */
 type PlanActions = {
@@ -28,36 +29,58 @@ export function planAction(plan: Pick<PlanCardView, "state" | "startable">, pend
 	if (plan.state === "draft") return pending ? "Approving…" : "Approve and implement";
 }
 
+/** Whether the plan waits on a person: to approve it, or to start it. */
+export function planNeedsPerson(view: PlanCardView) {
+	return planAction(view, false) !== undefined;
+}
+
+/** A settled plan's state, as its pill says it. */
+function planPill(state: PlanCardView["state"]): CardHead<never>["pill"] {
+	if (state === "draft") return;
+	return state === "approved" ? { label: "Approved", tone: "success" } : { label: "Replaced", tone: "muted" };
+}
+
 /** A settled plan's state beside its title. */
 export function PlanBadge({ state }: { state: PlanCardView["state"] }) {
-	if (state === "draft") return null;
-	return <StatePill tone={state === "approved" ? "success" : "muted"}>{state === "approved" ? "Approved" : "Replaced"}</StatePill>;
+	let pill = planPill(state);
+	return pill && <StatePill tone={pill.tone}>{pill.label}</StatePill>;
 }
 
-/** The card's buttons at a given width, in the words they rest with, which are the longest. */
-function planButtons(view: PlanCardView, width: number) {
+type PlanButton = { name: "open" | "act"; label: string; quiet?: boolean };
+
+/** The card's buttons, in the words they rest with, which are the longest. */
+function planButtons(view: PlanCardView): PlanButton[] {
 	let action = planAction(view, false);
-	return buttonRows([
-		{ name: "open" as const, label: "Open plan" },
-		...(action ? [{ name: "act" as const, label: action }] : []),
-	], cardInner(width));
+	return [{ name: "open", label: "Open plan" }, ...(action ? [{ name: "act" as const, label: action }] : [])];
 }
 
-/** The card's height at a given width: its head, less the line under the title when it has none, and its footer. */
-export function planCardHeight(view: PlanCardView, width: number) {
-	return CARD_HEAD - (view.meta === undefined ? CARD.metaLine : 0) + cardFooterHeight(planButtons(view, width).height);
+/** The card's head. Folded, it keeps the button for what the plan waits on, else the way into the plan. */
+function planHead(view: PlanCardView, open: boolean): CardHead<PlanButton> {
+	return {
+		title: view.title || "Plan",
+		pill: planPill(view.state),
+		words: view.meta === undefined ? undefined : [{ text: view.meta }],
+		pins: open ? [] : planButtons(view).slice(-1).map((button) => ({ ...button, quiet: button.name === "open" })),
+	};
 }
 
-/** A plan the chat's agent wrote, opened from its footer, with the person's approval while it is a draft or its start while it is `startable`. */
-export function PlanCard({ view, width }: { view: PlanCardView; width: number }) {
+/** The card's height at a given width: its head, and its footer while it is open. */
+export function planCardHeight(view: PlanCardView, width: number, open: boolean) {
+	return CARD.border * 2 + cardHead(planHead(view, open), width).height
+		+ (open ? cardFooterHeight(buttonRows(planButtons(view), cardInner(width)).height) : 0);
+}
+
+/** A plan the chat's agent wrote, with the way into it, and the person's approval while it is a draft or its start while it is `startable`. */
+export function PlanCard({ view, width, fold }: { view: PlanCardView; width: number; fold: Fold }) {
 	let actions = use(PlanActionsContext);
 	let [approving, setApproving] = useLocalAtom(() => false);
 	let allowed = !!actions?.mayApprove;
-	let controls = {
-		open: <Button key="open" variant="outline" onClick={() => actions?.open(view.plan)}>Open plan</Button>,
-		act: (
+	let control = ({ name, label, quiet }: PlanButton) =>
+		name === "open"
+			? <Button key={name} variant={quiet ? "ghost" : "outline"} onClick={() => actions?.open(view.plan)}>{label}</Button>
+			: (
 			<Button
-				key="act"
+				key={name}
 				unavailable={allowed ? null : NOT_ALLOWED_TO_APPROVE}
 				disabled={approving}
 				focusableWhenDisabled
@@ -69,29 +92,20 @@ export function PlanCard({ view, width }: { view: PlanCardView; width: number })
 			>
 				{planAction(view, approving)}
 			</Button>
-		),
-	};
+			);
 	return (
-		<RequestCard
-			aria-label="Plan"
-			counted={{ width: cardWidth(width), height: planCardHeight(view, width) }}
+		<FoldingCard
+			label="Plan"
+			fold={fold}
+			width={width}
+			height={planCardHeight(view, width, fold.open)}
+			icon={IconTasks}
+			head={planHead(view, fold.open)}
+			pin={control}
 		>
-			<RequestCardHead
-				icon={IconTasks}
-				title={
-					<>
-						<span className="min-w-0 truncate">{view.title || "Plan"}</span>
-						<PlanBadge state={view.state} />
-					</>
-				}
-				meta={view.meta}
-				metaProps={{ className: "truncate" }}
-			/>
 			<RequestCardFooter>
-				<ButtonRows>
-					{planButtons(view, width).rows.map((row) => row.map(({ name }) => controls[name]))}
-				</ButtonRows>
+				<ButtonRows>{buttonRows(planButtons(view), cardInner(width)).rows.map((row) => row.map(control))}</ButtonRows>
 			</RequestCardFooter>
-		</RequestCard>
+		</FoldingCard>
 	);
 }

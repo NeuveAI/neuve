@@ -243,16 +243,19 @@ export type AgentLineView = {
 	state: "held" | "queued" | "running" | "waiting" | "done" | "landed" | "failed" | "stopped";
 };
 
-/** What a build's card shows; the app words its title and second line. */
+/** What a build's card shows; the app words its state and second line. */
 export type BuildCardView = {
 	build: string;
-	/** Only where the person must act or is blocked; the agents' rows say the rest. */
-	title?: string;
-	/** Who stopped it and when, or why it cannot go on; nothing the plan's card above already says. */
+	/** How the build ended, once its pull request merged or a person stopped it. */
+	settled?: "merged" | "stopped";
+	/** What the person must act on or is blocked by, in a few words; the agents' rows say the rest. */
+	state?: string;
+	/** The merge or who stopped it, with when, or why it cannot go on; nothing the plan's card above already says. */
 	meta?: string;
 	/** Whether `meta` wraps to be read whole, as an error's always does; otherwise it is one truncated line. */
 	wrap?: boolean;
-	tone?: "error";
+	/** `person` where `state` waits on one. */
+	tone?: "error" | "person";
 	agents: AgentLineView[];
 	/** Whether any of its agents can still be stopped. */
 	stoppable: boolean;

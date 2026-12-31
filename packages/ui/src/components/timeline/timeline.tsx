@@ -95,6 +95,7 @@ import {
 	workHeadWidth,
 	workWidth,
 } from "./layout";
+import { foldsAtom } from "./card-fold";
 import { useChatKeys } from "./use-chat-keys";
 import {
 	IconChevronRightMicro,
@@ -871,7 +872,12 @@ function GroupAvatar({ props, state }: GroupRender) {
 				: group.role === "assistant"
 				? (
 					<div
-						className="rounded-full sticky top-3"
+						data-ring={(loading && !!src) || undefined}
+						className={cn(
+							"rounded-full sticky top-3",
+							// A ring turns round the picture while Neuve works, and is whole and still under reduced motion.
+							loading && src && "after:absolute after:-inset-[3px] after:rounded-full after:border-[1.5px] after:border-transparent after:border-t-accent after:border-r-accent after:animate-spin motion-reduce:after:animate-none motion-reduce:after:border-accent",
+						)}
 						style={{ inlineSize: AVATAR, blockSize: AVATAR, marginBlockStart: AVATAR_NUDGE }}
 					>
 						{src
@@ -879,10 +885,7 @@ function GroupAvatar({ props, state }: GroupRender) {
 								<img
 									src={src}
 									alt=""
-									className={cn(
-										"size-full rounded-full",
-										loading && "animate-pulse motion-reduce:animate-none",
-									)}
+									className="size-full rounded-full"
 								/>
 							)
 							: <AceAvatar className="rounded-full" loading={loading} />}
@@ -1230,6 +1233,8 @@ type TimelineProps =
 		intro?: TimelineIntro;
 		/** Whether the agent is actively working — controls intent row visibility. */
 		working?: boolean;
+		/** The sender value of the agent that works, whose picture stands here before its first words. */
+		agent?: string;
 		/** Avatar URLs keyed by sender value (e.g. `"terkelg"`, `"ace:bot"`); an agent's replaces Ace's own. */
 		avatars?: Record<string, string>;
 		/** Roles keyed by sender value; an agent with one is drawn under its role's avatar. */
@@ -1312,6 +1317,7 @@ function useTimeline(
 		actions,
 		intro,
 		working = false,
+		agent,
 		avatars,
 		roles,
 		mentions,
@@ -1349,6 +1355,7 @@ function useTimeline(
 	let openReview = useReviewOpen();
 	let [expanded, setExpanded] = useLocalAtom(() => new Set<string>());
 	let [expandedResults, setExpandedResults] = useLocalAtom(() => new Set<string>());
+	let [folds, setFolds] = useAtom(foldsAtom);
 	let [openGroups, setOpenGroups] = useLocalAtom(() => new Set<string>());
 	let [openWorking, setOpenWorking] = useLocalAtom(() => new Set<string>());
 	let [settlingWorking, setSettlingWorking] = useLocalAtom(() => new Set<string>());
@@ -1363,7 +1370,7 @@ function useTimeline(
 	let point = useRef<{ x: number; y: number } | null>(null);
 	let suppress = useRef(false);
 	let pressed = useRef<Element | null>(null);
-	let timeline = useMemo(() => compile(events, working, unread), [events, working, unread]);
+	let timeline = useMemo(() => compile(events, working, unread, agent), [events, working, unread, agent]);
 	let [caughtUp, setCaughtUp] = useLocalAtom(() => false);
 	let away = useMemo(
 		() => caughtUp ? undefined : missed(timeline, mentioned),
@@ -1410,6 +1417,10 @@ function useTimeline(
 			else next.add(id);
 			return next;
 		});
+	};
+	let foldCard = (key: string, open: boolean) => {
+		scroll.current?.stay();
+		setFolds(prev => new Map(prev).set(key, open));
 	};
 	let toggleGroup = (id: string) => {
 		setOpenGroups(prev => {
@@ -1596,12 +1607,12 @@ function useTimeline(
 	let labels: Mention[] | undefined = mentions ?? (avatars
 		? Object.entries(avatars).map(([name, avatar]) => ({ name, avatar }))
 		: undefined);
-	let blocks = useBlockMap(timeline, labels, expanded, expandedResults, !!onPlanOpen);
+	let blocks = useBlockMap(timeline, labels, expanded, expandedResults, !!onPlanOpen, folds);
 	// What opens under a pressed row must not carry that row out of view.
 	useLayoutEffect(() => {
 		if (pressed.current) scroll.current?.keep(pressed.current);
 		pressed.current = null;
-	}, [expanded, expandedResults]);
+	}, [expanded, expandedResults, folds]);
 	// A row that folds or goes takes the keyboard on it away. While the chat scrolls, its end puts it back.
 	useLayoutEffect(() => {
 		if (!suppress.current) keys.recover();
@@ -1702,7 +1713,9 @@ function useTimeline(
 		expandedResults,
 		toggle,
 		toggleResult,
+		foldCard,
 		setScroll,
+		pressed,
 		timeline,
 		blocks,
 		openGroups,
@@ -1764,7 +1777,9 @@ function Timeline(input: TimelineProps) {
 		expandedResults,
 		toggle,
 		toggleResult,
+		foldCard,
 		setScroll,
+		pressed,
 		timeline,
 		blocks,
 		openGroups,
@@ -1813,7 +1828,7 @@ function Timeline(input: TimelineProps) {
 	} = useTimeline(input);
 	let ids = useId();
 	return (
-		<ToolProvider value={{ expandedResults, toggle, toggleResult, target }}>
+		<ToolProvider value={{ expandedResults, toggle, toggleResult, foldCard, target }}>
 			{input.events.length > 0 && <span {...keys.start} />}
 			<ScrollView
 				ref={setScroll}
@@ -1823,6 +1838,8 @@ function Timeline(input: TimelineProps) {
 				gap={GAP}
 				end={TAIL}
 				itemKey={(i) => rowKey(timeline[i]!)}
+				// A card that folds on its own gives its space back above what is read after it.
+				keepsEnd={(i) => timeline[i]!.kind === "event" && !pressed.current}
 				head={input.events[0]?.uid}
 				onRangeChange={setRange}
 				onScrollStart={onScrollStart}
@@ -1833,7 +1850,8 @@ function Timeline(input: TimelineProps) {
 				onPointerDown={onMove}
 				{...keys.view}
 				onBlur={onBlur}
-				className={className}
+				// The ring reaches past its row's top, so that row alone isn't cut at its edges.
+				className={cn("[&>div>:has([data-ring])]:[contain:size_layout_style]! [&>div>:has([data-ring])]:[content-visibility:visible]!", className)}
 				style={style}
 				{...props}
 			>

@@ -62,7 +62,12 @@ const options = {
 	disableFileHeader: true,
 	hunkSeparators: "line-info",
 	diffIndicators: "classic",
-	expansionLineCount: 40,
+	expansionLineCount: 20,
+	expandInPlace: true,
+	/** The height held for lines still to be drawn is let go once they are, as a row that goes makes them shorter. */
+	onPostRender(host) {
+		host.style.minBlockSize = "";
+	},
 	theme: "ace",
 	unsafeCSS: `
 		/* The ace theme is a CSS-variables theme Shiki types as dark, so pierre
@@ -202,7 +207,6 @@ const options = {
 
 		[data-diff-type='split'] [data-deletions] [data-content] [data-separator='line-info']:has([data-expand-button]) [data-separator-content] {
 			min-width: 0;
-			padding-inline-start: 0.65rem;
 			border-radius: 0;
 		}
 

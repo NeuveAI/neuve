@@ -5,6 +5,8 @@ type ToolContextValue = {
 	expandedResults?: ReadonlySet<string>;
 	toggle: ToolToggle;
 	toggleResult?: ToolToggle;
+	/** Folds or opens a card, for as long as the chat is shown. */
+	foldCard?: (key: string, open: boolean) => void;
 	/** The step someone was brought to, by its own id or that of a request about it. */
 	target?: string;
 };
