@@ -1,12 +1,13 @@
 import "./fixtures/memory-secrets";
 import { expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall, getCurrentTools } from "@earendil-works/pi-ai";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { openNodeSqliteDatabase, openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
+import type { Options } from "@ace/channel";
 import type { Event, Panel, Plan, PlanComment, Request } from "@ace/channel/protocol";
 import { EventSchema } from "@ace/channel/frame";
 import { RequestSchema } from "@ace/channel/parse";
@@ -26,7 +27,7 @@ const model = { provider: "plans-test", modelId: "agent" };
 const nonTurnModels = fauxNonTurnModels(model);
 const hash = (bytes: string | Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 
-async function open(project: string, state: string, id = "plans", name = "plans") {
+async function open(project: string, state: string, id = "plans", name = "plans", onPlans?: Options["onPlans"]) {
 	const fake = fauxProvider({ provider: model.provider, models: [{ id: model.modelId }], tokensPerSecond: 100_000 });
 	const models = createModels();
 	models.setProvider(fake.provider);
@@ -35,7 +36,7 @@ async function open(project: string, state: string, id = "plans", name = "plans"
 	Reflect.deleteProperty(config, "lanes");
 	let channel: Awaited<ReturnType<typeof openChannel>>;
 	try { channel = await openChannel({
-		id, name, project, owner, model, models,
+		id, name, project, owner, model, models, onPlans,
 		storage: await openNodeSqliteStorage(join(state, "channel.sqlite")),
 		env: cwd => new NodeExecutionEnv({ cwd }),
 		directory: { self: { id, name }, list: async () => [], deliver: async () => {} },
@@ -72,6 +73,55 @@ async function folders() {
 	await mkdir(state);
 	return { root, project, state };
 }
+
+test("the catalog lists drafts in write order and a comment leaves the record untouched", async () => {
+	const { root, project, state } = await folders();
+	const scope = { home: catalog.home, user: catalog.user, local: config.channelScope === "local" };
+	catalog.bind({ home: root, user: owner, local: true });
+	try {
+		const { id, name } = catalog.create(project, model, "plans");
+		const onPlans: Options["onPlans"] = plans => catalog.plans(id, plans);
+		const run = await open(project, state, id, name, onPlans);
+		let revised: Plan;
+		let second: Plan;
+		let otherChat: number;
+		try {
+			const rootWatch = await run.watch(true);
+			({ chat: otherChat } = await run.request<{ chat: number }>({ op: "chat", author: owner }));
+			const otherWatch = await run.watch(true, otherChat);
+			await run.write("# First\n\nBody", "first");
+			const first = (await rootWatch.until("plans", event => event.plans[0]?.call === "first")).plans[0]!;
+			expect(catalog.read(id).plans).toEqual({ branches: [], drafts: [{ chat: 1, id: first.id, title: "First" }] });
+			await run.write("# Second", "second", otherChat);
+			second = (await otherWatch.until("plans", event => event.plans[0]?.call === "second")).plans[0]!;
+			await run.write("# Revised\n\nBody", "revised");
+			revised = (await rootWatch.until("plans", event => event.plans[0]?.call === "revised")).plans[0]!;
+			expect(catalog.read(id).plans?.drafts).toEqual([
+				{ chat: otherChat, id: second.id, title: "Second" },
+				{ chat: 1, id: first.id, title: "Revised" },
+			]);
+			const path = catalog.paths(id).record;
+			const before = await stat(path);
+			await run.request({
+				op: "plan-comment", author: owner, plan: revised.id, hash: revised.hash,
+				lines: [{ line: 3, text: "Body" }], quote: "Body", text: "Keep this.",
+			});
+			expect((await stat(path)).ino).toBe(before.ino);
+		} finally { await run.channel.close(); }
+		catalog.plans(id, undefined);
+		const reopened = await open(project, state, id, name, onPlans);
+		try {
+			expect(catalog.read(id).plans?.drafts).toHaveLength(2);
+			await reopened.request({ op: "plan-approve", author: owner, plan: revised.id, hash: revised.hash });
+			expect(catalog.read(id).plans?.drafts).toEqual([{ chat: otherChat, id: second.id, title: "Second" }]);
+			await reopened.request({ op: "plan-approve", chat: otherChat, author: owner, plan: second.id, hash: second.hash });
+			expect(catalog.read(id).plans).toBeUndefined();
+		} finally { await reopened.channel.close(); }
+	} finally {
+		catalog.bind(scope);
+		await rm(root, { recursive: true, force: true });
+	}
+});
 
 // A successful tool result can hide a write to the checkout or a second model request.
 test("the planning tool writes only to host storage and ends the turn on its own", async () => {

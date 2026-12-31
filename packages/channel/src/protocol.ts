@@ -500,7 +500,13 @@ export const STORAGE_TOOL = "manage_storage";
  */
 export type AgentMessageArgs = { to: AgentRole; part?: string; text: string };
 
-export type PlanSummary = { branches: string[]; humanRequired?: number; waiting?: boolean; resume?: true };
+export type PlanSummary = {
+	branches: string[];
+	humanRequired?: number;
+	waiting?: boolean;
+	resume?: true;
+	drafts?: { chat: ChatId; id: string; title: string }[];
+};
 
 export type Chat = {
 	id: ChatId;

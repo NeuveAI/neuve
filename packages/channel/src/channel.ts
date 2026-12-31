@@ -628,7 +628,6 @@ export class Channel {
 				}
 				if (change.record.kind === BuildsDoc.definition.kind) {
 					const woken = channel.#builds.observe(change.value as BuildsState | null);
-					channel.#publishPlans();
 					if (options.resume !== false && woken.length) void Promise.resolve().then(() => channel.#builds.resume(woken));
 					continue;
 				}
@@ -699,6 +698,10 @@ export class Channel {
 			for (const [chat, input] of began) void channel.#builds.state(chat, "running", input, true);
 			for (const chat of selected) void Promise.resolve().then(() => channel.#publishSelection(chat))
 				.catch(error => channel.#log("warn", "agent.selection.failed", failure(error)));
+			if (changes.some(change => change.type === "document"
+				&& (change.record.kind === PlansDoc.definition.kind || change.record.kind === BuildsDoc.definition.kind))) {
+				channel.#publishPlans();
+			}
 			// Publish once per atomic commit, not once per chat or streaming delta.
 			channel.#publishBusy();
 			// A run's end refreshes usage. A later receipt can still change it, even with no caption text.
@@ -1838,7 +1841,17 @@ export class Channel {
 	}
 
 	#publishPlans() {
-		try { this.#options.onPlans?.(this.#builds.summary()); }
+		if (!this.#options.onPlans) return;
+		try {
+			const builds = this.#builds.summary();
+			const drafts = Object.entries(this.#planState?.chats ?? {})
+				.flatMap(([chat, plans]) => plans.flatMap(({ plan }) => plan.state === "draft"
+					? [{ chat: Number(chat), id: plan.id, title: plan.title, written: plan.written }]
+					: []))
+				.sort((left, right) => left.written - right.written)
+				.map(({ chat, id, title }) => ({ chat, id, title }));
+			this.#options.onPlans(drafts.length ? { ...(builds ?? { branches: [] }), drafts } : builds);
+		}
 		catch (error) { this.#log("error", "build.summary.failed", failure(error)); }
 	}
 

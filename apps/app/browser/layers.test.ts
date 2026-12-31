@@ -6,10 +6,10 @@ import { expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { dirname, join } from "node:path";
 
-import { GatewayClient } from "@ace/host/gateway-client";
 import { channelProject, type HostFrame, type Listing } from "@ace/host/protocol";
 
 import { twoComposers } from "./composers";
+import { connect } from "./ace";
 import type { Found, Page } from "./page";
 import { describeAce } from "./setup";
 
@@ -43,12 +43,19 @@ const tell = (page: Page, frames: HostFrame[]) =>
 		};
 	})()`);
 
-/** Ace's own client, connected to the host at the address a page opens. */
-const connect = async (url: string) => {
-	const { host, hash } = new URL(url);
-	const client = new GatewayClient(`ws://${host}/ws`, hash.slice("#token=".length));
-	await new Promise<void>((open) => (client.onOpen = open));
-	return client;
+/** Gives the page these channels, also in place of the host's own whenever it lists them again. */
+const give = async (page: Page, channels: Listing[]) => {
+	await page.tab.evaluate(`(() => {
+		const given = window.__channels;
+		window.__channels = ${JSON.stringify(channels)};
+		if (given) return;
+		const { dispatchEvent } = WebSocket.prototype;
+		WebSocket.prototype.dispatchEvent = function (event) {
+			const frame = event.type === "message" ? JSON.parse(event.data) : {};
+			return dispatchEvent.call(this, frame.channels ? new MessageEvent("message", { data: JSON.stringify({ ...frame, channels: window.__channels }) }) : event);
+		};
+	})()`);
+	await tell(page, [{ channels }]);
 };
 
 /** Loads Ace again as on this platform, whichever one the tests run on. */
@@ -278,19 +285,19 @@ describeAce("Ace's layers", (use, ace) => {
 		const needy = { ran: failed, mentions: { owner: 2 }, plans: { waiting: true, humanRequired: 3 } };
 		// Away from the window a person has not seen even the open channel, so what they missed in it still counts.
 		await page.tab.evaluate("void (document.hasFocus = () => false, dispatchEvent(new Event('blur')))");
-		const list = (other: Partial<Listing>) => ({
-			channels: [
-				...channels.map((channel) => channel.name === "other" ? { ...channel, ...other } : channel),
-				made("made-both", needy),
-				made("made-while-working", { busy: true, mentions: { owner: 12 }, said: { at, author: "teammate" } }),
-				made("made-failed-and-unread", { ran: failed, said: { at, author: "teammate" } }),
-				made("made-offline", { state: "offline", ran: { ...failed, outcome: "question" }, said: { at, author: "teammate" } }),
-				made("made-stopped-in-the-cloud", { ...cloud, mentions: { owner: 1 }, plans: { ready: true } }),
-				made("made-starting", { ...cloud, computing: "starting" }),
-				made("made-stopping", { ...cloud, computing: "stopping" }),
-			],
-		});
-		await tell(page, [{ people: { owner: "owner" } }, list(needy)]);
+		const list = (other: Partial<Listing>) => give(page, [
+			...channels.map((channel) => channel.name === "other" ? { ...channel, ...other } : channel),
+			made("made-both", needy),
+			made("made-while-working", { busy: true, mentions: { owner: 12 }, said: { at, author: "teammate" } }),
+			made("made-failed-and-unread", { ran: failed, said: { at, author: "teammate" } }),
+			made("made-offline", { state: "offline", ran: { ...failed, outcome: "question" }, said: { at, author: "teammate" } }),
+			made("made-stopped-in-the-cloud", { ...cloud, mentions: { owner: 1 }, plans: { ready: true } }),
+			made("made-theirs", { owner: "teammate", plans: { humanRequired: 1, ready: true } }),
+			made("made-starting", { ...cloud, computing: "starting" }),
+			made("made-stopping", { ...cloud, computing: "stopping" }),
+		]);
+		await tell(page, [{ people: { owner: "owner" } }]);
+		await list(needy);
 		await page.press("button", "Channel other");
 		const rows = (place: "aside" | "main") => page.tab.evaluate<Record<string, unknown>>(`Object.fromEntries([...document.querySelectorAll("${place} button:is([aria-label*='hannel made-'], [aria-current][aria-label$=other])")].map((row) => [row.ariaLabel, {
 			lines: [...row.children].slice(1).map(({ textContent }) => textContent),
@@ -303,7 +310,7 @@ describeAce("Ace's layers", (use, ace) => {
 		// The open channel leaves out what only asks the person to open it.
 		expect(open).toEqual({ lines: ["3 units need a person"], end: [], says: "3 units need a person." });
 		// Windows share the count of mentions they last told of, and two that disagree on it redraw for good.
-		await tell(page, [list({})]);
+		await list({});
 		await page.tab.evaluate("void (delete document.hasFocus, dispatchEvent(new Event('focus')))");
 		await page.wait("the channel as its host has it", () => page.tab.evaluate<boolean>("!document.querySelector('aside [aria-label=\"Channel other\"]').ariaDescription"));
 		expect(listed).toEqual({
@@ -314,7 +321,10 @@ describeAce("Ace's layers", (use, ace) => {
 			},
 			// The spinner and the dot of an unread channel have no text.
 			"Channel made-failed-and-unread": { lines: ["A run you started failed"], end: [""], says: "A run you started failed. Unread." },
-			"Channel made-offline": { lines: ["Waiting on you"], end: ["Offline", ""], says: `Offline: ${channels[0]!.host} is unreachable. Waiting on you. Unread.` },
+			// Nobody can act in it, so its row shows only why.
+			"Channel made-offline": { lines: [], end: ["Offline", ""], says: `Offline: ${channels[0]!.host} is unreachable. Waiting on you. Unread.` },
+			// What is the teammate's to settle is only told.
+			"Channel made-theirs": { lines: [], end: [], says: "1 unit needs a person. Pull request ready to merge." },
 			"Channel made-while-working": { lines: [], end: ["", "12", ""], says: "Working. 12 direct mentions. Unread." },
 			"Cloud channel made-stopped-in-the-cloud": {
 				lines: ["Pull request ready to merge"],
@@ -339,20 +349,110 @@ describeAce("Ace's layers", (use, ace) => {
 		})()`)).toBe(true);
 		await page.tab.send("Emulation.setEmulatedMedia", { features: [] });
 		await page.palette();
-		await page.find("option", "project: made-both Waiting on you");
+		for (const said of ["made-both Waiting on you", "made-offline Unread", "made-stopped-in-the-cloud Pull request ready to merge", "made-theirs"]) await page.find("option", `project: ${said}`);
 		await page.key("Escape");
 		await page.press("link", "Dashboard");
 		await page.find("button", "New channel");
-		expect(await rows("main")).toEqual(listed);
+		const theirs = { ...listed["Channel made-theirs"] as object, lines: ["1 unit needs a person", "Pull request ready to merge"] };
+		expect(await rows("main")).toEqual({ ...listed, "Channel made-theirs": theirs });
+		// There, what waits on somebody else is in the name's own colour.
+		expect(await page.tab.evaluate(`["made-both", "made-theirs"].map((name) => {
+			const row = document.querySelector("main [aria-label='Channel " + name + "']");
+			return [...row.children].slice(1).map((line) => getComputedStyle(line).color === getComputedStyle(row.querySelector("[data-row-line]")).color);
+		})`)).toEqual([[false, true, true], [true, true]]);
 		expect(await bold("main")).toEqual(news);
 		// A row there is as wide as the page, and its card would lie over what it repeats.
 		await page.hover("button", "Channel made-offline");
-		await page.wait("why it is offline", async () => (await card()) === `Offline: ${channels[0]!.host} is unreachable`);
+		await page.wait("why it is offline", async () => (await card()) === `Offline: ${channels[0]!.host} is unreachable\nWaiting on you`);
+		// The card lies over the rows above it.
+		await page.moveTo(640, 20);
+		await page.gone("tooltip");
 		await page.hover("button", "Channel made-both");
 		await page.wait("no card", async () => !(await card()));
 		await page.size(400);
 		await page.wheel(640, 200, 5_000);
 		await page.wait("the Dashboard's last channel", () => page.tab.evaluate<boolean>("[...document.querySelectorAll('main button')].at(-1).getBoundingClientRect().bottom <= innerHeight"));
+	}));
+
+	// A count by a rule of its own would send a person to look for a channel that no row marks.
+	test("the navigation and a folded group count the channels whose rows ask for a person", use(async (page) => {
+		const client = await connect(ace().url);
+		const channels = await client.request<Listing[]>({ op: "channels" }).finally(() => client.close());
+		const at = Date.now();
+		const made = (name: string, patch: Partial<Listing>): Listing => ({ ...channels[0]!, id: name, name, state: "running", active: at, created: at, ...patch });
+		const ran = { chat: 1, at, author: "owner", outcome: "failed" } as const;
+		const elsewhere = made("made-elsewhere", { project: "/made-up", root: "/made-up", ran });
+		const all = [
+			...channels.map((channel) => channel.name === "other" ? { ...channel, plans: { waiting: true } } : channel),
+			made("made-waiting", { ran: { ...ran, outcome: "question" }, plans: { humanRequired: 2 } }),
+			made("made-failed", { ran }),
+			made("made-units", { owner: "teammate", plans: { humanRequired: 1, ready: true } }),
+			made("made-asked", { owner: "teammate", ran: { ...ran, outcome: "question" } }),
+			made("made-stopped", { hosted: "https://cloud.example.com", compute: true, stopped: true, state: "dormant", plans: { ready: true } }),
+			made("made-offline", { state: "offline", ran, plans: { humanRequired: 1 } }),
+			made("made-ready", { plans: { ready: true } }),
+			made("made-unread", { busy: true, said: { at, author: "teammate" }, mentions: { owner: 1 } }),
+			made("made-archived", { state: "archived", plans: { waiting: true } }),
+			made("made-planned", { plans: { drafts: [{ chat: 1, id: "plan", title: "Stop the retries" }] } }),
+			made("made-planned-elsewhere", { owner: "teammate", plans: { drafts: [{ chat: 1, id: "plan", title: "Theirs to approve" }] } }),
+			elsewhere,
+		];
+		const link = () => page.tab.evaluate<unknown>(`(() => {
+			const link = document.querySelector("nav a[href='#channels']");
+			return [link.querySelector("[data-badge]")?.textContent, link.getAttribute("aria-description")];
+		})()`);
+		/** How many rows of the group with this name ask for a person. */
+		const marked = (group: string) => page.tab.evaluate<number>(`[...document.querySelectorAll("aside section[data-group='${group}'] button[aria-label*='hannel ']")].filter((row) => /^(Cloud c|C)hannel /.test(row.ariaLabel) && row.children.length > 1).length`);
+		expect(await link()).toEqual([null, null]);
+		await give(page, all);
+		await page.press("button", "Channel other");
+		await page.find("button", "Channel made-waiting");
+		// The open channel's own wait needs no one to find it.
+		await page.wait("the count beside the open channel", async () => JSON.stringify(await link()) === JSON.stringify(["7", "7 need a person"]));
+		expect([await marked("mine"), await marked("team:teammate")]).toEqual([5, 1]);
+		await page.press("button", "Collapse Channels");
+		await page.find("button", "Expand Channels, 5 need a person");
+		await page.rest();
+		await page.press("button", "Collapse teammate");
+		await page.find("button", "Expand teammate, 1 needs a person");
+		await page.rest();
+		await page.press("button", "Expand Channels, 5 need a person");
+		await page.find("button", "Collapse Channels");
+		await page.rest();
+		await page.press("button", "Expand teammate, 1 needs a person");
+		await page.press("link", "Dashboard");
+		await page.find("button", "New channel");
+		expect(await link()).toEqual(["8", "8 need a person"]);
+		await page.palette();
+		for (const said of ["made-ready Pull request ready to merge", "made-planned Plan ready", "made-units"]) await page.find("option", `project: ${said}`);
+		await page.key("Escape");
+		await page.tab.evaluate("localStorage.removeItem('ace:collapsed-groups')");
+	}));
+
+	// All Projects lists a project's latest ten channels, so one counted but older could not be found.
+	test("All Projects lists each channel that needs a person, however old, and keeps it there as it is opened", use(async (page) => {
+		const client = await connect(ace().url);
+		const channels = await client.request<Listing[]>({ op: "channels" }).finally(() => client.close());
+		const at = Date.now();
+		const old = channels.find(({ name }) => name === "other")!;
+		const all = [
+			...Array.from({ length: 10 }, (_, index): Listing => ({ ...channels[0]!, id: `made-${index}`, name: `made-${index}`, active: at, created: at })),
+			{ ...old, active: 2, created: 2, ran: { chat: 1, at, author: "owner", outcome: "failed" } },
+			{ ...channels.find(({ name }) => name === "long")!, active: 1, created: 1 },
+		] satisfies Listing[];
+		await page.press("link", "Dashboard");
+		await give(page, all);
+		await page.press("link", "Channels");
+		await page.press("button", "Select project, currently project");
+		await page.press("menuitem", "All Projects");
+		await page.find("button", "Channel made-9");
+		expect(await page.all("button", "Channel other")).toHaveLength(1);
+		expect(await page.all("button", "Channel long")).toHaveLength(0);
+		await page.press("button", "Channel other");
+		// Opening it is all its failed run asks for.
+		await page.wait("nothing to count", () => page.tab.evaluate<boolean>("!document.querySelector('nav [data-badge]')"));
+		expect(await page.all("button", "Channel other")).toHaveLength(1);
+		await page.tab.evaluate("localStorage.removeItem('ace:all-projects')");
 	}));
 
 	// A row that grew and shrank as work starts and ends would move the list under the pointer.
@@ -681,6 +781,35 @@ describeAce("Ace's layers", (use, ace) => {
 			await page.gone("dialog", "Command Palette");
 			await page.focuses("button", "Channel short");
 		}
+	}));
+
+	// A phone has no key for the palette, and a palette that kept the keyboard would leave it on nothing.
+	test("the navigation's search button opens the command palette by mouse, key and finger, and takes the keyboard back", use(async (page) => {
+		const name = "Search channels, tabs, and actions";
+		const opened = async () => {
+			await page.focuses("combobox", "Command Palette");
+			await page.key("Escape");
+			await page.gone("dialog");
+			await page.focuses("button", name);
+		};
+		await page.press("button", name);
+		await opened();
+		// WebKit gives a pressed button no focus, as a browser does whose press is prevented.
+		await page.tab.evaluate("document.activeElement.blur(); addEventListener('mousedown', (event) => event.preventDefault(), { once: true })");
+		await page.press("button", name);
+		await opened();
+		await page.hold("Enter");
+		await opened();
+		await page.touch();
+		for (const width of [1280, 320]) {
+			await page.size(HEIGHT, width);
+			await page.rest();
+			const found = await page.find("button", name);
+			expect(inside(found) && found.x > 0 && found.x < width).toBe(true);
+			await page.tap(found);
+			await opened();
+		}
+		await forgetSidebar(page);
 	}));
 
 	// On a Mac, Control+K is the shell's own key: it deletes to the end of the line.

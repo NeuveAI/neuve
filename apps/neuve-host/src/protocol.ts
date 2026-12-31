@@ -18,6 +18,7 @@ import type {
 	RunEnd,
 } from "@ace/channel/protocol";
 import type { Presence, Share } from "@ace/directory/protocol";
+import type { GitHubExternalRef } from "@neuve/records-schema";
 
 export type { Share };
 
@@ -129,6 +130,8 @@ export type Listing = {
 	repo?: string;
 	model?: ModelRef;
 	created: number;
+	/** GitHub items the channel started from. */
+	items?: GitHubExternalRef[];
 	/** When the transcript last grew; hosts on older builds omit it. */
 	active?: number;
 	/** The peer accepts canvas watches. Older hosts reject the field even when false. */
@@ -554,7 +557,7 @@ export type HostRequest =
 	 * `compute-start` then starts that workspace and answers once it is connected, and
 	 * `compute-stop` checkpoints and stops it.
 	 */
-	| { op: "create"; project: string; name?: string; model?: ModelRef; cloud?: true }
+	| { op: "create"; project: string; name?: string; model?: ModelRef; cloud?: true; items?: GitHubExternalRef[] }
 	/** A new sibling channel seeded from one this host runs, which resolves to a `NewChannel`. */
 	| { op: "fork"; channel: string }
 	| { op: "compute-start"; channel: string }

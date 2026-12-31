@@ -11,6 +11,7 @@ import { AnimatePresence, m as motion, useReducedMotion } from "motion/react";
 
 import { Presence } from "../presence/presence";
 import { SessionItem } from "../session-item/session-item";
+import { channelsNeedPerson, countNeedingPerson } from "../session-item/session-row";
 import type { MoveTarget, SidebarRow } from "../session-item/session-item.types";
 import { middle } from "../../lib/truncate";
 import { cn } from "../../lib/utils";
@@ -551,6 +552,8 @@ function Group({
 	);
 	let onPinRow = archived ? undefined : onPin;
 	let collapsed = showHeader && Boolean(group.collapsed);
+	let needy = collapsed ? countNeedingPerson(rows, selectedUid) : 0;
+	let need = needy > 0 ? channelsNeedPerson(needy) : undefined;
 	let content = useId();
 	let reduced = useReducedMotion();
 	let transition = reduced ? GROUP_TRANSITION_REDUCED : GROUP_TRANSITION;
@@ -638,7 +641,7 @@ function Group({
 								ref={header}
 								data-group-header
 								className={cn(
-									"@container/header sticky top-0 z-20 ml-[5px] mr-[3px] flex h-7 touch:h-11.5 w-[calc(100%-8px)] items-center rounded-md border border-transparent bg-transparent pr-1 touch:pr-2.25 pl-[9px] text-xs font-medium text-muted-foreground shadow-none transition-[background-color,border-color,box-shadow] duration-150 data-[shadow=true]:border-edge data-[shadow=true]:bg-sidebar data-[shadow=true]:shadow-surface",
+									"@container/header sticky top-0 z-20 ml-[5px] mr-[3px] flex min-h-7 touch:min-h-11.5 w-[calc(100%-8px)] items-center rounded-md border border-transparent bg-transparent pr-1 touch:pr-2.25 pl-[9px] text-xs font-medium text-muted-foreground shadow-none transition-[background-color,border-color,box-shadow] duration-150 data-[shadow=true]:border-edge data-[shadow=true]:bg-sidebar data-[shadow=true]:shadow-surface",
 									groupHeaderClassName,
 								)}
 							/>
@@ -648,17 +651,20 @@ function Group({
 							type="button"
 							aria-label={`${collapsed ? "Expand" : "Collapse"} ${name(group)}${
 								group.note ? `, ${group.note}` : ""
-							}`}
+							}${need ? `, ${need}` : ""}`}
 							title={[name(group), group.note].filter(Boolean).join(" · ")}
 							aria-expanded={!collapsed}
 							aria-controls={content}
 							onClick={() => onToggleGroup?.(group.id)}
-							className="group/header flex h-full min-w-0 flex-1 items-center gap-2 @max-[10.6rem]/header:gap-0.5 rounded-md py-1.5 pr-2 @max-[10.6rem]/header:pr-0 text-left transition-colors duration-150 -outline-offset-2"
+							className="group/header flex min-w-0 flex-1 flex-col items-start justify-center self-stretch rounded-md py-1 pr-2 @max-[10.6rem]/header:pr-0 text-left transition-colors duration-150 -outline-offset-2"
 						>
-							<GroupHeaderContent
-								group={group}
-								collapsed={collapsed}
-							/>
+							<span className="flex max-w-full min-w-0 items-center gap-2 @max-[10.6rem]/header:gap-0.5">
+								<GroupHeaderContent
+									group={group}
+									collapsed={collapsed}
+								/>
+							</span>
+							{need && <span className="font-medium text-person">{need}</span>}
 						</button>
 						{action && (
 							<div className="flex items-center gap-0.5 @max-[10.6rem]/header:gap-0">

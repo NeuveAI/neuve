@@ -120,7 +120,7 @@ const moves = new Set<string>();
 /** Cloud compute starts and stops under way here; each freezes its hosted channel until it ends. */
 const computing = new Map<string, "starting" | "stopping">();
 
-async function local(records = catalog.list()): Promise<Listing[]> {
+async function local(records = catalog.list(), includeDrafts = true): Promise<Listing[]> {
 	const checkouts = await Promise.all(records.map((record) => projects.checkout(record.project)));
 	return records.map((record, index) => {
 		const state = record.archived ? "archived" : isRunning(record.id) ? "running" : "dormant";
@@ -159,14 +159,16 @@ async function local(records = catalog.list()): Promise<Listing[]> {
 		if (ran) listing.ran = ran;
 		if (said) listing.said = said;
 		if (mentions) listing.mentions = mentions;
+		if (record.items) listing.items = record.items;
 		const { root, repo } = checkouts[index]!;
 		if (record.plans) {
 			const ready = repo !== undefined && record.plans.branches.some(branch => {
 				const pull = pulls.current(repo, branch);
 				return pull?.state === "open" && pull.merge === "ready";
 			});
-			const { resume: _, ...plans } = record.plans;
-			listing.plans = { ...plans, ...(ready ? { ready } : {}) };
+			const { resume: _, drafts, ...plans } = record.plans;
+			// A channel moved to a service no longer refreshes its drafts in this catalog.
+			listing.plans = { ...plans, ...(includeDrafts && !hosted && drafts ? { drafts } : {}), ...(ready ? { ready } : {}) };
 		}
 		listing.root = root;
 		if (repo) listing.repo = repo;
@@ -949,8 +951,8 @@ async function handle(
 				return hostedListing(client.hosted, (await local([record]))[0]);
 			}
 			const record = request.cloud
-				? await compute.create(request.project, request.model, request.name || undefined)
-				: catalog.create(await project(request.project), request.model, request.name || undefined);
+				? await compute.create(request.project, request.model, request.name || undefined, request.items)
+				: catalog.create(await project(request.project), request.model, request.name || undefined, undefined, request.items);
 			await broadcast();
 			return record;
 		}
@@ -1657,7 +1659,7 @@ export async function start(port: number, loopback = false, script?: string, man
 	const address = machine ? { address: machine.address } : {};
 	const publish = loopback ? undefined : directory.watch({
 		self: () => ({ name, login: catalog.user, github: github.login(loginChanged), ...address }),
-		channels: local,
+		channels: () => local(undefined, false),
 		changed: () => void sharesChanged(),
 		chose: settingsChanged,
 		published: (before, after) => before && lobby.published(before, after),

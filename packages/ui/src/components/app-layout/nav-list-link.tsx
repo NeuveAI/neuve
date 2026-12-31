@@ -17,6 +17,8 @@ type Props = Omit<ComponentPropsWithRef<typeof ToolbarLink>, "children"> & {
 	shortcut?: string;
 	/** Marks the link as the current page. */
 	active?: boolean;
+	/** A count on the link, and what it says to a screen reader. */
+	badge?: { count: number; says: string };
 };
 
 /** A single navigation link in the sidebar. Collapses text automatically when the parent Nav is minimized via CSS. */
@@ -29,6 +31,7 @@ function NavListLink(
 		ref,
 		children,
 		active,
+		badge,
 		...props
 	}: Props,
 ) {
@@ -45,12 +48,13 @@ function NavListLink(
 					<ToolbarLink
 						ref={ref}
 						data-hover={hover || undefined}
+						aria-description={badge?.says}
 						{...(active && { "data-status": "active", "aria-current": "page" })}
 						className={cn(
 							// layout
 							"group relative inline-flex items-center gap-0.5 whitespace-nowrap contain-layout cursor-default",
 							// sizing
-							"max-sm:h-8 max-sm:px-1 sm:m-px sm:h-[calc(var(--spacing)*8-2px)] sm:w-[calc(var(--spacing)*8-2px)] sm:@min-[5rem]/nav:w-[calc(100%-2px)]",
+							"max-sm:h-8 max-sm:min-w-10 max-sm:px-1 sm:m-px sm:h-[calc(var(--spacing)*8-2px)] sm:w-[calc(var(--spacing)*8-2px)] sm:@min-[5rem]/nav:w-[calc(100%-2px)]",
 							"touch:m-0 touch:h-touch touch:min-w-touch touch:px-0",
 							// appearance
 							"rounded-lg border border-transparent bg-clip-padding select-none",
@@ -73,21 +77,32 @@ function NavListLink(
 					/>
 				}
 			>
-				<span className="relative z-1 @container grid h-full aspect-square place-items-center shrink-0 text-muted-foreground group-data-[status=active]:text-current [&>svg]:size-4.5 [&_svg]:pointer-events-none [&_svg]:shrink-0">
-					{icon}
+				{/* Across a phone, a name the bar has no room for wraps under the icon, where it is cut off: it stays for a screen reader. */}
+				<span className="flex h-full min-w-0 flex-wrap content-start items-center justify-center gap-x-0.5 overflow-hidden sm:contents">
+					<span className="relative z-1 @container grid h-full aspect-square place-items-center shrink-0 text-muted-foreground group-data-[status=active]:text-current [&>svg]:size-4.5 [&_svg]:pointer-events-none [&_svg]:shrink-0">
+						{icon}
+					</span>
+					{children && (
+						<span
+							className={cn(
+								"relative z-1 text-xs font-medium pr-2 sm:opacity-0 sm:@min-[5rem]/nav:opacity-100 sm:text-sm",
+								// A phone's tab bar names only the current page.
+								"max-sm:group-not-data-[status=active]:sr-only",
+								badge && "max-sm:pr-4!",
+								"transition-opacity duration-200 ease-in-out",
+							)}
+						>
+							{children}
+						</span>
+					)}
 				</span>
-				{children && (
+				{badge && (
 					<span
-						className={cn(
-							"relative z-1 text-xs font-medium pr-2 sm:opacity-0 sm:@min-[5rem]/nav:opacity-100 sm:text-sm",
-							// A phone's tab bar fits every icon and the account button by naming only the current page.
-							"max-sm:@max-[28rem]/nav:sr-only max-sm:@max-[28rem]/nav:group-data-[status=active]:not-sr-only max-sm:@max-[28rem]/nav:group-data-[status=active]:pr-2",
-							// With larger text not even that name fits.
-							"max-sm:@max-[18.5rem]/nav:sr-only!",
-							"transition-opacity duration-200 ease-in-out",
-						)}
+						aria-hidden
+						data-badge
+						className="pointer-events-none absolute -top-0.5 -right-1 z-2 grid h-4 min-w-4 place-items-center rounded-full bg-person px-1 text-2xs leading-none font-semibold text-person-foreground tabular-nums ring-2 ring-sidebar group-data-[status=active]:ring-background max-sm:right-0"
 					>
-						{children}
+						{badge.count}
 					</span>
 				)}
 				{shortcut && (

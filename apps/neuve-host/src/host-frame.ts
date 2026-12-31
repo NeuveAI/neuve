@@ -3,14 +3,19 @@ import { compatibilityNotice, safeRead, sayOnce } from "@neuve/records-schema/co
 import {z} from "zod";
 import {frameJson, FrameSchema} from "@ace/channel/frame";
 import {ModelRefSchema} from "@ace/channel/parse";
+import {GitHubExternalRefSchema} from "@neuve/records-schema";
 const runEnd = z.object({ chat: z.int().nonnegative(), at: z.number(), outcome: z.enum(["done", "failed", "stopped", "question", "answered"]), author: z.string(), system: z.object({ kind: z.literal("neuve:review:terminal"), review: z.string() }).optional() });
 const listing = z.object({
 	id: z.string(), host: z.string(), name: z.string(), prefix: z.string().optional(), owner: z.string(), project: z.string(), created: z.number(),
 	state: z.enum(["running", "dormant", "archived", "offline"]), root: z.string().optional(), repo: z.string().optional(), hosted: z.string().optional(), compute: z.literal(true).optional(), computing: z.enum(["starting", "stopping"]).optional(), stopped: z.literal(true).optional(), unsandboxed: z.literal(true).optional(), moving: z.string().optional(), stalled: z.boolean().optional(), summary: z.string().optional(), revision: z.int().optional(), model: ModelRefSchema.optional(),
 	panels: z.literal(true).optional(), active: z.number().optional(), busy: z.boolean().optional(), ran: runEnd.optional(),
-	plans: z.object({ branches: z.array(z.string()).optional(), ready: z.boolean().optional(), humanRequired: z.int().nonnegative().optional(), waiting: z.boolean().optional() }).optional(),
+	plans: z.object({
+		branches: z.array(z.string()).optional(), ready: z.boolean().optional(), humanRequired: z.int().nonnegative().optional(), waiting: z.boolean().optional(),
+		drafts: z.array(z.object({ chat: z.int().nonnegative(), id: z.string(), title: z.string() })).optional(),
+	}).optional(),
 	said: z.object({ at: z.number(), author: z.string() }).optional(),
 	mentions: z.record(z.string(), z.number()).optional(),
+	items: z.array(GitHubExternalRefSchema).max(16).optional(),
 });
 
 const githubPull = z.object({

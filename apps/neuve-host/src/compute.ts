@@ -159,6 +159,7 @@ export async function create(
 	dir: string,
 	model: ModelRef | undefined,
 	name: string | undefined,
+	items?: catalog.Listing["items"],
 ): Promise<catalog.Listing> {
 	requireDelegation();
 	const { enabled, url } = computeSettings();
@@ -168,6 +169,7 @@ export async function create(
 	if (!repo) throw new Error("Run in cloud needs a project with a GitHub repository.");
 	const record: catalog.Listing = {
 		...catalog.draft(root, model, name, url),
+		...(items?.length ? { items } : {}),
 		compute: true,
 		stopped: true,
 	};

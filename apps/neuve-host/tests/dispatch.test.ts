@@ -4,6 +4,9 @@ import {Database} from "bun:sqlite";
 import {mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, writeFile} from "node:fs/promises";
 import {join} from "node:path";
 import {tmpdir} from "node:os";
+import {applySqliteMigrations} from "@earendil-works/pi-durable/storage/sqlite";
+import {openNodeSqliteDatabase} from "@earendil-works/pi-durable/storage/sqlite/node";
+import {exportSnapshot, type Snapshot} from "@ace/channel/transfer";
 import {configure, bindConfiguredCatalog} from "../src/host-config";
 import {configureRuntime} from "../src/runtime-hooks";
 import {dispatchGateway} from "../src/gateway-extensions";
@@ -66,7 +69,7 @@ function workerConnection(receive: (...call: WorkerCall) => Promise<unknown>) {
 	return new Proxy(Connection.prototype, {get: (_target, property) => Reflect.get(worker, property)});
 }
 
-test("the gateway resolves authors and rechecks a peer's channel access after unsharing", async () => {
+test("the gateway limits draft titles to readers with access and rechecks access after unsharing", async () => {
 	const root = await mkdtemp(join(tmpdir(), "dispatch-shared-"));
 	const machine = {name: "fixture", dns: "fixture.test", address: "::1", login: "owner"};
 	const person = "teammate";
@@ -77,16 +80,22 @@ test("the gateway resolves authors and rechecks a peer's channel access after un
 	const serve = spyOn(Bun, "serve").mockImplementation(new Proxy(Bun.serve, {
 		apply: () => ({hostname: "127.0.0.1", port, stop: async () => {}}),
 	}));
-	const fetchDirectory = Object.assign(async (input: RequestInfo | URL, init?: RequestInit) => {
+	let snapshot: Snapshot | undefined;
+	const fetchFixture = Object.assign(async (input: RequestInfo | URL, init?: RequestInit) => {
 		const request = new Request(input, init);
 		const url = new URL(request.url);
+		if (snapshot && request.url === `https://hosted.example/channels/${snapshot.channel}/transfer`) {
+			const {action} = await request.json() as {action: string};
+			if (action === "freeze") return Response.json({digest: snapshot.digest});
+			if (action === "export") return Response.json(snapshot);
+		}
 		if (url.origin !== `http://[::1]:${port}` || !url.pathname.startsWith("/directory/")) {
 			throw new Error(`Unexpected fixture fetch: ${url}`);
 		}
 		const directory = await import("../src/directory-server");
 		return directory.handle(url.pathname.slice("/directory".length), request, {login: machine.login, host: machine.name}, () => {});
 	}, globalThis.fetch);
-	const mocks: {mockRestore(): void}[] = [open, serve, spyOn(globalThis, "fetch").mockImplementation(fetchDirectory),
+	const mocks: {mockRestore(): void}[] = [open, serve, spyOn(globalThis, "fetch").mockImplementation(fetchFixture),
 		spyOn(await import("../src/catalog-watch"), "watchCatalog").mockReturnValue({ready: Promise.resolve(), close: async () => {}}),
 		spyOn(tailnet, "self").mockResolvedValue(machine),
 		spyOn(tailnet, "peers").mockResolvedValue([]),
@@ -151,7 +160,11 @@ test("the gateway resolves authors and rechecks a peer's channel access after un
 		expect(await other.request({op: "vm-storage"})).toMatchObject({ok: false});
 		expect(await other.request({op: "vm-configure", enabled: false})).toMatchObject({ok: false});
 
-		const channel = catalog.create(project).id;
+		const items = [{provider: "github", repo: "fixture/project", kind: "issue", number: 1, url: "https://github.com/fixture/project/issues/1"}] as const;
+		const channel = catalog.create(project, undefined, undefined, undefined, [...items]).id;
+		const drafts = [{chat: 1, id: "plan", title: "Plan for the shared project"}];
+		const plans = {branches: ["work"], waiting: true, drafts};
+		catalog.plans(channel, plans);
 		const share = {op: "project-share", project: projectId(machine.name, project), person, shared: true} satisfies HostRequest;
 		const team = await import("../src/directory-server");
 		const folder = join(await realpath(root), "team's directory");
@@ -165,6 +178,35 @@ test("the gateway resolves authors and rechecks a peer's channel access after un
 		expect(team.status(false)).not.toHaveProperty("storageFolder");
 		expect((await realpath(join(root, "home", "directory.sqlite"))).startsWith(folder + "/Neuve team-")).toBe(true);
 		expect(await owner.request(share)).toMatchObject({ok: true});
+		const channels = {op: "channels"} as const;
+		for (const reader of [owner, peer]) {
+			expect(await reader.request(channels)).toMatchObject({ok: true, value: [{id: channel, plans}]});
+		}
+		expect(await socket("unshared", true).request(channels)).toMatchObject({ok: true, value: []});
+		await (await import("../src/directory")).refresh();
+		const published = await team.handle("/", new Request("http://fixture/directory/"),
+			{login: "unshared", host: "unshared"}, () => {});
+		expect(published.ok).toBe(true);
+		const directoryRow = await published.json() as {channels: {plans: object}[]};
+		expect(directoryRow).toMatchObject({channels: [{id: channel, plans: {branches: ["work"], waiting: true}}]});
+		expect(directoryRow.channels[0]!.plans).not.toHaveProperty("drafts");
+		const pushed = peer.connection.send.mock.calls.map(([frame]) => parseHostFrame(frame))
+			.filter(frame => "channels" in frame).at(-1);
+		expect(pushed).toMatchObject({channels: [{id: channel, plans}]});
+		const remote = await openNodeSqliteDatabase(join(root, "remote.sqlite"));
+		try {
+			await applySqliteMigrations(remote);
+			snapshot = await exportSnapshot(remote, channel);
+		} finally { await remote.close(); }
+		catalog.write({...catalog.read(channel), hosted: "https://hosted.example"});
+		const hosted = await owner.request(channels);
+		expect(hosted).toMatchObject({ok: true, value: [{id: channel, plans: {branches: ["work"], waiting: true}}]});
+		expect(hosted).not.toHaveProperty("value.0.plans.drafts");
+		mocks.push(spyOn(await import("../src/client"), "hostedAuth").mockResolvedValue({}));
+		expect(await owner.request({op: "move", channel, target: "local"})).toMatchObject({ok: true});
+		const moved = await owner.request(channels);
+		expect(moved).toMatchObject({ok: true, value: [{id: channel, items, plans: {branches: ["work"], waiting: true}}]});
+		expect(moved).not.toHaveProperty("value.0.plans.drafts");
 		const previous = team.status(true).shares;
 		expect(previous).toMatchObject([{ person, project: share.project }]);
 		const move = {op: "directory-storage", folder: null} as const;

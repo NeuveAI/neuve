@@ -2,16 +2,21 @@ import { atom, useAtom } from "jotai";
 import { type ReactNode, useEffect, useEffectEvent, useMemo, useRef } from "react";
 
 import {
+	Button,
+	channelsNeedPerson,
 	DropdownMenuItem,
 	Nav,
 	NavList,
 	NavListLink,
+	Tooltip,
+	TooltipContent,
+	TooltipTrigger,
 	useLayoutLeft,
 	useLayoutNav,
 	useMedia,
 	UserMenu,
 } from "@ace/ui";
-import { IconHash, IconHome, IconIssue, IconPullRequest } from "@ace/ui/icons";
+import { IconHash, IconHome, IconIssue, IconPullRequest, IconSearch } from "@ace/ui/icons";
 
 import { desktop } from "./desktop";
 import { teamOwner } from "./hosted";
@@ -30,7 +35,9 @@ export const RAIL: { to: Page; label: string; icon: ReactNode }[] = [
 	{ to: "prs", label: "PRs", icon: <IconPullRequest className="size-4" /> },
 ];
 
-export function Navigation({ page, user, github, repo, channel, onPage, onSettings, onSignOut }: {
+const SEARCH = "Search channels, tabs, and actions";
+
+export function Navigation({ page, user, github, repo, channel, needy, onPage, onSettings, onSignOut }: {
 	page: Page;
 	user: string;
 	/** Shows the owner's GitHub avatar; initials without one. Null where people don't have GitHub logins here. */
@@ -39,6 +46,8 @@ export function Navigation({ page, user, github, repo, channel, onPage, onSettin
 	repo: boolean;
 	/** The open channel's ID on a hosted service, for the link its team's owner shares. */
 	channel?: string;
+	/** How many channels need a person, in every project. */
+	needy: number;
 	onPage: (page: Page) => void;
 	onSettings: () => void;
 	/** Ends the browser's session on a hosted service; a person's own host has none to end. */
@@ -48,22 +57,47 @@ export function Navigation({ page, user, github, repo, channel, onPage, onSettin
 	const [inviting, setInviting] = useAtom(useMemo(() => atom(false), []));
 	return (
 		<Nav
-			// Until the host names its user, any initials would be a placeholder's, so Neuve's mark holds the place.
-			footer={user
-				? (
-					<UserMenu ref={menu} name={user} handle={github} side="right" onSettings={onSettings}>
-						{teamOwner && <DropdownMenuItem onClick={() => setInviting(true)}>Invite teammate…</DropdownMenuItem>}
-						{onSignOut && <DropdownMenuItem onClick={onSignOut}>Sign out</DropdownMenuItem>}
-					</UserMenu>
-				)
-				: (
-					<span role="img" aria-label="Neuve" className="grid size-7.75 touch:size-touch place-items-center">
-						<span
-							className="size-5 bg-muted-foreground"
-							style={{ mask: "url(/favicon.svg) center / contain no-repeat" }}
+			footer={
+				<>
+					<Tooltip>
+						<TooltipTrigger
+							render={
+								<Button
+									variant="ghost"
+									size="icon-lg"
+									className="text-muted-foreground -outline-offset-2 hover:bg-background/50"
+									aria-label={SEARCH}
+									// WebKit leaves the keyboard where it was when a button is pressed, and the palette gives it back there.
+									onClick={(event) => {
+										event.currentTarget.focus();
+										window.dispatchEvent(new Event("ace:palette"));
+									}}
+								>
+									<IconSearch aria-hidden />
+								</Button>
+							}
 						/>
-					</span>
-				)}
+						{/* Across a narrow window it would cover the bar's links. */}
+						<TooltipContent side="right" className="max-sm:hidden">{SEARCH}</TooltipContent>
+					</Tooltip>
+					{/* Until the host names its user, any initials would be a placeholder's, so Neuve's mark holds the place. */}
+					{user
+						? (
+							<UserMenu ref={menu} name={user} handle={github} side="right" onSettings={onSettings}>
+								{teamOwner && <DropdownMenuItem onClick={() => setInviting(true)}>Invite teammate…</DropdownMenuItem>}
+								{onSignOut && <DropdownMenuItem onClick={onSignOut}>Sign out</DropdownMenuItem>}
+							</UserMenu>
+						)
+						: (
+							<span role="img" aria-label="Neuve" className="grid size-7.75 touch:size-touch place-items-center">
+								<span
+									className="size-5 bg-muted-foreground"
+									style={{ mask: "url(/favicon.svg) center / contain no-repeat" }}
+								/>
+							</span>
+						)}
+				</>
+			}
 		>
 			<NavList aria-label="Pages">
 				{RAIL.filter(({ to }) => repo || !actionFor(to)?.github).map(({ to, label, icon }) => (
@@ -73,6 +107,7 @@ export function Navigation({ page, user, github, repo, channel, onPage, onSettin
 						icon={icon}
 						active={page === to}
 						shortcut={actionFor(to)?.shortcut}
+						badge={to === "channels" && needy ? { count: needy, says: channelsNeedPerson(needy) } : undefined}
 						onClick={(event) => {
 							event.preventDefault();
 							onPage(to);
