@@ -479,7 +479,7 @@ describe('FileDiff partial hydration', () => {
         partial.hunks.length
       );
       expect(fileContainer.shadowRoot?.textContent).toContain(
-        'More unchanged lines'
+        'More unchanged context may be available'
       );
 
       instance.expandHunk(partial.hunks.length, 'up');
@@ -498,7 +498,7 @@ describe('FileDiff partial hydration', () => {
       expect(instance.fileDiff).toBe(partial);
       expect(instance.fileDiff?.isPartial).toBe(false);
       expect(fileContainer.shadowRoot?.textContent).not.toContain(
-        'More unchanged lines'
+        'More unchanged context may be available'
       );
       expect(
         querySyntheticBottomSeparator(fileContainer, partial.hunks.length)
@@ -1023,7 +1023,7 @@ describe('FileDiff partial hydration', () => {
 
       row()!.click();
       await wait(10);
-      expect(row()?.textContent).toBe('More unchanged lines couldn’t be shown');
+      expect(row()?.textContent).toBe('More unchanged context couldn’t be shown');
       expect(row()?.getAttribute('role')).toBe('alert');
       expect(code()).toEqual(before);
 

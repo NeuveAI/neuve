@@ -606,15 +606,25 @@ export class VirtualizedFileDiff<
       expansionLineCountOverride
     );
     this.openedHunk = hunkIndex;
-    this.keepAboveOpened();
-    this.resetLayoutCache({ includeEstimatedHeights: true });
+    this.layOutOpened();
     this.computeApproximateSize();
     this.forceRenderOverride = true;
     this.virtualizer.instanceChanged(this, true);
   };
 
-  // NEUVE FORK: opened lines show where their row was pressed.
-  private keepAboveOpened(): void {
+  // NEUVE FORK
+  get expandsInPlace(): boolean {
+    return this.options.expandInPlace === true;
+  }
+
+  // NEUVE FORK: opened lines show where their row was pressed. The lines already
+  // drawn keep the heights they measure, as their indexes count hidden lines.
+  private layOutOpened(): void {
+    if (!this.expandsInPlace) {
+      this.resetLayoutCache({ includeEstimatedHeights: true });
+      return;
+    }
+    this.invalidateDerivedLayoutCache(true);
     const row = this.fileContainer?.shadowRoot?.querySelector<HTMLElement>(
       `[data-expand-index="${this.openedHunk}"]`
     );
@@ -636,8 +646,7 @@ export class VirtualizedFileDiff<
     if (this.fileDiff !== expectedDiff) {
       return;
     }
-    this.keepAboveOpened();
-    this.resetLayoutCache({ includeEstimatedHeights: true });
+    this.layOutOpened();
     this.computeApproximateSize();
     this.forceRenderOverride = true;
     this.virtualizer.instanceChanged(this, true);

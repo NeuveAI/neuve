@@ -21,7 +21,7 @@ const POLL = 2000;
 const FETCH = 60_000;
 const LIMIT = 4;
 /** No file marked viewed. */
-const UNSEEN: Record<string, string> = {};
+const UNSEEN: string[] = [];
 export const GROUPS = {
 	committed: "Committed",
 	uncommitted: "Uncommitted",
@@ -43,9 +43,12 @@ function stamp(change: Change, changes: Changes) {
 	}\0${change.version}\0${change.adds},${change.dels},${change.binary}`;
 }
 
-/** Tells whether a file changed since it was marked viewed: what its patch says of both its sides, or its version when it has none. */
-function sides(change: Change, patch: string | undefined) {
-	return patch?.split("\n@@", 1)[0] ?? change.version;
+/** What a file holds, as its patch names it, so that it is the same however much of the file is committed. */
+function contents(change: Change, patch: string | undefined) {
+	const header = patch?.split("\n@@", 1)[0];
+	const blob = header?.match(/^index \w+\.\.(\w+)/m)?.[1];
+	const mode = header?.match(/^(?:new mode|new file mode|index \S+) (\d+)$/m)?.[1] ?? "deleted";
+	return blob ? `${mode} ${blob}` : header || change.version;
 }
 
 function request(change: Change) {
@@ -144,10 +147,7 @@ export function Diff({ channel: listing, chat, user, active }: Props) {
 
 	useEffect(() => {
 		if (!changes || status !== "open") return;
-		const wanted = changes.files.filter((change) =>
-			!change.binary
-			&& loaded.get(key(change.file, group(change)))?.stamp !== stamp(change, changes)
-		);
+		const wanted = changes.files.filter((change) => loaded.get(key(change.file, group(change)))?.stamp !== stamp(change, changes));
 		const index = wanted.findIndex((change) => key(change.file, group(change)) === first);
 		if (index > 0) wanted.unshift(...wanted.splice(index, 1));
 
@@ -174,20 +174,22 @@ export function Diff({ channel: listing, chat, user, active }: Props) {
 		}
 	}, [channel, chat, changes, loaded, first, status]);
 
-	const { files, now } = useMemo(
+	const { files, marks } = useMemo(
 		() => {
-			const now = new Map<string, string | undefined>();
-			if (!changes) return { files: [], now };
-			/** Whether a file is viewed, given what it is now. One being read again keeps its mark until it is known. */
-			const viewed = (id: string, sides: string | undefined) => {
-				now.set(id, sides);
-				return seen[id] !== undefined && (sides === undefined || sides === seen[id]);
+			/** The mark each listed file takes when it is viewed, which names what it holds. */
+			const marks = new Map<string, string | undefined>();
+			if (!changes) return { files: [], marks };
+			/** Whether a file is viewed, given what it holds. One not read yet is, while any of its marks is kept. */
+			const viewed = (file: string, group: string | undefined, contents: string | undefined) => {
+				const mark = contents && `${file}\0${contents}`;
+				marks.set(key(file, group), mark);
+				return mark ? seen.includes(mark) : seen.some((mark) => mark.startsWith(`${file}\0`));
 			};
 			const files = changes.files.map((change): DiffViewFile => {
 				const id = key(change.file, group(change));
 				const value = loaded.get(id);
 				const current = value?.stamp === stamp(change, changes) ? value : undefined;
-				const pending = !change.binary && !current;
+				const pending = !current;
 				return {
 					group: group(change),
 					file: change.file,
@@ -198,7 +200,8 @@ export function Diff({ channel: listing, chat, user, active }: Props) {
 					patch: current?.patch,
 					error: current?.error,
 					pending,
-					viewed: viewed(id, pending ? undefined : sides(change, current?.patch)),
+					// While it is read again, it is what it was.
+					viewed: viewed(change.file, group(change), value && contents(change, value.patch)),
 				};
 			});
 			for (const { dir, files: count } of changes.dirs || []) {
@@ -209,10 +212,10 @@ export function Diff({ channel: listing, chat, user, active }: Props) {
 					dels: 0,
 					note: `${count.toLocaleString()} files`,
 					count,
-					viewed: viewed(key(dir, GROUPS.untracked), `${count}`),
+					viewed: viewed(dir, GROUPS.untracked, `${count}`),
 				});
 			}
-			return { files, now };
+			return { files, marks };
 		},
 		[changes, loaded, seen],
 	);
@@ -233,13 +236,14 @@ export function Diff({ channel: listing, chat, user, active }: Props) {
 		});
 	}
 
-	/** Marks a file viewed, or not, and forgets the marks of files that changed or are no longer listed. */
+	/** Marks a file viewed, or not, and forgets the marks of files that changed or are no longer listed, once all are read. */
 	function view({ file, group }: DiffViewFile, viewed: boolean) {
-		const id = key(file, group);
-		setSeen((seen) => Object.fromEntries([
-			...Object.entries(seen).filter(([other, sides]) => other !== id && now.has(other) && (now.get(other) ?? sides) === sides),
-			...(viewed ? [[id, now.get(id)!]] : []),
-		]));
+		const own = marks.get(key(file, group))!;
+		const kept = new Set(marks.values());
+		setSeen((seen) => [
+			...seen.filter((mark) => mark !== own && (kept.has(mark) || kept.has(undefined))),
+			...(viewed ? [own] : []),
+		]);
 	}
 
 	function whole(file: DiffViewFile) {

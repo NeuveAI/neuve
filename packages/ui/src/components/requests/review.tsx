@@ -193,12 +193,15 @@ export function reviewNeedsPerson(view: ReviewCardView) {
 }
 
 /** What a folded card says beside its state. */
-function foldedWords(view: Review): CardHead<Action>["words"] {
-	if (view.newCommits) return { text: "Newer commits" };
+function foldedWords(view: ReviewCardView): CardHead<Action>["words"] {
+	if (view.kind === "asked") return [{ text: "Starting" }];
+	if (view.kind === "refused") return;
+	if (view.newCommits) return [{ text: "Newer commits", tone: "strong" }];
 	let { stage } = view;
 	if (stage && (view.phase === "running" || view.phase === "connection_lost")) {
-		return { text: `Stage ${stage.done + 1} of ${stage.of || view.stages.length}: ${stage.name}` };
+		return [{ text: `Stage ${stage.done + 1} of ${stage.of || view.stages.length}: ${stage.name}` }];
 	}
+	if (view.phase === "connection_lost") return [{ text: "Reconnecting to Neuve", tone: "strong" }];
 }
 
 /** The one button a folded card of a finished review keeps: what it waits on, else the way into it. */
@@ -364,7 +367,7 @@ export function reviewCardPlan(view: ReviewCardView, available: number, open: bo
 	let head: CardHead<Action> = {
 		title: TITLE,
 		pill: state,
-		words: open || view.kind !== "review" ? undefined : foldedWords(view),
+		words: open ? undefined : foldedWords(view),
 		pins: open ? [] : pins,
 	};
 	let height = CARD.border * 2 + cardHead(head, available, open ? CARD.metaLine : 0).height;

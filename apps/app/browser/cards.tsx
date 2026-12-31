@@ -80,6 +80,8 @@ const BUILDS: Record<string, BuildCardView> = {
 	running: build({}),
 	paused: build({ state: "Paused", meta: "Can resume with Agent access off", review: reviewed, mergeable: true }),
 	"newer commits": build({ review: { ...reviewed, stale: true } }),
+	"newer commits, stopped": build({ settled: "stopped", meta: "you", review: { ...reviewed, desk: null, stale: true } }),
+	"newer commits alone": build({ agents: [], review: { ...reviewed, humanRequired: 0, stale: true } }),
 	waiting: build({ state: "Waiting for an answer", tone: "person", agents: [{ chat: 2, name: "Implementer", role: "implementer", state: "waiting" }] }),
 	"paused, waiting": build({ state: "Paused, waiting for an answer", meta: "Can resume with Agent access off", agents: [{ chat: 2, name: "Implementer", role: "implementer", state: "waiting" }] }),
 	merged: build({ settled: "merged", meta: "#128 · Thu 2:16 PM", stoppable: false }),

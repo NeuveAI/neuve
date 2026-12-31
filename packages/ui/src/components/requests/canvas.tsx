@@ -13,7 +13,7 @@ const CanvasOpenContext = createContext<((canvas: string) => void) | null>(null)
 export const CanvasOpenProvider = CanvasOpenContext.Provider;
 
 function canvasHead(view: CanvasCardView, open: boolean): CardHead<{ label: string }> {
-	return { title: view.title, words: { text: view.meta }, pins: open ? [] : [{ label: "Open" }] };
+	return { title: view.title, words: [{ text: view.meta }], pins: open ? [] : [{ label: "Open" }] };
 }
 
 /** The card's height at a given width: its head, and its footer while it is open. */

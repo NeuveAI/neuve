@@ -1,6 +1,7 @@
 import type { ComponentProps, ComponentType, ReactNode } from "react";
 
 import { IconChevronDown } from "../../icons";
+import { controlHeight } from "../../lib/control-height";
 import { cn } from "../../lib/utils";
 import { useToolContext } from "../blocks/tool-context";
 
@@ -14,7 +15,7 @@ export type CardHead<T extends { label: string }> = {
 	title: string;
 	pill?: { label: string; tone: ComponentProps<typeof StatePill>["tone"] };
 	/** Words with a tone show whole; others give way to the title. */
-	words?: { text: string; tone?: "strong" | "person" | "destructive" };
+	words?: { text: string; tone?: "strong" | "person" | "destructive" }[];
 	pins: T[];
 };
 
@@ -27,7 +28,7 @@ const PAD_END = 6;
 const KEEP = 96;
 const STATE_LINE = 20;
 const UNDER_GAP = 6;
-/** What is under the first line starts this much inside it, as the words there sit in the middle of its height. */
+/** What is under the first line starts this much inside it, as the words there sit in the middle of its height. A button as tall as the line leaves no room for that. */
 const PULL_UP = 6;
 
 /**
@@ -35,18 +36,27 @@ const PULL_UP = 6;
  * buttons share the title's line while they fit there; what doesn't goes under it. `meta` is the
  * height of a line under them all.
  */
-export function cardHead<T extends { label: string }>({ title, pill, words, pins }: CardHead<T>, width: number, meta = 0) {
+export function cardHead<T extends { label: string }>({ title, pill, words = [], pins }: CardHead<T>, width: number, meta = 0) {
 	let room = cardWidth(width) - CARD.border * 2 - CARD.padX - CARD.icon - CARD.iconGap - GAP - CHEVRON - PAD_END;
 	let titleKeeps = Math.min(KEEP, textWidth(title, 14, 500) + CARD.slack);
-	let wordsTake = words ? textWidth(words.text, 13, words.tone ? 500 : 400) + CARD.slack : 0;
-	let wordsKeep = words?.tone ? wordsTake : Math.min(KEEP, wordsTake);
-	let state = (pill ? GAP + textWidth(pill.label, 12, 500) + CARD.pillPadX * 2 : 0) + (words ? GAP + wordsKeep : 0);
+	let stateRoom = cardInner(width) - CARD.icon - CARD.iconGap;
+	let wordsKeep = words.map(({ text, tone }) => Math.min(tone ? stateRoom : KEEP, textWidth(text, 13, tone ? 500 : 400) + CARD.slack));
+	let parts = [...(pill ? [textWidth(pill.label, 12, 500) + CARD.pillPadX * 2] : []), ...wordsKeep];
+	let state = parts.reduce((sum, part) => sum + GAP + part, 0);
+	let stateLines = 1;
+	parts.reduce((used, part) => {
+		if (!used || used + GAP + part <= stateRoom) return used + (used && GAP) + part;
+		stateLines++;
+		return part;
+	}, 0);
+	let stateHeight = stateLines * (STATE_LINE + UNDER_GAP) - UNDER_GAP;
 	let buttons = buttonRows(pins, cardInner(width));
 	let row = pins.length ? GAP + buttons.width : 0;
 	let fits = (beside: number) => titleKeeps + beside <= room;
 	let [stateBeside, pinsBeside] = fits(state + row) ? [true, true] : fits(row) ? [false, true] : [fits(state), false];
+	let pullUp = pinsBeside && pins.length && controlHeight(CARD.button) > LINE - PULL_UP ? 0 : PULL_UP;
 	let under = [
-		...(stateBeside ? [] : [STATE_LINE]),
+		...(stateBeside ? [] : [stateHeight]),
 		...(pinsBeside ? [] : [buttons.height]),
 		...(meta ? [meta] : []),
 	];
@@ -54,10 +64,12 @@ export function cardHead<T extends { label: string }>({ title, pill, words, pins
 		titleKeeps,
 		wordsKeep,
 		stateBeside,
+		stateHeight,
 		pinsBeside,
 		rows: buttons.rows,
+		pullUp,
 		height: LINE + (under.length
-			? under.reduce((sum, part) => sum + part, (under.length - 1) * UNDER_GAP) - PULL_UP + CARD.headPadY
+			? under.reduce((sum, part) => sum + part, (under.length - 1) * UNDER_GAP) - pullUp + CARD.headPadY
 			: 0),
 	};
 }
@@ -88,23 +100,24 @@ export function FoldingCard<T extends { label: string }>(
 	let context = useToolContext();
 	let at = cardHead(head, width, meta?.height);
 	let indent = { paddingInlineStart: CARD.padX + CARD.icon + CARD.iconGap, paddingInlineEnd: CARD.padX };
-	let { words, pill } = head;
+	let { words = [], pill } = head;
 	let state = (
 		<>
 			{pill && <StatePill tone={pill.tone}>{pill.label}</StatePill>}
-			{words && (
+			{words.map(({ text, tone }, index) => (
 				<bdi
+					key={text}
 					className={cn(
 						"flex-1 truncate text-ui",
-						words.tone ? "font-medium" : "text-muted-foreground",
-						words.tone === "person" && "text-person",
-						words.tone === "destructive" && "text-destructive",
+						tone ? "font-medium" : "text-muted-foreground",
+						tone === "person" && "text-person",
+						tone === "destructive" && "text-destructive",
 					)}
-					style={{ minInlineSize: at.stateBeside ? at.wordsKeep : 0 }}
+					style={{ minInlineSize: at.wordsKeep[index] }}
 				>
-					{words.text}
+					{text}
 				</bdi>
-			)}
+			))}
 		</>
 	);
 	let pins = at.rows.length > 0 && (
@@ -143,8 +156,8 @@ export function FoldingCard<T extends { label: string }>(
 					</span>
 				</div>
 				{at.height > LINE && (
-					<div className="flex flex-col" style={{ gap: UNDER_GAP, marginBlockStart: -PULL_UP, paddingBlockEnd: CARD.headPadY }}>
-						{!at.stateBeside && <div className="flex min-w-0 items-center" style={{ ...indent, blockSize: STATE_LINE, gap: GAP }}>{state}</div>}
+					<div className="flex flex-col" style={{ gap: UNDER_GAP, marginBlockStart: -at.pullUp, paddingBlockEnd: CARD.headPadY }}>
+						{!at.stateBeside && <div className="flex min-w-0 flex-wrap items-center" style={{ ...indent, blockSize: at.stateHeight, columnGap: GAP, rowGap: UNDER_GAP }}>{state}</div>}
 						{!at.pinsBeside && <div className="flex justify-end" style={{ paddingInline: CARD.padX }}>{pins}</div>}
 						{meta && <div className="relative z-1" style={indent}>{meta.content}</div>}
 					</div>

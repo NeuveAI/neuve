@@ -396,7 +396,7 @@ describe('DiffHunksRenderer', () => {
       type: 'unified',
       expandable: { up: true, down: false, chunked: false },
     });
-    expect(html).toContain('More unchanged lines');
+    expect(html).toContain('More unchanged context may be available');
     expect(html).toContain(`data-expand-index="${diff.hunks.length}"`);
     expect(html).not.toContain('0 unmodified lines');
     // NEUVE FORK: the separator says "unchanged" (NOTICE.md), so the upstream
@@ -416,7 +416,7 @@ describe('DiffHunksRenderer', () => {
     expect(
       result.hunkData.some((hunk) => hunk.hunkIndex === diff.hunks.length)
     ).toBe(false);
-    expect(html).not.toContain('More unchanged lines');
+    expect(html).not.toContain('More unchanged context may be available');
   });
 
   test('does not render synthetic bottom separator for partial new files with a file loader', async () => {
@@ -433,7 +433,7 @@ describe('DiffHunksRenderer', () => {
       result.hunkData.some((hunk) => hunk.hunkIndex === diff.hunks.length)
     ).toBe(false);
     expect(result.hunkData.every((hunk) => hunk.expandable == null)).toBe(true);
-    expect(html).not.toContain('More unchanged lines');
+    expect(html).not.toContain('More unchanged context may be available');
     expect(html).not.toContain(`data-expand-index="${diff.hunks.length}"`);
   });
 
@@ -451,7 +451,7 @@ describe('DiffHunksRenderer', () => {
       result.hunkData.some((hunk) => hunk.hunkIndex === diff.hunks.length)
     ).toBe(false);
     expect(result.hunkData.every((hunk) => hunk.expandable == null)).toBe(true);
-    expect(html).not.toContain('More unchanged lines');
+    expect(html).not.toContain('More unchanged context may be available');
     expect(html).not.toContain(`data-expand-index="${diff.hunks.length}"`);
   });
 

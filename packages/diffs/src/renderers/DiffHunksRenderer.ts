@@ -2141,8 +2141,12 @@ function pushSeparator(
   const lines =
     typeof collapsedLines === 'number'
       ? getModifiedLinesString(collapsedLines)
-      : 'More unchanged lines';
-  const content = refused ? `${lines} couldn’t be shown` : lines;
+      : 'More unchanged context';
+  const content = refused
+    ? `${lines} couldn’t be shown`
+    : typeof collapsedLines === 'number'
+      ? lines
+      : `${lines} may be available`;
   context.pushToGutter(
     type,
     createSeparator({

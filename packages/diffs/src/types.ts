@@ -460,6 +460,13 @@ export interface BaseDiffOptions extends BaseCodeOptions {
    * another row (ranged review: a gap merged with the lines around it).
    */
   hiddenGaps?: ReadonlyArray<number>;
+  /**
+   * NEUVE FORK: unchanged lines open under the row pressed: the row and what is
+   * above it stay where they are, the row keeps the keyboard, and its count
+   * opens what its first button opens. By default the reader's line stays, the
+   * file takes the keyboard and the count opens both ends.
+   */
+  expandInPlace?: boolean;
 
   /**
    * Options forwarded to the underlying diff algorithm when computing diffs
@@ -479,6 +486,7 @@ export type BaseDiffOptionsWithDefaults = Required<
     | 'unifiedLineNumbers'
     | 'hunkFolds'
     | 'hiddenGaps'
+    | 'expandInPlace'
   >
 >;
 

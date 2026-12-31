@@ -1,7 +1,13 @@
 import "./canvas";
 
 import { expect, test } from "bun:test";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 
+import { buildCard } from "../src/components/blocks/build";
+import { canvasCard } from "../src/components/blocks/canvas";
+import { planCard } from "../src/components/blocks/plan";
+import { reviewCard } from "../src/components/blocks/review";
 import { buildCardHeight } from "../src/components/requests/build";
 import { canvasCardHeight } from "../src/components/requests/canvas";
 import { planCardHeight } from "../src/components/requests/plan";
@@ -102,4 +108,58 @@ test("a folded card keeps the button for what it waits on", () => {
 	expect(pins(review({ finished: units }).card)).toEqual(["Open review desk"]);
 	expect(pins(review({ finished: units, newCommits: { head: "b" } }).card)).toEqual(["Request a new review"]);
 	expect(pins(review({ phase: "running" }).card)).toEqual([]);
+});
+
+/** What a card says while it is folded, its buttons included. */
+function folded(chunk: CardChunk) {
+	const fold = { key: "c", open: false };
+	const block = chunk.kind === "build-card" ? buildCard(chunk.card, fold) : chunk.kind === "plan-card" ? planCard(chunk.card, fold) : chunk.kind === "canvas-card" ? canvasCard(chunk.card, fold) : reviewCard(chunk.card, fold);
+	return renderToStaticMarkup(createElement("div", null, block.render(600))).replace(/<p role="status".*?<\/p>/, "").replace(/<[^>]+>/g, "|");
+}
+
+// Why: a card folded by hand is all the person sees of what waits on them, whatever else the card has to say.
+test("a folded card says what needs the person, in every state that does", () => {
+	const reviews = [0, 2].flatMap((humanRequired) => [null, "/d"].flatMap((desk) => [false, true].map((stale) => ({ phase: "finished" as const, humanRequired, desk, stale }))));
+	const waiting = { chat: 2, name: "Implementer", state: "waiting" } as const;
+	const states: Partial<BuildCardView>[] = [
+		{},
+		{ agents: [{ ...waiting, state: "done" }], pull: { number: 128, url: "", state: "open", checks: [], conflicts: false } },
+		{ state: "Waiting for an answer", tone: "person", agents: [waiting] },
+		{ state: "Paused", meta: "Can resume" },
+		{ state: "Paused, waiting for an answer", meta: "Can resume", agents: [waiting] },
+		{ state: "Not started", meta: "Access was on", agents: [] },
+		{ state: "Could not start", meta: "No space", tone: "error", agents: [] },
+		{ settled: "stopped", meta: "you" },
+		{ settled: "merged", meta: "#128" },
+	];
+	const hidden = states.flatMap((state) => [undefined, { phase: "running" as const, desk: null, stale: true }, ...reviews].flatMap((review) => [false, true].flatMap((mergeable) => {
+		const card = build({ ...state, review, mergeable: mergeable && review?.stale === false && state.settled !== "merged" });
+		const { card: view } = card, live = view.settled !== "merged", said = folded(card);
+		const judged = live && review?.phase === "finished" && !!review.humanRequired;
+		const needs: [boolean | undefined, RegExp][] = [
+			[judged, /2 units need a person|Open review desk/],
+			[live && review?.stale, /Newer commits/],
+			[view.agents.includes(waiting), /waiting for an answer/i],
+			// One button is kept, and units are decided before a merge.
+			[view.mergeable && !(judged && review.desk), /Merge/],
+		];
+		return needs.flatMap(([needed, words]) => needed && !words.test(said) ? [`${JSON.stringify(view)} hides ${words}: ${said}`] : []);
+	})));
+	expect(hidden).toEqual([]);
+	expect(folded(plan("p", { state: "draft" }))).toContain("Approve and implement");
+	expect(folded(plan("p", { startable: true }))).toContain("Start work");
+	// A canvas never waits on anyone: its card keeps the way into it.
+	expect(folded(canvas)).toContain("Open");
+	const stage = { done: 1, of: 5, name: "Investigate" };
+	const of = (card: ReviewCardView) => folded({ ...review(), card } as CardChunk);
+	expect(of({ kind: "asked", label: "" })).toContain("Starting");
+	expect(of({ kind: "refused", title: "Uncommitted changes", detail: "", fix: "" })).toContain("Uncommitted changes");
+	expect(folded(review({ phase: "queued" }))).toContain("Queued");
+	expect(folded(review({ phase: "running", stage }))).toContain("Stage 2 of 5: Investigate");
+	expect(folded(review({ phase: "connection_lost", stage }))).toContain("Stage 2 of 5: Investigate");
+	expect(folded(review({ phase: "connection_lost" }))).toContain("Reconnecting to Neuve");
+	expect(folded(review({ phase: "stopped", stage }))).toContain("Stopped during Investigate");
+	const both = folded(review({ finished: { ...FINISHED, needJudgment: 3 }, newCommits: { head: "b" } }));
+	for (const words of ["3 units need a person", "Newer commits", "Request a new review"]) expect(both).toContain(words);
+	expect(folded(review({ newCommits: { head: "b" }, chat: 4 }))).toContain("Newer commits");
 });

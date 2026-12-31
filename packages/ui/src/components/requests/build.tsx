@@ -93,27 +93,37 @@ export function buildNeedsPerson(view: BuildCardView) {
 	return !!waiting(view) || judging(view) || view.mergeable || (view.settled !== "merged" && !!view.review?.stale);
 }
 
+type Words = NonNullable<CardHead<never>["words"]>;
+
 /** What a folded card says of a build that is under way or done, as its first row or agent that has something to say does. */
-function progress(view: BuildCardView): CardHead<never>["words"] {
-	const { agents, pull, review } = view;
-	if (review && judging(view)) return { text: reviewWords(review), tone: "person" };
+function progress({ agents, pull }: BuildCardView): Words {
 	const agent = (["running", "failed", "stopped", "queued", "held"] as const).flatMap((state) => agents.find((each) => each.state === state) ?? [])[0];
-	if (agent) return { text: `${agent.name}: ${agent.caption ?? agent.state}` };
-	if (pull) return { text: [`#${pull.number}`, pull.conflicts ? CONFLICTS : checkSummary(pull.checks)?.[2]].filter(Boolean).join(" · ") };
-	return { text: "Finished" };
+	if (agent) return [{ text: `${agent.name}: ${agent.caption ?? agent.state}` }];
+	if (pull) return [{ text: [`#${pull.number}`, pull.conflicts ? CONFLICTS : checkSummary(pull.checks)?.[2]].filter(Boolean).join(" · ") }];
+	return [{ text: "Finished" }];
 }
 
-/** The card's head. Folded, it keeps the button for what the build waits on. */
+/** The card's head. Folded, it says what the build waits on and keeps the button for it. */
 function buildHead(view: BuildCardView, open: boolean): CardHead<BuildButton> {
 	const { settled, state, tone, meta, mergeable, review } = view;
 	const pins = judging(view) && review?.desk ? [{ name: "desk" as const, label: OPEN_DESK }] : mergeable ? [MERGE] : waiting(view) ? [OPEN_LOG] : [];
+	const newer = !open && settled !== "merged" && !!review?.stale;
+	// The button to the review desk says that units wait, and the first of the build's words does where it has no others.
+	const units: Words = !open && review && judging(view) && (!review.desk || (!settled && state === undefined)) ? [{ text: reviewWords(review), tone: "person" }] : [];
+	const needs: Words = newer && settled ? [...units, { text: NEWER_COMMITS, tone: "strong" }] : units;
 	return {
 		title: "Build",
-		pill: settled && (settled === "merged" ? { label: "Merged", tone: "success" } : { label: "Stopped", tone: "muted" }),
-		words: settled
-			? meta === undefined ? undefined : { text: meta }
-			: state !== undefined
-			? { text: state, tone: tone === "error" ? "destructive" : tone ?? "strong" }
+		pill: settled
+			? settled === "merged" ? { label: "Merged", tone: "success" } : { label: "Stopped", tone: "muted" }
+			: newer
+			? { label: NEWER_COMMITS, tone: "muted" }
+			: undefined,
+		words: state !== undefined && !settled
+			? [{ text: state, tone: tone === "error" ? "destructive" : tone ?? "strong" }, ...needs]
+			: needs.length
+			? needs
+			: settled
+			? meta === undefined ? undefined : [{ text: meta }]
 			: open
 			? undefined
 			: progress(view),

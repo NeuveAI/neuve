@@ -13,6 +13,8 @@ interface SubscribedInstance {
   onRender(): boolean;
   reconcileHeights(): boolean;
   setVisibility(visible: boolean): void;
+  /** Whether its rows of unchanged lines keep the keyboard when drawn again. */
+  readonly expandsInPlace?: boolean;
   /** Where a line is within the instance, drawn or not. */
   getLinePosition(
     lineNumber: number,
@@ -435,7 +437,8 @@ export class Virtualizer {
     this.windowSpecs = windowSpecs;
     this.visibleInstancesDirty = false;
     this.renderedObservers = this.observers.size;
-    const anchor = this.pendingAnchor ?? this.getScrollAnchor(this.height);
+    const kept = this.pendingAnchor;
+    const anchor = kept ?? this.getScrollAnchor(this.height);
     this.pendingAnchor = undefined;
     const releaseFocus = this.holdFocus(anchor?.fileElement);
     const updatedInstances = new Set<SubscribedInstance>();
@@ -461,7 +464,7 @@ export class Virtualizer {
       }
     }
 
-    const anchorDrawn = this.scrollFix(anchor);
+    const anchorDrawn = this.scrollFix(anchor, anchor === kept);
 
     releaseFocus();
 
@@ -497,8 +500,9 @@ export class Virtualizer {
 
   /**
    * Keeps the keyboard in the scroll container while lines come and go. Call
-   * what it answers once they are drawn: a row of unchanged lines drawn again
-   * keeps the keyboard, other code that is gone leaves it to its file, and anything scrolled far out of view to the file being read.
+   * what it answers once they are drawn: code that is gone leaves the keyboard
+   * to its file, or to its row of unchanged lines where those open in place, and
+   * anything scrolled far out of view to the file being read.
    */
   private holdFocus(reading: HTMLElement | undefined): () => void {
     const root = this.getScrollContainerElement();
@@ -517,7 +521,10 @@ export class Virtualizer {
     if (inCode) {
       code.tabIndex = 0;
     }
-    const row = code?.closest<HTMLElement>('[data-expand-index]');
+    const row =
+      this.observers.get(activeElement)?.expandsInPlace === true
+        ? code?.closest<HTMLElement>('[data-expand-index]')
+        : undefined;
     const near = this.isInstanceVisible(
       this.getOffsetInScrollContainer(activeElement),
       activeElement.offsetHeight
@@ -560,8 +567,11 @@ export class Virtualizer {
     };
   }
 
-  /** Puts the anchor back where it was. False when its line isn't drawn there. */
-  private scrollFix(anchor: ScrollAnchor | undefined): boolean {
+  /**
+   * Puts the anchor back where it was. False when its line isn't drawn there: a
+   * `kept` one is then put back once more, by what the lines above it measure.
+   */
+  private scrollFix(anchor: ScrollAnchor | undefined, kept: boolean): boolean {
     // A held edge of the content outranks the reader's line.
     if (this.held != null && this.held.element === this.contentContainer) {
       this.followHeld();
@@ -592,12 +602,14 @@ export class Virtualizer {
       this.applyScrollFix(top + lineTop - lineOffset);
       // Lines that wrap above it are only measured once drawn, so the next pass
       // puts the line itself back, or leaves the file here if it isn't drawn.
-      this.pendingAnchor = {
-        ...anchor,
-        fileTypeOffset: 'top',
-        fileOffset: lineOffset - lineTop,
-        getLineTop: undefined,
-      };
+      if (kept) {
+        this.pendingAnchor = {
+          ...anchor,
+          fileTypeOffset: 'top',
+          fileOffset: lineOffset - lineTop,
+          getLineTop: undefined,
+        };
+      }
       return false;
     }
     if (fileTypeOffset === 'top') {

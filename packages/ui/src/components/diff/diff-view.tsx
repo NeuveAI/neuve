@@ -118,7 +118,7 @@ function option(view: DiffViewMode, wrap: boolean): FileDiffOptions<undefined, u
 
 			:host {
 				--diffs-font-family: var(--font-mono);
-				--diffs-font-size: 12.5px;
+				--diffs-font-size: 12px;
 				--diffs-line-height: 24px;
 				--diffs-gap-fallback: 0px;
 				--diffs-bg: var(--card);
@@ -229,14 +229,66 @@ function option(view: DiffViewMode, wrap: boolean): FileDiffOptions<undefined, u
 			[data-diff-type='split'] [data-deletions] [data-content] [data-separator='line-info'] [data-separator-wrapper] [data-expand-button][data-expand-all-button] {
 				display: flex;
 				flex: 1 0 auto;
-				padding-inline: clamp(4px, 10cqi - 22px, 10px) 0;
+				padding-inline: 10px 0;
 			}
 
-			/* Half a phone's width still holds the whole number: words that don't fit beside it wrap out of sight. */
-			[data-diff-type='split'] [data-content] [data-separator-wrapper]:has([data-expand-all-button]) [data-unmodified-lines] {
-				block-size: 1lh;
-				padding-inline-start: clamp(2px, 10cqi - 32px, 16px);
+			/* A row whose count isn't known says so whole, on two lines where it must. */
+			:is([data-diff-type='single'], [data-content]) [data-separator='line-info'] [data-separator-wrapper] [data-unmodified-lines]:not([data-hidden-range]) {
+				line-height: 16px;
 				white-space: normal;
+			}
+
+			/* What a row says stays in its half, however far its code runs on. */
+			[data-diff-type='split'][data-overflow='scroll'] [data-content] [data-separator-content] {
+				max-inline-size: calc(100cqi - var(--diffs-grid-number-column-width));
+			}
+
+			/* Half a phone's width doesn't hold all a row says, so its other half goes on with it. */
+			:host {
+				container: file / inline-size;
+			}
+
+			@container file (width < 400px) {
+				[data-diff-type='split'] [data-deletions] [data-content] [data-separator='line-info'] [data-separator-wrapper] [data-expand-button][data-expand-all-button] {
+					display: none;
+				}
+
+				[data-diff-type='split'] [data-additions] [data-content] [data-separator='line-info'] [data-separator-wrapper] {
+					display: flex;
+					height: 100%;
+				}
+
+				[data-diff-type='split'] [data-additions] [data-content] [data-separator='line-info'] [data-separator-wrapper] [data-expand-button] {
+					display: none;
+
+					&[data-expand-all-button] {
+						display: flex;
+					}
+				}
+
+				[data-diff-type='split'] [data-additions] [data-gutter] [data-separator='line-info'] [data-separator-wrapper] {
+					width: 100%;
+				}
+
+				[data-diff-type='split'] [data-additions] [data-content] [data-separator='line-info'] [data-separator-wrapper] [data-separator-content] {
+					display: flex;
+
+					&:has([data-hidden-range]) {
+						display: none;
+					}
+				}
+
+				[data-diff-type='split'] [data-content] [data-separator='line-info'] [data-unmodified-lines]:not([data-hidden-range]) {
+					block-size: 32px;
+					padding-inline-start: 2px;
+					align-content: start;
+				}
+
+				[data-diff-type='split'] [data-additions] [data-content] [data-separator='line-info'] [data-unmodified-lines]:not([data-hidden-range])::before {
+					content: "";
+					display: block;
+					margin-block-start: -32px;
+				}
 			}
 		`,
 	};
@@ -252,7 +304,7 @@ function Header({
 	let path = file.from ? `${file.from} -> ${file.file}` : file.file;
 	let before = file.from ? `${basename(file.from)} → ` : file.file.slice(0, -basename(file.file).length);
 	return (
-		<div className="group/file flex h-full items-center gap-1.5 pr-1.5 pl-1.5 touch:pl-0">
+		<div className="group/file flex h-full items-center gap-1.5 pr-1.5 pl-1.5 touch:gap-0 touch:pl-0">
 			{fixed(file)
 				? <span className="w-7 shrink-0 touch:w-touch" />
 				: (
@@ -282,7 +334,7 @@ function Header({
 				onClick={() => onToggle(file, open)}
 			>
 				<span className="flex min-w-0 items-baseline gap-2 font-mono text-xs/5">
-					<span className="flex min-w-0 text-[12.5px]">
+					<span className="flex min-w-0">
 						{/* It gives way to the name, which is cut short only where it is wider than the line. */}
 						{before && <span className="min-w-0 overflow-hidden text-ellipsis whitespace-pre text-(--nv-ink-2)">{before}</span>}
 						<span className="max-w-full shrink-0 truncate font-semibold">{basename(file.file)}</span>
@@ -311,7 +363,7 @@ function Header({
 					if (!copied) toast.error("Could not copy the path");
 				}}
 			/>
-			<label className="ml-auto flex h-full shrink-0 cursor-pointer items-center gap-1.5 px-1.5 text-xs">
+			<label className="ml-auto flex h-full shrink-0 cursor-pointer items-center justify-center gap-1.5 px-1.5 text-xs touch:min-w-touch">
 				<Checkbox
 					className="accent-accent"
 					aria-label={`Viewed ${file.file}`}
@@ -319,7 +371,8 @@ function Header({
 					disabled={file.pending}
 					onChange={(event) => onView(file, event.target.checked)}
 				/>
-				Viewed
+				{/* Where a phone's text is larger, the file's name needs its room. */}
+				<span className="@max-[15rem]:hidden">Viewed</span>
 			</label>
 		</div>
 	);
@@ -377,7 +430,7 @@ const FileSection = memo(function FileSection({
 		: null;
 	return (
 		<section className="isolate overflow-clip rounded-lg border border-border bg-card">
-			<div className={cn("touch:[--focus-offset:-2px] @container sticky top-0 z-1 h-11 overflow-hidden border-border bg-card", lines && "border-b")}>
+			<div className={cn("touch:[--focus-offset:-2px] @container sticky top-0 z-1 h-11 overflow-hidden bg-card", lines && "shadow-[inset_0_-1px_var(--border)]")}>
 				<Header
 					file={file}
 					open={open}

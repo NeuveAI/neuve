@@ -59,7 +59,7 @@ function planHead(view: PlanCardView, open: boolean): CardHead<PlanButton> {
 	return {
 		title: view.title || "Plan",
 		pill: planPill(view.state),
-		words: view.meta === undefined ? undefined : { text: view.meta },
+		words: view.meta === undefined ? undefined : [{ text: view.meta }],
 		pins: open ? [] : planButtons(view).slice(-1).map((button) => ({ ...button, quiet: button.name === "open" })),
 	};
 }

@@ -63,6 +63,11 @@ const options = {
 	hunkSeparators: "line-info",
 	diffIndicators: "classic",
 	expansionLineCount: 20,
+	expandInPlace: true,
+	/** The height held for lines still to be drawn is let go once they are, as a row that goes makes them shorter. */
+	onPostRender(host) {
+		host.style.minBlockSize = "";
+	},
 	theme: "ace",
 	unsafeCSS: `
 		/* The ace theme is a CSS-variables theme Shiki types as dark, so pierre
