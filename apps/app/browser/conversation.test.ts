@@ -461,6 +461,32 @@ describeAce("Ace's chat", (use, ace) => {
 		await forget(page);
 	})());
 
+	test("the ring round Neuve's picture while it works is drawn whole", use(async (page) => {
+		ace().play([]);
+		await page.press("textbox", "Message");
+		await page.type("Go");
+		await page.press("button", "Send");
+		const cut = () => page.tab.evaluate<string[] | undefined>(`(() => {
+			const picture = document.querySelector("[data-ring]"), out = [];
+			if (!picture) return;
+			const ring = picture.getBoundingClientRect(), reach = -parseFloat(getComputedStyle(picture, "::after").top);
+			for (let each = picture.parentElement; each; each = each.parentElement) {
+				const { contain, contentVisibility, overflow } = getComputedStyle(each), { top, right, bottom, left } = each.getBoundingClientRect();
+				if (contentVisibility === "visible" && overflow === "visible" && !/paint|content|strict/.test(contain)) continue;
+				if (ring.top - reach < top || ring.left - reach < left || ring.right + reach > right || ring.bottom + reach > bottom) out.push(each.className || each.style.cssText);
+			}
+			return out;
+		})()`);
+		for (const width of [1280, 320]) {
+			await page.size(800, width);
+			await page.rest();
+			expect(await page.wait("the ring", cut)).toEqual([]);
+		}
+		ace().reply(null);
+		// A window as narrow as a phone closes the sidebar for the next page too.
+		await page.tab.evaluate("localStorage.clear()");
+	}));
+
 	test("each card in each state is as tall as counted and shows its whole state, its footer's words and its buttons, at a phone's width and at the widest", use(async (page) => {
 		for (const pointer of ["mouse", "finger"]) {
 			if (pointer === "finger") await page.touch();

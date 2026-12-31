@@ -22,11 +22,16 @@ const FETCH = 60_000;
 const LIMIT = 4;
 /** No file marked viewed. */
 const UNSEEN: string[] = [];
+/** What a file's change is part of, in the order the Diff lists them. */
 export const GROUPS = {
-	committed: "Committed",
 	uncommitted: "Uncommitted",
 	untracked: "Untracked",
+	committed: "Committed",
 };
+
+function order(group: string | undefined) {
+	return Object.values(GROUPS).indexOf(group!);
+}
 
 function group(change: Change) {
 	return change.state && GROUPS[change.state];
@@ -147,7 +152,8 @@ export function Diff({ channel: listing, chat, user, active }: Props) {
 
 	useEffect(() => {
 		if (!changes || status !== "open") return;
-		const wanted = changes.files.filter((change) => loaded.get(key(change.file, group(change)))?.stamp !== stamp(change, changes));
+		const wanted = changes.files.filter((change) => loaded.get(key(change.file, group(change)))?.stamp !== stamp(change, changes))
+			.sort((a, b) => order(group(a)) - order(group(b)));
 		const index = wanted.findIndex((change) => key(change.file, group(change)) === first);
 		if (index > 0) wanted.unshift(...wanted.splice(index, 1));
 
@@ -215,7 +221,7 @@ export function Diff({ channel: listing, chat, user, active }: Props) {
 					viewed: viewed(dir, GROUPS.untracked, `${count}`),
 				});
 			}
-			return { files, marks };
+			return { files: files.sort((a, b) => order(a.group) - order(b.group)), marks };
 		},
 		[changes, loaded, seen],
 	);

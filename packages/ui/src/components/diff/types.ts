@@ -10,7 +10,7 @@ type DiffViewFile = {
 	dels: number;
 	pending?: boolean;
 	error?: string;
-	/** Files sharing a group are totaled together, apart from other groups. */
+	/** Files sharing a group are listed together, under its name, and totaled apart from other groups. */
 	group?: string;
 	/** Shown instead of line counts for an entry without a diff, such as a summarized directory. */
 	note?: string;

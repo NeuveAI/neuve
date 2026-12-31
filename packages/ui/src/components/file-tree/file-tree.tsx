@@ -32,12 +32,18 @@ type Click = {
 
 const THEME = `
 	:host {
-		--trees-bg-override: transparent;
+		color-scheme: inherit;
+		--trees-bg-override: var(--background);
 		--trees-fg-override: var(--foreground);
 		--trees-fg-muted-override: var(--muted-foreground);
 		--trees-border-color-override: var(--border);
 		--trees-selected-bg-override: var(--muted);
 		--trees-padding-inline-override: 8px;
+	}
+
+	/* A long name shortens; what is beside it stays whole. */
+	[data-item-section='decoration'] {
+		min-width: max-content;
 	}
 
 	/* Full-width 32px search header (matches the file headers), with an inset

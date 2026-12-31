@@ -1,4 +1,4 @@
-import { memo, type RefObject, useCallback, useLayoutEffect, useMemo, useRef } from "react";
+import { Fragment, memo, type ReactNode, type RefObject, useCallback, useLayoutEffect, useMemo, useRef } from "react";
 import { type FileDiff, type FileDiffOptions, holdEdges, Virtualizer } from "@workspace/diffs";
 import { atom, type PrimitiveAtom, useAtom } from "jotai";
 import { toast } from "@ui-sdk/react/toast";
@@ -37,8 +37,6 @@ type Totals = {
 type HeaderProps = {
 	file: DiffViewFile;
 	open: boolean;
-	/** Its group, shown when the file is listed in more than one, so its headers differ. */
-	label?: string;
 	onToggle: (file: DiffViewFile, open: boolean) => void;
 	onView: (file: DiffViewFile, viewed: boolean) => void;
 };
@@ -87,17 +85,6 @@ function filesKey(files: DiffViewFile[]) {
 
 function plural(count: number, one: string, many: string) {
 	return `${count.toLocaleString()} ${count === 1 ? one : many}`;
-}
-
-/** Paths listed in more than one group, such as a file both committed and edited since. */
-function regrouped(files: DiffViewFile[]) {
-	let seen = new Set<string>();
-	let repeated = new Set<string>();
-	for (let file of files) {
-		if (seen.has(file.file)) repeated.add(file.file);
-		seen.add(file.file);
-	}
-	return repeated;
 }
 
 function text(file: DiffViewFile) {
@@ -274,17 +261,35 @@ function option(view: DiffViewMode, wrap: boolean): FileDiffOptions<undefined, u
 	};
 }
 
+/** Words on one line, out of sight where there isn't room for them. */
+function Whole({ className, children }: { className?: string; children: ReactNode }) {
+	return (
+		<span className={cn("h-5 min-w-0 overflow-hidden", className)}>
+			{/* They wrap out of sight, as something before them holds the line. */}
+			<span className="flex flex-wrap before:h-5 before:content-['']">{children}</span>
+		</span>
+	);
+}
+
+/** Takes the room its content needs, and asks for none. */
+const SPARE = "grid grid-cols-[minmax(0,max-content)]";
+
+/**
+ * A file's line: its name is whole while the line can hold it. Before it is cut, the folder gives way,
+ * then its counts, then the word beside its mark, then what stands in for counts.
+ */
 function Header({
 	file,
 	open,
-	label,
 	onToggle,
 	onView,
 }: HeaderProps) {
 	let path = file.from ? `${file.from} -> ${file.file}` : file.file;
+	let kind = fixed(file) ? file.note || "Binary" : undefined;
 	let before = file.from ? `${basename(file.from)} → ` : file.file.slice(0, -basename(file.file).length);
 	return (
-		<div className="group/file flex h-full items-center gap-1.5 pr-1.5 pl-1.5 touch:gap-0 touch:pl-0">
+		// Its buttons are a finger wide whatever the size of the text, which leaves larger names their room.
+		<div className="group/file flex h-full items-center gap-1.5 pr-1.5 pl-1.5 [--spacing-touch:44px] touch:gap-0 touch:pl-0">
 			{fixed(file)
 				? <span className="w-7 shrink-0 touch:w-touch" />
 				: (
@@ -308,32 +313,31 @@ function Header({
 				)}
 			<button
 				type="button"
-				className="min-w-0 rounded-md text-left"
+				className="flex min-w-0 max-w-max grow basis-[min-content] rounded-md text-left font-mono text-xs/5"
 				aria-expanded={fixed(file) ? undefined : open}
-				title={label ? `${path} (${label})` : path}
+				title={`${path} (${kind ?? `+${file.adds} -${file.dels}`})`}
 				onClick={() => onToggle(file, open)}
 			>
-				<span className="flex min-w-0 items-baseline gap-2 font-mono text-xs/5">
-					<span className="flex min-w-0">
-						{/* It gives way to the name, which is cut short only where it is wider than the line. */}
-						{before && <span className="min-w-0 overflow-hidden text-ellipsis whitespace-pre text-(--nv-ink-2)">{before}</span>}
-						<span className="max-w-full shrink-0 truncate font-semibold">{basename(file.file)}</span>
+				{before && (
+					<Whole className={cn(SPARE, "shrink-[1000000000]")}>
+						{/* Cut short, while there is room for a letter and the … after it. */}
+						<span className="max-w-max grow basis-[2ch] overflow-hidden text-ellipsis whitespace-pre text-(--nv-ink-2)">{before}</span>
+					</Whole>
+				)}
+				<span className="min-w-0 truncate font-semibold">{basename(file.file)}</span>
+				<Whole className={cn("shrink-[100000]", !kind && SPARE)}>
+					<span className="flex items-center gap-2 pl-2 whitespace-nowrap tabular-nums">
+						{kind
+							? <span className="text-(--nv-ink-2)">{kind}</span>
+							: (
+								<>
+									<span className="text-accent">+{file.adds}</span>
+									<span className="text-destructive">-{file.dels}</span>
+								</>
+							)}
+						{file.pending && <Spinner className="text-muted-foreground" />}
 					</span>
-					{label ? <span className="shrink-0 text-(--nv-ink-2)">{label}</span> : null}
-					{fixed(file)
-						? <span className="shrink-0 text-(--nv-ink-2)">{file.note || "Binary"}</span>
-						: (
-							<span className="flex shrink-0 items-center gap-2 tabular-nums @max-[340px]:hidden">
-								<span className="text-accent">+{file.adds}</span>
-								<span className="text-destructive">-{file.dels}</span>
-							</span>
-						)}
-					{file.pending
-						? (
-							<Spinner className="text-muted-foreground" />
-						)
-						: null}
-				</span>
+				</Whole>
 			</button>
 			<CopyButton
 				value={file.file}
@@ -343,16 +347,19 @@ function Header({
 					if (!copied) toast.error("Could not copy the path");
 				}}
 			/>
-			<label className="ml-auto flex h-full shrink-0 cursor-pointer items-center justify-center gap-1.5 px-1.5 text-xs touch:min-w-touch">
-				<Checkbox
-					className="accent-accent"
-					aria-label={`Viewed ${file.file}`}
-					checked={!!file.viewed}
-					disabled={file.pending}
-					onChange={(event) => onView(file, event.target.checked)}
-				/>
-				{/* Where a phone's text is larger, the file's name needs its room. */}
-				<span className="@max-[15rem]:hidden">Viewed</span>
+			<label className="ml-auto flex h-full max-w-max shrink-0 grow-[100000] basis-[min-content] cursor-pointer flex-wrap content-start justify-end overflow-hidden px-1.5 text-xs touch:min-w-touch">
+				<span className="flex h-11 items-center">
+					<Checkbox
+						className="accent-accent"
+						aria-label={`Viewed ${file.file}`}
+						checked={!!file.viewed}
+						disabled={file.pending}
+						onChange={(event) => onView(file, event.target.checked)}
+					/>
+				</span>
+				<span className={cn(SPARE, "h-11 items-center")}>
+					<span className="pl-1.5">Viewed</span>
+				</span>
 			</label>
 		</div>
 	);
@@ -370,7 +377,6 @@ type FileSectionProps = Omit<HeaderProps, "file"> & DiffViewFile & {
  *  file's fields are props of their own, so a file listed again unchanged isn't drawn again. */
 const FileSection = memo(function FileSection({
 	open,
-	label,
 	onToggle,
 	onView,
 	options,
@@ -410,11 +416,10 @@ const FileSection = memo(function FileSection({
 		: null;
 	return (
 		<section className="isolate overflow-clip rounded-lg border border-border bg-card">
-			<div className={cn("touch:[--focus-offset:-2px] @container sticky top-0 z-1 h-11 overflow-hidden bg-card", lines && "shadow-[inset_0_-1px_var(--border)]")}>
+			<div className={cn("touch:[--focus-offset:-2px] sticky top-0 z-1 h-11 overflow-hidden bg-card", lines && "shadow-[inset_0_-1px_var(--border)]")}>
 				<Header
 					file={file}
 					open={open}
-					label={label}
 					onToggle={onToggle}
 					onView={onView}
 				/>
@@ -464,7 +469,6 @@ function useDiffView({
 	let external = selected && index.has(selected) ? selected : undefined;
 	let active = external ?? (index.has(current) ? current : files[0]?.file ?? "");
 	let summary = useMemo(() => total(files), [files]);
-	let repeated = useMemo(() => regrouped(files), [files]);
 	let decorations = useMemo(
 		() =>
 			new Map(
@@ -482,7 +486,7 @@ function useDiffView({
 	let options = useMemo(() => option(view, wrap), [view, wrap]);
 	let expandable = useMemo(() => files.filter(file => !fixed(file)), [files]);
 	let isOpen = (file: DiffViewFile) => !fixed(file) && !(folds.get(id(file)) ?? file.viewed);
-	let allExpanded = expandable.length > 0 && expandable.every(isOpen);
+	let anyOpen = expandable.some(isOpen);
 
 	let virtualizer = useMemo(() => new Virtualizer({ overscrollSize: BUFFER }), []);
 	let attach = useCallback((element: HTMLElement | null) => {
@@ -498,7 +502,7 @@ function useDiffView({
 	}, [virtualizer]);
 
 	function sectionOf(file: string) {
-		return scroller.current?.firstElementChild?.children[paths.indexOf(file)] as HTMLElement | undefined;
+		return scroller.current?.getElementsByTagName("section")[paths.indexOf(file)];
 	}
 
 	/** How far a file's section starts below the top of the view, in pixels. */
@@ -573,8 +577,8 @@ function useDiffView({
 	let outdated = useCallback((file: DiffViewFile) => handlers.current.onOutdated?.(file), []);
 
 	function toggleAll() {
-		if (!allExpanded) { for (let file of expandable) onFileOpen?.(file); }
-		setFolds(new Map(expandable.map(file => [id(file), allExpanded])));
+		if (!anyOpen) { for (let file of expandable) onFileOpen?.(file); }
+		setFolds(new Map(expandable.map(file => [id(file), anyOpen])));
 	}
 
 	return {
@@ -583,7 +587,7 @@ function useDiffView({
 		setView,
 		wrap,
 		toggleWrap: () => setWrap(!wrap),
-		allExpanded,
+		anyOpen,
 		toggleAll,
 		expandable,
 		treeOpen,
@@ -593,19 +597,22 @@ function useDiffView({
 		choose,
 		decorations,
 		attach,
-		sections: files.map(file => (
-			<FileSection
-				key={id(file)}
-				{...file}
-				open={isOpen(file)}
-				label={repeated.has(file.file) ? file.group : undefined}
-				onToggle={onToggle}
-				onView={onView}
-				options={options}
-				virtualizer={virtualizer}
-				loadWhole={loadWhole && load}
-				onOutdated={outdated}
-			/>
+		sections: files.map((file, index) => (
+			<Fragment key={id(file)}>
+				{file.group && file.group !== files[index - 1]?.group && (
+					<h3 className="-mb-3 pl-0.5 text-xs/4 font-medium text-(--nv-ink-2)">{file.group}</h3>
+				)}
+				<FileSection
+					{...file}
+					open={isOpen(file)}
+					onToggle={onToggle}
+					onView={onView}
+					options={options}
+					virtualizer={virtualizer}
+					loadWhole={loadWhole && load}
+					onOutdated={outdated}
+				/>
+			</Fragment>
 		)),
 	};
 }
@@ -626,7 +633,7 @@ function DiffViewContent(props: DiffViewProps & { kept: Kept; keyboard: ReturnTy
 		setView,
 		wrap,
 		toggleWrap,
-		allExpanded,
+		anyOpen,
 		toggleAll,
 		expandable,
 		treeOpen,
@@ -718,10 +725,10 @@ function DiffViewContent(props: DiffViewProps & { kept: Kept; keyboard: ReturnTy
 									type="button"
 									variant="ghost"
 									size="sm"
-									aria-label={allExpanded ? "Collapse all diffs" : "Expand all diffs"}
+									aria-label={anyOpen ? "Collapse all diffs" : "Expand all diffs"}
 									onClick={toggleAll}
 								>
-									{allExpanded ? "Collapse all" : "Expand all"}
+									{anyOpen ? "Collapse all" : "Expand all"}
 								</Button>
 							)
 							: null}

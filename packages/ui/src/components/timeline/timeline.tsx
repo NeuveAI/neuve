@@ -872,6 +872,7 @@ function GroupAvatar({ props, state }: GroupRender) {
 				: group.role === "assistant"
 				? (
 					<div
+						data-ring={(loading && !!src) || undefined}
 						className={cn(
 							"rounded-full sticky top-3",
 							// A ring turns round the picture while Neuve works, and is whole and still under reduced motion.
@@ -1849,7 +1850,8 @@ function Timeline(input: TimelineProps) {
 				onPointerDown={onMove}
 				{...keys.view}
 				onBlur={onBlur}
-				className={className}
+				// The ring reaches past its row's top, so that row alone isn't cut at its edges.
+				className={cn("[&>div>:has([data-ring])]:[contain:size_layout_style]! [&>div>:has([data-ring])]:[content-visibility:visible]!", className)}
 				style={style}
 				{...props}
 			>

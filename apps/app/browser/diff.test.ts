@@ -2,7 +2,7 @@
 // lines near the screen are on the page. That is worked out from real layout and real scrolling,
 // which tests without a browser do not have.
 import { beforeAll, expect, test } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import { LONG_FILE_LINES, LONG_FILE_PATH, longNew } from "../../neuve-web/packages/ui/src/fixtures/long-file";
@@ -534,6 +534,10 @@ describeAce("Ace's Diff tab", (use, ace) => {
 		expect(await viewed(page)).toBe(`1/${total} viewed`);
 		const marked = () => page.tab.evaluate<string>(`[...document.querySelectorAll("*")].flatMap((host) => [...(host.shadowRoot?.querySelectorAll('[role=treeitem]') ?? [])]).filter((item) => item.textContent.includes("✓")).map((item) => item.ariaLabel).join()`);
 		await page.wait("its check in the tree", async () => (await marked()) === "gap.ts");
+		// Other files are open, so the button for all of them folds those and leaves this one folded.
+		await page.press("button", "Collapse all diffs");
+		await page.find("button", "Expand all diffs");
+		await page.find("button", `Expand ${GAP}`);
 
 		await page.tab.send("Page.reload");
 		await openGap(page);
@@ -609,7 +613,42 @@ describeAce("Ace's Diff tab", (use, ace) => {
 		})`)).toEqual([true, true]);
 	}));
 
-	test("on a phone a file's name is whole and grows with the browser's text, over code of one size, and Viewed is a finger tall", use(async (page) => {
+	test("in the file tree a long name shortens beside its whole counts, and its … hides what it lies on, in either theme, plain, hovered and selected", use(async (page) => {
+		const long = ["a", "b", "c"].map((first) => `${first}-file-whose-name-goes-on-past-the-end-of-its-row.ts`);
+		for (const file of long) write(`src/${file}`, "export {};\n");
+		// High enough for the whole list, as rows further down aren't drawn.
+		await page.size(1600);
+		await openDiff(page);
+		await page.press("button", "Show file tree");
+		await page.press("treeitem", long[0]!);
+		await page.hover("treeitem", long[1]!);
+		for (const dark of [false, true]) {
+			// The system stays light, so that Ace's theme is what the tree follows.
+			await page.tab.evaluate(`void document.documentElement.classList.toggle("dark", ${dark})`);
+			await page.rest();
+			const rows = await page.tab.evaluate(`(() => {
+				const { host } = document.querySelector("file-tree-container").shadowRoot;
+				const ground = getComputedStyle(host.closest("aside")).backgroundColor;
+				return [...host.shadowRoot.querySelectorAll("[role=treeitem]")].filter((row) => ${JSON.stringify(long)}.includes(row.ariaLabel)).map((row) => {
+					const mark = row.querySelector("[data-truncate-marker]"), counts = row.querySelector("[data-item-section=decoration]");
+					return {
+						counts: counts.textContent,
+						whole: [counts, counts.firstElementChild].every((element) => element.clientWidth > 0 && element.scrollWidth <= element.clientWidth),
+						shortened: getComputedStyle(mark).opacity === "1",
+						// It hides the name under it only on a ground that isn't seen through.
+						ground: getComputedStyle(mark).backgroundColor === ground,
+					};
+				});
+			})()`);
+			expect({ dark, rows }).toEqual({ dark, rows: long.map(() => ({ counts: "+1 -0", whole: true, shortened: true, ground: true })) });
+		}
+		for (const file of long) rmSync(join(ace().project, "src", file));
+	}));
+
+	test("on a phone a file's name is whole and grows with the browser's text, over code of one size, and is cut only once all beside it but its buttons has given way", use(async (page) => {
+		const LONG = "a-file-whose-name-is-wider-than-a-phone.ts";
+		write("src/logo.png", "\0");
+		write(LONG, "export {};\n");
 		await openGap(page);
 		await page.press("button", "Hide file tree");
 		await page.touch();
@@ -622,15 +661,44 @@ describeAce("Ace's Diff tab", (use, ace) => {
 				const section = mark.closest("section");
 				const name = [...section.querySelectorAll("button span")].find((element) => element.textContent === "gap.ts");
 				const size = (element) => getComputedStyle(element).fontSize;
-				return { name: size(name), whole: name.scrollWidth <= name.clientWidth, code: size(section.querySelector("diffs-container").shadowRoot.querySelector("[data-line]")), viewed: mark.closest("label").getBoundingClientRect().height >= 44 };
-			})()`)).toEqual({ name: `${text * 0.75}px`, whole: true, code: "12px", viewed: true });
+				return { name: size(name), whole: name.scrollWidth <= name.clientWidth, code: size(section.querySelector("diffs-container").shadowRoot.querySelector("[data-line]")) };
+			})()`)).toEqual({ name: `${text * 0.75}px`, whole: true, code: "12px" });
 		}
+		for (const text of [16, 20, 24]) {
+			await page.tab.evaluate(`void (document.documentElement.style.fontSize = "${text}px")`);
+			await page.rest();
+			expect(await page.tab.evaluate(`Object.fromEntries(["src/logo.png", ${JSON.stringify(LONG)}].map((file) => {
+				const named = (name) => [...document.querySelectorAll("[aria-label]")].find((element) => element.ariaLabel === name + " " + file);
+				const mark = named("Viewed"), copy = named("Copy path"), title = copy.previousElementSibling;
+				mark.scrollIntoView({ block: "center" });
+				const words = document.createTreeWalker(mark.closest("label").parentElement, NodeFilter.SHOW_TEXT), shown = [];
+				while (words.nextNode()) {
+					const range = document.createRange();
+					range.selectNodeContents(words.currentNode);
+					const { left, top, height } = range.getBoundingClientRect(), over = document.elementFromPoint(left + 2, top + height / 2);
+					if (words.currentNode.parentElement === over) shown.push(words.currentNode.data);
+				}
+				const name = [...title.querySelectorAll("span")].find((element) => element.textContent === file.split("/").at(-1));
+				const parts = [title, copy, mark.closest("label")].map((element) => element.getBoundingClientRect());
+				return [file, {
+					shown: shown.join(" "),
+					cut: name.scrollWidth > name.clientWidth,
+					title: title.title,
+					apart: parts.every(({ right }, index) => !parts[index + 1] || right <= parts[index + 1].left),
+					reach: parts.slice(1).every(({ width, height }) => width >= 44 && height >= 44),
+				}];
+			}))`)).toEqual({
+				"src/logo.png": { shown: text === 16 ? "logo.png Binary" : "logo.png", cut: false, title: "src/logo.png (Binary)", apart: true, reach: true },
+				[LONG]: { shown: LONG, cut: true, title: `${LONG} (+1 -0)`, apart: true, reach: true },
+			});
+		}
+		for (const file of ["src/logo.png", LONG]) rmSync(join(ace().project, file));
 		// A window as narrow as a phone closes the sidebar for the next page too.
 		await page.tab.evaluate("localStorage.clear()");
 	}));
 
 	// Last, as the chat works in its lane from here on.
-	test("a file marked viewed stays so when it is committed as it is, and one listed twice is marked once", use(async (page) => {
+	test("a file marked viewed stays so when it is committed as it is, and one listed twice, under each group's heading, is marked once", use(async (page) => {
 		ace().play([{ tool: "lane", args: { action: "start", name: "work", base: "main" }, id: "lane" }, { text: "Lane ready" }]);
 		await page.press("tab", "short");
 		await page.press("textbox", "Message");
@@ -642,21 +710,25 @@ describeAce("Ace's Diff tab", (use, ace) => {
 		const files = { "src/gap.ts": gap(5), "src/new.ts": gap(1), "src/picture.bin": new Uint8Array([0, 1, 2]) };
 		for (const [file, contents] of Object.entries(files)) writeFileSync(join(lane, file), contents);
 		await openDiff(page);
-		/** Every file's group, where it is listed twice, and whether it is viewed, once each is read. */
+		/** Every file under the heading of its group, and whether it is viewed, once each is read. */
 		const listed = async (group: string) => {
 			await page.wait(`${group} files`, () => page.tab.evaluate<boolean>(`/${group}(\\d+ files?)?\\+/.test(document.body.textContent) && [...document.querySelectorAll("input[aria-label^=Viewed]")].every((box) => !box.disabled)`));
-			return page.tab.evaluate<string[]>(`[...document.querySelectorAll("input[aria-label^=Viewed]")].map((box) => box.ariaLabel.slice(7) + (box.closest("section").textContent.match(/Committed|Uncommitted/)?.[0] ?? "") + (box.checked ? " viewed" : ""))`);
+			return page.tab.evaluate<string[]>(`[...document.querySelectorAll("input[aria-label^=Viewed]")].map((box) => box.ariaLabel.slice(7) + " " + [...document.querySelectorAll("h3")].findLast((heading) => heading.compareDocumentPosition(box) & Node.DOCUMENT_POSITION_FOLLOWING).textContent + (box.checked ? " viewed" : ""))`);
 		};
 		await listed("Untracked");
 		for (const file of Object.keys(files)) await page.press("checkbox", `Viewed ${file}`);
-		const viewed = Object.keys(files).map((file) => `${file} viewed`);
-		expect((await listed("Untracked")).toSorted()).toEqual(viewed);
+		const viewed = (group: string) => Object.keys(files).map((file) => `${file} ${group} viewed`);
+		expect(await listed("Untracked")).toEqual(["src/gap.ts Uncommitted viewed", ...viewed("Untracked").slice(1)]);
 		await commit();
-		expect((await listed("Committed")).toSorted()).toEqual(viewed);
+		expect((await listed("Committed")).toSorted()).toEqual(viewed("Committed"));
 		writeFileSync(join(lane, "src/gap.ts"), gap(6));
-		expect((await listed("Uncommitted")).toSorted()).toEqual(["src/gap.tsCommitted viewed", "src/gap.tsUncommitted", ...viewed.slice(1)]);
+		writeFileSync(join(lane, "src/other.ts"), gap(1));
+		// The work nearest to hand comes first.
+		expect(await listed("Uncommitted")).toEqual(["src/gap.ts Uncommitted", "src/other.ts Untracked", ...viewed("Committed")]);
+		for (const group of ["Uncommitted", "Untracked", "Committed"]) await page.find("heading", group);
+		rmSync(join(lane, "src/other.ts"));
 		await commit();
 		await page.wait("one list", () => page.tab.evaluate<boolean>(`!document.body.textContent.includes("Uncommitted")`));
-		expect((await listed("Committed")).toSorted()).toEqual(["src/gap.ts", ...viewed.slice(1)]);
+		expect((await listed("Committed")).toSorted()).toEqual(["src/gap.ts Committed", ...viewed("Committed").slice(1)]);
 	}));
 });
