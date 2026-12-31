@@ -199,7 +199,7 @@ test.each([["Commit", { changes: changes({ files: [edited] }) }], ["Fix", { pull
 	expect(offered()).toEqual(before);
 });
 
-// Why: an agent's chat on the work log says the checks failed too. Were its request timed by another chat, every
+// Why: each chat of a channel says that the checks failed. Were what was asked of one timed by another, every
 // action in the channel would wait for a run that never comes, or for one that ended while another chat was shown.
 test("what was asked of one chat is underway until that chat's agent stops, whichever chat is shown", async () => {
 	const draw = show({ pull: pull({ checks: [FAILED] }), chat: 2 });

@@ -1,112 +1,116 @@
-import { useMemo } from "react";
+import { useEffect, useRef } from "react";
 
 import type { Listing } from "@ace/host/protocol";
-import { AgentLine, RoleAvatar, Timeline } from "@ace/ui";
+import { AgentLine } from "@ace/ui";
+import { useLocalAtom } from "@ace/ui/local-atom";
 import { recordTime } from "@ace/ui/time";
 
 import { useAgentAvatar } from "../agent-avatar";
-import { agentAuthor, lineView, mainLines, otherLine, workEvents } from "../build-card";
-import { Conversation } from "../conversation";
+import { type ChatLineView, lineView, mainLines, otherLine } from "../build-card";
+import { Conversation, StopAgent } from "../conversation";
 import { useDetails } from "../details";
 
 type Props = {
 	channel: Listing;
 	channels: Listing[];
 	user: string;
-	/** The chat whose own work is shown, any of the channel's; none shows what the agents said to each other. */
+	/** The chat last asked for, any of the channel's. */
 	chat?: number;
-	onChat: (chat?: number) => void;
+	/** Whether `chat` is still to be brought into view. */
+	sought?: boolean;
+	/** Called once it has been. */
+	onShown: () => void;
+	/** Whether the tab is in front. No chat is watched while it is not. */
+	active: boolean;
 	onOpen: (channel: Listing) => void;
 };
 
 const NOTHING = () => {};
 
+/** How far outside the view a section's chat is already watched, so that it has mostly loaded by the time it shows. */
+const NEAR = "300px 0px";
+
+/** An agent's line over its own work, which is watched while it is near the view. The line stays in view as the work scrolls by. */
+function Section(
+	{ line, started, sought, onShown, active, mayAsk, channel, channels, user, onOpen }:
+		& Omit<Props, "chat">
+		& { line: ChatLineView; started?: number; mayAsk: boolean },
+) {
+	const section = useRef<HTMLElement>(null);
+	const [near, setNear] = useLocalAtom(() => false);
+	useEffect(() => {
+		const observer = new IntersectionObserver((entries) => setNear(entries.at(-1)!.isIntersecting), {
+			root: section.current!.closest("[data-scroll-stack]"),
+			rootMargin: NEAR,
+		});
+		observer.observe(section.current!);
+		return () => observer.disconnect();
+	}, []);
+	useEffect(() => {
+		if (!sought || !active) return;
+		// After the tab has taken the keyboard for having been opened.
+		const frame = requestAnimationFrame(() => {
+			section.current!.scrollIntoView();
+			section.current!.querySelector("header")!.focus({ preventScroll: true });
+			onShown();
+		});
+		return () => cancelAnimationFrame(frame);
+	}, [sought, active]);
+	return (
+		<section ref={section} aria-label={line.name} className="flex flex-col rounded-lg border border-edge bg-card">
+			{/* In a narrow pane its second row holds what the agent is doing and its model. */}
+			<header
+				tabIndex={-1}
+				className="sticky top-0 z-30 flex min-h-13 items-center gap-x-2 rounded-t-lg border-b border-border bg-card px-3 py-2 text-ui focus-visible:-outline-offset-2 @max-[35rem]:flex-wrap @max-[35rem]:after:order-1 @max-[35rem]:after:w-full"
+			>
+				<AgentLine agent={line} heading>
+					{(line.state === "running" || line.state === "waiting") && (
+						<StopAgent channel={channel.id} chat={line.chat} user={user} mayAsk={mayAsk} />
+					)}
+				</AgentLine>
+			</header>
+			{started !== undefined && <p className="px-3 pt-2 text-xs text-muted-foreground">Started {recordTime(started)}</p>}
+			<Conversation
+				channel={channel}
+				channels={channels}
+				chat={line.chat}
+				user={user}
+				onDraftLoaded={NOTHING}
+				onOpen={onOpen}
+				beside="log"
+				watched={active && near}
+			/>
+		</section>
+	);
+}
+
 /**
- * The channel's work log: one line for the main agent of each chat that planned, and one for each
- * of its builds' agents, then their conversation or one agent's own work. Any other chat has a line while it is the one shown.
+ * The channel's work log: a section for the main agent of each chat that planned, then one for each
+ * of its builds' agents. Any other chat has one while it is the last asked for.
  */
-export function WorkLog({ channel, channels, user, chat, onChat, onOpen }: Props) {
-	const { builds, info } = useDetails(channel.id);
+export function WorkLog({ chat, sought, ...props }: Props) {
+	const { channel, user } = props;
+	const { builds, info, shared } = useDetails(channel.id);
 	const avatar = useAgentAvatar();
 	const list = builds?.list ?? [];
 	const agents = list.flatMap((build) => build.agents);
 	const working = mainLines(list, info?.chats ?? [], avatar).concat(agents.map((agent) => lineView(agent, agents)));
 	const other = !builds || working.some((line) => line.chat === chat) ? undefined : info?.chats.find((value) => value.id === chat);
 	const lines = other ? [...working, otherLine(other, avatar)] : working;
-	const chosen = lines.find((line) => line.chat === chat);
-	const agent = agents.find((each) => each.chat === chosen?.chat);
-	const events = useMemo(
-		() => workEvents(builds?.list ?? [], builds?.messages ?? [], channel.id),
-		[builds, channel.id],
-	);
-	const roles = useMemo(
-		() => Object.fromEntries(agents.map((agent) => [agentAuthor(agent.chat), agent.role])),
-		[builds],
-	);
 	return (
-		<section className="flex h-full min-h-0 flex-col bg-background">
-			{lines.length > 0 && (
-				<ul aria-label="Agents" className="m-3 flex max-h-1/2 shrink-0 flex-col divide-y divide-border overflow-y-auto rounded-lg border border-edge bg-card">
-					{lines.map((line) => {
-						const on = line.chat === chosen?.chat;
-						// The row is the button, laid under the line so the line's model picker stays its own control.
-						return (
-							<li
-								key={line.chat}
-								className={`relative flex h-9 w-full min-w-0 shrink-0 items-center gap-2 px-3 text-ui transition-colors duration-120 first:rounded-t-lg last:rounded-b-lg motion-reduce:transition-none touch:h-touch ${
-									on ? "bg-muted" : "hover:bg-muted"
-								}`}
-							>
-								<button
-									type="button"
-									aria-pressed={on}
-									aria-label={line.name}
-									className="absolute inset-0 rounded-[inherit] -outline-offset-2"
-									onClick={({ currentTarget }) => {
-										// A line shown only while chosen goes now, and the line above it takes the keyboard.
-										if (on && other) currentTarget.closest("li")?.previousElementSibling?.querySelector("button")?.focus();
-										onChat(on && working.length ? undefined : line.chat);
-									}}
-								/>
-								<AgentLine agent={line} />
-							</li>
-						);
-					})}
-				</ul>
-			)}
-			{agent && chosen && (
-				<header className="flex shrink-0 items-center gap-2 px-6 pb-2">
-					<RoleAvatar role={agent.role} size={28} />
-					<div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2">
-						<h2 className="min-w-0 grow wrap-anywhere text-sm/5.5 font-medium"><bdi>{chosen.name}</bdi></h2>
-						<p className="text-xs/4.5 text-muted-foreground">Started {recordTime(agent.started)}</p>
-					</div>
-				</header>
-			)}
-			<div className="flex min-h-0 flex-1 flex-col">
-				{chosen
-					? (
-						<Conversation
-							key={chosen.chat}
-							channel={channel}
-							channels={channels}
-							chat={chosen.chat}
-							user={user}
-							onDraftLoaded={NOTHING}
-							onOpen={onOpen}
-							beside
-						/>
-					)
-					: (
-						<Timeline
-							className="h-full min-h-0 contain-paint scroll-fade [--fade:3rem]"
-							events={events}
-							currentUser={{ login: user, own: [user] }}
-							toolbar={false}
-							roles={roles}
-						/>
-					)}
+		<div role="region" aria-label="Agents" data-scroll-stack className="h-full overflow-y-auto bg-background">
+			<div className="utils:max-width flex flex-col gap-4 px-3 pt-4 pb-6">
+				{lines.map((line) => (
+					<Section
+						key={line.chat}
+						{...props}
+						line={line}
+						started={agents.find((agent) => agent.chat === line.chat)?.started}
+						sought={sought && line.chat === chat}
+						mayAsk={channel.owner === user || shared !== false}
+					/>
+				))}
 			</div>
-		</section>
+		</div>
 	);
 }

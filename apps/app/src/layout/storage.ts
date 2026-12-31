@@ -8,7 +8,7 @@ export const CHAT = "chat";
 
 const STORAGE = "ace:channel-layout";
 const VERSION = 1;
-const KINDS = new Set<Kind>(["blank", "chat", "plan", "diff", "terminal", "live", "review", "work", "canvas", "requests"]);
+const KINDS = new Set<Kind>(["blank", "chat", "plan", "diff", "terminal", "live", "review", "work", "agent-thread", "canvas", "requests"]);
 
 /** Plan, Diff and Terminal tabs belong to the chat whose plan or lane they show. */
 export type Content =
@@ -25,9 +25,11 @@ export type Content =
 		// Neuve's review app at an app-relative `/review/` route; none lists the channel's reviews.
 		// `title` is the label the review app last gave the tab.
 		| { type: "review"; path?: string; title?: string }
-		// The channel's work log, showing agent chat `chat` when one is chosen.
-		| { type: "work"; chat?: number }
+		// The channel's work log, last asked for at agent chat `chat`, which is `sought` until the tab has shown it.
+		| { type: "work"; chat?: number; sought?: boolean }
 		| { type: "canvas"; panel: string }
+		// The thread the channel's agents and people talk in; its chat is kept so it loads on its own.
+		| { type: "agent-thread"; chat: number }
 		| { type: "requests" }
 	)
 	& { name?: string };
@@ -38,7 +40,8 @@ export type Meta = Record<string, Content>;
 /**
  * `diff` records that a Diff tab already opened for the chat's current changes, `plans` the
  * newest plan a Plan tab opened for, by chat, `work` how much of the work log was seen, once a
- * Work log tab opened, and `reviews` the newest review a Review tab opened for, by chat; an empty
+ * Work log tab opened, `thread` when the newest message seen in the agent thread was sent, once its
+ * tab opened, and `reviews` the newest review a Review tab opened for, by chat; an empty
  * id marks a chat seen with no review, and `canvases` the newest canvas a tab opened for, by chat. `raised` lists the finished reviews waiting on a person that
  * the Review tab already came forward for.
  */
@@ -52,6 +55,7 @@ type Layout = {
 	reviews: Planned;
 	raised: string[];
 	canvases: Planned;
+	thread?: number;
 };
 
 type Saved = {
@@ -64,6 +68,7 @@ type Saved = {
 	reviews?: Planned;
 	raised?: string[];
 	canvases?: Planned;
+	thread?: number;
 };
 
 function object(value: unknown): value is Record<string, unknown> {
@@ -71,7 +76,7 @@ function object(value: unknown): value is Record<string, unknown> {
 }
 
 export function content(kind: Kind, chat: number): Content {
-	if (kind === "diff" || kind === "terminal" || kind === "plan") return { type: kind, chat };
+	if (kind === "diff" || kind === "terminal" || kind === "plan" || kind === "agent-thread") return { type: kind, chat };
 	if (kind === "live" || kind === "canvas") return { type: "blank" };
 	return { type: kind };
 }
@@ -148,6 +153,10 @@ function clean(state: Split.State, meta?: unknown): Meta {
 	return next;
 }
 
+function amount(value: unknown): number | undefined {
+	return Number.isInteger(value) && (value as number) >= 0 ? value as number : undefined;
+}
+
 function planned(value: unknown): Planned {
 	return Object.fromEntries(
 		Object.entries(object(value) ? value : {}).filter(([, id]) => typeof id === "string"),
@@ -160,16 +169,16 @@ export function read(id: string): Layout {
 		try {
 			const data = JSON.parse(raw) as Saved;
 			const state = Split.restore(data.state);
-			const work = Number.isInteger(data.work) && data.work! >= 0 ? data.work : undefined;
 			return {
 				state,
 				meta: clean(state, data.tabs),
 				diff: data.diff === true,
 				plans: planned(data.plans),
-				work,
+				work: amount(data.work),
 				reviews: planned(data.reviews),
 				raised: Array.isArray(data.raised) ? data.raised.filter((id) => typeof id === "string") : [],
 				canvases: planned(data.canvases),
+				thread: amount(data.thread),
 			};
 		} catch {
 			remove(`${STORAGE}:${id}`);
@@ -189,6 +198,7 @@ export function write(
 	reviews: Planned = {},
 	raised: string[] = [],
 	canvases: Planned = {},
+	thread?: number,
 ) {
 	const data = {
 		version: VERSION,
@@ -200,6 +210,7 @@ export function write(
 		reviews,
 		raised,
 		canvases,
+		...(thread === undefined ? {} : { thread }),
 	} satisfies Saved;
 	save(`${STORAGE}:${id}`, JSON.stringify(data));
 }

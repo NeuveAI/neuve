@@ -78,7 +78,17 @@ export function RoleAvatar(
  * comes first and truncates only before the line's model and effort, which always show in full. What
  * it is doing is only read out where the name leaves it under 4rem.
  */
-function AgentLabel({ agent }: { agent: Pick<AgentLineView, "name" | "caption"> }) {
+function AgentLabel({ agent, heading }: { agent: Pick<AgentLineView, "name" | "caption">; heading?: boolean }) {
+	if (heading) {
+		return (
+			<span className="flex min-w-0 grow items-baseline gap-x-2 @max-[35rem]:contents">
+				<h2 className="font-medium wrap-anywhere @max-[35rem]:grow @max-[35rem]:basis-0"><bdi>{agent.name}</bdi></h2>
+				{agent.caption && (
+					<bdi className="min-w-0 grow basis-16 truncate text-muted-foreground @max-[35rem]:order-2 @max-[35rem]:basis-0 @max-[35rem]:pl-7">{agent.caption}</bdi>
+				)}
+			</span>
+		);
+	}
 	return (
 		<span className="flex h-lh min-w-0 flex-1 flex-wrap gap-x-2 overflow-hidden">
 			<bdi className="max-w-full truncate font-medium">{agent.name}</bdi>
@@ -94,17 +104,25 @@ function AgentLabel({ agent }: { agent: Pick<AgentLineView, "name" | "caption"> 
 const AgentModelContext = createContext<((chat: number, plain?: boolean) => ReactNode) | null>(null);
 export const AgentModelProvider = AgentModelContext.Provider;
 
-/** An agent's line, the same wherever it is listed: the work log, the build's card and the mention list. */
-export function AgentLine({ agent, plain }: { agent: AgentLineView; plain?: boolean }) {
+/**
+ * An agent's line, the same wherever it is listed: the work log, the build's card and the mention
+ * list. As the `heading` of its work it says its whole name, on more lines where it must, with
+ * `children` before its state. In a heading narrower than 35rem, what it is doing and its model go
+ * after what the heading orders first.
+ */
+export function AgentLine({ agent, plain, heading, children }: { agent: AgentLineView; plain?: boolean; heading?: boolean; children?: ReactNode }) {
 	let model = use(AgentModelContext);
 	return (
 		<>
 			{agent.role
 				? <RoleAvatar role={agent.role} size={20} />
 				: <img className="size-5 shrink-0 rounded-full object-cover" src={agent.avatar} alt="" />}
-			<AgentLabel agent={agent} />
-			<span className="ml-auto flex shrink-0 items-center gap-2">
-				{agent.chat !== undefined && model?.(agent.chat, plain)}
+			<AgentLabel agent={agent} heading={heading} />
+			<span className={cn("ml-auto flex shrink-0 items-center gap-2", heading && "@max-[35rem]:contents")}>
+				{heading
+					? <span className="ml-auto shrink-0 @max-[35rem]:order-2">{agent.chat !== undefined && model?.(agent.chat)}</span>
+					: agent.chat !== undefined && model?.(agent.chat, plain)}
+				{children}
 				<AgentState state={agent.state} plain={plain} />
 			</span>
 		</>

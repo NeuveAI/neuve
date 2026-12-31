@@ -14,7 +14,7 @@ Object.assign(globalThis, {
 
 mock.module("../src/host", () => ({ host: { channel: async () => undefined }, onOpen: () => () => {} }));
 const { apply } = await import("../src/transcript");
-const { agentAuthor, agentAuthors, buildCards, mentionable, readOnly, workEvents } = await import("../src/build-card");
+const { agentAuthor, agentAuthors, buildCards, mentionable, neuveMention, readOnly, withEnds } = await import("../src/build-card");
 const { buildCardHeight } = await import("../../../packages/ui/src/components/requests/build");
 const { toEvents } = await import("../src/timeline");
 const { withCards } = await import("../src/review-card");
@@ -41,19 +41,29 @@ const build = (patch: Partial<Build> = {}): Build => ({
 });
 const said = (from: number, to: number, text: string): WorkMessage => ({ build: `1:${HASH}`, from, to, at: 0, text });
 
-// Why: the event is the only way builds and the agents' messages reach the app; a fold that kept
-// an older list would leave the card and the work log showing agents that have since changed.
-test("each builds event replaces the channel's builds and messages", () => {
-	let state = { builds: [], messages: [] } as unknown as Transcript;
+const failed = (from: number, text: string): WorkMessage => ({
+	...said(from, 1, text),
+	kind: "agent-failure",
+	failure: { role: "implementer", turn: "t1", at: 0, reason: "model_error", attempts: 1 },
+	deliveries: [],
+});
+
+// Why: the event is the only way builds, failed runs and the agent thread reach the app; a fold that
+// kept an older list would leave the card and the work log showing agents that have since changed. The
+// agents' messages are read in the agent thread, so the work log and its New dot must not get them too.
+test("each builds event replaces the channel's builds and failed runs, and leaves the agents' messages out", () => {
+	let state = { builds: [], failures: [] } as unknown as Transcript;
 	state = apply(state, { kind: "builds", chat: 1, builds: [build()], messages: [said(2, 3, "ready")] });
 	state = apply(state, {
 		kind: "builds",
 		chat: 1,
 		builds: [build({ state: { kind: "stopped", by: "me", at: 5 } })],
-		messages: [said(2, 3, "ready"), said(3, 2, "two things")],
+		messages: [said(2, 3, "ready"), failed(2, "Failed without an answer."), said(3, 2, "two things")],
+		agentThread: 7,
 	});
 	expect(state.builds.map((value) => value.state.kind)).toEqual(["stopped"]);
-	expect(state.messages.map((value) => value.text)).toEqual(["ready", "two things"]);
+	expect(state.failures.map((value) => value.text)).toEqual(["Failed without an answer."]);
+	expect(state.agentThread).toBe(7);
 });
 
 // Why: a person must not write in an agent's chat wherever it is opened, and the composer must not
@@ -146,24 +156,52 @@ test("a failed agent's line says why it stopped until a later turn clears the fa
 	expect(line({ state: "running" }).caption).toBe("Editing retry.ts");
 });
 
-// Why: the recipient is named only where more than two agents could be meant; the chat that drafted
-// the plan writes as Neuve to either agent, so its recipient is always named; a message from a chat
-// no build lists has no role to draw, so it is left out rather than drawn as a person.
-test("the work log names a recipient only past two agents, draws the planning chat as Neuve and skips unknown senders", () => {
-	const two = workEvents([build()], [said(2, 3, "ready"), said(1, 3, "wake up"), said(9, 2, "?")], "t") as Extract<Event, { type: "message" }>[];
-	expect(two.map((event) => [event.sender.display, (event.sender as { credit?: string }).credit])).toEqual([
-		["Implementer", undefined],
-		["Neuve", "to Reviewer"],
-	]);
-	const four = build({ agents: [agent(2), agent(3, { role: "reviewer" }), agent(4, { part: "scheduler" })] });
-	const many = workEvents([four], [said(4, 2, "moved")], "t") as Extract<Event, { type: "message" }>[];
-	expect((many[0]!.sender as { credit?: string }).credit).toBe("to Implementer");
+// Why: a person reads in an agent's work how its run ended, where it ended. One from before the first
+// turn that is loaded would otherwise stand over a turn it had nothing to do with.
+test("the work log draws how a failed run ended where the run did", () => {
+	const items = [10, 30].map((at) => ({ kind: "reply", key: `e${at}`, at, model: "", text: "", tools: [] }) as Item);
+	const ends = [5, 20, 40].map((at) => ({ ...failed(2, `Failed at ${at}.`), at }));
+	const drawn = (older: boolean) => withEnds(items, ends, older).map((item) => item.text || item.key);
+	expect(drawn(false)).toEqual(["Failed at 5.", "e10", "Failed at 20.", "e30", "Failed at 40."]);
+	expect(drawn(true)).toEqual(["e10", "Failed at 20.", "e30", "Failed at 40."]);
 });
 
-// Why: agents' talk names no one by text, so an agent's `@reviewer` there must stay words.
-test("the work log draws no name in agents' talk as a mention", () => {
-	const [event] = workEvents([build()], [said(2, 3, "ask @reviewer to look")], "t") as Extract<Event, { type: "message" }>[];
-	expect(event!.content).toEqual([{ type: "text", text: "ask @reviewer to look", parts: [] }]);
+// Why: a person follows the agents' talk by who said what to whom. The chat that planned must read as
+// Neuve, an answer must name the person it is for, and a name an agent only wrote must not look like
+// the agent was asked.
+test("the agent thread names each message's sender and whom it was to", () => {
+	const builds = [build()];
+	const message = (entry: number, author: string, text: string, patch: Partial<Item> = {}) =>
+		({ kind: "message", key: `e${entry}`, entry, at: 0, author, text, invoked: false, ...patch }) as Item;
+	const events = toEvents(
+		[
+			message(1, agentAuthor(1), "Build the plan.", { to: agentAuthor(2) }),
+			message(2, agentAuthor(2), "Ready, ask @reviewer.", { to: agentAuthor(3) }),
+			message(3, "ines@example.com", "@implementer @neuve what is left?", { agents: [2, 1] }),
+			message(4, agentAuthor(2), "Only the docs.", { to: "ines@example.com" }),
+			message(5, "ines@example.com", "Thanks, @neuve and @reviewer."),
+		],
+		"t", false, { text: "" }, { "ines@example.com": "ines" }, new Map(), {}, {}, {}, () => undefined, {}, new Map(),
+		agentAuthors(builds), undefined, "", new Set([agentAuthor(1)]),
+	) as Extract<Event, { type: "message" }>[];
+	expect(events.map((event) => [event.sender.display, (event.sender as { credit?: string }).credit])).toEqual([
+		["Neuve", "to Implementer"],
+		["Implementer", "to Reviewer"],
+		["ines", "to Implementer, Neuve"],
+		["Implementer", "to ines"],
+		["ines", undefined],
+	]);
+	const named = events.map((event) => (event.content[0] as { parts: { value: string }[] }).parts.map((part) => part.value));
+	expect(named).toEqual([[], [], ["implementer", "neuve"], [], []]);
+});
+
+// Why: a question for Neuve goes to the chat whose plan was approved last, as the channel expects.
+test("the agent thread's Neuve is the chat whose plan was approved last, with that chat's state", () => {
+	const later = build({ id: `5:${HASH}`, chat: 5, approved: { by: "me", at: 9 } });
+	const chats = [{ id: 1, busy: true }, { id: 5, busy: false }] as Chat[];
+	expect(neuveMention([build(), later], chats, "")).toMatchObject({ name: "neuve", id: "5", agent: { state: "done" } });
+	expect(neuveMention([build()], chats, "")).toMatchObject({ id: "1", agent: { state: "running" } });
+	expect(neuveMention([], chats, "")).toBeUndefined();
 });
 
 const SHA = "8".repeat(40);

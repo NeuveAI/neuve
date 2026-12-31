@@ -23,11 +23,13 @@ import { fonts, parseSegments, VERSION } from "../blocks/parse";
 import { belowHeight, detailsId, NAME_INDENT, ROW_PAD_X, rowHeight } from "../blocks/tool-layout";
 import { controlHeight, touchScreen } from "../../lib/control-height";
 import { EMOJI_SIZE, SMALL_CODE_FONT, SMALL_FONT, SMALL_LINE_HEIGHT, UI_FONT, UI_LINE_HEIGHT } from "../blocks/constants";
+import { recordTime } from "../../lib/time";
 import { measureReactions } from "../reactions/measure";
+import { textHeight, textWidth } from "../requests/card";
 import { TURN_SUMMARY_CARD_GAP, turnSummaryHeight } from "../turn-summary/layout";
 import type { Block, Measurement } from "../../lib/block";
 import { turnKey } from "../../lib/timeline";
-import type { AgentTurn, Chunk, TimelineItem, ToolNode, WorkingItem } from "../../lib/timeline";
+import type { AgentTurn, Chunk, Group, TimelineItem, ToolNode, WorkingItem } from "../../lib/timeline";
 
 // -- Layout constants --
 
@@ -35,6 +37,8 @@ const PAD = 12;
 const GAP = 12;
 const LINE = 22;
 const BYLINE_HEIGHT = 20;
+const BYLINE_GAP = 6;
+const BYLINE_PAD = 4;
 const AVATAR = 28;
 const AVATAR_GAP = 8;
 // Avatar has a 2px (mt-0.5) baseline nudge — included so the floor doesn't clip it.
@@ -610,6 +614,15 @@ function useBlockMap(
 
 // -- Height computation --
 
+/** How many lines a group's credit takes under its sender's name; none where it fits whole beside that name and the time. */
+function creditLines(group: Group, content: number): number {
+	if (!group.credit) return 0;
+	let time = recordTime((group.rows.at(-1)?.ts ?? group.ts) * 1000, group.ts * 1000);
+	let beside = textWidth(group.display || String(group.sender), 13, 600) + textWidth(group.credit, 12) + textWidth(time, 12);
+	if (beside + BYLINE_GAP * 2 + BYLINE_PAD <= content) return 0;
+	return textHeight(group.credit, 12, BYLINE_HEIGHT, content - BYLINE_PAD) / BYLINE_HEIGHT;
+}
+
 /** Exact pixel height for a timeline item at a given container width. */
 function itemHeight(
 	item: TimelineItem,
@@ -632,7 +645,7 @@ function itemHeight(
 	let content = width - PAD * 2 - AVATAR - AVATAR_GAP;
 	let h = 0;
 	let hasByline = group.rows.length > 0;
-	if (hasByline) h += BYLINE_HEIGHT;
+	if (hasByline) h += BYLINE_HEIGHT * (1 + creditLines(group, content));
 
 	if (turn) {
 		if (hasByline) h += HEADER_GAP;
@@ -779,13 +792,16 @@ function workingHeight(
 }
 
 export {
+	creditLines,
 	AVATAR,
 	AVATAR_GAP,
 	AVATAR_NUDGE,
 	BUBBLE_GAP,
 	BUBBLE_PAD_X,
 	BUBBLE_PAD_Y,
+	BYLINE_GAP,
 	BYLINE_HEIGHT,
+	BYLINE_PAD,
 	CONTENT_GAP,
 	DAY_HEIGHT,
 	GAP,

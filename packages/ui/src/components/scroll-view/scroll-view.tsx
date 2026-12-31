@@ -67,7 +67,10 @@ type ScrollViewProps = Omit<ComponentPropsWithRef<"div">, "children" | "onScroll
 	ref?: React.Ref<ScrollViewHandle>;
 };
 
-/** Virtualized scroll container — imperative DOM positioning with React portals for content. */
+/**
+ * Virtualized scroll container — imperative DOM positioning with React portals for content. Inside
+ * an element marked `data-scroll-stack` it is as tall as its items, and that element scrolls it.
+ */
 function ScrollView(
 	{
 		count,
@@ -138,7 +141,8 @@ function ScrollView(
 		if (!el || !item) return false;
 
 		pin.current = false;
-		el.scrollTop = Math.max(0, item.top - Math.max(0, (el.clientHeight - item.height) / 2));
+		let { by, top, height } = scroll.shown(el);
+		by.scrollTop += Math.max(0, item.top - Math.max(0, (height - item.height) / 2)) - top;
 		project.current(flush);
 		return true;
 	};
@@ -180,20 +184,25 @@ function ScrollView(
 			if (!ready) return;
 
 			let f = frameRef.current;
+			// A view in a stack never follows its end, which is not the stack's.
+			let stacked = scroll.scroller(el) !== el;
+			if (stacked) pin.current = false;
 			if (resized.current && pin.current) {
 				el.scrollTop = Math.max(0, f.total - el.clientHeight);
 			}
 			resized.current = false;
 
-			let bottom = f.total - el.scrollTop - el.clientHeight < 1;
+			let { top, height } = scroll.shown(el);
+			let bottom = f.total - top - height < 1;
 			if (bottom || manual.current()) {
-				pin.current = bottom;
+				pin.current = bottom && !stacked;
 			} else if (pin.current) {
 				el.scrollTop = Math.max(0, f.total - el.clientHeight);
+				top = el.scrollTop;
 				bottom = true;
 			}
 
-			let { start, end } = scroll.visible(f, el.scrollTop, el.clientHeight, overscan);
+			let { start, end } = scroll.visible(f, top, height, overscan);
 			let prev = range.current;
 			let overlapStart = Math.max(start, prev.start);
 			let overlapEnd = Math.min(end, prev.end);
@@ -259,7 +268,7 @@ function ScrollView(
 				else update();
 			}
 
-			let exact = scroll.visible(f, el.scrollTop, el.clientHeight);
+			let exact = scroll.visible(f, top, height);
 			anchor.current = null;
 			for (let i = exact.start; i < exact.end && identify.current; i++) {
 				let key = identify.current(i);
@@ -302,6 +311,7 @@ function ScrollView(
 			scrolling.current = false;
 			settled.current?.();
 		};
+		let by = scroll.scroller(el);
 		let person = scroll.intent(el);
 		manual.current = person.manual;
 
@@ -324,8 +334,10 @@ function ScrollView(
 			schedule();
 		});
 		observer.observe(el);
-		el.addEventListener("scroll", onscroll, { passive: true });
-		el.addEventListener("scrollend", done, { passive: true });
+		let stack = new ResizeObserver(schedule);
+		if (by !== el) stack.observe(by);
+		by.addEventListener("scroll", onscroll, { passive: true });
+		by.addEventListener("scrollend", done, { passive: true });
 		schedule();
 
 		document.fonts.ready.then(() => {
@@ -336,8 +348,9 @@ function ScrollView(
 			active = false;
 			clearTimeout(quiet);
 			observer.disconnect();
-			el.removeEventListener("scroll", onscroll);
-			el.removeEventListener("scrollend", done);
+			stack.disconnect();
+			by.removeEventListener("scroll", onscroll);
+			by.removeEventListener("scrollend", done);
 			person.stop();
 			cancelAnimationFrame(raf.current);
 			raf.current = 0;
@@ -378,13 +391,13 @@ function ScrollView(
 			let was = found !== undefined && read ? prev.items[read.index] : undefined;
 			let now = found !== undefined && read ? frame.items[read.index + shift] : undefined;
 			let moved = was && now ? now.top + now.height - was.top - was.height : frame.total - prev.total;
-			let max = Math.max(0, frame.total - el.clientHeight);
-			el.scrollTop = Math.max(0, Math.min(max, el.scrollTop + moved));
+			scroll.scroller(el).scrollTop += moved;
 			// Older content can join the item at the top and leave the range as it was; reporting it
 			// again lets a reader still at the top ask for the page before.
 			reported.current = { start: -1, end: -1, pinned: false };
 		} else if (prev !== frame && prev.items.length > 0) {
-			let { start } = scroll.visible(prev, el.scrollTop, el.clientHeight);
+			let { by, top, height } = scroll.shown(el);
+			let { start } = scroll.visible(prev, top, height);
 			let from = start;
 			let to = start;
 			let held = anchor.current;
@@ -396,11 +409,7 @@ function ScrollView(
 			}
 			let prevItem = prev.items[from];
 			let nextItem = frame.items[to];
-			if (prevItem && nextItem) {
-				let offset = el.scrollTop - prevItem.top;
-				let max = Math.max(0, frame.total - el.clientHeight);
-				el.scrollTop = Math.max(0, Math.min(max, nextItem.top + offset));
-			}
+			if (prevItem && nextItem) by.scrollTop += nextItem.top - prevItem.top;
 		}
 
 		project.current(false);

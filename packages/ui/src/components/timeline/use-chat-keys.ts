@@ -1,6 +1,7 @@
 import { type FocusEvent, type KeyboardEvent, useRef } from "react";
 
 import { dropCaret } from "../../lib/drop-caret";
+import { scroller } from "../../lib/scroll";
 import type { ScrollViewHandle } from "../scroll-view/scroll-view";
 
 /** What a message or a card in the chat has on it, so the keyboard stops there as one row. */
@@ -56,7 +57,7 @@ export function useChatKeys({ view, keep, onMove }: Options) {
 		let root = view();
 		if (!root) return;
 		for (let { current } of [place, home]) if (current && root.contains(current)) return current;
-		let box = root.getBoundingClientRect();
+		let box = scroller(root).getBoundingClientRect();
 		let shown = stops(root).filter(element => {
 			let { top, bottom } = element.getBoundingClientRect();
 			return bottom > box.top && top < box.bottom;
@@ -83,7 +84,7 @@ export function useChatKeys({ view, keep, onMove }: Options) {
 		if (event.key === "ArrowDown" || event.key === "ArrowUp") {
 			let down = event.key === "ArrowDown";
 			let from = row ?? target;
-			let box = root.getBoundingClientRect();
+			let box = scroller(root).getBoundingClientRect();
 			let { top, bottom } = from.getBoundingClientRect();
 			if (down ? bottom > box.bottom + 1 : top < box.top - 1) return;
 			// By place and not by index: a step without a button has the keyboard only when the chat lands on it.

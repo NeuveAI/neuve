@@ -5,6 +5,7 @@ import {
 	Button,
 	ChatComposer,
 	type ChatComposerHandle,
+	type Mention,
 	mentionedAgents,
 	serialize,
 	toast,
@@ -64,6 +65,9 @@ const BLOCKED_MODES = [{
 	name: "Chat",
 	placeholder: "Message the channel (agent access is off)",
 }];
+// The agent thread has no mode, model or effort: only the agents a message mentions answer it.
+const THREAD_MODES = [{ id: "chat", name: "Chat", placeholder: "Mention an agent to ask it" }];
+const READER_MODES = [{ id: "chat", name: "Chat", placeholder: "Message the thread" }];
 const UNKNOWN_MODES = [{ id: "chat", name: "Chat", placeholder: "Message the channel" }];
 /** The model new channels start on, as `provider/id` or `auto`: the dashboard's choice, or a chat's latest pick that is not a server's model. */
 export const LAST_MODEL = `ace:last-model:${host.url}`;
@@ -114,6 +118,8 @@ const RETRY = "Try again.";
 type Props = {
 	channel: Listing;
 	chat: number;
+	/** Whether the chat is the agent thread, which keeps a draft of its own and asks only the agents a message mentions. */
+	thread?: boolean;
 	/** The chat's stored mode, which a chat this browser hasn't remembered opens in; absent while unknown. */
 	chatMode?: ChatMode;
 	user: string;
@@ -145,6 +151,8 @@ type Props = {
 	members: { name: string; avatar?: string }[];
 	/** The channel's builds, whose agents are suggested after @ wherever @neuve is. */
 	builds: Build[];
+	/** Neuve as one of the agent thread's agents, suggested first there in place of @neuve. */
+	neuve?: Mention;
 	/** Whether files can be added. Defaults to `true`. */
 	canAttach?: boolean;
 };
@@ -176,6 +184,7 @@ export function Composer(
 	{
 		channel,
 		chat: id,
+		thread,
 		chatMode,
 		user,
 		current,
@@ -196,6 +205,7 @@ export function Composer(
 		plan,
 		members,
 		builds,
+		neuve,
 		canAttach,
 	}: Props,
 ) {
@@ -204,7 +214,7 @@ export function Composer(
 	const typed = useRef(0);
 	const [pending, setPending] = useLocalAtom(() => false);
 	const [attached, setAttached] = useLocalAtom<Attachment[]>(() => []);
-	const scope = ownScope(`/channels/${channel.id}`);
+	const scope = ownScope(thread ? `/channels/${channel.id}/${id}` : `/channels/${channel.id}`);
 	// Kept so a deliberate mode survives relaunch; until one is chosen here, the chat's own.
 	const [stored, changeMode] = useChatMode(channel.id, id, chatMode);
 	const [, setLast] = useLocalStorage(LAST_MODEL, "auto");
@@ -214,15 +224,16 @@ export function Composer(
 	const owner = channel.owner === user;
 	// Agent mode only once a teammate's access is known to be on, as it isn't while their Mac is offline.
 	const agents = channel.owner === user || shared === true;
-	const mode = agents ? stored : "chat";
+	const mode = agents && !thread ? stored : "chat";
 	const agentic = !!agentMode(mode);
 	const avatar = useAgentAvatar();
 	const working = useMemo(() => agents ? mentionable(builds) : [], [agents, builds]);
 	// A login spelled like an agent's name is left out, so that name always means the agent.
 	const mentions = useMemo(() => {
 		const people = members.filter((member) => !working.some((agent) => agent.name === member.name.toLowerCase()));
-		return agents ? [{ name: AGENT_ALIAS.name, avatar }, ...working, ...people] : people;
-	}, [agents, working, members, avatar]);
+		if (!agents) return people;
+		return [...(neuve ? [neuve] : thread ? [] : [{ name: AGENT_ALIAS.name, avatar }]), ...working, ...people];
+	}, [agents, working, members, avatar, thread, neuve]);
 	const status = useSyncExternalStore(host.subscribe, () => host.status);
 	// A chat that can't load can't answer either, so its models are asked for once it loads.
 	const { models, error: modelError } = useModels(channel, agentic && ready);
@@ -328,7 +339,7 @@ export function Composer(
 			return;
 		}
 		const carried = blocked ? undefined : agentMode(mode);
-		const invoke = !blocked && (!!carried || hasAgentMention(text));
+		const invoke = !thread && !blocked && (!!carried || hasAgentMention(text));
 		const change = blocked ? undefined : askMode(mode, chatMode);
 		const body = text.trim();
 		if (!body && !attached.length) return;
@@ -438,7 +449,7 @@ export function Composer(
 				scope={scope}
 				tools={!phone}
 				mic
-				modes={agents ? MODES : blocked ? BLOCKED_MODES : UNKNOWN_MODES}
+				modes={thread ? agents ? THREAD_MODES : READER_MODES : agents ? MODES : blocked ? BLOCKED_MODES : UNKNOWN_MODES}
 				mode={mode}
 				onModeChange={changeMode}
 				mentions={mentions}

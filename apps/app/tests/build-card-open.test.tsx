@@ -1,5 +1,5 @@
 // Why: a card that says an agent waits on the person must take them to that agent's question,
-// which only that agent's view on the work log holds; the agents' conversation holds none.
+// which is in that agent's section of the work log.
 import "../../../packages/ui/tests/canvas";
 
 import { expect, test } from "bun:test";
@@ -71,7 +71,7 @@ async function opened(card: BuildCardView) {
 	return asked;
 }
 
-test("Open work log goes to the waiting agent's view, and to the agents' conversation otherwise", async () => {
+test("Open work log goes to the waiting agent's section, and to the log's start otherwise", async () => {
 	expect(await opened(view(["running", "waiting", "done"]))).toEqual([3]);
 	expect(await opened(view(["running", "done"]))).toEqual([undefined]);
 });

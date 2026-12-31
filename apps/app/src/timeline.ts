@@ -290,15 +290,22 @@ export function toEvents(
 	self?: { author: string; agent: AgentName },
 	/** The host's origin for its image route, empty when the host serves this page. */
 	origin = "",
+	/**
+	 * Given in the agent thread alone: the authors the chats that planned write as, each drawn as Neuve.
+	 * A message there also names whom it was to.
+	 */
+	planners?: ReadonlySet<string>,
 ): Event[] {
 	// A run answers the newest message that invoked it, as the channel's run end reports.
 	let asker: string | undefined;
-	const name = (author: string) => authorName(author, people, channels, agents);
+	const name = (author: string) =>
+		planners?.has(author) ? AGENT_ALIAS.label : authorName(author, people, channels, agents);
 	const image = (chat: number, call: string, index: number) => imageAddress(origin, topic, chat, call, index);
 	// The parts are the only names drawn as mentions: an agent's name only where `listed`, the
 	// agents the message reached, holds it. The parser decides where a mention sits, so any `@name`,
 	// bold included, is offered here.
 	const names = new Set([...agents.values()].map(mentionName));
+	if (planners) names.add(AGENT_ALIAS.name);
 	const text = (value: string, listed: ReadonlySet<string> = new Set()): Event.Message.Content.Text => {
 		const parts = [...value.matchAll(/@([\w-]+)/g)].flatMap((match) => {
 			const name = match[1]!.toLowerCase();
@@ -354,19 +361,27 @@ export function toEvents(
 			const listed = new Set(
 				(item.agents ?? []).flatMap((chat) => {
 					const agent = agents.get(agentAuthor(chat));
+					if (planners?.has(agentAuthor(chat))) return [AGENT_ALIAS.name];
 					return agent ? [mentionName(agent)] : [];
 				}),
 			);
+			const to = planners && (item.to ? [item.to] : item.agents?.map(agentAuthor));
 			return {
 				...base,
-				sender: brief
-					? { kind: "user", value: AGENT, display: AGENT_ALIAS.label }
-					: { kind: "user", value: item.author, display: name(item.author) },
+				sender: {
+					...(brief || planners?.has(item.author)
+						? { kind: "user", value: AGENT, display: AGENT_ALIAS.label }
+						: { kind: "user", value: item.author, display: name(item.author) }),
+					...(to?.length ? { credit: `to ${to.map(name).join(", ")}` } : {}),
+				},
 				...(item.edited && !item.deleted ? { last_updated: Math.floor(item.edited / 1000) } : {}),
 				content: item.deleted ? [text("Message deleted")] : [
 					// Every input to a build's agent asks that agent, so no @neuve is drawn there.
 					item.entry !== undefined && sends.has(item.entry)
 						? { type: "text" as const, text: withMention(item, sends), parts: [] }
+						// Agents' talk names no one by text, so no `@name` in it is drawn as a mention.
+						: planners && item.author.startsWith("agent@")
+						? { type: "text" as const, text: item.text, parts: [] }
 						: text(brief || self ? item.text : withMention(item, sends), listed),
 					...(item.images || []).map((image) => ({
 						type: "image" as const,

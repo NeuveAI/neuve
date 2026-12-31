@@ -105,6 +105,8 @@ A new run starts in an agent's chat when a person mentions it or another agent m
 | Only a person stops a plan's agents, and stopping ends the work they started | The card reads "Stopped", with who and when | [`build.test.ts`]: "stop-all ends the build and its child work, and a later approval starts a new agent" | `stop` in [`build.ts`] |
 | The channel creates one agent thread when its first plan starts building. It keeps the agents' messages from earlier builds, adds new briefs and messages in the order their deliveries are recorded, and leaves failures in Work log. An agent's message to another agent does not mark the channel's row | Agent thread beside Work log | [`build.test.ts`] checks imported history and recovery after a recipient takes a message | [`build.ts`] records the thread beside the builds and appends the messages |
 | People write in the agent thread with the channel's composer. A mention reaches the chosen agent at its usual step boundary and the reply returns to the thread, addressed to the first person it answers there. Neuve there reaches the planning chat. A message without an agent mention starts no run | The posted message and reply in Agent thread | [`build.test.ts`] checks planner and plan-agent mentions, including after a restart | [`channel.ts`] posts the message and [`build.ts`] delivers the mention |
+| The channel's first plan agents open Agent thread and then Work log behind the chat, once. A closed tab stays closed until a person opens it from the **+** menu, or the Work log from the card | Both tabs beside the chat, each with a dot until it is read | [`conversation.test.ts`]: "the first plan's agents open a thread behind the chat, and what a person asks there is answered there alone" | [`layout.tsx`] opens the tabs and keeps what was read |
+| Work log has a section for each agent, its line over its own work and over how each failed run ended. A section's chat is watched only while the tab is in front and the section is in or near view. One that loads above the person moves nothing they read, and one that leaves view keeps its height | Every agent's work under its name, with nothing to choose | [`conversation.test.ts`]: "the Work log lands on an agent far down, loads what comes near, and moves nothing the person reads" | [`work-log.tsx`] stacks the sections and [the scroll view](../../../packages/ui/src/components/scroll-view/scroll-view.tsx) keeps the place |
 | The read-only work log tells a failed run from a person's stop | The Work log tab | [`build.test.ts`]: "the work log distinguishes a failed run from a person's stop" | `workLog` in [`build.ts`] |
 
 ## Chats, questions and permission requests
@@ -264,6 +266,8 @@ The browser pool and starting channel workers under the channel owner remain uni
 [`layout.tsx`]: ../../../apps/app/src/layout/layout.tsx
 [`channel-access.tsx`]: ../../../apps/app/src/channel-access.tsx
 [`buttons.test.ts`]: ../../../apps/app/browser/buttons.test.ts
+[`conversation.test.ts`]: ../../../apps/app/browser/conversation.test.ts
+[`work-log.tsx`]: ../../../apps/app/src/panels/work-log.tsx
 [`grip.test.ts`]: ../../../apps/app/browser/grip.test.ts
 [`components/layout.tsx`]: ../../../packages/ui/src/components/layout/layout.tsx
 [`context-menu.tsx`]: ../../../packages/ui/src/ui/context-menu.tsx

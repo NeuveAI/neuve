@@ -68,6 +68,7 @@ import {
 	type LucideProps,
 	Maximize2,
 	MessageCircle,
+	MessageSquare,
 	MessageSquareDiff,
 	Mic,
 	Monitor,
@@ -194,6 +195,7 @@ export const IconPullRequestDraft = outline(GitPullRequestDraft);
 export const IconPush = outline(ArrowUpFromLine);
 export const IconRedo = outline(Redo2);
 export const IconReact = outline(FaceSlightlySmilingPlus);
+export const IconThread = outline(MessageSquare);
 export const IconReview = outline(MessageSquareDiff);
 export const IconRotate = outline(RotateCw);
 export const IconRows = outline(Rows2);

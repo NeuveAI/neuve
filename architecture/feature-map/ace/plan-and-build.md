@@ -24,7 +24,7 @@ A person asks for a plan in Plan mode. With **Agent access** off, the channel ow
 - In a channel of Ace, choose Plan in the composer, or say yes when the agent asks to plan.
 - Approve on the plan's card. If **Agent access** is on, the card reads **Not started**. The reason records the setting when you approved.
 - Turning **Agent access** off can start the current plan if the channel owner approved it. A teammate's approval still needs the owner to choose **Start work** on the approved card or in the **Plan** tab. The approval stays with the teammate.
-- Follow the agents on the card and in the Work log tab. Use the card to stop them.
+- Follow the agents on the card and in the Work log tab, and read and write to them in the Agent thread tab. The card opens the Work log and stops the agents.
 - On a personal host, `ace watch <channel>` with `--plans` and `--builds` prints the channel's plans and agents.
 
 ## How an agent reaches it

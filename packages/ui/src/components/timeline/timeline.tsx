@@ -30,6 +30,7 @@ import {
 } from "../message-toolbar/message-toolbar";
 import { NeuveMark } from "../neuve-mark/neuve-mark";
 import { Reactions } from "../reactions/reactions";
+import { WrappedText } from "../requests/card";
 import {
 	ScrollView,
 	type ScrollViewHandle,
@@ -63,7 +64,10 @@ import {
 	BUBBLE_GAP,
 	BUBBLE_PAD_X,
 	BUBBLE_PAD_Y,
+	BYLINE_GAP,
 	BYLINE_HEIGHT,
+	BYLINE_PAD,
+	creditLines,
 	CONTENT_GAP,
 	DAY_HEIGHT,
 	GAP,
@@ -725,6 +729,7 @@ function frame(
 		: group.display || (group.run ? "Neuve" : "neuve");
 	let name = label;
 	let credit = group.credit;
+	let under = creditLines(group, content);
 	let open = group.role === "user" && group.sender != null
 		? openSender?.(String(group.sender))
 		: undefined;
@@ -770,6 +775,7 @@ function frame(
 		label,
 		name,
 		credit,
+		under,
 		open,
 		hasByline,
 		own,
@@ -928,20 +934,21 @@ function initials(name: string) {
 }
 
 function GroupByline({ state }: { state: GroupState }) {
-	let { hasByline, mine, name, credit, open, agent, tone, title, date, edit, editTitle } = state;
+	let { hasByline, mine, name, credit, under, open, agent, tone, title, date, edit, editTitle } = state;
 	return (
 		<>
 			{hasByline && (
 				<div
 					className={cn(
-						"flex min-w-0 items-baseline gap-1.5 overflow-hidden text-xs/5 text-muted-foreground",
+						"flex min-w-0 items-baseline overflow-hidden text-xs/5 text-muted-foreground",
 						mine && "flex-row-reverse justify-start text-right",
 					)}
 					style={{
 						blockSize: BYLINE_HEIGHT,
-						marginBlockEnd: HEADER_GAP - CONTENT_GAP,
-						paddingInlineStart: mine ? 0 : 4,
-						paddingInlineEnd: mine ? 4 : 0,
+						columnGap: BYLINE_GAP,
+						marginBlockEnd: (under ? 0 : HEADER_GAP) - CONTENT_GAP,
+						paddingInlineStart: mine ? 0 : BYLINE_PAD,
+						paddingInlineEnd: mine ? BYLINE_PAD : 0,
 					}}
 				>
 					{open
@@ -960,11 +967,7 @@ function GroupByline({ state }: { state: GroupState }) {
 								{name}
 							</bdi>
 						)}
-					{credit && (
-						<bdi className="min-w-0 truncate" title={credit}>
-							{credit}
-						</bdi>
-					)}
+					{credit && !under && <bdi className="shrink-0">{credit}</bdi>}
 					{agent && (
 						<span
 							className="min-w-0 truncate font-medium"
@@ -979,6 +982,14 @@ function GroupByline({ state }: { state: GroupState }) {
 					</span>
 					{edit && <span className="shrink-0" title={editTitle}>{edit}</span>}
 				</div>
+			)}
+			{credit && under > 0 && (
+				<bdi
+					className={cn("text-[12px]/[20px] text-muted-foreground", mine && "text-right")}
+					style={{ blockSize: BYLINE_HEIGHT * under, marginBlockEnd: HEADER_GAP - CONTENT_GAP, paddingInline: BYLINE_PAD }}
+				>
+					<WrappedText>{credit}</WrappedText>
+				</bdi>
 			)}
 		</>
 	);
@@ -1266,10 +1277,12 @@ type TimelineProps =
 		unread?: string;
 		/** The channel's summary, which leads that card. */
 		summary?: string;
+		/** Whether what came since `unread` is summed up over the timeline until dismissed. Defaults to `true`. */
+		catchUp?: boolean;
 		/** Messages that mention the viewer, which are highlighted. */
 		mentioned?: ReadonlySet<string>;
-		/** Called when the user clicks a rendered message link, with its href as the message wrote it. */
-		onLink?: (href: string) => void;
+		/** Called when the user clicks a rendered message link, with its href as the message wrote it and that message. */
+		onLink?: (href: string, uid?: string) => void;
 		/** How to open a sender whose name links somewhere, such as the channel that sent it. */
 		openSender?: (sender: string) => (() => void) | undefined;
 		/** Called when the user clicks the reserved Plan reference. */
@@ -1324,6 +1337,7 @@ function useTimeline(
 		onReact,
 		target,
 		unread,
+		catchUp = true,
 		summary,
 		onLink,
 		openSender,
@@ -1364,7 +1378,7 @@ function useTimeline(
 	let suppress = useRef(false);
 	let pressed = useRef<Element | null>(null);
 	let timeline = useMemo(() => compile(events, working, unread), [events, working, unread]);
-	let [caughtUp, setCaughtUp] = useLocalAtom(() => false);
+	let [caughtUp, setCaughtUp] = useLocalAtom(() => !catchUp);
 	let away = useMemo(
 		() => caughtUp ? undefined : missed(timeline, mentioned),
 		[caughtUp, timeline, mentioned],
@@ -1568,7 +1582,7 @@ function useTimeline(
 		if (!onLink) return;
 
 		e.preventDefault();
-		onLink(link.getAttribute("href") ?? link.href);
+		onLink(link.getAttribute("href") ?? link.href, messageAt(link));
 	};
 	let onToolbarAction = (uid: string, action: MessageToolbarAction) => {
 		switch (action.type) {
@@ -1646,6 +1660,7 @@ function useTimeline(
 	// Resolve the target against the latest virtual-scroll frame, then center it and give it the keyboard, once.
 	// Until the list reports what it shows it has no width, so it can go nowhere.
 	let drawn = !!range;
+	let place = useEffectEvent((id: string) => find(timeline, id));
 	useEffect(() => {
 		if (requested.current !== target) {
 			requested.current = target || null;
@@ -1656,11 +1671,11 @@ function useTimeline(
 			return;
 		}
 		if (!drawn || resolved.current === target) return;
-		let place = find(timeline, target);
-		if (!place) return;
+		let found = place(target);
+		if (!found) return;
 
 		resolved.current = target;
-		let { index, work } = place;
+		let { work } = found;
 		if (work) {
 			let { turn, live, step, group } = work;
 			if (!live) setOpenWorking(prev => new Set(prev).add(turn));
@@ -1670,7 +1685,8 @@ function useTimeline(
 		requestAnimationFrame(() => {
 			// The person may have moved on before the frame came.
 			if (requested.current !== target) return;
-			scroll.current?.scrollTo(index);
+			// Older messages that came since have moved it down the list.
+			scroll.current?.scrollTo((place(target) ?? found).index);
 			let row = scroll.current?.viewport()?.querySelector<HTMLElement>(
 				work ? `[data-step="${CSS.escape(work.step.id)}"] > *` : `[data-message-id="${CSS.escape(target)}"]`,
 			);

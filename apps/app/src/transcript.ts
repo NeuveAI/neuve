@@ -70,6 +70,8 @@ export type Item =
 		invoked: boolean;
 		/** The agents the channel delivered it to, by chat. */
 		agents?: ChatId[];
+		/** In the agent thread, the author value of whom an agent's message was sent to. */
+		to?: string;
 		/** The host's mark on its review wake or on its brief to a build's agent; such a message is no person's. */
 		system?: ReviewNotice | BuildNotice | PlanNotice;
 		deleted?: boolean;
@@ -145,8 +147,10 @@ export type Transcript = {
 	planComments: PlanComment[];
 	/** The channel's builds, oldest approval first, as the host last sent them. */
 	builds: Build[];
-	/** What the builds' agents said to each other, in the order said. */
-	messages: WorkMessage[];
+	/** The runs of the builds' agents that failed, in the order they ended. */
+	failures: WorkMessage[];
+	/** The thread the channel's agents and people talk in, once a build has made it. */
+	agentThread?: number;
 	/** Every submission that sent plan comments, seen while watched. */
 	commentSends: number[];
 	/** When each person last said they were typing, in ms; their message ends it. */
@@ -187,7 +191,7 @@ const EMPTY: Transcript = {
 	approvals: [],
 	planComments: [],
 	builds: [],
-	messages: [],
+	failures: [],
 	commentSends: [],
 	typing: {},
 	draft: "",
@@ -215,7 +219,12 @@ export function apply(state: Transcript, event: Event): Transcript {
 			return { ...state, planComments: event.comments, commentSends: [...sends] };
 		}
 		case "builds":
-			return { ...state, builds: event.builds, messages: event.messages };
+			return {
+				...state,
+				builds: event.builds,
+				failures: event.messages.filter((message) => message.kind === "agent-failure"),
+				agentThread: event.agentThread,
+			};
 		case "panel":
 		case "panel-pointer":
 			return state;
@@ -468,7 +477,7 @@ function withdraw(items: Item[], messages: QueuedMessage[]): Item[] {
 
 function pick(event: Extract<Event, { kind: "message" }>) {
 	const { entry, at, author, label, text, images, files, invoked, agents, deleted, edited } = event;
-	const { system } = event;
+	const { system, to } = event;
 	return {
 		entry,
 		at,
@@ -479,6 +488,7 @@ function pick(event: Extract<Event, { kind: "message" }>) {
 		...(files ? { files } : {}),
 		invoked,
 		...(agents ? { agents } : {}),
+		...(to ? { to } : {}),
 		...(system ? { system } : {}),
 		...(deleted ? { deleted } : {}),
 		...(edited ? { edited } : {}),

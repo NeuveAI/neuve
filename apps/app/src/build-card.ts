@@ -11,11 +11,12 @@ import {
 	type GithubPull,
 	type WorkMessage,
 } from "@ace/channel/protocol";
-import type { AgentLineView, BuildCardView, DetailsPlan, Event, Mention, PlanCardView } from "@ace/ui";
+import type { AgentLineView, BuildCardView, DetailsPlan, Mention, PlanCardView } from "@ace/ui";
 import { recordTime } from "@ace/ui/time";
 
 import { AGENT_ALIAS } from "./agent-mention";
 import { reviewEntry } from "./review-card";
+import type { Item } from "./transcript";
 
 const ROLES = { implementer: "Implementer", reviewer: "Reviewer" } as const;
 
@@ -70,6 +71,13 @@ export function mentionable(builds: Build[]): Mention[] {
 	});
 }
 
+/** Neuve as the agent thread's mention list offers it: the chat whose plan was approved last. */
+export function neuveMention(builds: Build[], chats: Chat[], avatar: string): Mention | undefined {
+	const chat = builds.at(-1)?.chat;
+	if (chat === undefined) return;
+	return { name: AGENT_ALIAS.name, label: AGENT_ALIAS.label, avatar, id: String(chat), agent: neuveLine(chat, chats, avatar) };
+}
+
 /** The author an agent's messages to another agent carry. */
 export function agentAuthor(chat: ChatId): string {
 	return `agent@${chat}`;
@@ -88,7 +96,7 @@ export function readOnly(id: ChatId, chat: Chat | undefined, builds: Build[]): b
 	return !!chat?.build || builds.some((build) => build.agents.some((agent) => agent.chat === id));
 }
 
-/** A line for an agent that has its own chat, so it can be chosen to show that chat. */
+/** A line for an agent that has its own chat. */
 export type ChatLineView = AgentLineView & { chat: ChatId };
 
 export function lineView(agent: BuildAgent, others: readonly AgentName[] = []): ChatLineView {
@@ -102,6 +110,15 @@ export function lineView(agent: BuildAgent, others: readonly AgentName[] = []): 
 	};
 }
 
+function neuveLine(chat: ChatId, chats: Chat[], avatar: string): ChatLineView {
+	return {
+		chat,
+		name: AGENT_ALIAS.label,
+		avatar,
+		state: chats.find((value) => value.id === chat)?.busy ? "running" : "done",
+	};
+}
+
 /**
  * The main agent's line for each chat that planned a build with agents. Where two chats planned,
  * each line carries its chat's newest plan's title, as the mention list tells agents apart.
@@ -110,11 +127,8 @@ export function mainLines(builds: Build[], chats: Chat[], avatar: string): ChatL
 	const planned = new Map<ChatId, string>();
 	for (const build of builds) if (build.agents.length) planned.set(build.chat, build.plan.title);
 	return [...planned].map(([chat, title]) => ({
-		chat,
-		name: AGENT_ALIAS.label,
-		avatar,
+		...neuveLine(chat, chats, avatar),
 		...(planned.size > 1 ? { caption: title } : {}),
-		state: chats.find((value) => value.id === chat)?.busy ? "running" : "done",
 	}));
 }
 
@@ -273,32 +287,13 @@ export function buildBranches(builds: Build[], repo: string | undefined): [strin
 }
 
 /**
- * What the agents said to each other, drawn as chat messages under each sender's role. The chat
- * that drafted a plan writes as Neuve and names its recipient; between agents the recipient is
- * named only where a build has more than two agents.
+ * An agent's own chat with how each of its failed runs ended, in the agent's words, where the run
+ * did. One that ended before the first item shown waits until `older` ones load.
  */
-export function workEvents(builds: Build[], messages: WorkMessage[], topic: string): Event[] {
-	const agents = new Map(builds.flatMap((build) => build.agents.map((agent) => [agent.chat, { agent, build }])));
-	const planners = new Set(builds.map((build) => build.chat));
-	return messages.flatMap((message, index) => {
-		const from = agents.get(message.from);
-		if (!from && !planners.has(message.from)) return [];
-		const recipient = agents.get(message.to);
-		const to = (!from || from.build.agents.length > 2) && recipient;
-		return [{
-			id: `${topic}::work:${index}`,
-			uid: `work:${index}`,
-			type: "message",
-			topic,
-			created_at: Math.floor(message.at / 1000),
-			sender: {
-				kind: "user",
-				value: agentAuthor(message.from),
-				display: from ? agentName(from.agent, from.build.agents) : AGENT_ALIAS.label,
-				...(to ? { credit: `to ${agentName(to.agent, to.build.agents)}` } : {}),
-			},
-			// Agents' talk names no one by text: no `@name` in it is drawn as a mention.
-			content: [{ type: "text", text: message.text, parts: [] }],
-		} as Event];
-	});
+export function withEnds(items: Item[], failures: WorkMessage[], older: boolean): Item[] {
+	return failures.reduce((list, { at, text }) => {
+		const next = list.findIndex((item) => item.at > at);
+		if (next === 0 && older) return list;
+		return list.toSpliced(next < 0 ? list.length : next, 0, { kind: "reply", key: `failed:${at}`, at, model: "", text, tools: [] });
+	}, items);
 }

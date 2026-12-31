@@ -1,6 +1,5 @@
 // Why: the work log has a line for the main agent of each chat that planned. When two chats have
-// planned, a person must be able to tell those lines apart before choosing one, so they must not
-// read the same.
+// planned, a person must be able to tell those lines apart, so they must not read the same.
 import { expect, test } from "bun:test";
 
 import type { Build } from "@ace/channel/protocol";

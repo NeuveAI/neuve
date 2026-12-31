@@ -22,7 +22,7 @@ import { Announcements, finishedReply } from "./announcements";
 import { Approval } from "./approval";
 import { approvalView, withRequests } from "./approval-card";
 import { AGENT_ALIAS, isAgentAlias } from "./agent-mention";
-import { agentAuthor, agentAuthors, agentName, buildBranches, buildCards, mentionName, readOnly } from "./build-card";
+import { agentAuthor, agentAuthors, agentName, buildBranches, buildCards, mentionName, neuveMention, readOnly, withEnds } from "./build-card";
 import { retryRequests, useRequestChats } from "./channel-requests";
 import { Checks } from "./checks";
 import { Composer, TeamNotice } from "./composer";
@@ -52,6 +52,13 @@ import { Usage } from "./usage";
 /** The message box, which a reply still being written leaves as it is. */
 const MessageBox = memo(Composer);
 
+/**
+ * An agent's chat in its section of the work log: its rows come into view below the agent's line,
+ * and Tab enters them where they show. Until they are drawn the chat is as tall as the view, so
+ * that the sections after it are not near yet.
+ */
+const LOG = "**:scroll-mt-24 [&>span]:sticky [&>span]:inset-y-24";
+
 /** Whether `@name` can name this person: logins without a domain can, and a team's own label only as one word. */
 const mentionable = (name: string) => githubNames ? !name.includes("@") : /^[\w-]+$/.test(name);
 
@@ -79,9 +86,32 @@ type Props = {
 	onOpen: (channel: Listing) => void;
 	/** Called once the chat loads and whenever its agent may have changed files since. */
 	onWork?: () => void;
-	/** A build's agent's chat on the work log, beside the channel's own: read-only, and it publishes nothing. */
-	beside?: boolean;
+	/**
+	 * Where a chat other than the channel's own is shown, which leaves the details to that one. An
+	 * agent's own chat on the work log is only read; the agent thread is written in, and its agents
+	 * answer only messages that mention them.
+	 */
+	beside?: "log" | "thread";
+	/** Whether the chat is watched. One that no longer is stays as it was, and one never watched is waited for. */
+	watched?: boolean;
 };
+
+/** Stops the agent working in chat `chat`. */
+export function StopAgent({ channel, chat, user, mayAsk }: { channel: string; chat: number; user: string; mayAsk: boolean }) {
+	return (
+		<Button
+			size="sm"
+			variant="outline"
+			disabled={!mayAsk}
+			onClick={() =>
+				void host.channel(channel, { op: "stop", chat, author: user }).catch(
+					(error: Error) => toast.error("Could not stop the agent", { description: error.message }),
+				)}
+		>
+			Stop
+		</Button>
+	);
+}
 
 /** One chat's timeline and composer over its transcript; the content of a Chat tab. */
 export const Conversation = memo(function Conversation(
@@ -97,8 +127,11 @@ export const Conversation = memo(function Conversation(
 		onOpen,
 		onWork,
 		beside,
+		watched = true,
 	}: Props,
 ) {
+	const thread = beside === "thread";
+	const log = beside === "log";
 	const offline = channel.state === "offline";
 	const placement = channel.hosted || channel.host;
 	const changing = transition(channel);
@@ -108,7 +141,7 @@ export const Conversation = memo(function Conversation(
 		id,
 		offline,
 		channel.moving ? `${placement} → ${channel.moving}` : placement,
-		!channel.computing,
+		watched && !channel.computing,
 	);
 	// The watch retries once the host is back or the move or compute transition ends, so its error
 	// until then is not the user's to retry.
@@ -138,7 +171,7 @@ export const Conversation = memo(function Conversation(
 	const known = useDetail(transcript.live ? "" : channel.id, "builds");
 	// The work log shows only agents' chats; elsewhere the channel's last known builds say so while
 	// this chat's own watch loads.
-	const locked = beside || readOnly(id, chat, transcript.live ? transcript.builds : known?.list ?? []);
+	const locked = log || readOnly(id, chat, transcript.live ? transcript.builds : known?.list ?? []);
 	const model = chat?.model || channel.model;
 	const people = useSyncExternalStore(host.subscribe, () => host.people);
 	const names = useMemo(() => chatNames(transcript.items, people), [transcript.items, people]);
@@ -182,6 +215,10 @@ export const Conversation = memo(function Conversation(
 	);
 	const planned = transcript.plans.length > 0;
 	const agents = useMemo(() => agentAuthors(transcript.builds), [transcript.builds]);
+	const planners = useMemo(
+		() => thread ? new Set(transcript.builds.map((build) => agentAuthor(build.chat))) : undefined,
+		[thread, transcript.builds],
+	);
 	const own = useMemo(() => {
 		const agent = agents.get(agentAuthor(id)) ?? chat?.build;
 		return agent && { author: agentAuthor(id), agent };
@@ -217,12 +254,12 @@ export const Conversation = memo(function Conversation(
 	const drawn = useMemo(
 		() =>
 			withRequests(
-				transcript.items,
+				log ? withEnds(transcript.items, transcript.failures.filter((failure) => failure.from === id), !!transcript.older) : transcript.items,
 				transcript.approvals,
 				(author, label) => author === user ? "you" : names[author] || label || unnamed(author),
 				transcript.older,
 			),
-		[transcript.items, transcript.approvals, transcript.older, user, names],
+		[log, id, transcript.items, transcript.failures, transcript.approvals, transcript.older, user, names],
 	);
 	const sends = useMemo(() => commentSends(transcript.planComments), [transcript.planComments]);
 	const said = useMemo(
@@ -257,6 +294,7 @@ export const Conversation = memo(function Conversation(
 					agents,
 					own,
 					origin,
+					planners,
 				),
 				drawn,
 				reviews,
@@ -288,11 +326,13 @@ export const Conversation = memo(function Conversation(
 			said,
 			agents,
 			own,
+			planners,
 			builds,
 			canvases,
 		],
 	);
 	const timeline = useRef<ScrollViewHandle>(null);
+	const [placed, setPlaced] = useLocalAtom(() => false);
 	/** Gives the timeline the keyboard, also where it is too short to scroll; a press on it still gives it none. */
 	const toTimeline = () => {
 		const view = timeline.current?.viewport();
@@ -460,6 +500,11 @@ export const Conversation = memo(function Conversation(
 		...(githubNames ? [] : Object.values(people).filter(mentionable).map((name) => ({ name }))),
 		...[...agents.values()].map((agent) => ({ name: mentionName(agent), label: agentName(agent, [...agents.values()]) })),
 	], [timelineAvatars, agents, people]);
+	const chats = useDetail(thread ? channel.id : "", "info")?.chats;
+	const neuve = useMemo(
+		() => thread ? neuveMention(transcript.builds, chats ?? [], agentAvatar) : undefined,
+		[thread, transcript.builds, chats, agentAvatar],
+	);
 	const presence = useSyncExternalStore(host.subscribe, () => host.presence);
 	const roster = useRoster();
 	// Mentions name people by GitHub login. A name still holding @ is a Tailscale login with no
@@ -532,12 +577,12 @@ export const Conversation = memo(function Conversation(
 
 	// A subagent's chat, or one made in another window, is announced only by the requests it makes.
 	const requesting = useRequestChats(channel.id);
-	const chats = transcript.info?.chats;
+	const listed = transcript.info?.chats;
 	useEffect(() => {
-		if (!beside && chats && requesting.split(" ").some((each) => each && !chats.some((chat) => `${chat.id}` === each))) {
+		if (!beside && listed && requesting.split(" ").some((each) => each && !listed.some((chat) => `${chat.id}` === each))) {
 			transcript.refresh();
 		}
-	}, [beside, requesting, !chats]);
+	}, [beside, requesting, !listed]);
 
 	useEffect(() => {
 		if (transcript.live && !beside) {
@@ -545,7 +590,7 @@ export const Conversation = memo(function Conversation(
 				plans: { chat: id, list: transcript.plans },
 				reviews: { chat: id, ...shown },
 				planComments: { chat: id, list: transcript.planComments, sends: transcript.commentSends },
-				builds: { list: transcript.builds, messages: transcript.messages },
+				builds: { list: transcript.builds, failures: transcript.failures, thread: transcript.agentThread },
 			});
 		}
 	}, [
@@ -558,15 +603,24 @@ export const Conversation = memo(function Conversation(
 		transcript.planComments,
 		transcript.commentSends,
 		transcript.builds,
-		transcript.messages,
+		transcript.failures,
+		transcript.agentThread,
 	]);
+
+	const heard = thread && transcript.live
+		? transcript.items.findLast((item) => item.kind === "message" && item.author !== user)?.at
+		: undefined;
+	useEffect(() => publish(channel.id, { heard }), [channel.id, heard]);
 
 	useEffect(() => {
 		if (transcript.live && !beside) onWork?.();
 	}, [transcript.live, transcript.busy, results, onWork, beside]);
 	return (
 		<>
-			<div className="relative min-h-0 flex-1" onWheelCapture={target && (() => publish(channel.id, { target: null }))}>
+			<div
+				className={`relative min-h-0 flex-1 ${log ? placed ? LOG : failed ? "grid min-h-40" : "grid min-h-[100cqh]" : ""}`}
+				onWheelCapture={target && (() => publish(channel.id, { target: null }))}
+			>
 				{transcript.live
 					? (
 						<ReviewActionsProvider value={review}>
@@ -575,13 +629,16 @@ export const Conversation = memo(function Conversation(
 									<CanvasOpenProvider value={openCanvas ?? null}>
 										<Timeline
 											ref={timeline}
-											className="h-full min-h-0 contain-paint scroll-fade scroll-pt-12 [--fade:3rem] focus-visible:mask-none focus-visible:-outline-offset-2"
+											className={log
+												? "overflow-visible"
+												: "h-full min-h-0 contain-paint scroll-fade scroll-pt-12 [--fade:3rem] focus-visible:mask-none focus-visible:-outline-offset-2"}
 											events={events}
 											working={transcript.busy || undefined}
 											currentUser={{ login: user, own: [user] }}
 											unread={first}
 											target={left ? undefined : target?.call}
 											summary={channel.summary}
+											catchUp={!thread}
 											mentioned={mentioned}
 											actions={actions}
 											onReact={(uid, emoji) => {
@@ -601,8 +658,14 @@ export const Conversation = memo(function Conversation(
 												);
 											}}
 											onDelete={setDeleting}
-											onLink={(href) => {
-												window.open(linkedFile(href, channel.id, id, origin) ?? href, "_blank", "noopener,noreferrer");
+											onLink={(href, uid) => {
+												const item = uid === undefined ? undefined : byKey.get(uid);
+												// A path an agent wrote is in its own folder.
+												const from = item?.kind === "message"
+													? transcript.builds.flatMap((build) => [build.chat, ...build.agents.map((agent) => agent.chat)])
+														.find((chat) => agentAuthor(chat) === item.author)
+													: undefined;
+												window.open(linkedFile(href, channel.id, from ?? id, origin) ?? href, "_blank", "noopener,noreferrer");
 											}}
 											editable={editable}
 											editing={edited?.key}
@@ -614,11 +677,12 @@ export const Conversation = memo(function Conversation(
 												return source && (() => onOpen(source));
 											}}
 											// The first row says the channel was created only once the chat's start is loaded.
-											intro={transcript.older
+											intro={transcript.older || beside
 												? undefined
 												: { name: channel.name, createdAt: Math.floor(channel.created / 1000) }}
 											onRangeChange={(range) => {
-												if (range.start === 0) transcript.more();
+												setPlaced(true);
+												if (range.start === 0 && range.end > 0) transcript.more();
 											}}
 											// The Diff tab shows the channel's own chat, not an agent's beside it.
 											onFileOpen={beside ? undefined : diff}
@@ -723,7 +787,8 @@ export const Conversation = memo(function Conversation(
 								))}
 							</div>
 						)}
-						{transcript.live && asking.map((agent) => (
+						{/* On the work log each agent's own section asks. */}
+						{transcript.live && !log && asking.map((agent) => (
 							<AgentAsks
 								key={agent.chat}
 								channel={channel}
@@ -733,7 +798,7 @@ export const Conversation = memo(function Conversation(
 								mayAnswer={mayAsk}
 							/>
 						))}
-						{transcript.live && <Checks channel={channel} chat={id} user={user} returnFocus={toTimeline} />}
+						{transcript.live && !beside && <Checks channel={channel} chat={id} user={user} returnFocus={toTimeline} />}
 						{transcript.live && (
 							<MessageQueue
 								messages={transcript.queue}
@@ -756,19 +821,9 @@ export const Conversation = memo(function Conversation(
 							onDone={() => setEditing(undefined)}
 						/>
 					)}
-					{locked && transcript.live && transcript.busy && (
+					{locked && !log && transcript.live && transcript.busy && (
 						<div className="flex justify-end">
-							<Button
-								size="sm"
-								variant="outline"
-								disabled={!mayAsk}
-								onClick={() =>
-									void host.channel(channel.id, { op: "stop", chat: id, author: user }).catch(
-										(error: Error) => toast.error("Could not stop the agent", { description: error.message }),
-									)}
-							>
-								Stop
-							</Button>
+							<StopAgent channel={channel.id} chat={id} user={user} mayAsk={mayAsk} />
 						</div>
 					)}
 					{/* Hidden rather than unmounted, so its draft and attachments wait out the edit. */}
@@ -777,6 +832,7 @@ export const Conversation = memo(function Conversation(
 							<MessageBox
 								channel={channel}
 								chat={id}
+								thread={thread}
 								chatMode={chat && (chat.mode ?? "ace")}
 								user={user}
 								current={model}
@@ -796,6 +852,7 @@ export const Conversation = memo(function Conversation(
 								accessory={usage}
 								members={members}
 								builds={transcript.builds}
+								neuve={neuve}
 								plan={planned}
 								canAttach={!edited}
 							/>

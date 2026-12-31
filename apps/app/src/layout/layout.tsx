@@ -55,6 +55,7 @@ import {
 	IconSplitView,
 	IconTasks,
 	IconTerminal,
+	IconThread,
 	IconX,
 } from "@ace/ui/icons";
 
@@ -105,17 +106,22 @@ type Item = {
 export type Asked =
 	| { type: "chat" }
 	| { type: "requests" }
+	| { type: "agent-thread"; chat: number }
 	| { type: "diff" }
 	| { type: "plan"; plan?: string }
-	| { type: "work"; chat?: number }
+	| { type: "work"; chat?: number; sought?: boolean }
 	| { type: "canvas"; panel: string };
 
-/** Renders a tab's content; `update` merges into the tab's persisted content. */
+/** Messages by others after `since` and up to `until`, in ms, which arrived out of the person's sight. */
+type Unread = { since: number; until: number };
+
+/** Renders a tab's content; `update` merges into the tab's persisted content, and `unread` is what the agent thread's tab was last opened to. */
 export type Render = (
 	data: Content,
 	uid: string,
 	active: boolean,
 	update: (patch: Partial<Content>) => void,
+	unread?: Unread,
 ) => ReactNode;
 
 type Props = {
@@ -143,7 +149,13 @@ type Props = {
 	 */
 	reviews?: ShownReviews;
 	/**
-	 * How many agents and messages the channel's work log holds; absent while the channel has no
+	 * The agent thread's chat, and when its newest message by someone else was sent, 0 until it is
+	 * read; absent while the channel has no agents, when Agent thread is not offered. The first agent opens
+	 * its tab behind the chat, once.
+	 */
+	thread?: { chat: number; at: number };
+	/**
+	 * How many agents and failed runs the channel's work log holds; absent while the channel has no
 	 * build, when Work log is not offered. The first agent opens a Work log tab behind the chat, once.
 	 */
 	work?: number;
@@ -162,7 +174,7 @@ type Props = {
 const MIN = 350;
 const CHAT_MIN = 450;
 // The old app also offered Browse and Browser Preview; they return when their backends do.
-const CHOICES: Choice[] = ["chat", "plan", "work", "requests", "diff", "terminal", "review"];
+const CHOICES: Choice[] = ["chat", "plan", "agent-thread", "work", "requests", "diff", "terminal", "review"];
 const ICONS: Record<Kind, Icon> = {
 	blank: IconSplitView,
 	chat: IconMessage,
@@ -171,6 +183,7 @@ const ICONS: Record<Kind, Icon> = {
 	terminal: IconTerminal,
 	live: IconMonitor,
 	review: IconListTree,
+	"agent-thread": IconThread,
 	work: IconFork,
 	canvas: IconCanvas,
 	requests: IconLock,
@@ -183,6 +196,7 @@ const TITLES: Record<Kind, string> = {
 	terminal: "Terminal",
 	live: "Live",
 	review: "Review",
+	"agent-thread": "Agent thread",
 	work: "Work log",
 	canvas: "Canvas",
 	requests: "Permission requests",
@@ -204,6 +218,8 @@ function layoutState(id: string) {
 		reviewed: atom(saved.reviews),
 		raised: atom(saved.raised),
 		seen: atom(saved.work),
+		heard: atom(saved.thread),
+		unread: atom<Unread | undefined>(undefined),
 		drawn: atom(saved.canvases),
 	};
 }
@@ -921,6 +937,7 @@ function useLayout(
 		plan,
 		reviews,
 		shells,
+		thread,
 		work,
 		requests,
 		canvases,
@@ -934,6 +951,8 @@ function useLayout(
 	const [reviewed, setReviewed] = useNow(saved.reviewed);
 	const [raised, setRaised] = useNow(saved.raised);
 	const [seen, setSeen] = useNow(saved.seen);
+	const [heard, setHeard] = useNow(saved.heard);
+	const [unread, setUnread] = useNow(saved.unread);
 	const [drawn, setDrawn] = useNow(saved.drawn);
 	const state = useSyncExternalStore(api.subscribe, api.get, api.get);
 	const status = useSyncExternalStore(host.subscribe, () => host.status);
@@ -951,9 +970,13 @@ function useLayout(
 		if (data?.type !== "canvas" || data.name) continue;
 		item.name = canvases?.find((value) => value.id === data.panel)?.title ?? item.name;
 	}
-	const shown = view.panes.some((pane) => pane.active && meta[pane.active]?.type === "work");
-	if (!shown && work !== undefined && work > (seen ?? 0)) {
-		for (const item of items.values()) if (item.kind === "work") item.fresh = true;
+	const inFront = (kind: Kind) => view.panes.some((pane) => pane.active && meta[pane.active]?.type === kind);
+	const reading = inFront("agent-thread");
+	const shown = inFront("work");
+	for (const item of items.values()) {
+		item.fresh = item.kind === "agent-thread"
+			? !reading && (thread?.at ?? 0) > (heard ?? 0)
+			: item.kind === "work" && !shown && (work ?? 0) > (seen ?? 0);
 	}
 	const ghost = dnd.drag;
 	const drag = ghost
@@ -961,8 +984,8 @@ function useLayout(
 		: undefined;
 
 	useEffect(() => {
-		write(id, state, meta, diff, planned, seen, reviewed, raised, drawn);
-	}, [id, state, meta, diff, planned, seen, reviewed, raised, drawn]);
+		write(id, state, meta, diff, planned, seen, reviewed, raised, drawn, heard);
+	}, [id, state, meta, diff, planned, seen, reviewed, raised, drawn, heard]);
 
 	const snapshot = useEffectEvent((): WindowState => {
 		const active = new Set(view.panes.map((pane) => pane.active));
@@ -977,7 +1000,7 @@ function useLayout(
 			focused,
 		};
 	});
-	const persist = useEffectEvent(() => write(id, api.get(), meta, diff, planned, seen, reviewed, raised, drawn));
+	const persist = useEffectEvent(() => write(id, api.get(), meta, diff, planned, seen, reviewed, raised, drawn, heard));
 	const command = useEffectEvent((request: TabRename) => {
 		if (request.expires <= Date.now()) throw new Error("Tab rename expired");
 		if (request.channel !== id) throw new Error("This window is showing another channel");
@@ -1053,12 +1076,12 @@ function useLayout(
 		return uid;
 	}
 
-	/** The open tab of what has one: Plan and Diff for each chat, Work log and Permission requests for the channel, and each canvas. */
+	/** The open tab of what has one: Plan and Diff for each chat, Agent thread, Work log and Permission requests for the channel, and each canvas. */
 	function find(asked: Asked) {
 		return api.get().tabs.find((uid) => {
 			const value = meta[uid];
 			if (value?.type === "canvas") return asked.type === "canvas" && value.panel === asked.panel;
-			return value?.type === asked.type && (value.type === "work" || !("chat" in value) || value.chat === chat);
+			return value?.type === asked.type && (value.type === "work" || value.type === "agent-thread" || !("chat" in value) || value.chat === chat);
 		});
 	}
 
@@ -1088,11 +1111,29 @@ function useLayout(
 		showPlan();
 	}, [chat, plan, planned]);
 
-	// The work log's tab opens behind the chat once, when the channel's first agent starts; a
-	// closed one stays closed. Showing it marks everything in it seen.
+	// What the thread's dot counted as new is what its New line sits above, until the tab is next opened.
+	useEffect(() => {
+		if (reading) setUnread({ since: heard ?? 0, until: Date.now() });
+	}, [reading]);
+
+	// The agent thread's tab and the work log's open behind the chat once, in that order, when the
+	// channel's first agent starts; a closed one stays closed. Showing one marks everything in it seen.
+	useEffect(() => {
+		if (!thread) return;
+		if (reading) {
+			if (thread.at > (heard ?? -1)) setHeard(thread.at);
+			return;
+		}
+		if (heard !== undefined) return;
+		setHeard(0);
+		const asked = { type: "agent-thread" as const, chat: thread.chat };
+		if (!find(asked)) put(asked, place("behind"));
+	}, [api, thread?.chat, thread?.at, heard, reading, meta]);
+
 	useEffect(() => {
 		if (!work) return;
-		if (shown) {
+		// More seen than there is now would leave what comes next unmarked.
+		if (shown || (seen ?? 0) > work) {
 			if (seen !== work) setSeen(work);
 			return;
 		}
@@ -1311,11 +1352,18 @@ function useLayout(
 		soon(() => focus(uid, ring));
 	}
 
+	/** What a kind of tab there is one of asks for; nothing for a kind that opens a new tab each time. */
+	function lone(offer: Offer | { type: "blank" }): Exclude<Asked, { type: "chat" | "diff" | "plan" }> | undefined {
+		if (offer.type === "agent-thread") return thread && { type: offer.type, chat: thread.chat };
+		if (offer.type === "work" || offer.type === "requests") return { type: offer.type };
+		if (offer.type === "canvas") return { type: offer.type, panel: offer.panel };
+	}
+
 	function add(pane: Split.Pane, offer: Offer | { type: "blank" }, side?: "right" | "bottom") {
-		// There is one Chat tab per chat, one Work log and one Permission requests per channel, and one tab per canvas, so choosing one shows it.
 		if (offer.type === "chat") return activate(CHAT);
-		if (offer.type === "work" || offer.type === "requests") return ask({ type: offer.type });
-		if (offer.type === "canvas") return ask({ type: "canvas", panel: offer.panel });
+		const asked = lone(offer);
+		if (asked) return ask(asked);
+		if (offer.type === "canvas") return;
 		const uid = put(
 			content(offer.type, chat),
 			side ? { to: { pane: pane.uid, side }, fit } : { to: flat ? undefined : { pane: pane.uid } },
@@ -1344,11 +1392,7 @@ function useLayout(
 			close(uid);
 			return activate(CHAT);
 		}
-		const asked: Exclude<Asked, { type: "chat" | "diff" | "plan" }> | undefined = offer.type === "work" || offer.type === "requests"
-			? { type: offer.type }
-			: offer.type === "canvas"
-			? { type: "canvas", panel: offer.panel }
-			: undefined;
+		const asked = lone(offer);
 		if (asked && find(asked)) {
 			close(uid);
 			return ask(asked);
@@ -1388,6 +1432,7 @@ function useLayout(
 	}
 
 	return {
+		unread,
 		api,
 		meta,
 		view,
@@ -1444,6 +1489,7 @@ export function Layout(props: Props) {
 		update,
 		link,
 		leave,
+		unread,
 	} = useLayout(props);
 
 	function bar(pane: Split.Pane) {
@@ -1459,6 +1505,7 @@ export function Layout(props: Props) {
 			onSelect: (uid: string) => choose(uid, pane),
 			choices: [...CHOICES.filter((choice) =>
 				(choice !== "terminal" || props.terminals) && (choice !== "work" || props.work !== undefined)
+				&& (choice !== "agent-thread" || props.thread)
 				&& (choice !== "requests" || props.requests)
 				// A hosted service has no review desk, and may refuse to read a lane's changes.
 				&& (!hosted || (choice !== "review" && (choice !== "diff" || props.changed !== undefined)))
@@ -1498,7 +1545,7 @@ export function Layout(props: Props) {
 							meta={meta}
 							focused={view.focus === pane.uid}
 							header={top(pane)}
-							render={props.render}
+							render={(data, uid, active, update) => props.render(data, uid, active, update, unread)}
 							onFocus={() => {
 								if (!flat) api.focus({ pane: pane.uid });
 							}}

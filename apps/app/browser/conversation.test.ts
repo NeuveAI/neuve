@@ -3,6 +3,8 @@
 // all three, and tests without a browser have none of them.
 import { expect, test } from "bun:test";
 
+import { GatewayClient } from "@ace/host/gateway-client";
+
 import type { Seed, SeedItem } from "../../../packages/channel/src/seed";
 import { drawAlone } from "./composers";
 import type { Page } from "./page";
@@ -135,6 +137,66 @@ const helped: Seed = {
 			];
 		}),
 	}],
+};
+
+/** What a plan's five agents work on. */
+const PARTS = ["queue", "worker", "timer", "export", "use-chat-keys-and-edges.ts"];
+/** The chat that planned, its agents' own, each with more turns than a chat loads when it opens, and the thread they talk in. */
+const team: Seed = {
+	format: "ace-seed",
+	version: 1,
+	name: "team",
+	chats: ["main", ...PARTS, "thread"].map((part) => ({
+		model: { provider: "faux", modelId: "coder" },
+		items: Array.from({ length: { main: 1, thread: 0 }[part] ?? 14 }).flatMap((_, turn): SeedItem[] => {
+			const at = AT + turn * 5 * MINUTE;
+			return [
+				{ author: "owner", text: `Go on with ${part} ${turn}`, at: new Date(at).toISOString(), invoke: true },
+				say(at + 1000, [{ type: "toolCall", id: `${part}-${turn}`, name: "bash", arguments: { command: "bun test" } }]),
+				ran(at + 95_000, `${part}-${turn}`, "ok\n"),
+				say(at + 100_000, [{ type: "text", text: `The ${part} is done with ${turn}. ${"It waits until the one before it has ended. ".repeat(6)}` }]),
+			];
+		}),
+	})),
+};
+
+/**
+ * Opens `team` as a plan's build, whose export agent waits for an answer, whose queue agent failed once and whose last
+ * two talk in the thread, and gives each agent's chat by its part. The page keeps what it asks the channel for.
+ */
+const openTeam = async (page: Page, ace: string) => {
+	const [url, token] = ace.split("#token=");
+	const outside = new GatewayClient(`${url!.replace(/^http/, "ws")}ws`, token);
+	const id = await page.wait("the channel", async () => outside.channels.find((each) => each.name === "team")?.id);
+	const chats = (await outside.channel<{ chats: { id: number }[] }>(id, { op: "info" })).chats.map((chat) => chat.id);
+	outside.close();
+	const thread = chats.at(-1)!;
+	const said = Array.from({ length: 8 }, (_, turn) => ({ kind: "message", chat: thread, entry: turn + 1, at: AT + turn * MINUTE, author: `agent@${chats[5 - turn % 2]}`, to: `agent@${chats[4 + turn % 2]}`, text: `Ready for ${turn}`, invoked: false }));
+	const agents = PARTS.map((part, index) => ({ chat: chats[index + 1]!, role: "implementer", part, started: AT, state: part === "export" ? "waiting" : "done" }));
+	const builds = [{ id: "b", chat: chats[0], plan: { id: "p", hash: "h", title: "Retry", call: "main-0" }, approved: { by: "owner", at: AT }, state: { kind: "started" }, agents }];
+	const messages = [{ build: "b", from: chats[1], to: chats[0], at: Date.now(), text: "Failed after 3 attempts.", kind: "agent-failure", failure: { role: "implementer", turn: "t", at: AT, reason: "retry-budget-exhausted", attempts: 3 }, deliveries: [] }];
+	await page.tab.send("Page.addScriptToEvaluateOnNewDocument", { source: `(() => {
+		window.__asked = [];
+		const { send, dispatchEvent } = WebSocket.prototype;
+		WebSocket.prototype.send = function (data) {
+			const { op, chat } = JSON.parse(data).request ?? {};
+			if (op) window.__asked.push(op + " " + chat);
+			return send.call(this, data);
+		};
+		WebSocket.prototype.dispatchEvent = function (event) {
+			const { id, event: { kind, chat } = {} } = event.type === "message" ? JSON.parse(event.data) : {};
+			if (kind === "builds") return true;
+			const tell = (event) => dispatchEvent.call(this, new MessageEvent("message", { data: JSON.stringify({ id, event }) }));
+			if (kind === "live") tell({ kind: "builds", chat, builds: ${JSON.stringify(builds)}, messages: ${JSON.stringify(messages)}, agentThread: ${thread} });
+			if (kind === "live" && chat === ${thread}) ${JSON.stringify(said)}.forEach(tell);
+			return dispatchEvent.call(this, event);
+		};
+	})()` });
+	await page.tab.send("Page.reload");
+	await page.press("button", "Channel team");
+	await page.find("tab", "Work log New");
+	await page.rest();
+	return Object.fromEntries(PARTS.map((part, index) => [part, chats[index + 1]!]));
 };
 
 /** Unfolds the turn that ends in `End <code>` and gives what its head said. */
@@ -637,6 +699,146 @@ describeAce("Ace's chat", (use, ace) => {
 		expect(await told(page)).toEqual([]);
 	}));
 
+	test("the first plan's agents open a thread behind the chat, and what a person asks there is answered there alone", use(async (page) => {
+		await page.press("button", "Channel planned");
+		await page.wait("the chat", () => page.tab.evaluate<boolean>(`!!document.querySelector("${CHAT}")`));
+		await page.press("button", "Mode: Neuve");
+		await page.press("menuitemradio", "Plan");
+		ace().play([{ tool: "plan_write", id: "plan", args: { text: "# Stop the retries\n\nStop at the first answer.\n" } }]);
+		await send(page, "Plan it");
+		await page.find("button", "Approve and implement");
+		ace().play([{ text: "On it" }, { text: "Only the docs are left" }, { text: "" }]);
+		await page.press("button", "Approve and implement");
+		await page.find("tab", "Agent thread New");
+		await page.find("tab", "Work log New");
+		const shown = () => page.tab.evaluate<string>(`[...document.querySelectorAll("${CHAT}")].find((each) => !each.closest("[inert]")).textContent`);
+		expect(await shown()).toContain("Plan it");
+		await page.wait("the implementer to finish", async () => (await shown()).includes("done"));
+
+		await page.press("tab", "Agent thread New");
+		await page.wait("the brief under the New line", async () => /New.*Neuveto Implementer/.test(await shown()));
+		await page.press("textbox", "Message");
+		await page.type("@impl");
+		await page.wait("the implementer in the list", () => page.tab.evaluate<boolean>("!!document.querySelector('[role=option][aria-selected=true]')?.textContent.startsWith('Implementer')"));
+		await page.key("Enter");
+		await page.type("what is left?");
+		await page.key("Enter");
+		const answered = await page.wait("the answer", async () => (await shown()).match(/what is left\?.*Implementerto owner.*Only the docs are left/)?.[0]);
+		expect(answered.match(/what is left/g)).toHaveLength(1);
+		await page.press("tab", "planned");
+		await page.rest();
+		expect(await shown()).not.toMatch(/what is left|Only the docs/);
+
+		// An answer that came while the person was away is marked on the tab and by the New line alone.
+		const working = () => page.tab.evaluate<boolean>("!!document.querySelector('[aria-label=\"Channel planned\"] svg')");
+		await page.press("tab", "Agent thread");
+		ace().play([]);
+		await page.press("textbox", "Message");
+		await page.type("@impl");
+		await page.key("Enter");
+		await page.type("and after that?");
+		await page.key("Enter");
+		await page.press("button", "Channel blank");
+		await page.wait("the implementer to start", working);
+		ace().reply("The release notes");
+		ace().reply(null);
+		await page.wait("the implementer to finish", async () => !(await working()));
+		await page.press("button", "Channel planned");
+		await page.wait("the answer under the New line", async () => /New.*The release notes/.test(await shown()));
+		expect(await page.all("region", "While you were away")).toEqual([]);
+		await page.press("tab", "planned");
+
+		// A tab the person closed stays closed until they open it again.
+		await page.press("tab", "Agent thread");
+		await page.press("button", "Close Agent thread");
+		await page.tab.send("Page.reload");
+		await page.find("tab", "Work log New");
+		await page.rest();
+		expect(await page.all("tab", "Agent thread")).toEqual([]);
+		await page.press("tab", "planned");
+		await page.press("button", "New tab");
+		await page.press("menuitem", "Agent thread");
+		await page.wait("the thread", async () => (await shown()).includes("Only the docs are left"));
+		ace().play([]);
+		await forget(page);
+	}));
+
+	test("whom an agent's message is to reads whole beside a long name in the narrowest window", use(async (page) => {
+		await openTeam(page, ace().url);
+		await page.press("tab", "Agent thread New");
+		await page.text("Ready for 7");
+		for (const width of [1280, 320]) {
+			await page.size(2400, width);
+			await page.rest();
+			expect(await misplaced(page)).toEqual([]);
+			expect(await page.tab.evaluate<string[]>(`[...document.querySelectorAll("${CHAT} [data-message-lane]")].filter((lane) => lane.checkVisibility({ visibilityProperty: true })).flatMap((lane) => {
+				const to = [...lane.querySelectorAll("bdi")].find((each) => each.textContent.startsWith("to ")), words = document.createRange();
+				if (!to) return [lane.textContent + ": no one"];
+				words.selectNodeContents(to);
+				const { right, bottom } = words.getBoundingClientRect(), box = to.parentElement.getBoundingClientRect(), said = lane.querySelector("[data-message-id]").getBoundingClientRect();
+				return right > box.right + 1 || bottom > said.top + 1 ? [to.textContent] : [];
+			})`)).toEqual([]);
+		}
+		await page.size(800);
+		await forget(page);
+	}));
+
+	// A section above the reader grows from one line to many turns as it loads, and only a real page scrolls.
+	test("the Work log lands on an agent far down, loads what comes near, and moves nothing the person reads", use(async (page) => {
+		const of = await openTeam(page, ace().url);
+		const watched = () => page.tab.evaluate<string[]>("window.__asked").then((asked) => PARTS.filter((part) => asked.includes(`watch ${of[part]}`)));
+		// The chat asks for the agent that waits. The log is behind it and watches none.
+		expect(await watched()).toEqual(["export"]);
+		await page.press("button", "Open work log");
+		const name = (part: string) => `Implementer · ${part}`;
+		/** How far a section's heading is below the top of the log, and how tall the section is. */
+		const place = (part: string) => page.tab.evaluate<[number, number]>(`(() => {
+			const section = document.querySelector('section[aria-label="${name(part)}"]'), { height } = section.getBoundingClientRect();
+			return [section.firstElementChild.getBoundingClientRect().top - section.closest("[data-scroll-stack]").getBoundingClientRect().top, height];
+		})()`);
+		await page.wait("the export agent's work", async () => (await place("export"))[1] > 1000);
+		await page.rest();
+		expect(Math.abs((await place("export"))[0])).toBeLessThan(2);
+		expect(await page.tab.evaluate("document.activeElement.parentElement.ariaLabel")).toBe(name("export"));
+		// Those on the way there were not.
+		expect(await watched()).not.toContain("worker");
+
+		// Tab goes to a row on screen, at most bringing the rest of it in, and not to the section's first or last.
+		const top = () => page.tab.evaluate<number>("document.querySelector('[data-scroll-stack]').scrollTop");
+		const from = await top();
+		await tabTo(page, "[data-row]");
+		expect([await inRow(page), Math.abs((await top()) - from) < 200]).toEqual([true, true]);
+
+		const { x, y } = await page.tab.evaluate<{ x: number; y: number }>(`(() => { const { left, top, width, height } = document.querySelector("[data-scroll-stack]").getBoundingClientRect(); return { x: left + width / 2, y: top + height / 2 }; })()`);
+		/** Turns the wheel, waits for what loads, and gives how far off the row the person was reading then is. */
+		const read = async (by: number) => {
+			const from = await page.tab.evaluate<number>(`(() => {
+				const log = document.querySelector("[data-scroll-stack]"), box = log.getBoundingClientRect();
+				window.__row = [...log.querySelectorAll("[data-row]")].find((row) => row.getBoundingClientRect().top > box.top + ${by < 0 ? 60 : 400});
+				window.__at = log.scrollTop;
+				return window.__row.getBoundingClientRect().top;
+			})()`);
+			const text = await page.tab.evaluate<string>("window.__row.textContent");
+			await page.wheel(x, y, by);
+			await page.rest();
+			const now = await page.tab.evaluate<number | null>(`[...document.querySelectorAll("[data-scroll-stack] [data-row]")].find((row) => row.textContent === ${JSON.stringify(text)})?.getBoundingClientRect().top ?? null`);
+			return now === null ? "gone" : Math.round(now - from + by);
+		};
+		const tall = (await place("export"))[1];
+		const moved: (number | string)[] = [];
+		for (let turns = 0; turns < 40 && !(await watched()).includes("worker"); turns++) moved.push(await read(-300));
+		expect(await watched()).toContain("worker");
+		// The agent asked for has loaded back to its start.
+		expect(await page.tab.evaluate<string[]>(`window.__asked.filter((each) => each === "history ${of.export}")`)).toHaveLength(1);
+		for (let turns = 0; turns < 10; turns++) moved.push(await read(-300));
+		expect(moved.filter((off) => typeof off === "string" || Math.abs(off) > 1)).toEqual([]);
+		// As tall as it was in view, and the one before it, read to its start, as tall as that.
+		expect([(await place("export"))[1], (await place("timer"))[1]]).toEqual([tall, tall]);
+		// How a run ended is in its agent's own section, after its work.
+		await page.wait("how the queue agent's run ended", () => page.tab.evaluate<boolean>(`((section) => (section.scrollIntoView({ block: "end" }), section.textContent.includes("Failed after 3 attempts.")))(document.querySelector('section[aria-label="${name("queue")}"]'))`));
+		await forget(page);
+	}));
+
 	test("a step cut short says Stopped and one that never began Not run, as it happens and after a reload", use(async (page) => {
 		await page.size(4000);
 		await open(page, "ended", "End missing");
@@ -916,4 +1118,4 @@ describeAce("Ace's chat", (use, ace) => {
 		}
 		await forget(page);
 	}));
-}, [wrapped, ended, refused, helped, { ...wrapped, name: "blank", chats: [{ ...wrapped.chats[0]!, items: [], captions: undefined }] }]);
+}, [wrapped, ended, refused, helped, team, ...["blank", "planned"].map((name) => ({ ...wrapped, name, chats: [{ ...wrapped.chats[0]!, items: [], captions: undefined }] }))]);
