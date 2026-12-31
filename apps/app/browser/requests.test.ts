@@ -228,7 +228,7 @@ describeAce("Permission requests", (use, ace) => {
 		await fresh(page);
 		await page.find("tab", "short");
 		await page.rest();
-		ace().play([{ tool: "bash", args: { command: "git push origin twice" }, id: "twice" }, { text: "Done" }]);
+		ace().play([{ tool: "bash", args: { command: "git push origin twice" }, id: "twice" }, { text: "Not sent" }]);
 		await page.press("textbox", "Message");
 		await page.type("push");
 		await page.key("Enter");
@@ -239,7 +239,7 @@ describeAce("Permission requests", (use, ace) => {
 		await page.press("button", "New tab");
 		await page.press("menuitem", "Work log");
 		const log = "[role=tabpanel]:has([aria-label=Agents])";
-		await page.wait("the same chat in the Work log", () => page.tab.evaluate<boolean>(`document.querySelector("${log}").innerText.includes("push")`));
+		await page.wait("the same chat in the Work log", () => page.tab.evaluate<boolean>(`document.querySelector("${log}").innerText.includes("Not sent")`));
 		await requests(page);
 		await row(page, "git push origin twice");
 		await page.press("button", "Show in chat");

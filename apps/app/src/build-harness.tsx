@@ -378,7 +378,7 @@ const listing = (id: string) => ({ id, name: "exports", owner: USER }) as Listin
 
 function Log({ id, builds, failures }: { id: string; builds: Build[]; failures: WorkMessage[] }) {
 	useEffect(() => publish(id, { builds: { list: builds, failures } }), [id, builds, failures]);
-	return <WorkLog channel={listing(id)} channels={[]} user={USER} onShown={() => {}} active onOpen={() => {}} />;
+	return <WorkLog channel={listing(id)} channels={[]} user={USER} onShown={() => {}} main={1} active onOpen={() => {}} />;
 }
 
 /** An agent's own chat: the host's brief, its work, and what another agent said to it. */
@@ -551,6 +551,7 @@ function Tabs() {
 								chat={data.chat}
 								sought={data.sought}
 								onShown={() => update({ sought: undefined })}
+								main={1}
 								active={active}
 								onOpen={() => {}}
 							/>

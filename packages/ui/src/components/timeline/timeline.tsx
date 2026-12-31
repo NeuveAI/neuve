@@ -1279,6 +1279,8 @@ type TimelineProps =
 		summary?: string;
 		/** Whether what came since `unread` is summed up over the timeline until dismissed. Defaults to `true`. */
 		catchUp?: boolean;
+		/** Whether a line says each day. Defaults to `true`. */
+		days?: boolean;
 		/** Messages that mention the viewer, which are highlighted. */
 		mentioned?: ReadonlySet<string>;
 		/** Called when the user clicks a rendered message link, with its href as the message wrote it and that message. */
@@ -1338,6 +1340,7 @@ function useTimeline(
 		target,
 		unread,
 		catchUp = true,
+		days = true,
 		summary,
 		onLink,
 		openSender,
@@ -1377,7 +1380,10 @@ function useTimeline(
 	let point = useRef<{ x: number; y: number } | null>(null);
 	let suppress = useRef(false);
 	let pressed = useRef<Element | null>(null);
-	let timeline = useMemo(() => compile(events, working, unread), [events, working, unread]);
+	let timeline = useMemo(
+		() => compile(events, working, unread).filter((item) => days || item.kind !== "day"),
+		[events, working, unread, days],
+	);
 	let [caughtUp, setCaughtUp] = useLocalAtom(() => !catchUp);
 	let away = useMemo(
 		() => caughtUp ? undefined : missed(timeline, mentioned),

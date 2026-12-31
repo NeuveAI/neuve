@@ -478,6 +478,7 @@ export function Channel(
 							chat={data.chat}
 							sought={data.sought}
 							onShown={() => update({ sought: undefined })}
+							main={chat}
 							active={active}
 							onOpen={onOpen}
 						/>

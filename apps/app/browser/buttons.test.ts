@@ -350,7 +350,8 @@ describeAce("Ace's buttons", (use, ace) => {
 		await page.press("button", "Channel long");
 		await page.find("tab", "long");
 		await page.rest();
-		ace().play([{ text }]);
+		// The log shows Neuve's runs that took a step.
+		ace().play([{ tool: "bash", args: { command: "true" }, id: "look" }, { text }]);
 		await page.press("textbox", "Message");
 		await page.type("explain");
 		await page.key("Enter");

@@ -22,7 +22,7 @@ import { Announcements, finishedReply } from "./announcements";
 import { Approval } from "./approval";
 import { approvalView, withRequests } from "./approval-card";
 import { AGENT_ALIAS, isAgentAlias } from "./agent-mention";
-import { agentAuthor, agentAuthors, agentName, buildBranches, buildCards, mentionName, neuveMention, readOnly, withEnds } from "./build-card";
+import { agentAuthor, agentAuthors, agentName, buildBranches, buildCards, mentionName, neuveMention, ownWork, readOnly, withEnds } from "./build-card";
 import { retryRequests, useRequestChats } from "./channel-requests";
 import { Checks } from "./checks";
 import { Composer, TeamNotice } from "./composer";
@@ -92,6 +92,8 @@ type Props = {
 	 * answer only messages that mention them.
 	 */
 	beside?: "log" | "thread";
+	/** Whether only what its agent did is shown, for a chat shown in full elsewhere. */
+	work?: boolean;
 	/** Whether the chat is watched. One that no longer is stays as it was, and one never watched is waited for. */
 	watched?: boolean;
 };
@@ -127,6 +129,7 @@ export const Conversation = memo(function Conversation(
 		onOpen,
 		onWork,
 		beside,
+		work = false,
 		watched = true,
 	}: Props,
 ) {
@@ -203,15 +206,15 @@ export const Conversation = memo(function Conversation(
 	const connected = !offline && !stalled && !channel.stalled;
 	const mayAsk = channel.owner === user || transcript.shared !== false;
 	// The builds this chat planned: whether its plans started, their cards' pull requests, and what their agents wait on.
-	const started = useMemo(() => transcript.builds.filter((build) => build.chat === id), [transcript.builds, id]);
+	const started = useMemo(() => work ? [] : transcript.builds.filter((build) => build.chat === id), [work, transcript.builds, id]);
 	const plans = useMemo(
 		() =>
 			planCards(
-				transcript.plans,
+				work ? [] : transcript.plans,
 				(author) => author === user ? "you" : names[author] || unnamed(author),
 				{ builds: started, channel, user, shared: transcript.shared },
 			),
-		[transcript.plans, user, names, started, channel, transcript.shared],
+		[work, transcript.plans, user, names, started, channel, transcript.shared],
 	);
 	const planned = transcript.plans.length > 0;
 	const agents = useMemo(() => agentAuthors(transcript.builds), [transcript.builds]);
@@ -251,15 +254,22 @@ export const Conversation = memo(function Conversation(
 		() => transcript.approvals.flatMap((request) => request.state.kind === "open" ? [approvalView(request)] : []),
 		[transcript.approvals],
 	);
+	const told = useMemo(() => work ? ownWork(transcript.items) : transcript.items, [work, transcript.items]);
+	const count = useRef(0);
+	useEffect(() => {
+		// A page that holds none of its work shows nothing, so nothing would ask for the one before.
+		if (work && transcript.older && told.length === count.current) transcript.more();
+		count.current = told.length;
+	}, [transcript.before]);
 	const drawn = useMemo(
 		() =>
 			withRequests(
-				log ? withEnds(transcript.items, transcript.failures.filter((failure) => failure.from === id), !!transcript.older) : transcript.items,
+				log ? withEnds(told, transcript.failures.filter((failure) => failure.from === id), !!transcript.older) : told,
 				transcript.approvals,
 				(author, label) => author === user ? "you" : names[author] || label || unnamed(author),
 				transcript.older,
 			),
-		[log, id, transcript.items, transcript.failures, transcript.approvals, transcript.older, user, names],
+		[log, id, told, transcript.failures, transcript.approvals, transcript.older, user, names],
 	);
 	const sends = useMemo(() => commentSends(transcript.planComments), [transcript.planComments]);
 	const said = useMemo(
@@ -279,7 +289,7 @@ export const Conversation = memo(function Conversation(
 					channel.id,
 					transcript.busy,
 					{
-						text: transcript.draft,
+						text: work && !told.some((item) => item.kind === "reply" && item.turn === transcript.turn) ? "" : transcript.draft,
 						model: model?.modelId,
 						turn: transcript.turn,
 					},
@@ -308,6 +318,7 @@ export const Conversation = memo(function Conversation(
 			),
 		[
 			drawn,
+			told,
 			channel.id,
 			transcript.busy,
 			transcript.draft,
@@ -618,7 +629,7 @@ export const Conversation = memo(function Conversation(
 	return (
 		<>
 			<div
-				className={`relative min-h-0 flex-1 ${log ? placed ? LOG : failed ? "grid min-h-40" : "grid min-h-[100cqh]" : ""}`}
+				className={`relative min-h-0 flex-1 ${log ? placed ? LOG : failed ? "grid min-h-40" : "grid min-h-[100cqh]" : ""} ${work ? "pt-3" : ""}`}
 				onWheelCapture={target && (() => publish(channel.id, { target: null }))}
 			>
 				{transcript.live
@@ -639,6 +650,7 @@ export const Conversation = memo(function Conversation(
 											target={left ? undefined : target?.call}
 											summary={channel.summary}
 											catchUp={!thread}
+											days={!work}
 											mentioned={mentioned}
 											actions={actions}
 											onReact={(uid, emoji) => {

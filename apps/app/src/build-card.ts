@@ -287,13 +287,25 @@ export function buildBranches(builds: Build[], repo: string | undefined): [strin
 }
 
 /**
- * An agent's own chat with how each of its failed runs ended, in the agent's words, where the run
- * did. One that ended before the first item shown waits until `older` ones load.
+ * An agent's own chat with how each of its failed runs ended, in the channel's words, in place of
+ * the chat's own words for it. One that ended before the first item shown waits until `older` ones load.
  */
 export function withEnds(items: Item[], failures: WorkMessage[], older: boolean): Item[] {
 	return failures.reduce((list, { at, text }) => {
-		const next = list.findIndex((item) => item.at > at);
-		if (next === 0 && older) return list;
-		return list.toSpliced(next < 0 ? list.length : next, 0, { kind: "reply", key: `failed:${at}`, at, model: "", text, tools: [] });
+		const later = list.findIndex((item) => item.at > at);
+		if (later === 0 && older) return list;
+		const next = later < 0 ? list.length : later;
+		const row: Item = { kind: "reply", key: `failed:${at}`, at, model: "", text, tools: [] };
+		const told = list.slice(0, next).findLastIndex((item) => item.kind === "reply");
+		const run = list[told];
+		if (run?.kind !== "reply" || !run.error) return list.toSpliced(next, 0, row);
+		const { error: _, ...rest } = run;
+		return list.toSpliced(told, 1, ...(run.text || run.tools.length ? [rest] : []), row);
 	}, items);
+}
+
+/** The runs in which a chat's agent did something, without the messages that asked for them. */
+export function ownWork(items: Item[]): Item[] {
+	const worked = new Set(items.flatMap((item) => item.kind === "reply" && item.tools.length ? [item.turn] : []));
+	return items.filter((item) => item.kind === "reply" && worked.has(item.turn));
 }

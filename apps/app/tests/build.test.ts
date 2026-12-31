@@ -14,7 +14,7 @@ Object.assign(globalThis, {
 
 mock.module("../src/host", () => ({ host: { channel: async () => undefined }, onOpen: () => () => {} }));
 const { apply } = await import("../src/transcript");
-const { agentAuthor, agentAuthors, buildCards, mentionable, neuveMention, readOnly, withEnds } = await import("../src/build-card");
+const { agentAuthor, agentAuthors, buildCards, mentionable, neuveMention, ownWork, readOnly, withEnds } = await import("../src/build-card");
 const { buildCardHeight } = await import("../../../packages/ui/src/components/requests/build");
 const { toEvents } = await import("../src/timeline");
 const { withCards } = await import("../src/review-card");
@@ -164,6 +164,31 @@ test("the work log draws how a failed run ended where the run did", () => {
 	const drawn = (older: boolean) => withEnds(items, ends, older).map((item) => item.text || item.key);
 	expect(drawn(false)).toEqual(["Failed at 5.", "e10", "Failed at 20.", "e30", "Failed at 40."]);
 	expect(drawn(true)).toEqual(["e10", "Failed at 20.", "e30", "Failed at 40."]);
+});
+
+// Why: no one can write in an agent's own chat, so the chat's words for a failure, which ask for another message, must
+// not stand beside the channel's. A run the channel says nothing of keeps them, or its failure would show nowhere.
+test("one failed run is one row on the work log, and what the agent did before it stays", () => {
+	const ran = (at: number, patch: Partial<Item>) => ({ kind: "reply", key: `e${at}`, turn: at, at, model: "", text: "", tools: [], ...patch }) as Item;
+	const items = [ran(1, { error: "Stopped short." }), ran(4, { text: "Went on." }), ran(10, { error: "Try another message." }), ran(20, { text: "Half done.", error: "Try another message." }), ran(30, { text: "Done." })];
+	const drawn = withEnds(items, [5, 11, 21].map((at) => ({ ...failed(2, `Failed at ${at}.`), at })), false);
+	expect(drawn.map((item) => item.kind === "reply" && [item.text, item.error])).toEqual([
+		["", "Stopped short."],
+		["Went on.", undefined],
+		["Failed at 5.", undefined],
+		["Failed at 11.", undefined],
+		["Half done.", undefined],
+		["Failed at 21.", undefined],
+		["Done.", undefined],
+	]);
+});
+
+// Why: the Chat tab shows what people and Neuve said to each other. The work log would say it all again.
+test("Neuve's section on the work log holds the runs it worked in, and no message", () => {
+	const ran = (key: string, turn: number, tools: string[]) => ({ kind: "reply", key, turn, at: 0, model: "", text: key, tools: tools.map((call) => ({ call, name: "bash", args: {} })) }) as Item;
+	const asked = (entry: number) => ({ kind: "message", key: `asked ${entry}`, entry, at: 0, author: "me", text: "", invoked: true }) as Item;
+	const items = [asked(1), ran("Reading", 1, ["read"]), ran("It is ready", 1, []), asked(2), ran("Only an answer", 2, [])];
+	expect(ownWork(items).map((item) => item.key)).toEqual(["Reading", "It is ready"]);
 });
 
 // Why: a person follows the agents' talk by who said what to whom. The chat that planned must read as

@@ -8,7 +8,7 @@ import { recordTime } from "@ace/ui/time";
 import { useAgentAvatar } from "../agent-avatar";
 import { type ChatLineView, lineView, mainLines, otherLine } from "../build-card";
 import { Conversation, StopAgent } from "../conversation";
-import { useDetails } from "../details";
+import { useDetail, useDetails } from "../details";
 
 type Props = {
 	channel: Listing;
@@ -20,6 +20,8 @@ type Props = {
 	sought?: boolean;
 	/** Called once it has been. */
 	onShown: () => void;
+	/** The chat the Chat tab shows in full, of which only the work is shown here. */
+	main: number;
 	/** Whether the tab is in front. No chat is watched while it is not. */
 	active: boolean;
 	onOpen: (channel: Listing) => void;
@@ -30,14 +32,24 @@ const NOTHING = () => {};
 /** How far outside the view a section's chat is already watched, so that it has mostly loaded by the time it shows. */
 const NEAR = "300px 0px";
 
-/** An agent's line over its own work, which is watched while it is near the view. The line stays in view as the work scrolls by. */
+/** What a person does to move, or to use what is on show. */
+const ACTS = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
+
+/**
+ * An agent's line over its own work, which is watched while it is near the view. The line stays in
+ * view as the work scrolls by. The section asked for is held at its end, where the newest work and
+ * any request are, while it and the sections above it load, until the person does something. One
+ * whose step was asked for is left to its chat, which finds the step.
+ */
 function Section(
-	{ line, started, sought, onShown, active, mayAsk, channel, channels, user, onOpen }:
+	{ line, started, sought, onShown, main, active, mayAsk, channel, channels, user, onOpen }:
 		& Omit<Props, "chat">
 		& { line: ChatLineView; started?: number; mayAsk: boolean },
 ) {
 	const section = useRef<HTMLElement>(null);
 	const [near, setNear] = useLocalAtom(() => false);
+	const [held, setHeld] = useLocalAtom(() => false);
+	const step = useDetail(channel.id, "target")?.chat === line.chat;
 	useEffect(() => {
 		const observer = new IntersectionObserver((entries) => setNear(entries.at(-1)!.isIntersecting), {
 			root: section.current!.closest("[data-scroll-stack]"),
@@ -52,10 +64,26 @@ function Section(
 		const frame = requestAnimationFrame(() => {
 			section.current!.scrollIntoView();
 			section.current!.querySelector("header")!.focus({ preventScroll: true });
+			setHeld(!step);
 			onShown();
 		});
 		return () => cancelAnimationFrame(frame);
 	}, [sought, active]);
+	useEffect(() => {
+		if (!held || !active) return;
+		const log = section.current!.closest<HTMLElement>("[data-scroll-stack]")!;
+		const observer = new ResizeObserver(() =>
+			section.current!.scrollIntoView({ block: section.current!.offsetHeight > log.clientHeight ? "end" : "start" })
+		);
+		observer.observe(log);
+		observer.observe(log.firstElementChild!);
+		const release = () => setHeld(false);
+		for (const act of ACTS) log.addEventListener(act, release, { capture: true, passive: true });
+		return () => {
+			observer.disconnect();
+			for (const act of ACTS) log.removeEventListener(act, release, { capture: true });
+		};
+	}, [held, active]);
 	return (
 		<section ref={section} aria-label={line.name} className="flex flex-col rounded-lg border border-edge bg-card">
 			{/* In a narrow pane its second row holds what the agent is doing and its model. */}
@@ -78,6 +106,7 @@ function Section(
 				onDraftLoaded={NOTHING}
 				onOpen={onOpen}
 				beside="log"
+				work={line.chat === main}
 				watched={active && near}
 			/>
 		</section>

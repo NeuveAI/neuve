@@ -119,7 +119,7 @@ test("the Work log names a chat only once it knows whose it is", async () => {
 	const saved = { ...listing, id: "c2" } as never;
 	publish("c2", { info: { chats: [{ id: 1 }, { id: 2 }] } as never });
 	root = createRoot(document.body.appendChild(document.createElement("div")));
-	await act(async () => root!.render(<WorkLog channel={saved} channels={[]} user="me" chat={2} onShown={() => {}} active onOpen={() => {}} />));
+	await act(async () => root!.render(<WorkLog channel={saved} channels={[]} user="me" chat={2} onShown={() => {}} main={1} active onOpen={() => {}} />));
 	expect(named()).toEqual([]);
 	await act(async () => publish("c2", { builds: { list: [build], failures: [] } }));
 	expect(named()).toEqual(["Neuve", "Implementer"]);
@@ -134,7 +134,7 @@ test("a chat outside the plan has a section while it is asked for", async () => 
 	root = createRoot(document.body.appendChild(document.createElement("div")));
 	const show = async (chat: number) => {
 		let sought = true;
-		await act(async () => root!.render(<WorkLog channel={shown} channels={[]} user="me" chat={chat} sought onShown={() => (sought = false)} active onOpen={() => {}} />));
+		await act(async () => root!.render(<WorkLog channel={shown} channels={[]} user="me" chat={chat} sought onShown={() => (sought = false)} main={1} active onOpen={() => {}} />));
 		await act(async () => void await new Promise((done) => requestAnimationFrame(done)));
 		return [document.activeElement?.closest("section")?.getAttribute("aria-label"), document.querySelectorAll("[aria-label=Agents] section").length, sought];
 	};
