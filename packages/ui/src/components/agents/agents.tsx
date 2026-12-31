@@ -48,7 +48,7 @@ function AgentState({ state, plain }: { state: AgentLineView["state"]; plain?: b
 		);
 	}
 	return (
-		<span className="inline-flex shrink-0 items-center gap-1 text-xs font-medium">
+		<span className="ml-auto inline-flex shrink-0 items-center gap-1 text-xs font-medium">
 			<Icon className={cn("size-3.5", color)} aria-hidden />
 			<span className="inline-block first-letter:uppercase">{state}</span>
 		</span>
@@ -78,13 +78,13 @@ export function RoleAvatar(
  * comes first and truncates only before the line's model and effort, which always show in full. What
  * it is doing is only read out where the name leaves it under 4rem.
  */
-function AgentLabel({ agent, heading }: { agent: Pick<AgentLineView, "name" | "caption">; heading?: boolean }) {
+function AgentLabel({ agent, heading }: { agent: Pick<AgentLineView, "name" | "caption" | "state">; heading?: boolean }) {
 	if (heading) {
 		return (
 			<span className="flex min-w-0 grow items-baseline gap-x-2 @max-[35rem]:contents">
-				<h2 className="font-medium wrap-anywhere @max-[35rem]:grow @max-[35rem]:basis-0"><bdi>{agent.name}</bdi></h2>
+				<h2 className="font-medium wrap-anywhere @max-[35rem]:max-w-[calc(100%-1.75rem)] @max-[35rem]:grow @max-[35rem]:basis-0 @max-[35rem]:wrap-break-word"><bdi>{agent.name}</bdi></h2>
 				{agent.caption && (
-					<bdi className="min-w-0 grow basis-16 truncate text-muted-foreground @max-[35rem]:order-2 @max-[35rem]:basis-0 @max-[35rem]:pl-7">{agent.caption}</bdi>
+					<bdi className={cn("min-w-0 grow basis-16 truncate @max-[35rem]:order-2 @max-[35rem]:basis-0 @max-[35rem]:pl-7", agent.state === "failed" ? "text-destructive" : "text-muted-foreground")}>{agent.caption}</bdi>
 				)}
 			</span>
 		);

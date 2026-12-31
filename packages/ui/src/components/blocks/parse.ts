@@ -208,7 +208,9 @@ function fonts(): FontConfig {
 	return DEFAULT_FONTS;
 }
 
+/** The font of marked text. Bold replaces the weight `base` begins with, as a font has one. */
 function font(mark: Marks, base: string): string {
+	if (mark.bold) base = base.replace(/^\d+ /, "");
 	if (mark.bold && mark.italic) return `italic bold ${base}`;
 	if (mark.bold) return `bold ${base}`;
 	if (mark.italic) return `italic ${base}`;

@@ -177,9 +177,10 @@ const openTeam = async (page: Page, ace: string, asking?: string) => {
 	const slow = asking ? chats.slice(1, 4) : [];
 	const thread = chats.at(-1)!;
 	const said = Array.from({ length: 8 }, (_, turn) => ({ kind: "message", chat: thread, entry: turn + 1, at: AT + turn * MINUTE, author: `agent@${chats[5 - turn % 2]}`, to: `agent@${chats[4 + turn % 2]}`, text: `Ready for ${turn}`, invoked: false }));
-	const agents = PARTS.map((part, index) => ({ chat: chats[index + 1]!, role: "implementer", part, started: AT, state: part === "export" ? "waiting" : "done" }));
+	const failure = { role: "implementer", turn: "t", at: AT, reason: "retry-budget-exhausted", attempts: 3 };
+	const agents = PARTS.map((part, index) => ({ chat: chats[index + 1]!, role: "implementer", part, started: AT, ...(index ? { state: part === "export" ? "waiting" : "done" } : { state: "failed", failure }) }));
 	const builds = [{ id: "b", chat: chats[0], plan: { id: "p", hash: "h", title: "Retry", call: "main-0" }, approved: { by: "owner", at: AT }, state: { kind: "started" }, agents }];
-	const messages = [{ build: "b", from: chats[1], to: chats[0], at: Date.now(), text: "Failed after 3 attempts.", kind: "agent-failure", failure: { role: "implementer", turn: "t", at: AT, reason: "retry-budget-exhausted", attempts: 3 }, deliveries: [] }];
+	const messages = [{ build: "b", from: chats[1], to: chats[0], at: Date.now(), text: "Failed after 3 attempts.", kind: "agent-failure", failure, deliveries: [] }];
 	await page.tab.send("Page.addScriptToEvaluateOnNewDocument", { source: `(() => {
 		window.__asked = [];
 		const { send, dispatchEvent } = WebSocket.prototype;
@@ -895,6 +896,18 @@ describeAce("Ace's chat", (use, ace) => {
 		// How a run ended is one row in its agent's own section, after its work, with the reason that nothing else tells.
 		const queue = await page.wait("how the queue agent's run ended", async () => /Failed after 3 attempts\s+Rate limited until noon\.\s*$/.test(await says(name("queue"))) && says(name("queue")));
 		expect([queue.match(/Rate limited/g)?.length, /is done with 13/.test(queue), /Go on with/.test(queue)]).toEqual([1, true, false]);
+		// That it failed is red on its line too. A group with a failed step has its mark, and says so to a screen reader. What names a row stands out from what the agent wrote.
+		expect(await page.tab.evaluate(`(() => {
+			const section = document.querySelector('section[aria-label="${name("queue")}"]'), find = (selector, words) => [...section.querySelectorAll(selector)].findLast((each) => each.textContent.includes(words));
+			const group = find("button[aria-controls$=-tools]", "Checking how the queue ends"), weight = (each) => getComputedStyle(each).fontWeight;
+			const red = getComputedStyle(find("[data-row]", "Failed after 3 attempts").querySelector("svg")).color;
+			return {
+				line: getComputedStyle(find("header bdi", "Failed after 3 attempts")).color === red,
+				mark: [...group.querySelectorAll("svg")].filter((icon) => getComputedStyle(icon).color === red).length,
+				told: group.textContent.match(/1 step failed/g)?.length,
+				weights: [group, find(".content", "Failed after 3 attempts"), find(".content", "Rate limited"), find(".content", "is done with 13")].map(weight),
+			};
+		})()`)).toEqual({ line: true, mark: 1, told: 1, weights: ["500", "500", "400", "400"] });
 		// Messages alone fill the last agent's newest page, so the one before it loads without being asked for.
 		await page.wait("the last agent's work", async () => /is done with 13/.test(await says(name(PARTS[4]!))));
 		// Neuve's has its steps, and not what it or the person wrote, which the Chat tab shows.
@@ -927,6 +940,13 @@ describeAce("Ace's chat", (use, ace) => {
 				return !inner.querySelector("time") ? "no time: " + row.textContent : Math.abs(taken - given) < 1 ? "" : row.textContent.slice(0, 40) + ": " + given + " given, " + taken + " taken";
 			})`);
 			expect([rows.length > 8, rows.filter(Boolean)]).toEqual([true, []]);
+			// A name may take more lines, and no word of it breaks.
+			expect(await page.tab.evaluate(`[...document.querySelectorAll("${log} section h2 bdi")].filter((each) => {
+				const word = document.createRange();
+				word.setStart(each.firstChild, 0);
+				word.setEnd(each.firstChild, each.textContent.split(" ")[0].length);
+				return word.getClientRects().length > 1;
+			}).map((each) => each.textContent)`)).toEqual([]);
 			expect(await page.tab.evaluate(`document.querySelector('${section} [data-step] [aria-expanded=true]')?.textContent.includes("bun test")`)).toBe(true);
 		}
 		// From its first row on, where none is under the agent's line that stays at the top.

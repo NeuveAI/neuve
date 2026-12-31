@@ -72,21 +72,22 @@ function mark(data: ToolData): "Running" | "Failed" | undefined {
 
 /**
  * The height `text` adds below a row's name, or 0 when it fits beside it. The name keeps at least half
- * of the space the two share. `marked` is whether the row ends in a mark of its state.
+ * of the space the two share. `marks` is how many marks of its state the row ends in,
+ * and `whole` puts the text below wherever it would cut the name short.
  */
-function belowHeight(text: string, name: string, font: string, width: number, marked: boolean): number {
+function belowHeight(text: string, name: string, font: string, width: number, marks: number, whole = false): number {
 	if (!text) return 0;
-	let room = width - NAME_INDENT - NAME_END - (marked ? MARK : 0);
+	let room = width - NAME_INDENT - NAME_END - marks * MARK;
 	// A name this long fills its half of any row, so the rest of it needs no measuring.
 	let named = textWidth(name.slice(0, 200), font);
-	if (textWidth(text, SMALL_FONT) + ROW_GAP <= room - Math.min(named, room / 2)) return 0;
+	if (textWidth(text, SMALL_FONT) + ROW_GAP <= room - (whole ? named : Math.min(named, room / 2))) return 0;
 	let below = width - NAME_INDENT - ROW_PAD_X;
 	return layout(prepare(text, SMALL_FONT), below, SMALL_LINE_HEIGHT).height + ANSWER_PAD_END;
 }
 
 /** The height a step's record adds below its name. */
 function recordHeight(data: ToolData, width: number): number {
-	return belowHeight(record(data), titleFor(data), STEP_FONT, width, !!mark(data));
+	return belowHeight(record(data), titleFor(data), STEP_FONT, width, mark(data) ? 1 : 0);
 }
 
 /** What an open step shows of its output: its height, whether the rest of it is cut off, and its diff. */

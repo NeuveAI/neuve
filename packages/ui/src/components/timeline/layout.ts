@@ -19,10 +19,10 @@ import {
 	tool as toolBlock,
 	words,
 } from "../blocks";
-import { fonts, parseSegments, VERSION } from "../blocks/parse";
+import { type FontConfig, fonts, parseSegments, VERSION } from "../blocks/parse";
 import { belowHeight, detailsId, NAME_INDENT, ROW_PAD_X, rowHeight } from "../blocks/tool-layout";
 import { controlHeight, touchScreen } from "../../lib/control-height";
-import { EMOJI_SIZE, SMALL_CODE_FONT, SMALL_FONT, SMALL_LINE_HEIGHT, UI_FONT, UI_LINE_HEIGHT } from "../blocks/constants";
+import { EMOJI_SIZE, MEDIUM, SMALL_CODE_FONT, SMALL_FONT, SMALL_LINE_HEIGHT, UI_FONT, UI_LINE_HEIGHT } from "../blocks/constants";
 import { recordTime } from "../../lib/time";
 import { measureReactions } from "../reactions/measure";
 import { textHeight, textWidth } from "../requests/card";
@@ -285,6 +285,7 @@ type Request = {
 	sig: string;
 	mentions?: Mention[];
 	named?: string[];
+	fonts: FontConfig;
 	plan: boolean;
 	streaming: boolean;
 	slot?: string;
@@ -311,7 +312,7 @@ async function parse(req: Request): Promise<Block[]> {
 	let parts = await parseSegments(
 		req.raw,
 		req.mentions,
-		fonts(),
+		req.fonts,
 		req.streaming,
 		req.plan,
 		req.named,
@@ -320,7 +321,7 @@ async function parse(req: Request): Promise<Block[]> {
 	for (let part of parts) {
 		if (part.kind === "text") {
 			blocks.push(
-				textBlock(part.raw, req.mentions, req.streaming, part.blocks, req.plan, req.named),
+				textBlock(part.raw, req.mentions, req.streaming, part.blocks, req.plan, req.named, req.fonts),
 			);
 		} else if (part.kind === "diff") {
 			blocks.push(diffBlock(part.patch, req.streaming));
@@ -366,6 +367,7 @@ function start(req: Request): Promise<Block[]> {
 				req.sig,
 				req.streaming,
 				req.named,
+				req.fonts,
 			);
 			entry.blocks = fallback;
 			entry.promise = undefined;
@@ -396,7 +398,8 @@ function placeholder(
 	plan: boolean,
 	sig: string,
 	streaming: boolean,
-	named?: string[],
+	named: string[] | undefined,
+	font: FontConfig,
 ): Block[] {
 	let k = "placeholder\0" + parseKey(raw, sig, streaming);
 	let hit = cache.get(k);
@@ -405,7 +408,7 @@ function placeholder(
 		bump(cache, k, hit, CACHE_MAX);
 		return hit;
 	}
-	let blocks = [textBlock(raw, mentions, streaming, undefined, plan, named)];
+	let blocks = [textBlock(raw, mentions, streaming, undefined, plan, named, font)];
 	bump(cache, k, blocks, CACHE_MAX);
 	return blocks;
 }
@@ -421,8 +424,11 @@ function textBlocks(
 	jobs: Request[],
 	seen: Set<string>,
 	plan = false,
+	label = false,
 ): Block[] {
 	let named = chunk.mentions;
+	let font = label ? { ...fonts(), font: `${MEDIUM} ${fonts().font}` } : fonts();
+	if (label) sig += "\0label";
 	if (named) sig = `${sig}\0@${named.join(" ")}`;
 	let k = parseKey(chunk.raw, sig, streaming);
 	let old = prev.get(slot);
@@ -442,12 +448,12 @@ function textBlocks(
 	// Queue in-flight parses too: start() reuses their promise, and this render's tick must not
 	// depend on an earlier render whose effect may already have been cancelled.
 	if (!seen.has(k)) {
-		jobs.push({ key: k, raw: chunk.raw, sig, mentions, named, plan, streaming, slot });
+		jobs.push({ key: k, raw: chunk.raw, sig, mentions, named, fonts: font, plan, streaming, slot });
 		seen.add(k);
 	}
 
 	let keep = old;
-	let blocks = keep?.blocks || placeholder(chunk.raw, mentions, plan, sig, streaming, named);
+	let blocks = keep?.blocks || placeholder(chunk.raw, mentions, plan, sig, streaming, named, font);
 	sync(blocks, streaming);
 	next.set(slot, {
 		raw: chunk.raw,
@@ -539,6 +545,7 @@ function useBlockMap(
 			chunks: Chunk[],
 			id: string,
 			streaming = false,
+			label = false,
 		): Block[] => {
 			let out: Block[] = [];
 			for (let i = 0; i < chunks.length; i++) {
@@ -555,6 +562,7 @@ function useBlockMap(
 						jobs,
 						seen,
 						plan,
+						label && !i,
 					));
 				} else {
 					out.push(...toBlocks(chunk, expanded, expandedResults, streaming));
@@ -563,7 +571,7 @@ function useBlockMap(
 			return out;
 		};
 		let work = (w: WorkingItem) =>
-			map.set(w.id, w.type === "text" ? convert(w.chunks, w.id) : tools(w.tools, expanded, expandedResults));
+			map.set(w.id, w.type === "text" ? convert(w.chunks, w.id, false, !!w.note) : tools(w.tools, expanded, expandedResults));
 
 		for (let item of timeline) {
 			if (item.kind === "day" || item.kind === "new") continue;
@@ -795,7 +803,7 @@ function workHead(turn: AgentTurn): { recap?: Block; summary: Block } {
 	let label = [turn.summary, turn.answers].filter(Boolean).join(", ");
 	let head = turn.recap
 		? { recap: words(turn.recap, fonts()), summary: words(label, small) }
-		: { summary: words(label, { ...small, font: `500 ${UI_FONT}`, lineHeight: UI_LINE_HEIGHT }) };
+		: { summary: words(label, { ...small, font: `${MEDIUM} ${UI_FONT}`, lineHeight: UI_LINE_HEIGHT }) };
 	headCache.set(turn, head);
 	return head;
 }
@@ -814,13 +822,15 @@ function workHeadHeight(turn: AgentTurn, content: number): number {
 
 /** Whether a row of its own stands over the steps. One step says by itself what it did. */
 function isGroup(item: WorkingItem): item is Extract<WorkingItem, { type: "tools" }> {
-	return item.type === "tools" && !!item.summary && (item.tools.length > 1 || !!item.caption);
+	return item.type === "tools" && !!(item.summary || item.log?.failed) && (item.tools.length > 1 || !!item.caption);
 }
 
-/** Whether a step of the group is under way, and the height its counts add below its name. */
+/** The font of a group's name, whether a step of it is under way, and the height its counts add below its name. */
 function groupHead(item: Extract<WorkingItem, { type: "tools" }>, width: number) {
 	let running = item.tools.some(tool => !tool.unrun && (tool.status === "start" || tool.status === "pending"));
-	return { running, below: item.caption ? belowHeight(item.summary, item.caption, UI_FONT, width, running) : 0 };
+	let font = item.log ? `${MEDIUM} ${UI_FONT}` : UI_FONT;
+	let marks = (running ? 1 : 0) + (item.log?.failed ? 1 : 0);
+	return { font, running, below: item.caption ? belowHeight(item.summary, item.caption, font, width, marks, !!item.log) : 0 };
 }
 
 /**

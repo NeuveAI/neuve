@@ -2,6 +2,7 @@ import type { BuildCardView, CanvasCardView, Event, Note, PlanCardView, ReviewCa
 
 import {
 	captionTools,
+	countFailed,
 	createsFile,
 	editedPaths,
 	editsFile,
@@ -998,9 +999,10 @@ function toLog(items: TimelineItem[], working: boolean, log: Log): TimelineItem[
 				if (!step.note) caption = undefined;
 				return step;
 			}
-			let told = step.caption === caption;
+			let named = step.caption === caption ? undefined : step.caption;
 			caption = step.caption;
-			return told ? { ...step, caption: undefined } : step;
+			let summary = summarizeTools(step.tools, true) || (named ? "" : step.summary);
+			return { ...step, caption: named, summary, log: { failed: countFailed(step.tools) } };
 		});
 		let running = working && index === items.length - 1;
 		let rows = steps.map((step, at): TimelineItem => ({

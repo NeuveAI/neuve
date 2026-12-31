@@ -23,7 +23,7 @@ import { AGENT_STATE_ICONS, RoleAvatar } from "../agents/agents";
 
 import { AceAvatar } from "../ace-avatar/ace-avatar";
 import { type Mention, ToolProvider } from "../blocks";
-import { SMALL_FONT, SMALL_LINE_HEIGHT, UI_FONT } from "../blocks/constants";
+import { SMALL_FONT, SMALL_LINE_HEIGHT } from "../blocks/constants";
 import { ROW_GAP, ROW_PAD_X, rowHeight } from "../blocks/tool-layout";
 import {
 	MessageToolbar,
@@ -117,6 +117,7 @@ import {
 import { useChatKeys } from "./use-chat-keys";
 import {
 	IconChevronRightMicro,
+	IconCircleX,
 	IconCommit,
 	IconInfo,
 	IconPlay,
@@ -388,7 +389,8 @@ function AgentWorkingItemView(
 		: first?.name || "tool";
 	let Icon = iconFor(/^view(file)?$/i.test(icon) ? "read" : icon);
 	let panel = `${item.id}-tools`;
-	let { running, below } = groupHead(item, width);
+	let { font, running, below } = groupHead(item, width);
+	let failed = item.log?.failed;
 	return (
 		<div className={className} style={{ gap: STEP_GAP, animationDelay }}>
 			<button
@@ -397,13 +399,15 @@ function AgentWorkingItemView(
 				aria-expanded={open}
 				aria-controls={panel}
 				className="flex min-w-0 flex-col rounded-md text-left text-foreground transition-colors duration-150 hover:bg-muted"
-				style={{ blockSize: rowHeight() + below, paddingInline: ROW_PAD_X, font: UI_FONT }}
+				style={{ blockSize: rowHeight() + below, paddingInline: ROW_PAD_X, font }}
 			>
 				<span className="flex w-full items-center" style={{ blockSize: rowHeight(), gap: ROW_GAP }}>
 					<Icon className="size-3.5 shrink-0" />
 					<span className="min-w-0 truncate">{item.caption || item.summary}</span>
 					<span className="flex-1 whitespace-nowrap text-muted-foreground" style={{ font: SMALL_FONT }}>{!below && item.caption && item.summary}</span>
 					{running && <Spinner />}
+					{!!failed && <IconCircleX className="size-3.5 shrink-0 text-destructive" aria-hidden />}
+					{failed === 1 && <span className="sr-only">1 step failed</span>}
 					<Chevron open={open} />
 				</span>
 				{below > 0 && (

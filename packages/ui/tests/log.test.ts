@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
 
+import "./canvas";
+import { groupHead } from "../src/components/timeline/layout";
 import { compile, type Log } from "../src/lib/timeline";
 import type { Event } from "../src/types";
 
@@ -52,4 +54,26 @@ test("a caption whose calls have a note between them names the first of the two 
 	] as unknown as Event[];
 	expect(compile(split, true, undefined, "all").map((item) => item.kind === "step" && (item.step.type === "tools" ? item.step.caption ?? "no caption" : item.step.note ?? "words")))
 		.toEqual(["Landed the change", "landed", "no caption", "words", "Told the reviewer"]);
+});
+
+// Why: a mark at the row's end says that a step failed. Saying it in the row's words as well reads as two failures, while how many did, and what
+// else was done, is told nowhere else. The chat has no mark, so its words still say it.
+test("a log's row counts its failed steps for its mark, and says how many only where that is more than one", () => {
+	const ran = { ...step("one"), status: "success" };
+	const failed = (id: string) => ({ ...step(id), name: "read", arguments: { path: id }, caption: "Checking the queue", status: "error" });
+	const group = (log: Log | undefined, ...tools: unknown[]) =>
+		compile([says("a1", 60, tools), says("a2", 61, [text("It is ready.")])] as unknown as Event[], false, undefined, log)
+			.flatMap((item) => item.kind === "step" ? [item.step] : item.kind === "group" ? item.turn?.working ?? [] : [])
+			.flatMap((item) => item.type === "tools" ? [[item.summary, item.log?.failed]] : []);
+	expect(group("all", ran, failed("a"))).toEqual([["Ran 1 command", 1]]);
+	expect(group("all", ran, failed("a"), failed("b"))).toEqual([["Ran 1 command, 2 steps failed", 2]]);
+	expect(group("all", failed("a"))).toEqual([["", 1]]);
+	expect(group(undefined, ran, failed("a"))).toEqual([["Ran 1 command, 1 step failed", undefined]]);
+});
+
+// Why: the name says what a row's steps were for. The counts beside it go under it before they cut it short.
+test("the counts of a log's row stand beside its name only where the whole name fits", () => {
+	const group = { type: "tools", id: "g", uid: "g", caption: "Adding the export action to the batch overview", summary: "Edited 1 file, Ran 1 command", tools: [], log: { failed: 1 } } as Parameters<typeof groupHead>[0];
+	expect([groupHead(group, 440).below > 0, groupHead(group, 1200).below]).toEqual([true, 0]);
+	expect(groupHead({ ...group, log: undefined }, 440).below).toBe(0);
 });

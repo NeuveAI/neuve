@@ -30,6 +30,8 @@ type ToolGroup = {
 	/** The newest caption among the group's tools. */
 	caption?: string;
 	tools: ToolNode[];
+	/** Set on a row of a log, which marks that `failed` of its steps did, and whose summary leaves out that one did. */
+	log?: { failed: number };
 };
 
 /** Tools that modify existing files. */
@@ -173,18 +175,25 @@ function stepTitle(
 	return `${verb[tense]} ${args}`;
 }
 
-/** What the tools did, then what is under way, then how many failed and were stopped. A command that failed still ran. */
-function summarizeTools(tools: readonly ToolNode[]): string {
+/**
+ * What the tools did, then what is under way, then how many failed and were stopped. A command that failed still ran.
+ * Beside a mark of failure, `marked`, it says how many failed only where that is more than one.
+ */
+function summarizeTools(tools: readonly ToolNode[], marked = false): string {
 	let steps = ran(tools);
 	let running = steps.filter(tool => isLoading(tool.status));
-	let failed = steps.filter(tool => tool.status === "error");
+	let failed = countFailed(tools);
 	let done = steps.filter(tool => tool.status === "success" || (tool.status === "error" && kind(tool) === "run"));
 	return [
 		...phrases(done, ["Edited", "Explored", "Ran", "Used"]),
 		...phrases(running, ["Editing", "Exploring", "Running", "Using"]),
-		...(failed.length ? [`${plural(failed.length, "step")} failed`] : []),
+		...(failed > (marked ? 1 : 0) ? [`${plural(failed, "step")} failed`] : []),
 		...stopped(tools),
 	].join(", ");
+}
+
+function countFailed(tools: readonly ToolNode[]): number {
+	return ran(tools).filter(tool => tool.status === "error").length;
 }
 
 function phrases(tools: readonly ToolNode[], [edit, explore, run, use]: [string, string, string, string]): string[] {
@@ -331,6 +340,7 @@ function plural(count: number, one: string, many = one + "s"): string {
 export {
 	isStep,
 	captionTools,
+	countFailed,
 	createsFile,
 	editedPaths,
 	editsFile,
