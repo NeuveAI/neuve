@@ -3,7 +3,6 @@ import { type ReactNode, useEffect, useId, useMemo } from "react";
 
 import {
 	Button,
-	buttonVariants,
 	ChoiceCards,
 	CodeChip,
 	CopyField,
@@ -213,20 +212,13 @@ export function TeamSetup({ github, invite, inviting, onClose }: {
 								},
 							]}
 						/>
+						<p className="flex text-ui touch:-my-3 touch:*:py-3">
+							<Link href={`${DOCS}#on-celld`}>
+								Host myself <IconArrowUpRight className="inline size-3" aria-hidden />
+							</Link>
+						</p>
 						<Footer
-							back={
-								<>
-									<Button variant="outline" onClick={() => setStep("fork")}>Back</Button>
-									<a
-										href={`${DOCS}#on-celld`}
-										target="_blank"
-										rel="noopener noreferrer"
-										className={buttonVariants({ variant: "link" })}
-									>
-										Host myself <IconArrowUpRight aria-hidden data-icon="inline-end" />
-									</a>
-								</>
-							}
+							back={<Button variant="outline" onClick={() => setStep("fork")}>Back</Button>}
 							next={
 								<Button onClick={() => setStep(listed === "hosted" ? "setup" : "solo")}>
 									Continue
