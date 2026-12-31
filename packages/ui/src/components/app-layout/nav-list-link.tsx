@@ -17,6 +17,8 @@ type Props = Omit<ComponentPropsWithRef<typeof ToolbarLink>, "children"> & {
 	shortcut?: string;
 	/** Marks the link as the current page. */
 	active?: boolean;
+	/** A count on the link, and what it says to a screen reader. */
+	badge?: { count: number; says: string };
 };
 
 /** A single navigation link in the sidebar. Collapses text automatically when the parent Nav is minimized via CSS. */
@@ -29,6 +31,7 @@ function NavListLink(
 		ref,
 		children,
 		active,
+		badge,
 		...props
 	}: Props,
 ) {
@@ -45,6 +48,7 @@ function NavListLink(
 					<ToolbarLink
 						ref={ref}
 						data-hover={hover || undefined}
+						aria-description={badge?.says}
 						{...(active && { "data-status": "active", "aria-current": "page" })}
 						className={cn(
 							// layout
@@ -83,11 +87,21 @@ function NavListLink(
 							// A phone's tab bar fits every icon and the account button by naming only the current page.
 							"max-sm:@max-[28rem]/nav:sr-only max-sm:@max-[28rem]/nav:group-data-[status=active]:not-sr-only max-sm:@max-[28rem]/nav:group-data-[status=active]:pr-2",
 							// With larger text not even that name fits.
-							"max-sm:@max-[18.5rem]/nav:sr-only!",
+							"max-sm:@max-[18.5rem]/nav:sr-only! max-sm:touch:@max-[22rem]/nav:sr-only!",
+							badge && "max-sm:pr-4!",
 							"transition-opacity duration-200 ease-in-out",
 						)}
 					>
 						{children}
+					</span>
+				)}
+				{badge && (
+					<span
+						aria-hidden
+						data-badge
+						className="pointer-events-none absolute -top-0.5 -right-1 z-2 grid h-4 min-w-4 place-items-center rounded-full bg-person px-1 text-2xs leading-none font-semibold text-person-foreground tabular-nums ring-2 ring-sidebar group-data-[status=active]:ring-background max-sm:right-0"
+					>
+						{badge.count}
 					</span>
 				)}
 				{shortcut && (

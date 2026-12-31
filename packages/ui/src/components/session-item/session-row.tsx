@@ -27,23 +27,37 @@ function halt(data: SidebarRow): [word: string, reason: string] | undefined {
 	if (data.stopped) return ["Stopped", "Stopped: its cloud workspace isn't running"];
 }
 
-/**
- * Everything a row says of its channel. States that can hold at once each have a part of their own, so none
- * hides another, and `reasons` starts with what to act on first. The open channel leaves out what only asks
- * the person to open it.
- */
-function read(data: SidebarRow, selected: boolean) {
+type Asks = Pick<SidebarRow, "waiting" | "failed" | "plans">;
+
+/** What a channel needs a person for, first what to act on first. The open channel leaves out what only asks the person to open it. */
+function asks(data: Asks, selected: boolean): string[] {
 	const units = data.plans?.humanRequired ?? 0;
-	const mentions = selected ? 0 : data.mentionCount;
-	const working = data.connection === "connected" && data.agent !== "idle";
-	const unread = data.unreadCount > 0;
-	const halted = halt(data);
-	const reasons = [
+	return [
 		...(data.waiting && !selected ? ["Waiting on you"] : []),
 		...(data.failed && !selected ? ["A run you started failed"] : []),
 		...(units ? [needPerson(units)] : []),
 		...(data.plans?.ready ? ["Pull request ready to merge"] : []),
 	];
+}
+
+/** How many of these channels need a person, by the lines their rows show. An archived channel is put away, so it never counts. */
+export function countNeedingPerson(rows: readonly (Asks & Pick<SidebarRow, "uid" | "lifecycle">)[], selected?: SidebarRow["uid"]): number {
+	return rows.filter((row) => row.lifecycle !== "archived" && asks(row, row.uid === selected).length > 0).length;
+}
+
+/** A count of channels that need a person, in words that hold for whatever each needs one for. */
+export const channelsNeedPerson = (count: number) => count === 1 ? "1 needs a person" : `${count} need a person`;
+
+/**
+ * Everything a row says of its channel. States that can hold at once each have a part of their own, so none
+ * hides another.
+ */
+function read(data: SidebarRow, selected: boolean) {
+	const mentions = selected ? 0 : data.mentionCount;
+	const working = data.connection === "connected" && data.agent !== "idle";
+	const unread = data.unreadCount > 0;
+	const halted = halt(data);
+	const reasons = asks(data, selected);
 	const states = [
 		...(halted ? [halted[1]] : []),
 		...reasons,

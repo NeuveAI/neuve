@@ -6,10 +6,10 @@ import { expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { dirname, join } from "node:path";
 
-import { GatewayClient } from "@ace/host/gateway-client";
 import { channelProject, type HostFrame, type Listing } from "@ace/host/protocol";
 
 import { twoComposers } from "./composers";
+import { connect } from "./ace";
 import type { Found, Page } from "./page";
 import { describeAce } from "./setup";
 
@@ -42,14 +42,6 @@ const tell = (page: Page, frames: HostFrame[]) =>
 			for (const frame of ${JSON.stringify(frames)}) this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(frame) }));
 		};
 	})()`);
-
-/** Ace's own client, connected to the host at the address a page opens. */
-const connect = async (url: string) => {
-	const { host, hash } = new URL(url);
-	const client = new GatewayClient(`ws://${host}/ws`, hash.slice("#token=".length));
-	await new Promise<void>((open) => (client.onOpen = open));
-	return client;
-};
 
 /** Loads Ace again as on this platform, whichever one the tests run on. */
 const loadOn = async (page: Page, platform: "MacIntel" | "Win32", url: string) => {
@@ -353,6 +345,61 @@ describeAce("Ace's layers", (use, ace) => {
 		await page.size(400);
 		await page.wheel(640, 200, 5_000);
 		await page.wait("the Dashboard's last channel", () => page.tab.evaluate<boolean>("[...document.querySelectorAll('main button')].at(-1).getBoundingClientRect().bottom <= innerHeight"));
+	}));
+
+	// A count by a rule of its own would send a person to look for a channel that no row marks.
+	test("the navigation and a folded group count the channels whose rows ask for a person", use(async (page) => {
+		const client = await connect(ace().url);
+		const channels = await client.request<Listing[]>({ op: "channels" }).finally(() => client.close());
+		const at = Date.now();
+		const made = (name: string, patch: Partial<Listing>): Listing => ({ ...channels[0]!, id: name, name, state: "running", active: at, created: at, ...patch });
+		const ran = { chat: 1, at, author: "owner", outcome: "failed" } as const;
+		const elsewhere = made("made-elsewhere", { project: "/made-up", root: "/made-up", ran });
+		const all = [
+			...channels.map((channel) => channel.name === "other" ? { ...channel, plans: { waiting: true } } : channel),
+			made("made-waiting", { ran: { ...ran, outcome: "question" }, plans: { humanRequired: 2 } }),
+			made("made-failed", { ran }),
+			made("made-units", { owner: "teammate", plans: { humanRequired: 1 } }),
+			made("made-ready", { plans: { ready: true } }),
+			made("made-unread", { busy: true, said: { at, author: "teammate" }, mentions: { owner: 1 } }),
+			made("made-archived", { state: "archived", plans: { waiting: true } }),
+			elsewhere,
+		];
+		const link = () => page.tab.evaluate<unknown>(`(() => {
+			const link = document.querySelector("nav a[href='#channels']");
+			return [link.querySelector("[data-badge]")?.textContent, link.getAttribute("aria-description")];
+		})()`);
+		/** How many rows of the group with this name ask for a person. */
+		const marked = (group: string) => page.tab.evaluate<number>(`[...document.querySelectorAll("aside section[data-group='${group}'] button[aria-label*='hannel ']")].filter((row) => row.ariaLabel.startsWith("Channel ") && row.children.length > 1).length`);
+		expect(await link()).toEqual([null, null]);
+		// The host lists its channels again as they open, so each of its lists is these.
+		await page.tab.evaluate(`(() => {
+			const { dispatchEvent } = WebSocket.prototype;
+			WebSocket.prototype.dispatchEvent = function (event) {
+				const frame = event.type === "message" ? JSON.parse(event.data) : {};
+				return dispatchEvent.call(this, frame.channels ? new MessageEvent("message", { data: JSON.stringify({ ...frame, channels: ${JSON.stringify(all)} }) }) : event);
+			};
+		})()`);
+		await tell(page, [{ channels: all }]);
+		await page.press("button", "Channel other");
+		await page.find("button", "Channel made-waiting");
+		// The open channel's own wait needs no one to find it.
+		await page.wait("the count beside the open channel", async () => JSON.stringify(await link()) === JSON.stringify(["5", "5 need a person"]));
+		expect([await marked("mine"), await marked("team:teammate")]).toEqual([3, 1]);
+		await page.press("button", "Collapse Channels");
+		await page.find("button", "Expand Channels, 3 need a person");
+		await page.rest();
+		await page.press("button", "Collapse teammate");
+		await page.find("button", "Expand teammate, 1 needs a person");
+		await page.rest();
+		await page.press("button", "Expand Channels, 3 need a person");
+		await page.find("button", "Collapse Channels");
+		await page.rest();
+		await page.press("button", "Expand teammate, 1 needs a person");
+		await page.press("link", "Dashboard");
+		await page.find("button", "New channel");
+		expect(await link()).toEqual(["6", "6 need a person"]);
+		await page.tab.evaluate("localStorage.removeItem('ace:collapsed-groups')");
 	}));
 
 	// A row that grew and shrank as work starts and ends would move the list under the pointer.
@@ -684,6 +731,31 @@ describeAce("Ace's layers", (use, ace) => {
 	}));
 
 	// On a Mac, Control+K is the shell's own key: it deletes to the end of the line.
+	// A phone has no key for the palette, and a palette that kept the keyboard would leave it on nothing.
+	test("the navigation's search button opens the command palette by mouse, key and finger, and takes the keyboard back", use(async (page) => {
+		const name = "Search channels, tabs, and actions";
+		const opened = async () => {
+			await page.focuses("combobox", "Command Palette");
+			await page.key("Escape");
+			await page.gone("dialog");
+			await page.focuses("button", name);
+		};
+		await page.press("button", name);
+		await opened();
+		await page.hold("Enter");
+		await opened();
+		await page.touch();
+		for (const width of [1280, 320]) {
+			await page.size(HEIGHT, width);
+			await page.rest();
+			const found = await page.find("button", name);
+			expect(inside(found) && found.x > 0 && found.x < width).toBe(true);
+			await page.tap(found);
+			await opened();
+		}
+		await forgetSidebar(page);
+	}));
+
 	test("a focused terminal gives up the system's key for the command palette, and keeps Control+K on a Mac", use(async (page) => {
 		for (const [platform, modifier] of [["Win32", CTRL], ["MacIntel", META]] as const) {
 			await loadOn(page, platform, ace().url);

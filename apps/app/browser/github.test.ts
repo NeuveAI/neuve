@@ -2,8 +2,10 @@
 // are settled by the browser's focus, layout and hit testing.
 import { expect, test } from "bun:test";
 
-import type { GithubItem } from "@ace/channel/protocol";
+import type { ChannelInfo, GithubItem } from "@ace/channel/protocol";
+import type { Listing } from "@ace/host/protocol";
 
+import { connect } from "./ace";
 import { FAILED, onGithub, pull, sent, tell } from "./github";
 import type { Page } from "./page";
 import { describeAce } from "./setup";
@@ -274,6 +276,83 @@ describeAce("Ace on GitHub", (use, ace) => {
 		await forget(page);
 	}));
 
+	/** The channel "short" as one whose lane pushed #407 and "other" as one started on issue #12. */
+	const working = {
+		short: { prefix: "made-up/short", plans: { drafts: [{ chat: 1, id: "pushed", title: "Already pushed" }] } },
+		other: {
+			items: [{ provider: "github", repo: "Made-Up/project", kind: "issue", number: 12, url: "https://github.com/Made-Up/project/issues/12" }],
+		},
+	} satisfies Record<string, Partial<Listing>>;
+	const issue = (number: number, title: string): GithubItem => ({ ...item(number, title), kind: "issues", url: `https://github.com/made-up/project/issues/${number}` });
+	const pushed = { ...item(407, "Match drive letters"), head: "made-up/short/fix" };
+	/** Each row as its text's lines and the names of its buttons. */
+	const listed = (page: Page, list: string) => page.tab.evaluate<string[][]>(`[...document.querySelectorAll("${list} > li")].map((row) => [...row.innerText.split("\\n").map((line) => line.replace(/\\s+/g, " ").trim()).filter(Boolean).slice(0, 2), ...[...row.querySelectorAll("button")].map((each) => each.ariaLabel)])`);
+
+	// Someone who starts a second channel on the same item has two agents pushing to one piece of work.
+	test("an issue or a pull request that a channel works on continues there, and another still opens in a channel", use(async (page) => {
+		await onGithub(page, { pull: null, items: [pushed, item(399, "CI"), issue(12, "Retries never stop"), issue(9, "CI")], channels: working });
+		const actions = (rows: string[][]) => rows.map((row) => [/ · in #\w+/.exec(row[1]!)?.[0], row.at(-1)]);
+		await page.press("link", "PRs");
+		await page.find("button", "Continue in #short");
+		expect(actions(await listed(page, "section ul"))).toEqual([[" · in #short", "Continue in #short"], [undefined, "Open in a channel"]]);
+		await page.press("button", "Continue in #short");
+		await page.wait("the channel that pushed it", () => page.tab.evaluate<boolean>("document.title === 'short · Neuve'"));
+		await page.press("link", "Issues");
+		await page.find("button", "Continue in #other");
+		expect(actions(await listed(page, "section ul"))).toEqual([[" · in #other", "Continue in #other"], [undefined, "Open in a channel"]]);
+		const before = await sent(page, "create");
+		await page.press("button", "Continue in #other");
+		await page.wait("the channel started on it", () => page.tab.evaluate<boolean>("document.title === 'other · Neuve'"));
+		expect(await sent(page, "create")).toBe(before);
+		await forget(page);
+	}));
+
+	// A channel opens on its first chat, so a plan another chat wrote would be out of sight.
+	test("plans that wait for approval stand first on the Dashboard, and Continue opens the chat that wrote one", use(async (page) => {
+		const client = await connect(ace().url);
+		const { id } = (await client.request<Listing[]>({ op: "channels" })).find(({ name }) => name === "planned")!;
+		const { chats } = await client.request<ChannelInfo>({ op: "channel", channel: id, request: { op: "info" } }).finally(() => client.close());
+		const planned = { plans: { drafts: [{ chat: chats[1]!.id, id: "plan", title: "Stop the retries" }] } };
+		await onGithub(page, { pull: null, items: [pushed, issue(9, "CI"), issue(12, "Retries never stop")], channels: { ...working, planned } });
+		await page.press("link", "Dashboard");
+		await page.find("button", "Continue in #short");
+		const list = "main section:has(button[aria-label='Refresh from GitHub']) ul";
+		expect(await listed(page, list)).toEqual([
+			["Stop the retries", "Plan · in #planned", "Continue in #planned"],
+			["Match drive letters", "#407 · Your pull request · in #short", "Continue in #short"],
+			["Retries never stop", "#12 · Assigned to you · in #other", "Continue in #other"],
+			["CI", "#9 · Assigned to you", "Open #9 in a channel"],
+		]);
+		await page.press("button", "Continue in #planned");
+		// The channel's second chat wrote the plan.
+		await page.text("Plan the retries");
+		await forget(page);
+	}));
+
+	// The bar names the page that is open: too long a name pushes the account button out of a narrow window.
+	test("with all its pages, the navigation fits the narrowest window beside the search and account buttons", use(async (page) => {
+		await onGithub(page, { pull: null, channels: { long: { plans: { ready: true } } } });
+		await page.find("link", "Channels");
+		await page.size(800, 320);
+		for (const name of ["Dashboard", "Issues", "PRs", "Channels"]) {
+			await page.press("link", name);
+			// Off the link, whose tooltip opens over the buttons beside it.
+			await page.moveTo(160, 20);
+			await page.gone("tooltip");
+			await page.rest();
+			expect([name, await page.tab.evaluate("(({ scrollWidth, clientWidth }) => scrollWidth - clientWidth)(document.querySelector('nav'))")]).toEqual([name, 0]);
+		}
+		// What names the search button must not cover the links beside it.
+		await page.press("button", "Search channels, tabs, and actions");
+		await page.focuses("combobox", "Command Palette");
+		await page.key("Escape");
+		await page.focuses("button", "Search channels, tabs, and actions");
+		await Bun.sleep(1000);
+		await page.press("link", "Issues");
+		await page.wait("the Issues page", () => page.tab.evaluate<boolean>("document.querySelector(\"nav a[aria-current='page']\")?.hash === '#issues'"));
+		await forget(page);
+	}));
+
 	// A control that waits, or goes once it is pressed, would leave the keyboard on the page.
 	test("the keyboard stays on what waits, and moves to the page's heading from what goes", use(async (page) => {
 		await onGithub(page, { pull: null, items: Array.from({ length: 101 }, (_, index) => item(407 - index, `Change ${index}`)) });
@@ -323,4 +402,7 @@ describeAce("Ace on GitHub", (use, ace) => {
 		await waits("Open in a channel");
 		await forget(page);
 	}));
-});
+}, [{
+	format: "ace-seed", version: 1, name: "planned",
+	chats: ["Start here", "Plan the retries"].map((text) => ({ items: [{ author: "owner", text, at: "2026-01-01T00:00:00Z" }] })),
+}]);

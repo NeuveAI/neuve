@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 
 import {
 	Button,
+	countNeedingPerson,
 	Layout,
 	Main,
 	SessionSidebar,
@@ -723,8 +724,9 @@ export function App() {
 		setProject(id);
 	}
 
-	function select(value: Pick<Listing, "id" | "host" | "project" | "root" | "repo">) {
-		setSelectedChat(undefined);
+	/** Opens a channel, at `chat` when one is given. */
+	function select(value: Pick<Listing, "id" | "host" | "project" | "root" | "repo">, chat?: number) {
+		setSelectedChat(chat === undefined ? undefined : { channel: value.id, chat });
 		leaveLink();
 		const id = channelProject(value);
 		setProject(id);
@@ -1091,6 +1093,7 @@ export function App() {
 						onPage={go}
 						onSettings={() => setSettings(true)}
 						channel={shown}
+						needy={countNeedingPerson(channels.map(rowOf), shown)}
 						onSignOut={hosted ? () => void leave() : undefined}
 					/>
 				}
@@ -1278,6 +1281,7 @@ export function App() {
 								onClearTarget={() => setGithubTarget(undefined)}
 								project={current}
 								localHost={hello.host}
+								channels={visible}
 								user={hello.user}
 								connected={connected}
 								onCreate={creatable

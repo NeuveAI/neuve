@@ -1,5 +1,6 @@
 import type { Changes, GithubItem, GithubPull } from "@ace/channel/protocol";
 import type { ReviewReceipt } from "@ace/host/extension-protocol";
+import type { Listing } from "@ace/host/protocol";
 import type { Page } from "./page";
 
 const HEAD = "a".repeat(40);
@@ -16,6 +17,8 @@ interface Github {
 	/** What the Issues and Pull requests pages list, and `reviews` Neuve's reviews of each. */
 	items?: GithubItem[];
 	reviews?: ReviewReceipt[];
+	/** What the host says of a channel beside what it knows, by the channel's name. */
+	channels?: Record<string, Partial<Listing>>;
 }
 
 /**
@@ -53,7 +56,7 @@ export const onGithub = async (page: Page, github: Github) => {
 		WebSocket.prototype.dispatchEvent = function (event) {
 			if (event.type !== "message") return dispatchEvent.call(this, event);
 			const frame = JSON.parse(event.data);
-			const listed = (value) => Array.isArray(value) ? value.map((each) => each?.owner && each.project ? { ...each, repo: "made-up/project" } : each) : value;
+			const listed = (value) => Array.isArray(value) ? value.map((each) => each?.owner && each.project ? { ...each, repo: "made-up/project", ...github.channels?.[each.name] } : each) : value;
 			if (window.__reads?.has(frame.id)) Object.assign(frame.value, { head: "${HEAD}", files: [${JSON.stringify(FILE)}] }, github.changes);
 			if (frame.channels) frame.channels = listed(frame.channels);
 			frame.value = listed(frame.value);
