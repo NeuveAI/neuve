@@ -650,6 +650,8 @@ describeAce("Ace's Diff tab", (use, ace) => {
 		write("src/logo.png", "\0");
 		write(LONG, "export {};\n");
 		write("src/many.ts", tall(1, 1387));
+		const PHONE = "src/pull-request-card.test.tsx";
+		write(PHONE, "export {};\n");
 		await openGap(page);
 		await page.press("button", "Hide file tree");
 		await page.touch();
@@ -706,7 +708,17 @@ describeAce("Ace's Diff tab", (use, ace) => {
 				return { covered, broken };
 			})()`)).toEqual({ covered: [], broken: [] });
 		}
-		for (const file of ["src/logo.png", "src/many.ts", LONG]) rmSync(join(ace().project, file));
+		await page.tab.evaluate(`void (document.documentElement.style.fontSize = "")`);
+		for (const width of [390, 430]) {
+			await page.size(800, width);
+			await page.rest();
+			expect({ width, ...await page.tab.evaluate<{ whole: boolean; word: boolean }>(`(() => {
+				const mark = [...document.querySelectorAll("[aria-label]")].find((element) => element.ariaLabel === "Viewed ${PHONE}");
+				const name = [...mark.closest("section").querySelectorAll("button span")].find((element) => element.textContent === ${JSON.stringify(PHONE.slice(4))});
+				return { whole: name.scrollWidth <= name.clientWidth, word: mark.nextElementSibling.checkVisibility() };
+			})()`) }).toEqual({ width, whole: true, word: false });
+		}
+		for (const file of ["src/logo.png", "src/many.ts", LONG, PHONE]) rmSync(join(ace().project, file));
 		// A window as narrow as a phone closes the sidebar for the next page too.
 		await page.tab.evaluate("localStorage.clear()");
 	}));

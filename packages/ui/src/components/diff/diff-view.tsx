@@ -338,7 +338,7 @@ function Header({
 					disabled={file.pending}
 					onChange={(event) => onView(file, event.target.checked)}
 				/>
-				<span className="@max-[20rem]:hidden">Viewed</span>
+				<span className="@max-[24rem]:hidden">Viewed</span>
 			</label>
 		</div>
 	);
