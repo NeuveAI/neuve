@@ -1,14 +1,17 @@
 import "./fixtures/memory-secrets";
-import {afterEach, expect, test} from "bun:test";
+import {afterEach, expect, spyOn, test} from "bun:test";
 import {mkdir, mkdtemp, readFile, rm} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {configure, bindConfiguredCatalog} from "../src/host-config";
 import {configureRuntime} from "../src/runtime-hooks";
 import {dispatchGateway} from "../src/gateway-extensions";
+import {create as createCompute} from "../src/compute";
+import * as client from "../src/client";
 import {parseHostFrame} from "../src/host-frame";
 import * as catalog from "../src/catalog";
 import {open as openLog} from "../src/log";
+import {saveCompute} from "../src/preferences";
 import type {HostRequest} from "../src/protocol";
 
 const item = {provider: "github", repo: "githubnext/ace", kind: "issue", number: 1, url: "https://github.com/githubnext/ace/issues/1"} as const;
@@ -51,13 +54,45 @@ for (const [branch, prefix] of [["neuve/release", "neuve/release-2"], ["neuve/re
 }
 
 for (const configured of [false, true]) {
-	test(`GitHub cloud create passes creation items without opening a local worker with provenance configured=${configured}`, async () => {
+	test(`GitHub cloud create saves creation items without opening a local worker with provenance configured=${configured}`, async () => {
 		const project = await setup(configured);
-		const record = {nativeCloud: true};
+		for (const args of [
+			["config", "user.name", "Fixture"],
+			["config", "user.email", "fixture@example.invalid"],
+			["remote", "add", "origin", `https://github.com/${item.repo}.git`],
+		]) {
+			expect(Bun.spawnSync(["git", "-C", project, ...args]).exitCode).toBe(0);
+		}
+		const url = "https://compute.example.invalid";
+		saveCompute({enabled: true, url});
+		const auth = spyOn(client, "hostedAuth").mockResolvedValue({});
+		const initialize = Object.assign(async (input: RequestInfo | URL, init?: RequestInit) => {
+			const request = new Request(input, init);
+			const target = new URL(request.url);
+			expect(target.origin).toBe(url);
+			expect(target.pathname).toMatch(/^\/workspaces\/[a-f0-9]{16}\/init$/);
+			expect(request.method).toBe("POST");
+			return Response.json({});
+		}, globalThis.fetch);
+		const fetch = spyOn(globalThis, "fetch").mockImplementation(initialize);
 		const calls: HostRequest[] = [];
-		const value = await dispatchGateway({user: "owner", local: true, peer: false}, {op: "create", project, cloud: true, items: [item]}, "cloud", async () => {throw new Error("cloud must not contact a local worker");}, async request => {calls.push(request); return record;});
-		expect(value).toBe(record);
-		expect(calls).toEqual([{op: "create", project, cloud: true, items: [item]}]);
+		try {
+			const value = await dispatchGateway({user: "owner", local: true, peer: false},
+				{op: "create", project, cloud: true, items: [item]}, "cloud",
+				async () => {throw new Error("cloud must not contact a local worker");},
+				async request => {
+					calls.push(request);
+					if (request.op !== "create" || !request.cloud) throw new Error("Expected a cloud create request");
+					return createCompute(request.project, request.model, request.name, request.items);
+				});
+			expect(calls).toEqual([{op: "create", project, cloud: true, items: [item]}]);
+			const [saved] = catalog.list();
+			expect(value).toMatchObject({id: saved?.id, compute: true, stopped: true});
+			expect(saved?.items).toEqual([item]);
+		} finally {
+			fetch.mockRestore();
+			auth.mockRestore();
+		}
 	});
 }
 
