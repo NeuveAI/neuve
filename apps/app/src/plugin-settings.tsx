@@ -58,7 +58,7 @@ export function Plugin({ plugin, disabled, request }: {
 	}
 
 	return (
-		<>
+		<div className="*:not-first:pt-0">
 			<Row
 				label={plugin.displayName}
 				description={plugin.description}
@@ -142,6 +142,6 @@ export function Plugin({ plugin, disabled, request }: {
 						request({ op: "plugin-key-remove", plugin: plugin.name, name: credential.name })}
 				/>
 			))}
-		</>
+		</div>
 	);
 }

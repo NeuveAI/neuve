@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 
-import { Button, CopyField, formatShortcut } from "@ace/ui";
+import { Button, CodeChip, CopyField, formatShortcut } from "@ace/ui";
 import { IconArrowDownToLine, IconBranch, IconFolderSearch } from "@ace/ui/icons";
 import { useLocalAtom } from "@ace/ui/local-atom";
 
@@ -81,7 +81,7 @@ export function InitGit({ path, name, empty, ignored, disabled, onInit }: {
 		? `Channels work in lanes, which are Git worktrees, and ${name} has no commit yet.`
 		: "Channels work in lanes, which are Git worktrees.";
 	return (
-		<div className="flex w-full flex-col items-center gap-3 rounded-lg border border-border/70 bg-muted/30 px-5 py-6 text-center">
+		<div className="flex w-full flex-col items-center gap-3 rounded-lg border border-edge bg-card px-5 py-6 text-center">
 			<IconBranch className="size-5 text-muted-foreground" aria-hidden />
 			<h2 className="text-sm font-medium">
 				{empty
@@ -93,9 +93,9 @@ export function InitGit({ path, name, empty, ignored, disabled, onInit }: {
 					<>
 						<p className="max-w-[30rem] text-pretty text-xs leading-5 text-muted-foreground">
 							{lanes} {name} already has a{" "}
-							<code>.gitignore</code>, so Neuve won't commit under its rules. {empty ? "Commit" : (
+							<CodeChip>.gitignore</CodeChip>, so Neuve won't commit under its rules. {empty ? "Commit" : (
 								<>
-									Run <code>git init</code> and commit
+									Run <CodeChip>git init</CodeChip> and commit
 								</>
 							)} its files yourself, such as in a terminal, then channels can start here.
 						</p>
@@ -109,10 +109,10 @@ export function InitGit({ path, name, empty, ignored, disabled, onInit }: {
 						<p className="max-w-[30rem] text-pretty text-xs leading-5 text-muted-foreground">
 							{lanes} Neuve will {empty ? "add" : (
 								<>
-									run <code>git init</code> in {name}, add
+									run <CodeChip>git init</CodeChip> in {name}, add
 								</>
-							)} a <code>.gitignore</code> that leaves out secrets such as{" "}
-							<code>.env</code>, dependencies, and build output, and commit the rest.
+							)} a <CodeChip>.gitignore</CodeChip> that leaves out secrets such as{" "}
+							<CodeChip>.env</CodeChip>, dependencies, and build output, and commit the rest.
 						</p>
 						<Button
 							disabled={disabled || busy}

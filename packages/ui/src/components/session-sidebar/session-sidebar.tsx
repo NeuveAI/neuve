@@ -320,7 +320,7 @@ export function ProjectPicker(
 				{children || (
 					<>
 						<RepoAvatar repo={selected} />
-						<span className="min-w-0 truncate text-xs/relaxed font-medium">{selected.name}</span>
+						<span className="min-w-0 truncate text-sm font-semibold">{selected.name}</span>
 						<IconChevronDown
 							strokeWidth={3.3}
 							className="ml-auto size-2.5 shrink-0 text-muted-foreground transition-transform duration-150 ease-in-out motion-reduce:transition-none group-data-open/button:rotate-180"
@@ -641,7 +641,7 @@ function Group({
 								ref={header}
 								data-group-header
 								className={cn(
-									"@container/header sticky top-0 z-20 ml-[5px] mr-[3px] flex min-h-7 touch:min-h-11.5 w-[calc(100%-8px)] items-center rounded-md border border-transparent bg-transparent pr-1 touch:pr-2.25 pl-[9px] text-xs font-medium text-muted-foreground shadow-none transition-[background-color,border-color,box-shadow] duration-150 data-[shadow=true]:border-edge data-[shadow=true]:bg-sidebar data-[shadow=true]:shadow-surface",
+									"@container/header sticky top-0 z-20 ml-[5px] mr-[3px] flex min-h-7 touch:min-h-11.5 w-[calc(100%-8px)] items-center rounded-md border border-transparent bg-transparent pr-1 touch:pr-2.25 pl-[9px] text-xs font-semibold text-muted-foreground shadow-none transition-[background-color,border-color,box-shadow] duration-150 data-[shadow=true]:border-edge data-[shadow=true]:bg-sidebar data-[shadow=true]:shadow-surface",
 									groupHeaderClassName,
 								)}
 							/>
@@ -824,7 +824,7 @@ function ArchivedHeader({ onBack }: { onBack: () => void }) {
 				/>
 				<span className="truncate">Back</span>
 			</button>
-			<div className="mx-[5px] flex h-7 w-[calc(100%-8px)] min-w-0 items-center rounded-md px-2 text-xs font-medium text-muted-foreground">
+			<div className="mx-[5px] flex h-7 w-[calc(100%-8px)] min-w-0 items-center rounded-md px-2 text-xs font-semibold text-muted-foreground">
 				<span className="min-w-0 truncate">Archived</span>
 			</div>
 		</div>
@@ -865,7 +865,7 @@ export function ProjectSidebar({
 			)}
 			{...props}
 		>
-			<header className="flex h-10.5 touch:h-13 shrink-0 items-center border-b border-border/60 pr-2 pl-3 dark:border-transparent">
+			<header className="flex h-10.5 touch:h-13 shrink-0 items-center pr-2 pl-3">
 				<div className="flex min-w-0 flex-1 translate-y-0.5 touch:translate-y-0 items-center">
 					<ProjectPicker
 						projectName={projectName}

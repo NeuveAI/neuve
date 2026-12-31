@@ -26,7 +26,7 @@ function ChoiceCards<T extends string>({ label, labelHidden, value, choices, dis
 	const name = useId();
 	return (
 		<fieldset className="flex min-w-0 flex-col gap-1.5">
-			<legend className={labelHidden ? "sr-only" : "mb-1 text-xs font-medium"}>{label}</legend>
+			<legend className={labelHidden ? "sr-only" : "mb-1 text-xs font-semibold text-muted-foreground"}>{label}</legend>
 			{choices.map((choice) => (
 				<div key={choice.value} className="flex flex-col gap-1.5">
 					<label className="flex cursor-pointer items-start gap-2 rounded-md border border-border bg-card px-2.5 py-1.5 outline-offset-2 outline-ring transition-colors not-has-disabled:hover:bg-muted has-checked:border-primary has-checked:bg-muted has-disabled:cursor-default has-focus-visible:outline-2 touch:min-h-touch touch:py-3 motion-reduce:transition-none">

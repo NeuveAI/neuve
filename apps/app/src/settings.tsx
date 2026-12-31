@@ -410,12 +410,12 @@ export function Settings(
 		>
 			<DialogContent
 				initialFocus={() => current.current}
-				className="grid h-[min(40rem,var(--dialog-max))] w-[min(56rem,calc(100vw-2rem))] max-w-none grid-rows-1 gap-0 overflow-hidden bg-background p-0 sm:max-w-none sm:grid-cols-[13rem_minmax(0,1fr)]"
+				className="grid h-[min(40rem,var(--dialog-max))] w-[min(56rem,calc(100vw-2rem))] max-w-none grid-rows-1 gap-0 overflow-hidden bg-background p-0 sm:max-w-none sm:grid-cols-[13rem_minmax(0,1fr)] sm:not-touch:*:[button]:top-4.5 sm:not-touch:*:[button]:right-4.5"
 			>
 				{/* Stacked, the list and the section scroll as one under the title; side by side, each scrolls on its own. */}
 				<div className="isolate min-w-0 scroll-pt-14 overflow-y-auto overscroll-contain sm:contents">
 					<div className="contents sm:flex sm:flex-col sm:gap-3 sm:overflow-y-auto sm:overscroll-contain sm:border-r sm:border-border sm:p-2 sm:pt-3">
-						<DialogTitle className="sticky top-0 z-10 bg-background px-4 pt-4 pb-3 text-base font-semibold sm:static sm:px-2 sm:pt-1 sm:pb-0">Settings</DialogTitle>
+						<DialogTitle className="sticky top-0 z-10 bg-background px-4 pt-4 pb-3 sm:static sm:px-2 sm:pt-1 sm:pb-0">Settings</DialogTitle>
 						<nav
 							aria-label="Settings sections"
 							// From the last control Tab comes round to the list, which may have scrolled away.
@@ -428,7 +428,7 @@ export function Settings(
 									className="contents sm:flex sm:shrink-0 sm:flex-col sm:gap-0.5"
 								>
 									{group.label && (
-										<h3 className="hidden px-2 pb-1 text-xs text-(--nv-ink-2) sm:block">
+										<h3 className="hidden px-2 pb-1 text-xs font-semibold text-(--nv-ink-2) sm:block">
 											{group.label}
 										</h3>
 									)}
@@ -458,8 +458,9 @@ export function Settings(
 						</nav>
 					</div>
 					<div className="min-w-0 sm:grid sm:min-h-0 sm:grid-rows-[auto_minmax(0,1fr)]">
-						<header className="py-4 pr-12 pl-6">
+						<header className="flex items-center justify-between gap-2 py-4 pr-6 pl-6 sm:pr-12 sm:touch:pr-13">
 							<h2 className="text-xl font-semibold">{labels[section]}</h2>
+							{section === "plugins" && <div className="-my-2 flex">{refresh("Refresh")}</div>}
 						</header>
 						<div className="@container -mt-1 px-6 pt-1 pb-6 sm:min-h-0 sm:overflow-y-auto sm:overscroll-contain">
 							{visited.has("general") && (
@@ -567,7 +568,7 @@ export function Settings(
 							{visited.has("plugins") && (
 								<div hidden={section !== "plugins"}>
 									<Page>
-										<Group action={refresh("Refresh")}>
+										<Group>
 											{result.settings?.plugins.map((plugin) => (
 												<Plugin
 													key={plugin.name}

@@ -300,7 +300,7 @@ describeAce("Ace's layers", (use, ace) => {
 		await list(needy);
 		await page.press("button", "Channel other");
 		const rows = (place: "aside" | "main") => page.tab.evaluate<Record<string, unknown>>(`Object.fromEntries([...document.querySelectorAll("${place} button:is([aria-label*='hannel made-'], [aria-current][aria-label$=other])")].map((row) => [row.ariaLabel, {
-			lines: [...row.children].slice(1).map(({ textContent }) => textContent),
+			lines: [...row.querySelectorAll("[data-row-need]")].map(({ textContent }) => textContent),
 			end: [...row.querySelector("[data-row-end]").childNodes].map(({ textContent }) => textContent),
 			says: row.getAttribute("aria-description"),
 		}]).sort())`);
@@ -353,12 +353,12 @@ describeAce("Ace's layers", (use, ace) => {
 		await page.key("Escape");
 		await page.press("link", "Dashboard");
 		await page.find("button", "New channel");
-		const theirs = { ...listed["Channel made-theirs"] as object, lines: ["1 unit needs a person", "Pull request ready to merge"] };
+		const theirs = { ...listed["Channel made-theirs"] as object, lines: ["1 unit needs a person", "Pull request ready to merge"], says: "1 unit needs a person. Pull request ready to merge. Owner: teammate." };
 		expect(await rows("main")).toEqual({ ...listed, "Channel made-theirs": theirs });
 		// There, what waits on somebody else is in the name's own colour.
 		expect(await page.tab.evaluate(`["made-both", "made-theirs"].map((name) => {
 			const row = document.querySelector("main [aria-label='Channel " + name + "']");
-			return [...row.children].slice(1).map((line) => getComputedStyle(line).color === getComputedStyle(row.querySelector("[data-row-line]")).color);
+			return [...row.querySelectorAll("[data-row-need]")].map((line) => getComputedStyle(line).color === getComputedStyle(row.querySelector("[data-row-line]")).color);
 		})`)).toEqual([[false, true, true], [true, true]]);
 		expect(await bold("main")).toEqual(news);
 		// A row there is as wide as the page, and its card would lie over what it repeats.
@@ -372,6 +372,38 @@ describeAce("Ace's layers", (use, ace) => {
 		await page.size(400);
 		await page.wheel(640, 200, 5_000);
 		await page.wait("the Dashboard's last channel", () => page.tab.evaluate<boolean>("[...document.querySelectorAll('main button')].at(-1).getBoundingClientRect().bottom <= innerHeight"));
+	}));
+
+	// Cut short, a line at the row's end would hide what the channel wants of a person, and a name whose channel it is.
+	test("on the Dashboard a row says whose channel it is, and what needs a person beside its name, or under it in full where that would crowd the name", use(async (page) => {
+		const client = await connect(ace().url);
+		const channels = await client.request<Listing[]>({ op: "channels" }).finally(() => client.close());
+		const at = Date.now();
+		const made = (name: string, patch: Partial<Listing>): Listing => ({ ...channels[0]!, id: name, name, summary: "What this channel is for, in more words than a phone has room for on one line", state: "running", active: at, created: at, mentions: { owner: 1 }, ...patch });
+		await tell(page, [{ people: { owner: "owner", jonas: "Jonas" } }, { channels: [
+			...channels,
+			made("made-waiting-for-an-answer", { owner: "jonas", plans: { waiting: true } }),
+			made("made-ready-to-be-merged", { plans: { ready: true } }),
+		] }]);
+		await page.press("link", "Dashboard");
+		await page.find("button", "Channel made-ready-to-be-merged");
+		const rows = () => page.tab.evaluate<unknown>(`[...document.querySelectorAll("main button[aria-label*='hannel made-']")].map((row) => {
+			const [name, need, count] = [row.querySelector("[data-row-line]").firstElementChild, row.querySelector("[data-row-need]"), row.querySelector("[data-row-end]")];
+			const [box, first, asks, last] = [row, name, need, count].map((each) => each.getBoundingClientRect());
+			return [need.textContent, {
+				owner: name.nextElementSibling?.textContent,
+				said: /Owner: Jonas\\./.test(row.ariaDescription),
+				place: asks.left >= first.right ? "beside" : "under",
+				whole: need.scrollWidth <= need.clientWidth && asks.right < last.left && last.right <= box.right && first.width >= 64,
+			}];
+		}).sort()`);
+		const jonas = { owner: "Jonas", said: true, whole: true }, own = { said: false, whole: true };
+		const expected = (ready: string) => [["Pull request ready to merge", { ...own, place: ready }], ["Waiting on you", { ...jonas, place: "beside" }]];
+		expect(await rows()).toEqual(expected("beside"));
+		await page.size(HEIGHT, 320);
+		await page.rest();
+		expect(await rows()).toEqual(expected("under"));
+		await forgetSidebar(page);
 	}));
 
 	// A count by a rule of its own would send a person to look for a channel that no row marks.
@@ -426,6 +458,23 @@ describeAce("Ace's layers", (use, ace) => {
 		await page.palette();
 		for (const said of ["made-ready Pull request ready to merge", "made-planned Plan ready", "made-units"]) await page.find("option", `project: ${said}`);
 		await page.key("Escape");
+		// A wide navigation has room for the name, the key and the count in one row, and none may cover another.
+		await page.press("button", "Channel other");
+		await page.tab.send("Input.dispatchKeyEvent", { type: "rawKeyDown", modifiers: CTRL, code: "KeyB", key: "b", windowsVirtualKeyCode: 66 });
+		await page.wait("a wide navigation", () => page.tab.evaluate<boolean>(`document.querySelector("[data-nav]").dataset.nav === "expanded"`));
+		await page.rest();
+		await page.hover("link", "Channels");
+		for (const count of ["5", "42"]) {
+			await page.tab.evaluate(`document.querySelector("nav a[href='#channels'] [data-badge]").firstChild.data = "${count}"`);
+			await page.rest();
+			const [row, ...parts] = await page.tab.evaluate<[number, number][]>(`(() => {
+				const link = document.querySelector("nav a[href='#channels']"), key = link.querySelector("kbd");
+				return [link, key.previousElementSibling.lastElementChild, key, link.querySelector("[data-badge]")].map((part) => part.getBoundingClientRect()).map(({ left, right }) => [left, right]);
+			})()`);
+			expect(parts.flat()).toEqual(parts.flat().toSorted((a, b) => a - b));
+			expect(parts.at(-1)![1]).toBeLessThanOrEqual(row![1]);
+		}
+		await page.tab.send("Input.dispatchKeyEvent", { type: "rawKeyDown", modifiers: CTRL, code: "KeyB", key: "b", windowsVirtualKeyCode: 66 });
 		await page.tab.evaluate("localStorage.removeItem('ace:collapsed-groups')");
 	}));
 
@@ -1684,6 +1733,28 @@ describeAce("Ace's layers", (use, ace) => {
 		await page.gone("button", "Close toast");
 		await page.press("textbox", "Message");
 		for (let letter = 0; letter < 2; letter++) await page.key("Backspace");
+		await forgetSidebar(page);
+	}));
+
+	// Stacked, the filled button would stand where the hand expects Cancel.
+	test("a dialog's two buttons share a line on the narrowest phone, the filled one last, also with larger text", use(async (page) => {
+		await page.press("button", "Channel other", "right");
+		await page.press("menuitem", "Rename channel");
+		await page.find("dialog", "Rename channel");
+		await page.size(HEIGHT, 320);
+		for (const text of ["16px", "20px"]) {
+			await page.tab.evaluate(`document.documentElement.style.fontSize = "${text}"`);
+			await page.rest();
+			const [cancel, rename] = await page.tab.evaluate<Record<"top" | "left" | "right", number>[]>(`["Cancel", "Rename"].map((name) => {
+				const { top, left, right } = [...document.querySelectorAll("[role=dialog] button")].find((button) => button.textContent === name).getBoundingClientRect();
+				return { top, left, right };
+			})`);
+			expect(rename!.top).toBe(cancel!.top);
+			expect(rename!.left).toBeGreaterThan(cancel!.right);
+			expect(rename!.right).toBeLessThanOrEqual(320);
+		}
+		await page.key("Escape");
+		await page.gone("dialog", "Rename channel");
 		await forgetSidebar(page);
 	}));
 

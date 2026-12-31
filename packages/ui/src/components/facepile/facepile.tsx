@@ -110,7 +110,7 @@ function Facepile({
 									</text>
 								)}
 							{avatar.away && (
-								<circle cx={center} cy={center} r={inner - 0.75} fill="none" strokeWidth={1.5} className="stroke-muted-foreground" />
+								<circle cx={center} cy={center} r={inner - 0.75} fill="none" strokeWidth={1.5} className="stroke-(--nv-muted)" />
 							)}
 						</g>
 					</svg>

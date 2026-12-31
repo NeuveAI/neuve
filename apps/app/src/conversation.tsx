@@ -575,7 +575,7 @@ export const Conversation = memo(function Conversation(
 									<CanvasOpenProvider value={openCanvas ?? null}>
 										<Timeline
 											ref={timeline}
-											className="h-full min-h-0 contain-paint scroll-fade scroll-pt-12 [--fade:3rem] focus-visible:mask-none focus-visible:-outline-offset-2"
+											className="h-full min-h-0 contain-paint scroll-pt-12 focus-visible:-outline-offset-2"
 											events={events}
 											working={transcript.busy || undefined}
 											currentUser={{ login: user, own: [user] }}

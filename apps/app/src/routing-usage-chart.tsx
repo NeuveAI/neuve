@@ -219,7 +219,7 @@ export function Chart({ bars, lines, series, measure, highlight }: {
 										);
 									})}
 								</div>
-							) : day.sum.records > 0 && <span className={`h-0.5 bg-muted-foreground ${width}`} />}
+							) : day.sum.records > 0 && <span className={`h-0.5 bg-(--nv-muted) ${width}`} />}
 						</div>
 					);
 				})}
