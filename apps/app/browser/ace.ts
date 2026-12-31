@@ -2,6 +2,7 @@ import { appendFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFile
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { GatewayClient } from "@ace/host/gateway-client";
 import type { Seed, SeedItem } from "../../../packages/channel/src/seed";
 
 /**
@@ -117,6 +118,14 @@ const seed = (name: string, items: SeedItem[]): Seed => ({
 	name,
 	chats: [{ model: { provider: "faux", modelId: "coder" }, items }],
 });
+
+/** Ace's own client, connected to the host at the address a page opens. */
+export const connect = async (url: string) => {
+	const { host, hash } = new URL(url);
+	const client = new GatewayClient(`ws://${host}/ws`, hash.slice("#token=".length));
+	await new Promise<void>((open) => (client.onOpen = open));
+	return client;
+};
 
 /** Models enough that their menu is taller than the window. */
 const MODELS = ["coder", ...Array.from({ length: 40 }, (_, index) => `model-${index + 1}`)];

@@ -28,6 +28,7 @@ import {
 	IconLaptop,
 	IconPlus,
 	IconRotate,
+	IconTasks,
 } from "@ace/ui/icons";
 import { recordTime } from "@ace/ui/time";
 import type { GitHubExternalRef } from "@ace/host/extension-protocol";
@@ -41,14 +42,14 @@ import { isPick, LAST_MODEL, modelRef, Notice, TeamNotice } from "./composer";
 import { key, listed } from "./listed-models";
 import { desktop, here } from "./desktop";
 import { githubPicture, hosted, NO_TEAM_MODEL, ownScope, unnamed } from "./hosted";
-import { itemRef, prompt, StateIcon } from "./github";
+import { prompt, StateIcon } from "./github";
 import { useGithub } from "./github-cache";
 import { host } from "./host";
 import { InitGit } from "./open-project";
 import type { AppProject } from "./projects";
 import { pulse, type Teammate } from "./pulse";
 import { automaticName, pickerChoice, routeLabel, storedChoice } from "./route-label";
-import { byBranch, pickBackUp, type Work } from "./work";
+import { channelOn, type Draft, draftPlans, itemRef, pickBackUp, type Work } from "./work";
 
 /**
  * A project's dashboard draft and history follow its identity, so setting up a GitHub project here
@@ -153,6 +154,40 @@ function ChannelLink({ channel, onChannel }: {
 	);
 }
 
+/** One thing to pick back up: what it is, where it stands, and the button that goes on with it. */
+function PickRow({ icon, title, meta, children }: { icon: ReactNode; title: ReactNode; meta: ReactNode; children: ReactNode }) {
+	return (
+		<li className="flex min-w-0 items-center gap-3 rounded-lg px-3 py-2.5 text-sm hover:bg-muted/40">
+			{icon}
+			<span className="min-w-0 flex-1">
+				{title}
+				<span className="mt-0.5 block truncate text-xs text-muted-foreground">{meta}</span>
+			</span>
+			{children}
+		</li>
+	);
+}
+
+function Continue({ channel, onClick }: { channel: Listing; onClick: () => void }) {
+	return <Button size="sm" variant="ghost" aria-label={`Continue in #${channel.name}`} onClick={onClick}>Continue</Button>;
+}
+
+/** A plan that waits for approval goes on in the chat that wrote it. */
+function PlanRow({ draft: { channel, chat, title }, onChannel }: {
+	draft: Draft;
+	onChannel: (channel: Listing, chat: number) => void;
+}) {
+	return (
+		<PickRow
+			icon={<IconTasks className="size-4 shrink-0 text-muted-foreground" aria-hidden />}
+			title={<span className="block truncate">{title || "Plan"}</span>}
+			meta={`Plan · in #${channel.name}`}
+		>
+			<Continue channel={channel} onClick={() => onChannel(channel, chat)} />
+		</PickRow>
+	);
+}
+
 /** The channel on an item opens it, whoever owns it; otherwise a new channel starts on it. */
 function WorkRow({ work, owner, busy, onChannel, onStart }: {
 	work: Work;
@@ -163,9 +198,9 @@ function WorkRow({ work, owner, busy, onChannel, onStart }: {
 }) {
 	const { item, channel } = work;
 	return (
-		<li className="flex min-w-0 items-center gap-3 rounded-lg px-3 py-2.5 text-sm hover:bg-muted/40">
-			<StateIcon item={item} />
-			<span className="min-w-0 flex-1">
+		<PickRow
+			icon={<StateIcon item={item} />}
+			title={
 				<a
 					href={item.url}
 					target="_blank"
@@ -174,22 +209,16 @@ function WorkRow({ work, owner, busy, onChannel, onStart }: {
 				>
 					{item.title}
 				</a>
-				<span className="mt-0.5 block truncate text-xs text-muted-foreground">
+			}
+			meta={
+				<>
 					#{item.number} · {work.reason}
 					{channel && ` · in #${channel.name}${owner ? ` · ${owner}` : ""}`}
-				</span>
-			</span>
+				</>
+			}
+		>
 			{channel
-				? (
-					<Button
-						size="sm"
-						variant="ghost"
-						aria-label={`Continue in #${channel.name}`}
-						onClick={() => onChannel(channel)}
-					>
-						Continue
-					</Button>
-				)
+				? <Continue channel={channel} onClick={() => onChannel(channel)} />
 				: onStart
 				? (
 					<Button
@@ -217,7 +246,7 @@ function WorkRow({ work, owner, busy, onChannel, onStart }: {
 						<span className="hidden sm:inline">Open on GitHub</span>
 					</a>
 				)}
-		</li>
+		</PickRow>
 	);
 }
 
@@ -317,7 +346,8 @@ export function Dashboard(
 		onRemove: (repo: SessionSidebarRepo) => void;
 		onOpen?: () => void;
 		onClone?: () => void;
-		onChannel: (channel: Listing) => void;
+		/** Opens a channel, at `chat` when one is given. */
+		onChannel: (channel: Listing, chat?: number) => void;
 		/** `pick` is the model the picker shows, on a hosted service, which starts the channel on it or refuses. */
 		onCreate: (text?: string, onCreated?: () => void, cloud?: boolean, items?: GitHubExternalRef[], pick?: string) => Promise<void>;
 		/** Absent where the person can't set up a model provider. */
@@ -356,8 +386,12 @@ export function Dashboard(
 	const authored = useGithub<GithubList>(list("prs", "author:@me"));
 	const assigned = useGithub<GithubList>(list("issues", "assignee:@me"));
 	const github = [authored, assigned];
-	const branches = byBranch(channels, user);
-	const work = pickBackUp(authored.value?.items || [], assigned.value?.items || [], branches);
+	const work = pickBackUp(authored.value?.items || [], assigned.value?.items || [], channelOn(channels, user));
+	const drafts = draftPlans(active, user, work);
+	const notice = github.find((query) => query.error)?.error
+		|| (github.some((query) => query.value === undefined)
+			? "Loading from GitHub…"
+			: !drafts.length && "None of your pull requests or assigned issues are open.");
 	const teammates = pulse(channels, presence, people, user, since, now);
 	const owner = (channel?: Listing) =>
 		channel && channel.owner !== user ? people[channel.owner] || unnamed(channel.owner) : undefined;
@@ -580,29 +614,26 @@ export function Dashboard(
 						</Button>
 					}
 				>
-					{work.length
-						? (
-							<ul className="flex flex-col gap-1">
-								{work.map((value) => (
-									<WorkRow
-										key={value.item.url}
-										work={value}
-										owner={owner(value.channel)}
-										busy={busy || !connected}
-										onChannel={onChannel}
-										onStart={creatable ? (item) => void open(item) : undefined}
-									/>
-								))}
-							</ul>
-						)
-						: (
-							<p className="text-sm text-muted-foreground" role="status">
-								{github.find((query) => query.error)?.error
-									|| (github.some((query) => query.value === undefined)
-										? "Loading from GitHub…"
-										: "None of your pull requests or assigned issues are open.")}
-							</p>
-						)}
+					{work.length + drafts.length > 0 && (
+						<ul className="flex flex-col gap-1">
+							{drafts.map((value) => (
+								<PlanRow key={`${value.channel.id}:${value.id}`} draft={value} onChannel={onChannel} />
+							))}
+							{work.map((value) => (
+								<WorkRow
+									key={value.item.url}
+									work={value}
+									owner={owner(value.channel)}
+									busy={busy || !connected}
+									onChannel={onChannel}
+									onStart={creatable ? (item) => void open(item) : undefined}
+								/>
+							))}
+						</ul>
+					)}
+					{!work.length && notice && (
+						<p className={`text-sm text-muted-foreground ${drafts.length ? "mt-3" : ""}`} role="status">{notice}</p>
+					)}
 				</Section>
 			)}
 			{teammates.length > 0 && (

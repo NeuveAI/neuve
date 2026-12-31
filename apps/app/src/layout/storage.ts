@@ -179,6 +179,14 @@ export function read(id: string): Layout {
 	return { state, meta: clean(state), diff: false, plans: {}, reviews: {}, raised: [], canvases: {} };
 }
 
+/** Brings the Chat tab to the front of a channel that isn't shown, for when it opens next. */
+export function frontChat(id: string) {
+	const { state, meta, diff, plans, work, reviews, raised, canvases } = read(id);
+	const api = Split.create(state);
+	api.select({ tab: CHAT });
+	write(id, api.get(), meta, diff, plans, work, reviews, raised, canvases);
+}
+
 export function write(
 	id: string,
 	state: Split.State,

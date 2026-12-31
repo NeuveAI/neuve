@@ -16,6 +16,7 @@ import { join } from "node:path";
 import { channelNameFromPrefix, type Metadata, type ModelRef, type Options, type PlanSummary, type RunEnd, type Said, validateName } from "@ace/channel";
 import { gitArgs } from "@ace/channel/git";
 import { Starter } from "@neuve/records-core/capture";
+import type { GitHubExternalRef } from "@neuve/records-schema";
 
 import { config } from "./config";
 import { config as host, inside, isolatedRecord, settleIsolates } from "./host-config";
@@ -58,6 +59,8 @@ export type Listing = {
 	/** Verified host checkouts, including older named lanes that need to return after cleanup. */
 	chatLanes?: Record<string, { path: string; branch: string; base: string }>;
 	created: number;
+	/** GitHub items supplied at creation, independent of later review associations. */
+	items?: GitHubExternalRef[];
 	/** When the transcript last grew; channels from older builds have none until they next do. */
 	active?: number;
 	/** Rebuildable live-run projection, not history; valid only while its source is connected. */
@@ -273,7 +276,7 @@ export function restored(name: string): string {
  */
 export function fork(source: Listing, model: ModelRef | undefined): Listing {
 	const base = `fork-of-${source.name}`.slice(0, 63).replace(/-+$/, "");
-	return { ...draft(source.project, model, unused(base, taken())), named: false };
+	return { ...draft(source.project, model, unused(base, taken())), named: false, items: source.items };
 }
 
 /** A new channel's record, not yet saved: a hosted channel saves it once the service has it. */
@@ -319,11 +322,11 @@ export function draft(project: string, model?: ModelRef, name?: string, hosted?:
 	return record;
 }
 
-export function create(project: string, model?: ModelRef, name?: string, creator?: string): Listing {
+export function create(project: string, model?: ModelRef, name?: string, creator?: string, items?: GitHubExternalRef[]): Listing {
 	// Settling can wait on a stopped container for longer than the names lock is waited for.
 	settleIsolates();
 	return exclusive(() => {
-		const record = draft(project, model, name);
+		const record = { ...draft(project, model, name), ...(items?.length ? { items } : {}) };
 		if (creator === undefined) return save(record);
 		if (!record.local || !record.isolated) throw new Error("Hosted channels require an isolated local workspace");
 		return save({ ...record, localOwner: user, owner: creator });

@@ -3,16 +3,9 @@ import type { Listing } from "@ace/host/protocol";
 
 import type { Attention } from "./attention";
 import { placement } from "./placement";
+import { awaiting } from "./work";
 
-/**
- * What a channel wants of this person, for the channel list, the Dashboard and the command palette alike:
- * an answer, to a run they started or to an agent of one of its plans, or a look at a run of theirs that failed.
- */
-export function wants({ plans }: Listing, attention: Attention | undefined): { waiting: boolean; failed: boolean } {
-	return { waiting: attention?.mark === "question" || !!plans?.waiting, failed: attention?.mark === "failed" };
-}
-
-/** A channel as its row shows it to `user` on `host`, with who is `online` in it. */
+/** A channel as the channel list, the Dashboard and the command palette show it to `user` on `host`, with who is `online` in it. */
 export function row(
 	channel: Listing,
 	user: string,
@@ -20,8 +13,9 @@ export function row(
 	online: SidebarRow["online"],
 	attention?: Attention,
 ): SidebarRow {
-	const { waiting, failed } = wants(channel, attention);
 	const { plans } = channel;
+	const waiting = attention?.mark === "question" || !!plans?.waiting;
+	const draft = awaiting(channel, user).length > 0;
 	const place = placement(channel);
 	// A host's channels are all its owner's, so this is also the host's owner-only check.
 	const own = channel.owner === user && channel.host === host;
@@ -52,12 +46,12 @@ export function row(
 		stopped: place.kind === "cloud" && place.stopped,
 		// A run waiting on a question is still busy, but the row should show it waiting on them.
 		agent: channel.state === "running" && channel.busy && !waiting ? "thinking" : "idle",
-		...(plans?.ready || plans?.humanRequired
-			? { plans: { ready: !!plans.ready, humanRequired: plans.humanRequired ?? 0 } }
+		...(plans?.ready || plans?.humanRequired || draft
+			? { plans: { ready: !!plans?.ready, humanRequired: plans?.humanRequired ?? 0, draft } }
 			: {}),
 		unreadCount: attention?.unread ? 1 : 0,
 		waiting,
-		failed,
+		failed: attention?.mark === "failed",
 		mentionCount: attention?.mentions || 0,
 		lastActivityAt: Math.floor((channel.active || channel.created) / 1000),
 		online,
