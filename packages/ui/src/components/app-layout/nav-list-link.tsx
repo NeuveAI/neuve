@@ -86,8 +86,8 @@ function NavListLink(
 						<span
 							className={cn(
 								"relative z-1 text-xs font-medium pr-2 sm:opacity-0 sm:@min-[5rem]/nav:opacity-100 sm:text-sm",
-								// A phone's tab bar fits every icon and the account button by naming only the current page.
-								"max-sm:@max-[28rem]/nav:sr-only max-sm:@max-[28rem]/nav:group-data-[status=active]:not-sr-only max-sm:@max-[28rem]/nav:group-data-[status=active]:pr-2",
+								// A phone's tab bar names only the current page.
+								"max-sm:group-not-data-[status=active]:sr-only",
 								badge && "max-sm:pr-4!",
 								"transition-opacity duration-200 ease-in-out",
 							)}

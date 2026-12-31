@@ -361,40 +361,71 @@ describeAce("Ace on GitHub", (use, ace) => {
 		await forget(page);
 	}));
 
-	// The bar names the page that is open, beside a finger's buttons only where there is room: a name cut short, or
-	// a bar wider than the window, would take the account button away.
-	test("in the narrowest window the navigation names the open page where it fits, beside the search and account buttons", use(async (page) => {
-		const go = async (label: string) => {
+	// The bar names the page that is open wherever that fits, and no other: names that give way to each other, are cut
+	// short or push the account button out of the window would leave a person without the page they are on.
+	test("at every phone width the navigation names the open page where it fits, beside the search and account buttons", use(async (page) => {
+		/** What is wrong with the bar across a phone's widths, and the narrowest where it names the page. */
+		const walk = async (label: string) => {
+			await page.size(800, 320);
 			await page.press("link", label);
 			await page.wait(`the ${label} page`, () => page.tab.evaluate<boolean>(`document.querySelector("nav a[aria-current=page]")?.hash === "#${label.toLowerCase()}"`));
 			// Off the link, whose tooltip opens over the buttons beside it.
 			await page.moveTo(160, 20);
 			await page.gone("tooltip");
 			await page.rest();
-			return page.tab.evaluate<string>(`(() => {
-				const nav = document.querySelector("nav"), link = nav.querySelector("a[aria-current=page]"), range = document.createRange();
-				range.selectNodeContents([...link.querySelectorAll("span")].findLast((each) => each.textContent.trim() && !each.matches("[data-badge]")));
-				const [box, name] = [link, range].map((each) => each.getBoundingClientRect());
-				if (nav.scrollWidth > nav.clientWidth) return "a bar wider than the window";
-				if (name.top >= box.top + link.clientTop + link.clientHeight) return "no name";
-				return name.width > 20 && name.left >= box.left && name.right <= box.right && name.bottom <= box.bottom ? "the name" : "a cut name";
-			})()`);
+			const wrong: string[] = [];
+			let from: number | undefined;
+			for (let width = 320; width < 640; width += 11) {
+				await page.size(800, width);
+				const seen = await page.wait(`a window ${width}px wide`, () => page.tab.evaluate<{ bar: string; room: boolean } | false>(`innerWidth === ${width} && (() => {
+					const nav = document.querySelector("nav"), links = [...nav.querySelectorAll("a")];
+					const over = () => nav.scrollWidth > nav.clientWidth || links.at(-1).getBoundingClientRect().right > links[0].closest("[role=toolbar]").getBoundingClientRect().right + 0.5;
+					const look = (link) => {
+						const text = [...link.querySelectorAll("span")].findLast((each) => each.textContent.trim() && !each.matches("[data-badge]")), range = document.createRange();
+						range.selectNodeContents(text);
+						const [box, name] = [link, range].map((each) => each.getBoundingClientRect());
+						if (getComputedStyle(text).position === "absolute" || name.top + 1 > box.top + link.clientTop + link.clientHeight) return "no name";
+						return name.left >= box.left && name.right <= box.right && name.bottom <= box.bottom ? "the name" : "a cut name";
+					};
+					const open = nav.querySelector("a[aria-current=page]"), others = links.filter((link) => link !== open && look(link) !== "no name");
+					const bar = over() ? "too wide" : look(open) + (others.length ? " among others" : "");
+					// There is room when the bar holds the whole link beside the others.
+					const line = open.querySelector("span"), style = line.getAttribute("style");
+					line.style.cssText = "flex-wrap: nowrap; flex-shrink: 0";
+					open.style.flexShrink = 0;
+					const room = !over();
+					style === null ? line.removeAttribute("style") : line.setAttribute("style", style);
+					open.style.flexShrink = "";
+					return { bar, room };
+				})()`));
+				if (seen.bar !== (seen.room ? "the name" : "no name")) wrong.push(`${width}: ${seen.bar}, ${seen.room ? "with" : "without"} room`);
+				if (seen.bar === "the name") from ??= width;
+			}
+			return { wrong, from };
 		};
-		await page.size(800, 320);
-		for (const label of ["Dashboard", "Channels"]) expect([label, await go(label)]).toEqual([label, "the name"]);
-		await page.touch();
-		for (const label of ["Dashboard", "Channels"]) expect(["finger", label, await go(label)]).toEqual(["finger", label, "the name"]);
-		await page.tab.send("Emulation.setTouchEmulationEnabled", { enabled: false });
+		const text = (size: string) => page.tab.evaluate(`document.documentElement.style.setProperty("--font-size", "${size}")`);
+		const all = async (labels: string[]) => {
+			const from: Record<string, (number | undefined)[]> = {};
+			for (const pointer of ["mouse", "finger"]) {
+				if (pointer === "finger") await page.touch();
+				for (const size of ["16px", "20px"]) {
+					await text(size);
+					const seen = [];
+					for (const label of labels) seen.push({ label, ...await walk(label) });
+					expect({ pointer, size, wrong: seen.flatMap(({ label, wrong }) => wrong.map((what) => `${label} ${what}`)) }).toEqual({ pointer, size, wrong: [] });
+					from[`${pointer} ${size}`] = seen.map((each) => each.from);
+				}
+			}
+			await page.tab.evaluate(`document.documentElement.style.removeProperty("--font-size")`);
+			await page.tab.send("Emulation.setTouchEmulationEnabled", { enabled: false });
+			await page.size(800, 320);
+			return from;
+		};
+		// Without Issues and Pull requests there is room in the narrowest window.
+		expect(await all(["Dashboard", "Channels"])).toEqual({ "mouse 16px": [320, 320], "mouse 20px": [320, 320], "finger 16px": [320, 320], "finger 20px": [320, 320] });
+		await page.size(800);
 		await onGithub(page, { pull: null, channels: { long: { plans: { ready: true } } } });
-		await page.find("link", "Channels");
-		const pages = ["Dashboard", "Issues", "PRs", "Channels"];
-		for (const label of pages) expect([label, await go(label)]).toEqual([label, "the name"]);
-		await page.touch();
-		for (const label of pages) expect(["finger", label, await go(label)]).toEqual(["finger", label, "no name"]);
-		await page.tab.evaluate("document.documentElement.style.setProperty('--font-size', '20px')");
-		for (const label of pages) expect(["finger, larger text", label, await go(label)]).toEqual(["finger, larger text", label, "no name"]);
-		await page.tab.evaluate("document.documentElement.style.removeProperty('--font-size')");
-		await page.tab.send("Emulation.setTouchEmulationEnabled", { enabled: false });
+		expect((await all(["Dashboard", "Issues", "PRs", "Channels"]))["mouse 16px"]).toEqual([320, 320, 320, 320]);
 		// What names the search button must not cover the links beside it.
 		await page.press("button", "Search channels, tabs, and actions");
 		await page.focuses("combobox", "Command Palette");
