@@ -67,7 +67,7 @@ export {
 	SessionDetailsView,
 } from "./components/session-details/session-details";
 export type { MoveTarget, SidebarRow } from "./components/session-item/session-item.types";
-export { SessionRow } from "./components/session-item/session-row";
+export { channelsNeedPerson, countNeedingPerson, needOf, SessionRow } from "./components/session-item/session-row";
 export { names, Presence } from "./components/presence/presence";
 export {
 	ProjectPicker,

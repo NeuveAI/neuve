@@ -10,7 +10,7 @@ export type CommandPaletteCommandItem = {
 	hiddenUntilSearch?: boolean;
 };
 
-type CommandPaletteSessionStatus = "idle" | "busy" | "unread" | "mention" | "waiting" | "failed";
+type CommandPaletteSessionStatus = "idle" | "busy" | "unread" | "mention";
 
 type CommandPaletteSessionItem = {
 	kind: "session";
@@ -19,6 +19,8 @@ type CommandPaletteSessionItem = {
 	group: string;
 	keywords?: string[];
 	archived?: boolean;
+	/** What the channel needs this person for, shown in place of its status. */
+	need?: string;
 	status?: CommandPaletteSessionStatus;
 	disabled?: boolean;
 	hiddenUntilSearch?: boolean;

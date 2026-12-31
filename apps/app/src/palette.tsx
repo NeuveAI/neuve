@@ -5,14 +5,14 @@ import {
 	CommandPalette,
 	type CommandPaletteCommandItem,
 	type CommandPaletteItem,
+	needOf,
+	type SidebarRow,
 } from "@ace/ui";
 import { channelProject, type Listing, type WindowState } from "@ace/host/protocol";
 import { useLocalAtom } from "@ace/ui/local-atom";
 
-import type { Attention } from "./attention";
 import { switcher } from "./layout/layout";
 import { type AppProject, label } from "./projects";
-import { wants } from "./row";
 import { ACTIONS } from "./shortcuts";
 
 const CREATE = "channel-new";
@@ -29,13 +29,12 @@ function channelItems(
 	projects: AppProject[],
 	host: string,
 	current: string | undefined,
-	attention: Map<string, Attention>,
+	rowOf: (channel: Listing) => SidebarRow,
 ): CommandPaletteItem[] {
 	const names = new Map(projects.map((project) => [project.id, label(project, host)]));
 	return channels.map((channel) => {
 		const project = channelProject(channel);
-		const mine = attention.get(channel.id);
-		const { waiting, failed } = wants(channel, mine);
+		const row = rowOf(channel);
 		return {
 			kind: "session",
 			id: `channel:${channel.id}`,
@@ -45,18 +44,8 @@ function channelItems(
 			archived: channel.state === "archived",
 			// Other projects' channels wait for a search so the current project's stay in reach.
 			hiddenUntilSearch: project !== current,
-			// A run waiting on a question is still busy, but it waits on them, as in the sidebar.
-			status: waiting
-				? "waiting"
-				: failed
-				? "failed"
-				: mine?.mentions
-				? "mention"
-				: channel.state === "running" && channel.busy
-				? "busy"
-				: mine?.mark
-				? "unread"
-				: undefined,
+			need: needOf(row),
+			status: row.mentionCount ? "mention" : row.agent !== "idle" ? "busy" : row.unreadCount ? "unread" : undefined,
 		};
 	});
 }
@@ -73,7 +62,7 @@ function tabItems(window: WindowState): CommandPaletteItem[] {
 
 /** Searches channels in every project, the open channel's tabs, and window actions. `ace:palette` opens and closes it. */
 export function Palette(
-	{ channels, projects, host, project, github, attention, onChannel, onCreate, onTeam }: {
+	{ channels, projects, host, project, github, rowOf, onChannel, onCreate, onTeam }: {
 		channels: Listing[];
 		projects: AppProject[];
 		host: string;
@@ -81,7 +70,7 @@ export function Palette(
 		project?: string;
 		/** Whether the current project has a GitHub repository for Issues and Pull requests. */
 		github: boolean;
-		attention: Map<string, Attention>;
+		rowOf: (channel: Listing) => SidebarRow;
 		onChannel: (channel: Listing) => void;
 		/** Starts a channel in the current project, when one can start there. */
 		onCreate?: { name: string; run: () => void };
@@ -111,7 +100,7 @@ export function Palette(
 		...ACTIONS.filter((action) => github || !action.github),
 		...(onTeam ? [TEAM] : []),
 		...tabs,
-		...channelItems(channels, projects, host, project, attention),
+		...channelItems(channels, projects, host, project, rowOf),
 	];
 	const listings = new Map(channels.map((channel) => [`channel:${channel.id}`, channel]));
 

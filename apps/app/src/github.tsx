@@ -45,7 +45,7 @@ import { host } from "./host";
 import { githubReturnList, githubReturnQuery, type GithubReturnTarget } from "./github-return";
 import type { AppProject } from "./projects";
 import { openReviewWhenShown, reviewChannel } from "./review-destination";
-import { byBranch, onBranch } from "./work";
+import { channelOn, itemRef } from "./work";
 
 const NAMES = { issues: "Issues", prs: "Pull requests" };
 
@@ -335,17 +335,21 @@ function ReviewActions({ item, reviews, described, disabled, onReview, onPast }:
 	);
 }
 
-function Item({ item, busy, onChannel, onPast, project, id }: {
+function Item({ item, channel, busy, onChannel, onOpen, onPast, project, id }: {
 	project: string;
 	item: GithubItem;
+	/** The channel already on the item, which its button opens in place of starting one. */
+	channel?: Listing;
 	busy: boolean;
 	onChannel?: (item: GithubItem, text?: string) => void;
+	onOpen: (channel: Listing) => void;
 	onPast: Past;
 	id: string;
 }) {
 	const ref = itemRef(item);
 	const reviews = useItemReviews(project, ref);
 	const described = `${id}-${item.number}`;
+	const opens = channel ? `Continue in #${channel.name}` : "Open in a channel";
 	return (
 		<li className="group/row flex flex-wrap items-start gap-x-3 gap-y-1 px-2 py-3 hover:bg-muted/40 has-focus-visible:bg-muted/40">
 			<span className="pt-0.5">
@@ -365,6 +369,7 @@ function Item({ item, busy, onChannel, onPast, project, id }: {
 					#{item.number} <span className="capitalize">{item.state}</span> by {item.author}
 					{DOT}
 					<span title={recordTime(Date.parse(item.updated))}>Updated {age(item.updated)}</span>
+					{channel && <>{DOT}in #{channel.name}</>}
 					<ReviewMeta receipts={reviews.receipts} />
 				</span>
 				{item.labels.length > 0 && (
@@ -383,20 +388,20 @@ function Item({ item, busy, onChannel, onPast, project, id }: {
 					onReview={onChannel && (() => onChannel(item, review(item)))}
 					onPast={(receipt) => onPast(item, receipt)}
 				/>
-				{onChannel && (
+				{(channel || onChannel) && (
 					<Button
 						variant="ghost"
 						size="sm"
-						aria-label="Open in a channel"
-						title="Open in a channel"
+						aria-label={opens}
+						title={opens}
 						aria-describedby={described}
-						disabled={busy}
+						disabled={!channel && busy}
 						focusableWhenDisabled
 						onKeyDown={pressOnce}
-						onClick={() => onChannel(item)}
+						onClick={() => channel ? onOpen(channel) : onChannel?.(item)}
 					>
 						<IconHash aria-hidden />
-						<span className="hidden @lg:inline">Open in a channel</span>
+						<span className="hidden @lg:inline">{channel ? "Continue" : "Open in a channel"}</span>
 					</Button>
 				)}
 				<a
@@ -418,11 +423,17 @@ function Item({ item, busy, onChannel, onPast, project, id }: {
 	);
 }
 
-function Items({ items, busy, onChannel, onPast, project }: {
-	project: string;
-	items: GithubItem[];
+type Rows = {
+	/** The channel already on an item. */
+	on: (item: GithubItem) => Listing | undefined;
 	busy: boolean;
 	onChannel?: (item: GithubItem, text?: string) => void;
+	onOpen: (channel: Listing) => void;
+};
+
+function Items({ items, on, busy, onChannel, onOpen, onPast, project }: Rows & {
+	project: string;
+	items: GithubItem[];
 	onPast: Past;
 }) {
 	const id = useId();
@@ -432,8 +443,10 @@ function Items({ items, busy, onChannel, onPast, project }: {
 				<Item
 					key={item.number}
 					item={item}
+					channel={on(item)}
 					busy={busy}
 					onChannel={onChannel}
+					onOpen={onOpen}
 					onPast={onPast}
 					project={project}
 					id={id}
@@ -478,17 +491,15 @@ function ReturnChip({ kind, number, onClear }: { kind: GithubKind; number: numbe
 	);
 }
 
-function Results({ kind, repo, data, filter, busy, onFilter, onRetry, onChannel, onPast, project }: {
+function Results({ kind, repo, data, filter, on, busy, onFilter, onRetry, onChannel, onOpen, onPast, project }: Rows & {
 	project: string;
 	onPast: Past;
 	kind: GithubKind;
 	repo: Query<string | null>;
 	data: Query<GithubList>;
 	filter: Filter;
-	busy: boolean;
 	onFilter: (filter: Filter) => void;
 	onRetry: () => void;
-	onChannel?: (item: GithubItem, text?: string) => void;
 }) {
 	const error = repo.error || data.error;
 	const loading = repo.loading || data.loading;
@@ -517,7 +528,7 @@ function Results({ kind, repo, data, filter, busy, onFilter, onRetry, onChannel,
 	return (
 		<>
 			{error && <p role="alert" className="p-2 text-xs text-destructive">{error}</p>}
-			<Items items={data.value.items} busy={busy} onChannel={onChannel} onPast={onPast} project={project} />
+			<Items items={data.value.items} on={on} busy={busy} onChannel={onChannel} onOpen={onOpen} onPast={onPast} project={project} />
 			{data.value.more && filter.limit < 1000 && (
 				<div className="flex justify-center border-t p-4">
 					<Button
@@ -539,10 +550,6 @@ function Results({ kind, repo, data, filter, busy, onFilter, onRetry, onChannel,
 	);
 }
 
-export function itemRef(item: GithubItem): GitHubExternalRef {
-	return { provider: "github", repo: new URL(item.url).pathname.split("/").slice(1, 3).join("/"), kind: item.kind === "prs" ? "pull-request" : "issue", number: item.number, url: item.url };
-}
-
 export function prompt(item: GithubItem): string {
 	const work = item.kind === "prs"
 		? "Continue this pull request on its existing branch: make the needed changes, validate them, and push them to it instead of opening a new pull request."
@@ -560,17 +567,19 @@ export function review(item: GithubItem): string {
 }
 
 export function Github(
-	{ kind, project, localHost, user, connected, onCreate, onOpenChannel, target, onClearTarget }: {
+	{ kind, project, localHost, channels, user, connected, onCreate, onOpenChannel, target, onClearTarget }: {
 	kind: GithubKind;
 	project: AppProject;
 	localHost: string;
-	/** The viewer, whose own channel wins when two hosts' channels share a branch prefix. */
+	/** The project's channels. */
+	channels: Listing[];
+	/** The viewer, whose own channel wins when several are on one item. */
 	user: string;
 	connected: boolean;
 	/** Starts a channel for the items; `onCreated` runs once it exists, just before it is shown. */
 	onCreate?: (text: string, items: GitHubExternalRef[], onCreated?: () => void) => Promise<void>;
 	/** Shows a channel this host already has. */
-	onOpenChannel?: (channel: Listing) => void;
+	onOpenChannel: (channel: Listing) => void;
 	target?: GithubReturnTarget;
 	onClearTarget?: () => void;
 }) {
@@ -622,17 +631,16 @@ export function Github(
 			setBusy(false);
 		}
 	}
-	// A past review opens in the channel it was asked from, else the one whose lane pushed the pull
-	// request; with neither, the item gets a channel as "Open in a channel" makes one, without
-	// asking its agent anything.
+	const on = channelOn(channels, user);
+	// A past review opens in the channel it was asked from, else the one already on the item; with
+	// neither, the item gets a channel as "Open in a channel" makes one, without asking its agent anything.
 	function past(item: GithubItem, receipt: ReviewReceipt) {
 		const path = reviewPath(receipt.url);
 		if (!path) throw new Error("Records gave no address for this review that Neuve can open here");
 		const id = reviewChannel(receipt.url);
-		const channels = host.channels.filter((value) => value.state !== "archived");
-		const channel = (id ? channels.find((value) => value.id === id) : undefined)
-			?? onBranch(item, byBranch(channels, user));
-		if (channel && onOpenChannel) {
+		const channel = (id ? host.channels.find((value) => value.id === id && value.state !== "archived") : undefined)
+			?? on(item);
+		if (channel) {
 			openReviewWhenShown(channel.id, path);
 			return onOpenChannel(channel);
 		}
@@ -692,10 +700,12 @@ export function Github(
 								repo={repo}
 								data={data}
 								filter={filter}
+								on={on}
 								busy={busy || !connected}
 								onFilter={(next) => leave(() => setFilter(next))}
 								onRetry={() => leave(refresh)}
 								onChannel={onCreate && ((item, text) => void start(item, text))}
+								onOpen={onOpenChannel}
 								onPast={past}
 							/>
 						)}

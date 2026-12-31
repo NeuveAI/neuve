@@ -23,6 +23,14 @@ const pullSubscription = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 /** Terminal dimensions a PTY accepts. */
 const size = z.int().min(1).max(1000);
 const chat = z.int().nonnegative().optional();
+const create = z.strictObject({
+	op: z.literal("create"),
+	project: z.string(),
+	name: z.string().optional(),
+	model: ModelRefSchema.optional(),
+	cloud: z.literal(true).optional(),
+	items: z.array(GitHubExternalRefSchema).max(16).optional(),
+});
 
 const reviewHistoryRequest = z.strictObject({
 	op: z.literal("reviews"),
@@ -119,13 +127,7 @@ z.strictObject({ op: z.literal("archive-inactive"), project: z.string() }),
 z.strictObject({ op: z.literal("models"), host: z.string().optional() }),
 z.strictObject({ op: z.literal("project-open"), path: z.string() }),
 z.strictObject({ op: z.literal("project-remove"), path: z.string() }),
-z.strictObject({
-		op: z.literal("create"),
-		project: z.string(),
-		name: z.string().optional(),
-		model: ModelRefSchema.optional(),
-		cloud: z.literal(true).optional(),
-	}),
+create,
 z.strictObject({ op: z.literal("archive"), channel, archived: z.boolean(), author: z.string().min(1).optional() }),
 z.strictObject({ op: z.literal("delete"), channel, author: z.string().min(1).optional() }),
 z.strictObject({ op: z.literal("channel"), channel, request: RequestSchema }),
@@ -175,15 +177,9 @@ z.strictObject({ op: z.literal("review-link"), channel, chat }),
 reviewHistoryRequest,
 z.strictObject({ op: z.literal("review-pull"), project: z.string(), repo: z.string(), number: z.int().positive(), expectedHead: GitOid.optional() }),
 z.strictObject({ op: z.literal("github-descriptor"), repo: z.string(), number: z.int().positive() }),
-z.strictObject({
-		op: z.literal("create"),
-		project: z.string(),
-		name: z.string().optional(),
-		model: ModelRefSchema.optional(),
-		cloud: z.literal(true).optional(),
-		items: z.array(GitHubExternalRefSchema).max(16).optional(),
-		lane: z.strictObject({ name: z.string(), path: z.string(), base: z.string().optional() }).optional(),
-	}),
+create.extend({
+	lane: z.strictObject({ name: z.string(), path: z.string(), base: z.string().optional() }).optional(),
+}),
 z.strictObject({ op: z.literal("channel"), channel, request: z.union([RequestSchema, ExtensionRequestSchema]) }),
 z.strictObject({ op: z.literal("review-prepare"), channel, target: ReviewTargetSchema, snapshot: ReviewSnapshotSchema }),
 z.strictObject({ op: z.literal("review-submit"), channel, prepared: ReviewSubmissionSchema }),
@@ -224,7 +220,7 @@ export function parseHostEnvelope(text: string, author: string | ((claim: string
 	if (!envelope.success) throw new Refused(undefined, z.prettifyError(envelope.error));
 	const { id, trace, ...body } = envelope.data;
 	const native = NativeOperations.has(body.op);
-	const extended = (body.op === "create" && ("items" in body || "lane" in body)) || (body.op === "channel" && ExtensionRequestSchema.safeParse(body.request).success);
+	const extended = (body.op === "create" && "lane" in body) || (body.op === "channel" && ExtensionRequestSchema.safeParse(body.request).success);
 	const parsed = (native && !extended ? NativeHostRequestSchema : HostRequestSchema).safeParse(body);
 	if (!parsed.success) throw new Refused(id, z.prettifyError(parsed.error));
 	let request: HostRequest = parsed.data;

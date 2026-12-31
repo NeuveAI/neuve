@@ -83,6 +83,6 @@ export type ExtensionRequest =
 	| { op: "review-pull"; project: string; repo: string; number: number; expectedHead?: string }
 	| { op: "review"; channel: string; chat?: number; items?: GitHubExternalRef[] }
 	| { op: "github-descriptor"; repo: string; number: number };
-export type HostRequest = Exclude<import("./protocol").HostRequest, {op: "channel" | "create"}> | ExtensionRequest | {op: "create"; project: string; name?: string; model?: import("@ace/channel/protocol").ModelRef; cloud?: true; items?: GitHubExternalRef[]; lane?: LaneAssignment} | {op: "channel"; channel: string; request: import("@ace/channel/protocol").Request | import("@ace/channel/operations-protocol").ExtensionRequest};
+export type HostRequest = Exclude<import("./protocol").HostRequest, {op: "channel" | "create"}> | ExtensionRequest | (Extract<import("./protocol").HostRequest, {op: "create"}> & {lane?: LaneAssignment}) | {op: "channel"; channel: string; request: import("@ace/channel/protocol").Request | import("@ace/channel/operations-protocol").ExtensionRequest};
 export type HostEnvelope = {id: number; trace?: string} & HostRequest;
 

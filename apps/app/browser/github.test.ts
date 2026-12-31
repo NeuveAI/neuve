@@ -2,8 +2,10 @@
 // are settled by the browser's focus, layout and hit testing.
 import { expect, test } from "bun:test";
 
-import type { GithubItem } from "@ace/channel/protocol";
+import type { ChannelInfo, GithubItem } from "@ace/channel/protocol";
+import type { Listing } from "@ace/host/protocol";
 
+import { connect } from "./ace";
 import { FAILED, onGithub, pull, sent, tell } from "./github";
 import type { Page } from "./page";
 import { describeAce } from "./setup";
@@ -274,6 +276,167 @@ describeAce("Ace on GitHub", (use, ace) => {
 		await forget(page);
 	}));
 
+	/** The channel "short" as one whose lane pushed #407 and "other" as one started on issue #12. */
+	const working = {
+		short: { prefix: "made-up/short", plans: { drafts: [{ chat: 1, id: "pushed", title: "Already pushed" }] } },
+		other: {
+			items: [{ provider: "github", repo: "Made-Up/project", kind: "issue", number: 12, url: "https://github.com/Made-Up/project/issues/12" }],
+		},
+	} satisfies Record<string, Partial<Listing>>;
+	const issue = (number: number, title: string): GithubItem => ({ ...item(number, title), kind: "issues", url: `https://github.com/made-up/project/issues/${number}` });
+	const pushed = { ...item(407, "Match drive letters"), head: "made-up/short/fix" };
+	/** Each row as its text's lines and the names of its buttons. */
+	const listed = (page: Page, list: string) => page.tab.evaluate<string[][]>(`[...document.querySelectorAll("${list} > li")].map((row) => [...row.innerText.split("\\n").map((line) => line.replace(/\\s+/g, " ").trim()).filter(Boolean).slice(0, 2), ...[...row.querySelectorAll("button")].map((each) => each.ariaLabel)])`);
+
+	// Someone who starts a second channel on the same item has two agents pushing to one piece of work.
+	test("an issue or a pull request that a channel works on continues there, and another still opens in a channel", use(async (page) => {
+		await onGithub(page, { pull: null, items: [pushed, item(399, "CI"), issue(12, "Retries never stop"), issue(9, "CI")], channels: working });
+		const actions = (rows: string[][]) => rows.map((row) => [/ · in #\w+/.exec(row[1]!)?.[0], row.at(-1)]);
+		await page.press("link", "PRs");
+		await page.find("button", "Continue in #short");
+		expect(actions(await listed(page, "section ul"))).toEqual([[" · in #short", "Continue in #short"], [undefined, "Open in a channel"]]);
+		await page.press("button", "Continue in #short");
+		await page.wait("the channel that pushed it", () => page.tab.evaluate<boolean>("document.title === 'short · Neuve'"));
+		await page.press("link", "Issues");
+		await page.find("button", "Continue in #other");
+		expect(actions(await listed(page, "section ul"))).toEqual([[" · in #other", "Continue in #other"], [undefined, "Open in a channel"]]);
+		const before = await sent(page, "create");
+		await page.press("button", "Continue in #other");
+		await page.wait("the channel started on it", () => page.tab.evaluate<boolean>("document.title === 'other · Neuve'"));
+		expect(await sent(page, "create")).toBe(before);
+		await forget(page);
+	}));
+
+	// A channel opens on its first chat, so a plan another chat wrote would be out of sight.
+	test("plans that wait for approval stand first on the Dashboard, and Continue opens the chat that wrote one", use(async (page) => {
+		const client = await connect(ace().url);
+		const { id } = (await client.request<Listing[]>({ op: "channels" })).find(({ name }) => name === "planned")!;
+		const { chats } = await client.request<ChannelInfo>({ op: "channel", channel: id, request: { op: "info" } }).finally(() => client.close());
+		const planned = { plans: { drafts: [{ chat: chats[1]!.id, id: "plan", title: "Stop the retries" }] } };
+		await onGithub(page, { pull: null, items: [pushed, issue(9, "CI"), issue(12, "Retries never stop")], channels: { ...working, planned } });
+		await page.press("link", "Dashboard");
+		await page.find("button", "Continue in #short");
+		const list = "main section:has(button[aria-label='Refresh from GitHub']) ul";
+		expect(await listed(page, list)).toEqual([
+			["Stop the retries", "Plan · in #planned", "Continue in #planned"],
+			["Match drive letters", "#407 · Your pull request · in #short", "Continue in #short"],
+			["Retries never stop", "#12 · Assigned to you · in #other", "Continue in #other"],
+			["CI", "#9 · Assigned to you", "Open #9 in a channel"],
+		]);
+		const front = (tab: string) => page.wait(`${tab} in front`, () => page.tab.evaluate<boolean>(`document.querySelector("main [role=tab][aria-selected=true]")?.textContent.trim() === "${tab}"`));
+		for (const width of [320, 1280]) {
+			await page.size(800, width);
+			await page.press("button", "Continue in #planned");
+			// The channel's second chat wrote the plan.
+			await page.text("Plan the retries");
+			await front("planned");
+			// Left on another tab, the channel comes back to that one, except to go on with the plan.
+			if (width === 320) {
+				await page.press("button", "Tabs");
+				await page.press("menuitem", "Diff");
+			} else await page.press("tab", "Diff");
+			await front("Diff");
+			await page.press("link", "Dashboard");
+			await page.press("link", "Channels");
+			await front("Diff");
+			await page.press("link", "Dashboard");
+		}
+		await page.press("button", "Continue in #planned");
+		await front("planned");
+		await forget(page);
+	}));
+
+	// Without the channel it was asked from, a past review would start a second channel on the same pull request.
+	test("a past review that names no channel opens in the one already on the pull request", use(async (page) => {
+		const review = { reference: "01KE0000000000000000000000", url: `/review/${"a".repeat(64)}/cycles/01KE0000000000000000000000` };
+		await onGithub(page, { pull: null, items: [pushed], reviews: [review], channels: working });
+		await page.press("link", "PRs");
+		const before = await sent(page, "create");
+		await page.press("button", "Neuve review history");
+		const { x, y } = await page.find("menuitem");
+		await page.pressAt(x, y);
+		await page.wait("the channel that pushed it", () => page.tab.evaluate<boolean>("document.title === 'short · Neuve'"));
+		await page.find("tab", "Review");
+		expect(await sent(page, "create")).toBe(before);
+		await forget(page);
+	}));
+
+	// The bar names the page that is open wherever that fits, and no other: names that give way to each other, are cut
+	// short or push the account button out of the window would leave a person without the page they are on.
+	test("at every phone width the navigation names the open page where it fits, beside the search and account buttons", use(async (page) => {
+		/** What is wrong with the bar across a phone's widths, and the narrowest where it names the page. */
+		const walk = async (label: string) => {
+			await page.size(800, 320);
+			await page.press("link", label);
+			await page.wait(`the ${label} page`, () => page.tab.evaluate<boolean>(`document.querySelector("nav a[aria-current=page]")?.hash === "#${label.toLowerCase()}"`));
+			// Off the link, whose tooltip opens over the buttons beside it.
+			await page.moveTo(160, 20);
+			await page.gone("tooltip");
+			await page.rest();
+			const wrong: string[] = [];
+			let from: number | undefined;
+			for (let width = 320; width < 640; width += 11) {
+				await page.size(800, width);
+				const seen = await page.wait(`a window ${width}px wide`, () => page.tab.evaluate<{ bar: string; room: boolean } | false>(`innerWidth === ${width} && (() => {
+					const nav = document.querySelector("nav"), links = [...nav.querySelectorAll("a")];
+					const over = () => nav.scrollWidth > nav.clientWidth || links.at(-1).getBoundingClientRect().right > links[0].closest("[role=toolbar]").getBoundingClientRect().right + 0.5;
+					const look = (link) => {
+						const text = [...link.querySelectorAll("span")].findLast((each) => each.textContent.trim() && !each.matches("[data-badge]")), range = document.createRange();
+						range.selectNodeContents(text);
+						const [box, name] = [link, range].map((each) => each.getBoundingClientRect());
+						if (getComputedStyle(text).position === "absolute" || name.top + 1 > box.top + link.clientTop + link.clientHeight) return "no name";
+						return name.left >= box.left && name.right <= box.right && name.bottom <= box.bottom ? "the name" : "a cut name";
+					};
+					const open = nav.querySelector("a[aria-current=page]"), others = links.filter((link) => link !== open && look(link) !== "no name");
+					const bar = over() ? "too wide" : look(open) + (others.length ? " among others" : "");
+					// There is room when the bar holds the whole link beside the others.
+					const line = open.querySelector("span"), style = line.getAttribute("style");
+					line.style.cssText = "flex-wrap: nowrap; flex-shrink: 0";
+					open.style.flexShrink = 0;
+					const room = !over();
+					style === null ? line.removeAttribute("style") : line.setAttribute("style", style);
+					open.style.flexShrink = "";
+					return { bar, room };
+				})()`));
+				if (seen.bar !== (seen.room ? "the name" : "no name")) wrong.push(`${width}: ${seen.bar}, ${seen.room ? "with" : "without"} room`);
+				if (seen.bar === "the name") from ??= width;
+			}
+			return { wrong, from };
+		};
+		const text = (size: string) => page.tab.evaluate(`document.documentElement.style.setProperty("--font-size", "${size}")`);
+		const all = async (labels: string[]) => {
+			const from: Record<string, (number | undefined)[]> = {};
+			for (const pointer of ["mouse", "finger"]) {
+				if (pointer === "finger") await page.touch();
+				for (const size of ["16px", "20px"]) {
+					await text(size);
+					const seen = [];
+					for (const label of labels) seen.push({ label, ...await walk(label) });
+					expect({ pointer, size, wrong: seen.flatMap(({ label, wrong }) => wrong.map((what) => `${label} ${what}`)) }).toEqual({ pointer, size, wrong: [] });
+					from[`${pointer} ${size}`] = seen.map((each) => each.from);
+				}
+			}
+			await page.tab.evaluate(`document.documentElement.style.removeProperty("--font-size")`);
+			await page.tab.send("Emulation.setTouchEmulationEnabled", { enabled: false });
+			await page.size(800, 320);
+			return from;
+		};
+		// Without Issues and Pull requests there is room in the narrowest window.
+		expect(await all(["Dashboard", "Channels"])).toEqual({ "mouse 16px": [320, 320], "mouse 20px": [320, 320], "finger 16px": [320, 320], "finger 20px": [320, 320] });
+		await page.size(800);
+		await onGithub(page, { pull: null, channels: { long: { plans: { ready: true } } } });
+		expect((await all(["Dashboard", "Issues", "PRs", "Channels"]))["mouse 16px"]).toEqual([320, 320, 320, 320]);
+		// What names the search button must not cover the links beside it.
+		await page.press("button", "Search channels, tabs, and actions");
+		await page.focuses("combobox", "Command Palette");
+		await page.key("Escape");
+		await page.focuses("button", "Search channels, tabs, and actions");
+		await Bun.sleep(1000);
+		await page.press("link", "Issues");
+		await page.wait("the Issues page", () => page.tab.evaluate<boolean>("document.querySelector(\"nav a[aria-current='page']\")?.hash === '#issues'"));
+		await forget(page);
+	}));
+
 	// A control that waits, or goes once it is pressed, would leave the keyboard on the page.
 	test("the keyboard stays on what waits, and moves to the page's heading from what goes", use(async (page) => {
 		await onGithub(page, { pull: null, items: Array.from({ length: 101 }, (_, index) => item(407 - index, `Change ${index}`)) });
@@ -323,4 +486,7 @@ describeAce("Ace on GitHub", (use, ace) => {
 		await waits("Open in a channel");
 		await forget(page);
 	}));
-});
+}, [{
+	format: "ace-seed", version: 1, name: "planned",
+	chats: ["Start here", "Plan the retries"].map((text) => ({ items: [{ author: "owner", text, at: "2026-01-01T00:00:00Z" }] })),
+}]);

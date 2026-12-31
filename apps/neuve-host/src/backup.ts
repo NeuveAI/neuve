@@ -141,6 +141,7 @@ export async function restore(
 		...draft,
 		named: !!options.name || original.named !== false,
 		summary: original.summary,
+		items: original.items,
 	};
 	const { base, storage } = catalog.paths(record.id);
 	mkdirSync(base, { recursive: true });

@@ -62,7 +62,8 @@ export async function dispatchGateway(
 		return native({...request, request: RequestSchema.parse(request.request)});
 	}
 	if (request.op === "create") {
-		const {items, lane, ...plain} = request;
+		const {lane, ...plain} = request;
+		const { items } = plain;
 		if (lane) {
 			requireOwner();
 			if (plain.cloud) throw new Error("An explicit local lane cannot be assigned to a cloud channel");
