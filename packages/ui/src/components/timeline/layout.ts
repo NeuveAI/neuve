@@ -67,6 +67,11 @@ const DAY_HEIGHT = 32;
 const REACTION_GAP = 4;
 const LANE = 52 * 16;
 const TAIL = 40;
+/** A log's row: the line over it, the space above and below what it says and after it, and its time's lines. */
+const LOG_BORDER = 1;
+const LOG_PAD_Y = 3;
+const LOG_PAD_END = 6;
+const LOG_TIME_LINE = 16;
 
 function summaryId(group: string, kind: "artifacts" | "files"): string {
 	return `${group}:summary:${kind}`;
@@ -557,6 +562,8 @@ function useBlockMap(
 			}
 			return out;
 		};
+		let work = (w: WorkingItem) =>
+			map.set(w.id, w.type === "text" ? convert(w.chunks, w.id) : tools(w.tools, expanded, expandedResults));
 
 		for (let item of timeline) {
 			if (item.kind === "day" || item.kind === "new") continue;
@@ -564,15 +571,14 @@ function useBlockMap(
 				map.set(item.row.uid, convert(item.row.chunks, item.row.uid));
 				continue;
 			}
+			if (item.kind === "step") {
+				work(item.step);
+				continue;
+			}
 
 			let { group, turn } = item;
 			if (turn) {
-				for (let w of turn.working) {
-					if (w.type === "text") map.set(w.id, convert(w.chunks, w.id));
-					else {
-						map.set(w.id, tools(w.tools, expanded, expandedResults));
-					}
-				}
+				for (let w of turn.working) work(w);
 				if (turn.final) {
 					map.set(
 						turn.final.uid,
@@ -632,6 +638,7 @@ function itemHeight(
 	openWorking: Set<string> = new Set(),
 ): number {
 	if (item.kind === "day" || item.kind === "new") return DAY_HEIGHT;
+	if (item.kind === "step") return workingHeight(item.step, blocks, width, open, item.live);
 	if (item.kind === "event") {
 		let b = blocks.get(item.row.uid);
 		let content = width - PAD * 2 - AVATAR - AVATAR_GAP;
@@ -648,37 +655,8 @@ function itemHeight(
 	if (hasByline) h += BYLINE_HEIGHT * (1 + creditLines(group, content));
 
 	if (turn) {
-		if (hasByline) h += HEADER_GAP;
-		let children = 0;
-
-		if (turn.working.length) {
-			let expanded = !turn.final || openWorking.has(turnKey(group, turn));
-			h += workHeight(turn, blocks, content, open, expanded);
-			children++;
-		}
-
-		if (turn.final) {
-			let b = blocks.get(turn.final.uid);
-			let inner = content - BUBBLE_PAD_X * 2;
-			if (b) h += measureRow(b, inner).height;
-			h += BUBBLE_PAD_Y * 2;
-			if (turn.final.reactions?.length) {
-				h += REACTION_GAP + measureReactions(turn.final.reactions, content);
-			}
-			children++;
-		}
-
-		if (turn.artifacts.length || turn.files.length) {
-			h += turnSummaryHeight(
-				turn.artifacts,
-				turn.files,
-				open.has(summaryId(turnKey(group, turn), "artifacts")),
-				open.has(summaryId(turnKey(group, turn), "files")),
-			);
-			children++;
-		}
-		if (children === 0 && !hasByline) h = LINE * 2;
-		else if (children > 1) h += (children - 1) * TURN_GAP;
+		let height = turnHeight(group, turn, blocks, content, BUBBLE_PAD_X, BUBBLE_PAD_Y, open, openWorking);
+		h = height || hasByline ? h + (hasByline ? HEADER_GAP : 0) + height : LINE * 2;
 	} else {
 		for (let row of group.rows) {
 			let isBubble = group.role === "user" || group.role === "assistant";
@@ -698,6 +676,91 @@ function itemHeight(
 	h += CONTENT_GAP;
 
 	return Math.max(h, AVATAR + AVATAR_NUDGE);
+}
+
+/** The height of a turn's work, its answer with `padX` and `padY` around the words, and what it left behind. */
+function turnHeight(
+	group: Group,
+	turn: AgentTurn,
+	blocks: Map<string, Block[]>,
+	content: number,
+	padX: number,
+	padY: number,
+	open: Set<string>,
+	openWorking: Set<string> = new Set(),
+): number {
+	let id = turnKey(group, turn);
+	let parts: number[] = [];
+	if (turn.working.length) parts.push(workHeight(turn, blocks, content, open, !turn.final || openWorking.has(id)));
+	if (turn.final) {
+		let words = measureRow(blocks.get(turn.final.uid) || [], content - padX * 2).height + padY * 2;
+		let { reactions } = turn.final;
+		parts.push(words + (reactions?.length ? REACTION_GAP + measureReactions(reactions, content) : 0));
+	}
+	if (turn.artifacts.length || turn.files.length) {
+		parts.push(turnSummaryHeight(turn.artifacts, turn.files, open.has(summaryId(id, "artifacts")), open.has(summaryId(id, "files"))));
+	}
+	return parts.reduce((sum, part) => sum + part, Math.max(0, parts.length - 1) * TURN_GAP);
+}
+
+/** The local day a log's row is of, where that is not the day of the row before it. The first one's is, unless it is today. */
+function logDay(timeline: TimelineItem[], index: number): Date | undefined {
+	let of = (item?: TimelineItem) => item ? new Date(logTime(item) * 1000) : new Date();
+	let day = of(timeline[index]);
+	return day.toDateString() === of(timeline[index - 1]).toDateString() ? undefined : day;
+}
+
+/** When what a log's row says happened, in unix seconds. */
+function logTime(item: TimelineItem): number {
+	switch (item.kind) {
+		case "event":
+			return item.row.ts;
+		case "group":
+			return item.group.ts;
+		case "step":
+		case "day":
+			return item.ts;
+		case "new":
+			return 0;
+	}
+}
+
+/** The width of the times at the left of a log, which holds the widest clock. */
+function logTimeWidth(width: number): number {
+	return width < 560 ? 72 : 78;
+}
+
+/** The space over a line of `line` px that centers it on a step's row. */
+function logInset(line: number): number {
+	return (rowHeight() - line) / 2;
+}
+
+/** The width of a step in a log `width` wide. */
+function logWidth(width: number): number {
+	return width - logTimeWidth(width) - LOG_PAD_END;
+}
+
+/** The width of what is written in a log, which starts under the steps' names. */
+function logWordsWidth(width: number): number {
+	return logWidth(width) - NAME_INDENT - ROW_PAD_X;
+}
+
+/** Exact pixel height for a row of a log at a given container width. */
+function logHeight(timeline: TimelineItem[], index: number, blocks: Map<string, Block[]>, width: number, open: Set<string>): number {
+	let item = timeline[index]!;
+	let content = logWordsWidth(width);
+	let said = (id: string) => {
+		let b = blocks.get(id) || [];
+		return measureRow(b, content).height + Math.max(0, b.length - 1) * CONTENT_GAP;
+	};
+	let height = 0;
+	if (item.kind === "step" && item.step.type === "tools") height = workingHeight(item.step, blocks, logWidth(width), open, item.live);
+	else if (item.kind === "step") height = said(item.step.id);
+	else if (item.kind === "event") height = said(item.row.uid);
+	else if (item.kind === "group" && item.turn) height = turnHeight(item.group, item.turn, blocks, content, 0, 0, open);
+	if (item.kind !== "step" || item.step.type !== "tools") height += logInset(LINE) * 2;
+	let time = logInset(LOG_TIME_LINE) + LOG_TIME_LINE * (logDay(timeline, index) ? 2 : 1);
+	return LOG_BORDER + LOG_PAD_Y * 2 + Math.max(rowHeight(), height, time);
 }
 
 /** The height of the card a turn's work is in: its head once the turn is done, and its steps while `expanded`. */
@@ -812,6 +875,17 @@ export {
 	itemHeight,
 	LANE,
 	LINE,
+	LOG_BORDER,
+	LOG_PAD_END,
+	LOG_PAD_Y,
+	LOG_TIME_LINE,
+	logDay,
+	logHeight,
+	logInset,
+	logTime,
+	logTimeWidth,
+	logWidth,
+	logWordsWidth,
 	measureRow,
 	PAD,
 	REACTION_GAP,

@@ -22,7 +22,7 @@ import type {
 import type { ReviewCard } from "@ace/channel/review-cards";
 import { DISCONNECTED } from "@ace/host/gateway-client";
 import { CHANNEL_CLOSED, type ChannelInfo, type Event, type Listing } from "@ace/host/protocol";
-import type { Tool as Step } from "@ace/ui";
+import type { Note, Tool as Step } from "@ace/ui";
 import { useLocalAtom } from "@ace/ui/local-atom";
 
 export type TurnRetry = NonNullable<Extract<Event, { kind: "turn-retry-status" }>["status"]>;
@@ -95,8 +95,12 @@ export type Item =
 		mode?: ChatMode;
 		/** Who stopped the run, once the channel records it. */
 		stopper?: string;
+		stoppedAt?: number;
 		/** Queued messages withdrawn when the run was stopped. */
 		withdrawn?: QueuedMessage[];
+		/** What the text is about, where the channel says it of the agent's work, with what was said of it in `detail`. */
+		note?: Note;
+		detail?: string;
 	}
 	| {
 		/** The reviewed branch got a commit after a Neuve review was admitted. */
@@ -403,7 +407,7 @@ export function apply(state: Transcript, event: Event): Transcript {
 		case "stopped": {
 			const last = state.items.at(-1);
 			if (last?.kind === "reply") {
-				const item: Item = { ...last, stopped: true, stopper: event.author };
+				const item: Item = { ...last, stopped: true, stopper: event.author, stoppedAt: event.at };
 				return { ...state, items: [...state.items.slice(0, -1), item] };
 			}
 			const item: Item = {
@@ -566,7 +570,8 @@ export function hold(channel: string): () => void {
  * ends, such as when the channel's worker restarts, or a relaying host's connection drops before
  * the watch starts, and releases it on unmount. A failed watch retries once when its channel's
  * host comes back from `offline`. The calling component is keyed by channel and chat; while not
- * `enabled`, nothing is watched, an open chat stays and one not yet opened is blank.
+ * `enabled`, nothing is watched, an open chat stays and one not yet opened is blank. Without `totals`,
+ * what the channel's other chats used may be out of date in `info`.
  */
 export function useTranscript(
 	channel: string,
@@ -574,6 +579,7 @@ export function useTranscript(
 	offline: boolean,
 	placement: string,
 	enabled = true,
+	totals = true,
 ) {
 	const first = useMemo(() => ({ placement, opened: atom(false) }), []);
 	const [opened, setOpened] = useAtom(first.opened);
@@ -723,7 +729,7 @@ export function useTranscript(
 						: [];
 					for (const { chat } of fresh) known.add(chat);
 					// Captions and recaps landing after a run change its usage, which only info totals.
-					const usage = event.kind === "metadata" && event.usageChanged === true;
+					const usage = totals && event.kind === "metadata" && event.usageChanged === true;
 					if (event.kind === "run" || (event.kind === "agent" && event.mode !== undefined) || fresh.length || usage) {
 						void read();
 					}

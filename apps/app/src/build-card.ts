@@ -11,7 +11,7 @@ import {
 	type GithubPull,
 	type WorkMessage,
 } from "@ace/channel/protocol";
-import type { AgentLineView, BuildCardView, DetailsPlan, Mention, PlanCardView } from "@ace/ui";
+import type { AgentLineView, BuildCardView, DetailsPlan, Mention, Note, PlanCardView } from "@ace/ui";
 import { recordTime } from "@ace/ui/time";
 
 import { AGENT_ALIAS } from "./agent-mention";
@@ -286,26 +286,40 @@ export function buildBranches(builds: Build[], repo: string | undefined): [strin
 	return repo ? builds.flatMap((build) => build.branch ? [[repo, build.branch] as [string, string]] : []) : [];
 }
 
-/**
- * An agent's own chat with how each of its failed runs ended, in the channel's words, in place of
- * the chat's own words for it. One that ended before the first item shown waits until `older` ones load.
- */
-export function withEnds(items: Item[], failures: WorkMessage[], older: boolean): Item[] {
-	return failures.reduce((list, { at, text }) => {
-		const later = list.findIndex((item) => item.at > at);
-		if (later === 0 && older) return list;
-		const next = later < 0 ? list.length : later;
-		const row: Item = { kind: "reply", key: `failed:${at}`, at, model: "", text, tools: [] };
-		const told = list.slice(0, next).findLastIndex((item) => item.kind === "reply");
-		const run = list[told];
-		if (run?.kind !== "reply" || !run.error) return list.toSpliced(next, 0, row);
-		const { error: _, ...rest } = run;
-		return list.toSpliced(told, 1, ...(run.text || run.tools.length ? [rest] : []), row);
-	}, items);
-}
+/** What a chat says of a run that failed without a reason of its provider's. */
+const UNEXPLAINED = "This turn did not produce an answer. Try another message.";
 
-/** The runs in which a chat's agent did something, without the messages that asked for them. */
-export function ownWork(items: Item[]): Item[] {
-	const worked = new Set(items.flatMap((item) => item.kind === "reply" && item.tools.length ? [item.turn] : []));
-	return items.filter((item) => item.kind === "reply" && worked.has(item.turn));
+/**
+ * An agent's own chat with what the channel knows of its work where it happened: when it was started,
+ * what it last landed, and how each failed run ended, with the reason its provider gave in place of
+ * the chat's own row. What was before the first item shown waits until `older` ones load.
+ */
+export function withNotes(items: Item[], agent: BuildAgent | undefined, branch: string | undefined, failures: WorkMessage[], older: boolean): Item[] {
+	const note = (note: Note, at: number, text: string, detail?: string): Item => ({
+		kind: "reply", key: `${note}:${at}`, at, model: "", text, tools: [], note, ...(detail ? { detail } : {}),
+	});
+	const place = (list: Item[], at: number) => {
+		const later = list.findIndex((item) => item.at > at);
+		return later === 0 && older ? undefined : later < 0 ? list.length : later;
+	};
+	const add = (list: Item[], row: Item) => {
+		const next = place(list, row.at);
+		return next === undefined ? list : list.toSpliced(next, 0, row);
+	};
+	// One still queued was asked for, and has started nothing.
+	const started = agent && (agent.state !== "queued" || items.some((item) => item.kind === "reply"));
+	const known = [
+		...(started ? [note("started", agent.started, "Started")] : []),
+		...(agent?.landed ? [note("landed", agent.landed.at, `Landed ${agent.landed.head.slice(0, 7)}${branch ? ` on ${branch}` : ""}`)] : []),
+	].reduce(add, items);
+	return failures.reduce((list, message) => {
+		const next = place(list, message.at);
+		if (next === undefined || message.kind !== "agent-failure") return list;
+		const label = failureCaption(message.failure);
+		const told = list.slice(0, next).findLastIndex((item) => item.kind === "reply" && !item.note);
+		const run = list[told];
+		if (run?.kind !== "reply" || !run.error) return list.toSpliced(next, 0, note("failed", message.at, label));
+		const { error, ...rest } = run;
+		return list.toSpliced(told, 1, ...(run.text || run.tools.length ? [rest] : []), note("failed", message.at, label, error === UNEXPLAINED ? undefined : error));
+	}, known);
 }

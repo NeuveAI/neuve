@@ -239,14 +239,14 @@ describeAce("Permission requests", (use, ace) => {
 		await page.press("button", "New tab");
 		await page.press("menuitem", "Work log");
 		const log = "[role=tabpanel]:has([aria-label=Agents])";
-		await page.wait("the same chat in the Work log", () => page.tab.evaluate<boolean>(`document.querySelector("${log}").innerText.includes("Not sent")`));
+		await page.wait("the same chat in the Work log", () => page.tab.evaluate<boolean>(`document.querySelector("${log}").innerText.includes("git push origin twice")`));
 		await requests(page);
 		await row(page, "git push origin twice");
 		await page.press("button", "Show in chat");
 		await page.wait("the keyboard on the step", () => on(page, "[data-step=twice]"));
 		await page.rest();
 		expect(await on(page, log)).toBe(false);
-		expect(await page.tab.evaluate(`document.querySelectorAll("${log} [data-step=twice]").length`)).toBe(0);
+		expect(await page.tab.evaluate(`document.querySelectorAll("${log} [data-step=twice] [aria-expanded=true]").length`)).toBe(0);
 		// The keyboard's ring on Stop in an agent's line, at the top of the log, still shows whole.
 		ace().play([]);
 		await page.press("textbox", "Message");

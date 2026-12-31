@@ -141,7 +141,7 @@ const helped: Seed = {
 
 /** What a plan's five agents work on. */
 const PARTS = ["queue", "worker", "timer", "export", "use-chat-keys-and-edges.ts"];
-/** The chat that planned, its agents' own, each with more turns than a chat loads when it opens, and the thread they talk in. */
+/** The chat that planned, its agents' own, each with more turns than a chat loads when it opens and the last with a page of messages after them, and the thread they talk in. */
 const team: Seed = {
 	format: "ace-seed",
 	version: 1,
@@ -152,16 +152,18 @@ const team: Seed = {
 			const at = AT + turn * 5 * MINUTE;
 			return [
 				{ author: "owner", text: `Go on with ${part} ${turn}`, at: new Date(at).toISOString(), invoke: true },
-				say(at + 1000, [{ type: "toolCall", id: `${part}-${turn}`, name: "bash", arguments: { command: "bun test" } }]),
+				say(at + 1000, [{ type: "toolCall", id: `${part}-${turn}`, name: "bash", arguments: { command: "bun test" } }, ...(turn === 12 ? ["look", "miss"].map((step) => ({ type: "toolCall", id: `${part}-${step}`, name: "read", arguments: { path: `src/${step}.ts` } })) : [])]),
 				ran(at + 95_000, `${part}-${turn}`, "ok\n"),
-				say(at + 100_000, [{ type: "text", text: `The ${part} is done with ${turn}. ${"It waits until the one before it has ended. ".repeat(6)}` }]),
+				...(turn === 12 ? [ran(at + 96_000, `${part}-look`, "ok\n", undefined, "read"), ran(at + 97_000, `${part}-miss`, "", ["tool_error", "No such file"], "read")] : []),
+				say(at + 100_000, [{ type: "text", text: `The ${part} is done with ${turn}. ${"It waits until the one before it has ended. ".repeat(6)}` }], part === "queue" && turn === 13 ? { stopReason: "error", errorMessage: "Rate limited until noon." } : undefined),
 			];
-		}),
+		}).concat(part === PARTS[4] ? Array.from({ length: 14 }, (_, turn) => ({ author: "owner", text: `Keep going ${turn}`, at: new Date(AT + (80 + turn) * MINUTE).toISOString(), invoke: false })) : []),
+		captions: { groups: { [`${part}-12`]: { calls: [`${part}-12`, `${part}-look`, `${part}-miss`], text: "Checking how the queue ends" } }, recaps: {} },
 	})),
 };
 
 /**
- * Opens `team` as a plan's build, whose export agent waits for an answer, whose queue agent failed once and whose last
+ * Opens `team` as a plan's build, whose export agent waits for an answer, whose queue agent's last run its provider refused and whose last
  * two talk in the thread, and gives each agent's chat by its part. The page keeps what it asks the channel for.
  * With `asking`, the export agent asks to run that command, and the chats before its own answer late.
  */
@@ -888,13 +890,69 @@ describeAce("Ace's chat", (use, ace) => {
 		expect(moved.filter((off) => typeof off === "string" || Math.abs(off) > 1)).toEqual([]);
 		// As tall as it was near the view.
 		expect((await place("export"))[1]).toBe(tall);
-		// How a run ended is in its agent's own section, after its work.
-		await page.wait("how the queue agent's run ended", () => page.tab.evaluate<boolean>(`((section) => (section.scrollIntoView({ block: "end" }), section.textContent.includes("Failed after 3 attempts.")))(document.querySelector('section[aria-label="${name("queue")}"]'))`));
-		// Neuve's has its work, and not what the person asked or the day, which the Chat tab shows.
-		const says = (label: string) => page.tab.evaluate<boolean[]>(`((section) => (section.scrollIntoView(), [/is done with/.test(section.textContent), /Go on with/.test(section.textContent), [...section.querySelectorAll("span[title]")].some((day) => /^(Today|Yesterday)$/.test(day.title))]))(document.querySelector('section[aria-label="${label}"]'))`);
-		await page.wait("all three in the queue agent's", async () => (await says(name("queue"))).every(Boolean));
-		await page.wait("Neuve's work", async () => (await says("Neuve"))[0]);
-		expect(await says("Neuve")).toEqual([true, false, false]);
+		/** What a section says, brought to its end. */
+		const says = (label: string) => page.tab.evaluate<string>(`((section) => (section.scrollIntoView({ block: "end" }), section.innerText))(document.querySelector('section[aria-label="${label}"]'))`);
+		// How a run ended is one row in its agent's own section, after its work, with the reason that nothing else tells.
+		const queue = await page.wait("how the queue agent's run ended", async () => /Failed after 3 attempts\s+Rate limited until noon\.\s*$/.test(await says(name("queue"))) && says(name("queue")));
+		expect([queue.match(/Rate limited/g)?.length, /is done with 13/.test(queue), /Go on with/.test(queue)]).toEqual([1, true, false]);
+		// Messages alone fill the last agent's newest page, so the one before it loads without being asked for.
+		await page.wait("the last agent's work", async () => /is done with 13/.test(await says(name(PARTS[4]!))));
+		// Neuve's has its steps, and not what it or the person wrote, which the Chat tab shows.
+		const neuve = await page.wait("Neuve's steps", async () => /bun test/.test(await says("Neuve")) && says("Neuve"));
+		expect(/Go on with|is done with/.test(neuve)).toBe(false);
+		await forget(page);
+	}));
+
+	// The log works out each row's height before it is drawn, and a row given too little would cut off what an agent wrote.
+	test("each row of the Work log has the height of what it says and takes a finger, wide and narrow, also with larger text", use(async (page) => {
+		await openTeam(page, ace().url);
+		await page.press("tab", "Work log New");
+		const log = "[data-scroll-stack]", section = `${log} section[aria-label="Implementer · queue"]`;
+		for (const [width, text, finger] of [[1280, 16], [320, 16], [320, 20], [320, 20, true]] as const) {
+			await page.size(2400, width);
+			if (finger) await page.touch();
+			await page.tab.evaluate(`document.documentElement.style.fontSize = "${text}px"`);
+			await page.wait("the reason the run failed", () => page.tab.evaluate<boolean>(`((section) => (section.scrollIntoView({ block: "end" }), section.textContent.includes("Rate limited")))(document.querySelector('${section}'))`));
+			await page.tab.evaluate(`document.querySelector('${section} [data-step] [aria-expanded=false]')?.click()`);
+			await page.rest();
+			const rows = await page.tab.evaluate<string[]>(`[...document.querySelectorAll('${section} [style*="content-visibility"]')].map((row) => {
+				const given = row.getBoundingClientRect().height, inner = row.firstElementChild;
+				Object.assign(row.style, { height: "auto", contain: "none", contentVisibility: "visible" });
+				inner.style.height = "auto";
+				const taken = row.getBoundingClientRect().height;
+				row.style.height = given + "px";
+				inner.style.height = "";
+				const counts = row.querySelector("button[aria-controls$=-tools] > :nth-child(2)");
+				if (counts && counts.getBoundingClientRect().bottom > counts.parentElement.getBoundingClientRect().bottom) return "cuts " + counts.textContent;
+				return !inner.querySelector("time") ? "no time: " + row.textContent : Math.abs(taken - given) < 1 ? "" : row.textContent.slice(0, 40) + ": " + given + " given, " + taken + " taken";
+			})`);
+			expect([rows.length > 8, rows.filter(Boolean)]).toEqual([true, []]);
+			expect(await page.tab.evaluate(`document.querySelector('${section} [data-step] [aria-expanded=true]')?.textContent.includes("bun test")`)).toBe(true);
+		}
+		// From its first row on, where none is under the agent's line that stays at the top.
+		await page.wait("its first row", () => page.tab.evaluate<boolean>(`((section) => (section.scrollIntoView(), section.textContent.includes("Started")))(document.querySelector('${section}'))`));
+		await page.rest();
+		expect(await page.missed(section)).toEqual([]);
+		await page.size(800);
+		await forget(page);
+	}));
+
+	// Why: each tab beside the chat watches a chat of the channel, and what a caption cost is totalled in the Chat tab alone.
+	test("the tabs behind the chat read no chat's state again for what a run's captions cost", use(async (page) => {
+		await openTeam(page, ace().url);
+		await page.press("tab", "Agent thread New");
+		await page.press("tab", "team");
+		await page.rest();
+		ace().play([{ tool: "bash", args: { command: "true" }, id: "look" }, { text: "Looked" }]);
+		const before = await page.tab.evaluate<number>("window.__asked.length");
+		await send(page, "look");
+		await page.text("Looked");
+		await Bun.sleep(3000);
+		await page.rest();
+		const read = await page.tab.evaluate<number>(`window.__asked.slice(${before}).filter((each) => each.startsWith("info")).length`);
+		// What the Chat tab and the agent it waits on ask for a run and its captions.
+		expect(read).toBeGreaterThan(0);
+		expect(read).toBeLessThanOrEqual(6);
 		await forget(page);
 	}));
 

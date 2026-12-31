@@ -14,7 +14,8 @@ Object.assign(globalThis, {
 
 mock.module("../src/host", () => ({ host: { channel: async () => undefined }, onOpen: () => () => {} }));
 const { apply } = await import("../src/transcript");
-const { agentAuthor, agentAuthors, buildCards, mentionable, neuveMention, ownWork, readOnly, withEnds } = await import("../src/build-card");
+const { agentAuthor, agentAuthors, buildCards, mentionable, neuveMention, readOnly, withNotes } = await import("../src/build-card");
+const { terminalText } = await import("../../../packages/harness/src/chat-runtime/failure");
 const { buildCardHeight } = await import("../../../packages/ui/src/components/requests/build");
 const { toEvents } = await import("../src/timeline");
 const { withCards } = await import("../src/review-card");
@@ -156,39 +157,38 @@ test("a failed agent's line says why it stopped until a later turn clears the fa
 	expect(line({ state: "running" }).caption).toBe("Editing retry.ts");
 });
 
-// Why: a person reads in an agent's work how its run ended, where it ended. One from before the first
-// turn that is loaded would otherwise stand over a turn it had nothing to do with.
-test("the work log draws how a failed run ended where the run did", () => {
-	const items = [10, 30].map((at) => ({ kind: "reply", key: `e${at}`, at, model: "", text: "", tools: [] }) as Item);
-	const ends = [5, 20, 40].map((at) => ({ ...failed(2, `Failed at ${at}.`), at }));
-	const drawn = (older: boolean) => withEnds(items, ends, older).map((item) => item.text || item.key);
-	expect(drawn(false)).toEqual(["Failed at 5.", "e10", "Failed at 20.", "e30", "Failed at 40."]);
-	expect(drawn(true)).toEqual(["e10", "Failed at 20.", "e30", "Failed at 40."]);
+const ran = (at: number, patch: Partial<Item> = {}) => ({ kind: "reply", key: `e${at}`, turn: at, at, model: "", text: "", tools: [], ...patch }) as Item;
+const failedAt = (...times: number[]) => times.map((at) => ({ ...failed(2, "Failed. Decide what to do next."), at }));
+
+// Why: a person reads in an agent's work when it started, what it landed and how a run ended, where each happened. One
+// from before the first turn that is loaded would otherwise stand over a turn it had nothing to do with.
+test("the work log says what happened to an agent's work where it happened", () => {
+	const landed = agent(2, { started: 1, landed: { head: "3f2a91c04b7d", at: 35 } });
+	const drawn = (older: boolean, of = landed) =>
+		withNotes([ran(10), ran(30)], of, "export-units", failedAt(5, 20, 40), older).map((item) => item.kind === "reply" && item.text || item.key);
+	const later = ["e10", "Failed without an answer", "e30", "Landed 3f2a91c on export-units", "Failed without an answer"];
+	expect(drawn(false)).toEqual(["Started", "Failed without an answer", ...later]);
+	expect(drawn(true)).toEqual(later);
+	// One that waits for a place has not started.
+	expect(withNotes([], agent(2, { state: "queued" }), undefined, [], false)).toEqual([]);
 });
 
-// Why: no one can write in an agent's own chat, so the chat's words for a failure, which ask for another message, must
-// not stand beside the channel's. A run the channel says nothing of keeps them, or its failure would show nowhere.
-test("one failed run is one row on the work log, and what the agent did before it stays", () => {
-	const ran = (at: number, patch: Partial<Item>) => ({ kind: "reply", key: `e${at}`, turn: at, at, model: "", text: "", tools: [], ...patch }) as Item;
-	const items = [ran(1, { error: "Stopped short." }), ran(4, { text: "Went on." }), ran(10, { error: "Try another message." }), ran(20, { text: "Half done.", error: "Try another message." }), ran(30, { text: "Done." })];
-	const drawn = withEnds(items, [5, 11, 21].map((at) => ({ ...failed(2, `Failed at ${at}.`), at })), false);
-	expect(drawn.map((item) => item.kind === "reply" && [item.text, item.error])).toEqual([
+// Why: no one can write in an agent's own chat, so its own row for a failure, which asks for another message, must not
+// stand beside the channel's. The reason in it, such as a rate limit, is told nowhere else. A run the channel says
+// nothing of keeps its row, or its failure would show nowhere.
+test("one failed run is one row on the work log, with the reason its provider gave, and what the agent did before it stays", () => {
+	const items = [ran(1, { error: "Stopped short." }), ran(4, { text: "Went on." }), ran(10, { error: "Rate limited." }), ran(20, { text: "Half done.", error: "Overloaded." }), ran(30, { text: "Done." }), ran(40, { error: terminalText({ _tag: "TurnFailed" } as Parameters<typeof terminalText>[0]) })];
+	const drawn = withNotes(items, undefined, undefined, failedAt(5, 11, 21, 41), false);
+	expect(drawn.map((item) => item.kind === "reply" && [item.text, item.error ?? item.detail])).toEqual([
 		["", "Stopped short."],
 		["Went on.", undefined],
-		["Failed at 5.", undefined],
-		["Failed at 11.", undefined],
+		["Failed without an answer", undefined],
+		["Failed without an answer", "Rate limited."],
 		["Half done.", undefined],
-		["Failed at 21.", undefined],
+		["Failed without an answer", "Overloaded."],
 		["Done.", undefined],
+		["Failed without an answer", undefined],
 	]);
-});
-
-// Why: the Chat tab shows what people and Neuve said to each other. The work log would say it all again.
-test("Neuve's section on the work log holds the runs it worked in, and no message", () => {
-	const ran = (key: string, turn: number, tools: string[]) => ({ kind: "reply", key, turn, at: 0, model: "", text: key, tools: tools.map((call) => ({ call, name: "bash", args: {} })) }) as Item;
-	const asked = (entry: number) => ({ kind: "message", key: `asked ${entry}`, entry, at: 0, author: "me", text: "", invoked: true }) as Item;
-	const items = [asked(1), ran("Reading", 1, ["read"]), ran("It is ready", 1, []), asked(2), ran("Only an answer", 2, [])];
-	expect(ownWork(items).map((item) => item.key)).toEqual(["Reading", "It is ready"]);
 });
 
 // Why: a person follows the agents' talk by who said what to whom. The chat that planned must read as

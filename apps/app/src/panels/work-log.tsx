@@ -3,7 +3,6 @@ import { useEffect, useRef } from "react";
 import type { Listing } from "@ace/host/protocol";
 import { AgentLine } from "@ace/ui";
 import { useLocalAtom } from "@ace/ui/local-atom";
-import { recordTime } from "@ace/ui/time";
 
 import { useAgentAvatar } from "../agent-avatar";
 import { type ChatLineView, lineView, mainLines, otherLine } from "../build-card";
@@ -20,7 +19,7 @@ type Props = {
 	sought?: boolean;
 	/** Called once it has been. */
 	onShown: () => void;
-	/** The chat the Chat tab shows in full, of which only the work is shown here. */
+	/** The chat the Chat tab shows in full, of which only the steps are shown here. */
 	main: number;
 	/** Whether the tab is in front. No chat is watched while it is not. */
 	active: boolean;
@@ -42,9 +41,9 @@ const ACTS = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
  * whose step was asked for is left to its chat, which finds the step.
  */
 function Section(
-	{ line, started, sought, onShown, main, active, mayAsk, channel, channels, user, onOpen }:
+	{ line, sought, onShown, main, active, mayAsk, channel, channels, user, onOpen }:
 		& Omit<Props, "chat">
-		& { line: ChatLineView; started?: number; mayAsk: boolean },
+		& { line: ChatLineView; mayAsk: boolean },
 ) {
 	const section = useRef<HTMLElement>(null);
 	const [near, setNear] = useLocalAtom(() => false);
@@ -97,7 +96,6 @@ function Section(
 					)}
 				</AgentLine>
 			</header>
-			{started !== undefined && <p className="px-3 pt-2 text-xs text-muted-foreground">Started {recordTime(started)}</p>}
 			<Conversation
 				channel={channel}
 				channels={channels}
@@ -105,8 +103,7 @@ function Section(
 				user={user}
 				onDraftLoaded={NOTHING}
 				onOpen={onOpen}
-				beside="log"
-				work={line.chat === main}
+				beside={line.chat === main ? "steps" : "log"}
 				watched={active && near}
 			/>
 		</section>
@@ -134,7 +131,6 @@ export function WorkLog({ chat, sought, ...props }: Props) {
 						key={line.chat}
 						{...props}
 						line={line}
-						started={agents.find((agent) => agent.chat === line.chat)?.started}
 						sought={sought && line.chat === chat}
 						mayAsk={channel.owner === user || shared !== false}
 					/>

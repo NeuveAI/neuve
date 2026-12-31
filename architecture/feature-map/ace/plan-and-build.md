@@ -17,7 +17,7 @@ A person asks for a plan in Plan mode. With **Agent access** off, the channel ow
 - **Continuing the plan.** Approval permits the plan's normal continuations, including notifying the reviewer and requesting final review after independent approval in each correction cycle. Approval of a plan approves no work. Keep start restrictions, hosted operator duties and human decisions in force. There is no automatic cap on correction cycles or reviews. Without an approved plan, ask first, notify only by agreement and offer a fresh review after new commits.
 - **Stop.** Only a person stops a plan's agents.
 - **Merge.** On a personal host with pull requests enabled, the person can merge only at a head the reviewer's finished review covers.
-- **The work log and agent thread.** Work log is read-only and shows each agent’s work and how each run ended. The [Agent thread](work-in-a-thread.md#sub-features) beside it holds the agents’ conversation and lets people write to them.
+- **The work log and agent thread.** Work log is read-only and lists each agent’s work by the time it happened: its steps, which open to what ran and what came back, what it wrote, what it landed, and why a run failed. The [Agent thread](work-in-a-thread.md#sub-features) beside it holds the agents’ conversation and lets people write to them.
 
 ## How a person reaches it
 

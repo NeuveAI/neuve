@@ -1,6 +1,6 @@
 import { type AgentName, PLAN_COMMENT_TOOL, PLAN_TOOL, type QueuedMessage, type Reactions } from "@ace/channel/protocol";
 import type { Listing, People } from "@ace/host/protocol";
-import type { Event } from "@ace/ui";
+import type { Event, Note } from "@ace/ui";
 import { recordTime } from "@ace/ui/time";
 import type { WorkKind } from "@neuve/runtime/approval";
 
@@ -315,6 +315,12 @@ export function toEvents(
 		});
 		return { type: "text", text: value, parts };
 	};
+	const noted = (note: Note, value: string, at?: number, detail?: string) => ({
+		...text(value),
+		note,
+		...(at === undefined ? {} : { at: Math.floor(at / 1000) }),
+		...(detail ? { detail } : {}),
+	});
 	const sender = (model: string | undefined): Event.Sender.Agent => {
 		const value = [model, asker && by(asker)].filter(Boolean).join(" · ");
 		return {
@@ -413,7 +419,7 @@ export function toEvents(
 			return { ...base, type: "neuve:review:card", call: `request:${item.review}` } as Event;
 		}
 		// Models narrate before calling tools, so the text introduces the group that follows it.
-		const content: Event.Message.Agent["content"] = item.text ? [text(item.text)] : [];
+		const content: Event.Message.Agent["content"] = !item.text ? [] : [item.note ? noted(item.note, item.text, undefined, item.detail && agentError(item.detail)) : text(item.text)];
 		for (const call of item.tools) {
 			const answer = commentAnswer(call);
 			content.push(answer === undefined ? tool(call, underWay(item, busy, draft.turn), reviews, image, captions[call.call], recaps[call.call], item.at) : text(answer));
@@ -422,24 +428,26 @@ export function toEvents(
 			const name = shownAs(call, reviews)?.name ?? call.name;
 			if (call.result?.interrupted && !call.unrun) {
 				content.push(
-					text(`The channel restarted while ${name} ran, so it may have partially run.`),
+					noted("info", `The channel restarted while ${name} ran, so it may have partially run.`, call.result.at),
 				);
 			}
 			if (call.result?.handoff) {
-				content.push(text(call.unrun ? `Did not run ${name} because of a message from another channel.` : `Stopped ${name} for a message from another channel.`));
+				content.push(noted("stopped", call.unrun ? `Did not run ${name} because of a message from another channel.` : `Stopped ${name} for a message from another channel.`, call.result.at));
 			}
 		}
-		if (item.error) content.push(text(`Run failed: ${agentError(item.error)}`));
+		if (item.error) content.push(noted("failed", `Run failed: ${agentError(item.error)}`));
 		if (item.stopped) {
 			content.push(
-				text(
+				noted(
+					"stopped",
 					item.stopper
 						? `Stopped by ${name(item.stopper)}.`
 						: "Stopped.",
+					item.stoppedAt,
 				),
 			);
 		}
-		if (item.withdrawn) content.push(text(withdrawal(item.withdrawn, people, channels, agents)));
+		if (item.withdrawn) content.push(noted("stopped", withdrawal(item.withdrawn, people, channels, agents), item.stoppedAt));
 		return {
 			...base,
 			sender: sender(item.model),
