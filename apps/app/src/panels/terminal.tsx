@@ -88,13 +88,13 @@ function tone(scheme: "light" | "dark"): ITheme {
 
 function theme(token: (name: string, fallback: string) => string): ITheme {
 	const foreground = token("--foreground", FALLBACK.foreground);
-	const muted = token("--muted-foreground", FALLBACK.brightBlack);
+	const muted = token("--nv-muted", FALLBACK.brightBlack);
 	const primary = token("--primary", FALLBACK.blue);
 	const selection = token("--selection", FALLBACK.selectionBackground);
 
 	return {
 		...FALLBACK,
-		background: token("--code", FALLBACK.background),
+		background: token("--background", FALLBACK.background),
 		foreground,
 		cursor: foreground,
 		selectionBackground: selection,
@@ -163,6 +163,7 @@ export function Terminal({ channel, chat, active, terminal, onTerminal }: Props)
 			cursorBlink: true,
 			fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
 			fontSize: 13,
+			lineHeight: 4 / 3,
 			theme: tone(schemeRef.current),
 		});
 		const addon = new FitAddon();
@@ -316,7 +317,7 @@ export function Terminal({ channel, chat, active, terminal, onTerminal }: Props)
 		: undefined;
 
 	return (
-		<div className="relative flex h-full min-h-0 flex-col bg-code text-foreground contain-content">
+		<div className="relative flex h-full min-h-0 flex-col bg-background text-foreground contain-content">
 			{/* There before its words are, so that a screen reader says them as they change. */}
 			<div role="status" className="pointer-events-none absolute top-2 right-3 z-10 max-w-[calc(100%-1.5rem)]">
 				{notice && (

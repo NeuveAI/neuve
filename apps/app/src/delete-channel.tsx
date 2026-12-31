@@ -1,4 +1,4 @@
-import { ConfirmDialog } from "@ace/ui";
+import { CodeChip, ConfirmDialog } from "@ace/ui";
 import { useLocalAtom } from "@ace/ui/local-atom";
 
 type Props = {
@@ -26,7 +26,7 @@ export function DeleteChannel({ name, onDelete, onCancel }: Props) {
 			description={
 				<>
 					This permanently removes the channel's messages, runs, chats, and tool results. Run{" "}
-					<code>ace backup</code> first to keep a copy.
+					<CodeChip>ace backup</CodeChip> first to keep a copy.
 				</>
 			}
 			action="Delete channel"

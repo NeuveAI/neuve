@@ -34,7 +34,7 @@
 	--secondary: var(--nv-raised);
 	--secondary-foreground: var(--nv-ink);
 	--muted: var(--nv-raised);
-	--muted-foreground: var(--nv-muted);
+	--muted-foreground: var(--nv-ink-2);
 	/* Ace also sets text in its accent (PR numbers, "+N" counts), so light takes the darker
 	   agentic green, which keeps ≥4.5:1 on paper, surface and raised. */
 	--accent: light-dark(var(--nv-agt-fg), var(--nv-agt));

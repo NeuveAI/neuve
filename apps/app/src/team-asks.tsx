@@ -74,7 +74,7 @@ export function TeamAsks() {
 				</DialogHeader>
 				{error && <p role="alert" className="text-xs text-destructive">{error}</p>}
 				<DialogFooter>
-					<Button variant="ghost" disabled={busy} onClick={() => void answer(false)}>
+					<Button variant="outline" disabled={busy} onClick={() => void answer(false)}>
 						Deny
 					</Button>
 					<Button disabled={busy} onClick={() => void answer(true)}>Approve</Button>

@@ -38,7 +38,7 @@ function Ring({ fraction }: { fraction: number }) {
 					? "stroke-destructive"
 					: fraction > 0.7
 					? "stroke-amber-500"
-					: "stroke-muted-foreground"}
+					: "stroke-(--nv-muted)"}
 			/>
 		</svg>
 	);

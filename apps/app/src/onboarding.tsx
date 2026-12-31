@@ -1,7 +1,7 @@
 import { atom, useAtom } from "jotai";
 import { useEffect, useId, useMemo, useSyncExternalStore } from "react";
 
-import { Button, ChoiceCards, CopyField, Dialog, DialogContent, Input, Segmented, Spinner, Tooltip, TooltipContent, TooltipTrigger } from "@ace/ui";
+import { Button, ChoiceCards, CopyField, Dialog, DialogContent, Input, LIST, Segmented, Spinner, Tooltip, TooltipContent, TooltipTrigger } from "@ace/ui";
 import { IconCheck, IconDatabase, IconLaptop, IconX } from "@ace/ui/icons";
 import type { Diagnostics, Member, ProviderId, Settings } from "@ace/host/protocol";
 import { useLocalAtom } from "@ace/ui/local-atom";
@@ -85,7 +85,7 @@ function Person({ member }: { member: Member }) {
 				)}
 			<span
 				className={`absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full border-2 border-background ${
-					member.online ? "bg-primary" : "bg-muted-foreground/50"
+					member.online ? "bg-primary" : "bg-(--nv-muted)/50"
 				}`}
 			/>
 		</span>
@@ -172,64 +172,66 @@ export function Welcome({ github, onClose }: { github?: string; onClose: () => v
 							title="Welcome to Neuve"
 							description={`Open your hosted team from its link, or run agents on ${here} with your own model key.`}
 						/>
-						<div className="rounded-lg border bg-card px-3.5">
+						<div className={LIST}>
 							<OpenTeamLink />
 						</div>
-						<form
-							aria-labelledby={personal}
-							className="flex flex-col gap-2 rounded-lg border bg-card px-3.5 py-3"
-							onSubmit={(event) => {
-								event.preventDefault();
-								void save();
-							}}
-						>
-							<div className="flex flex-col gap-0.5">
-								<div id={personal} className="text-sm text-foreground">Run agents on {here}</div>
-								<p className="text-xs/relaxed text-muted-foreground">
-									Channels here use your own model key. You can add it later in Settings.
-								</p>
-							</div>
-							<Segmented
-								aria-label="Provider"
-								value={provider}
-								options={PROVIDERS}
-								onKeyDownCapture={holdEnter}
-								onValueChange={setProvider}
+						<div className={LIST}>
+							<Row
+								id={personal}
+								label={`Run agents on ${here}`}
+								description="Channels here use your own model key. You can add it later in Settings."
+								footer={
+									<form
+										aria-labelledby={personal}
+										className="flex flex-col gap-2"
+										onSubmit={(event) => {
+											event.preventDefault();
+											void save();
+										}}
+									>
+										<Checks github={github} />
+										<Segmented
+											aria-label="Provider"
+											value={provider}
+											options={PROVIDERS}
+											onKeyDownCapture={holdEnter}
+											onValueChange={setProvider}
+										/>
+										<div className="flex gap-2">
+											<Input
+												type="password"
+												autoComplete="new-password"
+												spellCheck={false}
+												aria-label={`${label(provider)} API key`}
+												placeholder={saving.saved
+													? `${label(saving.saved)} key saved. Paste another to replace it`
+													: PROVIDERS.find(({ value }) => value === provider)!.placeholder}
+												value={value}
+												disabled={saving.busy}
+												onChange={(event) => setValue(event.target.value)}
+											/>
+											<Button type="submit" variant="outline" disabled={saving.busy || !value.trim()}>
+												{saving.busy ? "Checking…" : "Save"}
+											</Button>
+										</div>
+										{saving.error && (
+											<p role="alert" className="text-xs text-destructive">{saving.error}</p>
+										)}
+										{saving.saved && !saving.error && (
+											<span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+												<IconCheck className="size-3.5 text-success" aria-hidden />
+												{saving.environment
+													? `Using the ${label(saving.saved)} key from Neuve Helper's environment.`
+													: `${label(saving.saved)} key works. Saved in Keychain.`}
+											</span>
+										)}
+									</form>
+								}
 							/>
-							<div className="flex gap-2">
-								<Input
-									type="password"
-									autoComplete="new-password"
-									spellCheck={false}
-									aria-label={`${label(provider)} API key`}
-									className="font-mono text-xs"
-									placeholder={saving.saved
-										? `${label(saving.saved)} key saved. Paste another to replace it`
-										: PROVIDERS.find(({ value }) => value === provider)!.placeholder}
-									value={value}
-									disabled={saving.busy}
-									onChange={(event) => setValue(event.target.value)}
-								/>
-								<Button type="submit" variant="outline" disabled={saving.busy || !value.trim()}>
-									{saving.busy ? "Checking…" : "Save"}
-								</Button>
-							</div>
-							{saving.error && (
-								<p role="alert" className="text-xs text-destructive">{saving.error}</p>
-							)}
-							{saving.saved && !saving.error && (
-								<span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-									<IconCheck className="size-3.5 text-primary" aria-hidden />
-									{saving.environment
-										? `Using the ${label(saving.saved)} key from Neuve Helper's environment.`
-										: `${label(saving.saved)} key works. Saved in Keychain.`}
-								</span>
-							)}
-							<Checks github={github} />
-						</form>
+						</div>
 						<Footer
 							back={!saving.saved && (
-								<Button variant="ghost" onClick={() => setStep("team")}>Chat only for now</Button>
+								<Button variant="outline" onClick={() => setStep("team")}>Chat only for now</Button>
 							)}
 							next={
 								<Button disabled={!saving.saved} onClick={() => setStep("team")}>Continue</Button>
@@ -250,7 +252,7 @@ export function Welcome({ github, onClose }: { github?: string; onClose: () => v
 							when they open Neuve.
 						</p>
 						<Footer
-							back={<Button variant="ghost" onClick={() => setStep("key")}>Back</Button>}
+							back={<Button variant="outline" onClick={() => setStep("key")}>Back</Button>}
 							next={<Button onClick={onClose}>Start</Button>}
 						/>
 					</>
@@ -493,7 +495,7 @@ export function CreateDirectory({ onAdd, onClose }: { onAdd: () => void; onClose
 						)}
 						{error && <p role="alert" className="text-xs text-destructive">{error}</p>}
 						<Footer
-							back={<Button variant="ghost" disabled={busy} onClick={onClose}>Cancel</Button>}
+							back={<Button variant="outline" disabled={busy} onClick={onClose}>Cancel</Button>}
 							next={
 								<Button
 									disabled={busy}
@@ -530,7 +532,7 @@ export function CreateDirectory({ onAdd, onClose }: { onAdd: () => void; onClose
 							This Mac joins it on its own once that machine is on the tailnet.
 						</p>
 						<Footer
-							back={<Button variant="ghost" onClick={() => setStep("where")}>Back</Button>}
+							back={<Button variant="outline" onClick={() => setStep("where")}>Back</Button>}
 							next={<Button onClick={onClose}>Done</Button>}
 						/>
 					</>
@@ -548,7 +550,7 @@ export function CreateDirectory({ onAdd, onClose }: { onAdd: () => void; onClose
 								member.self ? "Serving" : member.online ? "Joins now" : "Joins when online"}
 						/>
 						<Footer
-							back={<Button variant="ghost" onClick={onAdd}>Add a teammate</Button>}
+							back={<Button variant="outline" onClick={onAdd}>Add a teammate</Button>}
 							next={<Button onClick={onClose}>Done</Button>}
 						/>
 					</>

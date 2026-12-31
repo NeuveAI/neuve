@@ -132,7 +132,7 @@ export function PermissionsDialog({ channel, user, owner, access, people, onClos
 			<DialogContent className="scroll-pb-20 gap-3 sm:max-w-md" initialFocus={owner ? undefined : "content"}>
 				<DialogHeader>
 					<DialogTitle>Permissions</DialogTitle>
-					{!owner && <DialogDescription className="text-foreground">Only the channel owner can change this.</DialogDescription>}
+					{!owner && <DialogDescription>Only the channel owner can change this.</DialogDescription>}
 				</DialogHeader>
 				<form
 					id={id}
@@ -162,7 +162,7 @@ export function PermissionsDialog({ channel, user, owner, access, people, onClos
 						]}
 					/>
 					<fieldset className="flex flex-col gap-2">
-						<legend className="mb-1 text-xs font-medium">Shell command rules</legend>
+						<legend className="mb-1 text-xs font-semibold text-muted-foreground">Shell command rules</legend>
 						{LISTS.map(({ key, label, example }) => (
 							<div key={key} className="flex flex-col gap-1">
 								<label htmlFor={`${id}-${key}`} className="text-xs font-medium">
@@ -192,7 +192,7 @@ export function PermissionsDialog({ channel, user, owner, access, people, onClos
 				</form>
 				{owner && stale && staleNotice}
 				{/* Stays in view while the rules scroll under it, clear of the outline high contrast draws inside the dialog. */}
-				<DialogFooter className="sticky -bottom-4 -mx-4 -mb-4 flex-row items-center justify-end border-t bg-popover px-4 py-3 forced-colors:[clip-path:inset(0_1px_1px_round_0_0_13px_13px)]">
+				<DialogFooter className="sticky -bottom-4 bg-popover forced-colors:[clip-path:inset(0_1px_1px_round_0_0_13px_13px)]">
 					{!owner
 						? <Button type="button" variant="outline" onClick={onClose}>Close</Button>
 						: (

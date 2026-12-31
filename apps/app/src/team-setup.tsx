@@ -3,8 +3,8 @@ import { type ReactNode, useEffect, useId, useMemo } from "react";
 
 import {
 	Button,
-	buttonVariants,
 	ChoiceCards,
+	CodeChip,
 	CopyField,
 	Dialog,
 	DialogContent,
@@ -13,6 +13,7 @@ import {
 	DialogHeader,
 	DialogTitle,
 	Input,
+	LIST,
 	Segmented,
 	toast,
 	Spinner,
@@ -100,7 +101,6 @@ export function TeamSetup({ github, invite, inviting, onClose }: {
 	return (
 		<Dialog open onOpenChange={next => next || onClose()}>
 			<DialogContent className="gap-4 sm:max-w-[34rem]">
-				{STEPS[step] && !inviting && <Steps current={step} />}
 				{step === "fork" && (
 					<>
 						<Header
@@ -111,7 +111,7 @@ export function TeamSetup({ github, invite, inviting, onClose }: {
 								? "This Mac serves your team's directory. Teammates on the tailnet join it on their own."
 								: `This Mac is in your team's directory at ${new URL(directory.url!).host}.`}
 						/>
-						<div className="rounded-lg border bg-card px-3.5">
+						<div className={LIST}>
 							<OpenTeamLink />
 						</div>
 						<Checks github={github} />
@@ -119,13 +119,13 @@ export function TeamSetup({ github, invite, inviting, onClose }: {
 				)}
 				{step === "fork" && directory && (
 					<>
-						<div className="flex flex-col divide-y divide-border rounded-lg border bg-card px-3.5">
+						<div className={LIST}>
 							<DirectoryHosts directory={directory} self={checked?.tailscale.name} />
 						</div>
 						<Nearby peers={peers} onJoined={onClose} team={new URL(directory.url!).host} />
 						<Footer
 							back={
-								<Button variant="ghost" onClick={() => setStep("directory")}>
+								<Button variant="outline" onClick={() => setStep("directory")}>
 									List channels elsewhere…
 								</Button>
 							}
@@ -157,7 +157,7 @@ export function TeamSetup({ github, invite, inviting, onClose }: {
 							]}
 						/>
 						<Footer
-							back={<Button variant="ghost" onClick={onClose}>Just me for now</Button>}
+							back={<Button variant="outline" onClick={onClose}>Just me for now</Button>}
 							next={
 								<Button onClick={() => setStep(starting ? "directory" : "join")}>Continue</Button>
 							}
@@ -179,6 +179,7 @@ export function TeamSetup({ github, invite, inviting, onClose }: {
 				{step === "directory" && (
 					<>
 						<Header
+							step="directory"
 							title="Where should your team's channels be listed?"
 							description="A directory lists every channel, so they stay visible while their Mac sleeps, and lets you share projects and see who's here."
 						/>
@@ -211,20 +212,13 @@ export function TeamSetup({ github, invite, inviting, onClose }: {
 								},
 							]}
 						/>
+						<p className="flex text-ui touch:-my-3 touch:*:py-3">
+							<Link href={`${DOCS}#on-celld`}>
+								Host myself <IconArrowUpRight className="inline size-3" aria-hidden />
+							</Link>
+						</p>
 						<Footer
-							back={
-								<>
-									<Button variant="ghost" onClick={() => setStep("fork")}>Back</Button>
-									<a
-										href={`${DOCS}#on-celld`}
-										target="_blank"
-										rel="noopener noreferrer"
-										className={buttonVariants({ variant: "link" })}
-									>
-										Host myself <IconArrowUpRight aria-hidden data-icon="inline-end" />
-									</a>
-								</>
-							}
+							back={<Button variant="outline" onClick={() => setStep("fork")}>Back</Button>}
 							next={
 								<Button onClick={() => setStep(listed === "hosted" ? "setup" : "solo")}>
 									Continue
@@ -246,6 +240,7 @@ export function TeamSetup({ github, invite, inviting, onClose }: {
 				{step === "invite" && (
 					<>
 						<Header
+							step={inviting ? undefined : "invite"}
 							title={inviting ? "Invite your team" : "Your team is ready"}
 							description="Send teammates these steps."
 						/>
@@ -274,7 +269,7 @@ export function TeamSetup({ github, invite, inviting, onClose }: {
 						</Invite>
 						<Footer
 							back={
-								<Button variant="ghost" onClick={() => setStep("directory")}>
+								<Button variant="outline" onClick={() => setStep("directory")}>
 									Add a directory
 								</Button>
 							}
@@ -351,15 +346,11 @@ function Setup({ provider, back, onJoined }: {
 	}
 	return (
 		<>
-			<Header
-				title="Deploy to Fly.io"
-				description={
-					<>
-						Neuve deploys to Cloudflare for you. For Fly.io, run this from an Ace checkout signed in
-						to <code>fly</code>, then enter what it prints.
-					</>
-				}
-			/>
+			<Header step="setup" title="Deploy to Fly.io" />
+			<DialogDescription>
+				Neuve deploys to Cloudflare for you. For Fly.io, run this from an Ace checkout signed in
+				to <CodeChip>fly</CodeChip>, then enter what it prints.
+			</DialogDescription>
 			<CopyField value={command} />
 			<Join deployed onJoined={onJoined} back={back} />
 		</>
@@ -403,24 +394,20 @@ function Deploy({ command, back, onJoined }: {
 
 	return (
 		<>
-			<Header
-				title="Deploy to Cloudflare"
-				description={
-					<>
-						Neuve deploys your tailnet's services to your Cloudflare account, makes a new team secret,
-						and joins this Mac. You'll sign in to Cloudflare in your browser if you haven't before.
-						{" "}
-						<Link href={`${DOCS}#from-the-app`}>
-							What this creates <IconArrowUpRight className="inline size-3" aria-hidden />
-						</Link>
-					</>
-				}
-			/>
+			<Header step="setup" title="Deploy to Cloudflare" />
+			<DialogDescription>
+				Neuve deploys your tailnet's services to your Cloudflare account, makes a new team secret,
+				and joins this Mac. You'll sign in to Cloudflare in your browser if you haven't before.
+				{" "}
+				<Link href={`${DOCS}#from-the-app`}>
+					What this creates <IconArrowUpRight className="inline size-3" aria-hidden />
+				</Link>
+			</DialogDescription>
 			<ol className="flex flex-col gap-1.5 text-sm">
 				{stages.map(({ label }, index) => (
 					<li key={label} className="flex items-center gap-2">
 						{index < stage
-							? <IconCheck className="size-3.5 text-primary" aria-hidden />
+							? <IconCheck className="size-3.5 text-success" aria-hidden />
 							: index === stage && busy
 							? <Spinner />
 							: index === stage
@@ -438,8 +425,8 @@ function Deploy({ command, back, onJoined }: {
 			<Footer
 				back={
 					<>
-						<Button variant="ghost" disabled={busy} onClick={back}>Back</Button>
-						<Button variant="link" onClick={() => setCommands(!commands)}>
+						<Button variant="outline" disabled={busy} onClick={back}>Back</Button>
+						<Button variant="outline" onClick={() => setCommands(!commands)}>
 							{commands ? "Hide the command" : "Show the command"}
 						</Button>
 					</>
@@ -560,7 +547,7 @@ function Nearby({ peers: all, onJoined, team }: {
 					key={peer.host}
 					className="flex items-center justify-between gap-3 rounded-lg border bg-card px-3.5 py-2 text-sm"
 				>
-					<span className="min-w-0">
+					<span className="min-w-0 wrap-anywhere">
 						<span className="font-medium">{peer.github || peer.login}</span>
 						<span className="text-muted-foreground">
 							{" "}on {peer.host} is in a team.
@@ -657,7 +644,7 @@ function Join({ initial, deployed, onJoined, back }: {
 				{error && <p role="alert" className="text-xs text-destructive">{error}</p>}
 			</form>
 			<Footer
-				back={<Button variant="ghost" disabled={busy} onClick={back}>Back</Button>}
+				back={<Button variant="outline" disabled={busy} onClick={back}>Back</Button>}
 				next={
 					<Button
 						type="submit"
@@ -691,12 +678,12 @@ export function Checks({ github }: { github?: string }) {
 				{login ? `GitHub · ${login}` : cli && !cli.path
 					? (
 						<>
-							GitHub: install GitHub CLI, then run <code>gh auth login</code>
+							GitHub: install GitHub CLI, then run <CodeChip>gh auth login</CodeChip>
 						</>
 					)
 					: (
 						<>
-							GitHub: run <code>gh auth login</code>
+							GitHub: run <CodeChip>gh auth login</CodeChip>
 						</>
 					)}
 			</Check>
@@ -708,8 +695,8 @@ function Check({ ok, children }: { ok: boolean; children: ReactNode }) {
 	return (
 		<span className="inline-flex items-center gap-1.5">
 			{ok
-				? <IconCheck className="size-3.5 text-primary" aria-hidden />
-				: <span className="font-semibold text-warning-strong">!</span>}
+				? <IconCheck className="size-3.5 text-success" aria-hidden />
+				: <IconCircleAlert className="size-3.5 shrink-0 text-warning-strong" aria-hidden />}
 			{children}
 		</span>
 	);
@@ -717,12 +704,12 @@ function Check({ ok, children }: { ok: boolean; children: ReactNode }) {
 
 function Steps({ current }: { current: Step }) {
 	return (
-		<ol className="flex flex-wrap items-center gap-x-2 gap-y-1 pr-9 text-xs text-muted-foreground">
+		<ol className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
 			{Object.entries(STEPS).map(([step, label], index) => (
 				<li
 					key={step}
 					className={`flex items-center gap-2 ${
-						step === current ? "font-medium text-foreground" : ""
+						step === current ? "font-semibold text-foreground" : ""
 					}`}
 				>
 					{index > 0 && <span className="h-px w-3 bg-border" aria-hidden />}
@@ -733,20 +720,24 @@ function Steps({ current }: { current: Step }) {
 	);
 }
 
-export function Header({ title, description }: { title: string; description: ReactNode }) {
+/** A dialog's title and the text under it, then the line of steps when `step` is one of them. */
+export function Header({ title, description, step }: { title: string; description?: ReactNode; step?: Step }) {
 	return (
-		<DialogHeader>
-			<DialogTitle>{title}</DialogTitle>
-			<DialogDescription>{description}</DialogDescription>
-		</DialogHeader>
+		<>
+			<DialogHeader>
+				<DialogTitle>{title}</DialogTitle>
+				{description && <DialogDescription>{description}</DialogDescription>}
+			</DialogHeader>
+			{step && <Steps current={step} />}
+		</>
 	);
 }
 
 export function Footer({ back, next }: { back?: ReactNode; next: ReactNode }) {
 	return (
-		<DialogFooter className="flex-row flex-wrap items-center justify-between sm:justify-between">
-			<div className="flex items-center gap-1">{back}</div>
-			<div className="ml-auto">{next}</div>
+		<DialogFooter>
+			<div className="mr-auto flex items-center gap-2">{back}</div>
+			{next}
 		</DialogFooter>
 	);
 }

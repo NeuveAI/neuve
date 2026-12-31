@@ -7,6 +7,7 @@ import {
 	ChatComposer,
 	type ChatComposerHandle,
 	Facepile,
+	LIST,
 	ProjectPicker,
 	type SendPayload,
 	serialize,
@@ -129,9 +130,9 @@ function Section({ title, action, children }: {
 	children: ReactNode;
 }) {
 	return (
-		<section className="mx-auto mt-10 max-w-[39rem]">
-			<div className="mb-3 flex min-h-7 items-center justify-between gap-3">
-				<h2 className="text-sm font-medium">{title}</h2>
+		<section className="mt-7">
+			<div className="mb-2 flex min-h-7 items-center justify-between gap-3">
+				<h2 className="text-xs font-semibold text-muted-foreground">{title}</h2>
 				{action}
 			</div>
 			{children}
@@ -154,13 +155,16 @@ function ChannelLink({ channel, onChannel }: {
 	);
 }
 
+/** What a list says while it has nothing to show. */
+const EMPTY = "py-4.5 text-center text-ui text-pretty text-muted-foreground";
+
 /** One thing to pick back up: what it is, where it stands, and the button that goes on with it. */
 function PickRow({ icon, title, meta, children }: { icon: ReactNode; title: ReactNode; meta: ReactNode; children: ReactNode }) {
 	return (
-		<li className="flex min-w-0 items-center gap-3 rounded-lg px-3 py-2.5 text-sm hover:bg-muted/40">
+		<li className="flex min-w-0 items-center gap-3 py-2.5 text-sm">
 			{icon}
 			<span className="min-w-0 flex-1">
-				{title}
+				<span className="block font-medium wrap-anywhere sm:truncate">{title}</span>
 				<span className="mt-0.5 block truncate text-xs text-muted-foreground">{meta}</span>
 			</span>
 			{children}
@@ -169,7 +173,7 @@ function PickRow({ icon, title, meta, children }: { icon: ReactNode; title: Reac
 }
 
 function Continue({ channel, onClick }: { channel: Listing; onClick: () => void }) {
-	return <Button size="sm" variant="ghost" aria-label={`Continue in #${channel.name}`} onClick={onClick}>Continue</Button>;
+	return <Button variant="outline" aria-label={`Continue in #${channel.name}`} onClick={onClick}>Continue</Button>;
 }
 
 /** A plan that waits for approval goes on in the chat that wrote it. */
@@ -180,7 +184,7 @@ function PlanRow({ draft: { channel, chat, title }, onChannel }: {
 	return (
 		<PickRow
 			icon={<IconTasks className="size-4 shrink-0 text-muted-foreground" aria-hidden />}
-			title={<span className="block truncate">{title || "Plan"}</span>}
+			title={title || "Plan"}
 			meta={`Plan · in #${channel.name}`}
 		>
 			<Continue channel={channel} onClick={() => onChannel(channel, chat)} />
@@ -205,7 +209,7 @@ function WorkRow({ work, owner, busy, onChannel, onStart }: {
 					href={item.url}
 					target="_blank"
 					rel="noopener noreferrer"
-					className="block truncate rounded-sm hover:underline"
+					className="rounded-sm [--focus-offset:-2px] hover:underline"
 				>
 					{item.title}
 				</a>
@@ -222,8 +226,7 @@ function WorkRow({ work, owner, busy, onChannel, onStart }: {
 				: onStart
 				? (
 					<Button
-						size="sm"
-						variant="ghost"
+						variant="outline"
 						aria-label={`Open #${item.number} in a channel`}
 						disabled={busy}
 						onClick={() => onStart(work)}
@@ -237,7 +240,7 @@ function WorkRow({ work, owner, busy, onChannel, onStart }: {
 						href={item.url}
 						target="_blank"
 						rel="noopener noreferrer"
-						className={buttonVariants({ variant: "ghost", size: "sm" })}
+						className={buttonVariants({ variant: "outline" })}
 						aria-label={`Open #${item.number} on GitHub`}
 						// WebKit skips links on Tab unless macOS keyboard navigation is on.
 						tabIndex={0}
@@ -265,7 +268,7 @@ function TeammateRow({ teammate, onChannel }: {
 			</span>
 		));
 	return (
-		<li className="flex min-w-0 gap-3 px-3 py-2.5 text-sm">
+		<li className="flex min-w-0 gap-3 py-2.5 text-sm">
 			<Facepile
 				className="mt-0.5 shrink-0"
 				avatars={[
@@ -481,8 +484,8 @@ export function Dashboard(
 	}
 
 	return (
-		<div className="mx-auto min-h-full w-full max-w-[72rem] px-4 pb-12">
-			<section className="mx-auto flex max-w-[39rem] flex-col items-center gap-4 pt-10 text-center md:pt-16">
+		<div className="mx-auto min-h-full w-full max-w-[49.5rem] px-4 pb-12">
+			<section className="flex flex-col items-start gap-1.5 pt-10 md:pt-12">
 				<ProjectPicker
 					repos={repos}
 					selectedRepoId={project.id}
@@ -494,17 +497,17 @@ export function Dashboard(
 						<button
 							type="button"
 							aria-label={`Select project, currently ${project.label}`}
-							className="group inline-flex max-w-full touch:min-h-touch touch:min-w-touch select-none items-center gap-1.5 rounded-md bg-muted/50 px-2 py-1 text-xs font-medium text-muted-foreground transition-[background-color,color,box-shadow] hover:bg-muted hover:text-foreground -outline-offset-2"
+							className="group -ml-2 inline-flex max-w-full touch:min-h-touch touch:min-w-touch select-none items-center gap-1.5 rounded-md px-2 py-1 text-ui font-semibold transition-[background-color,box-shadow] hover:bg-muted aria-expanded:bg-muted -outline-offset-2"
 						/>
 					}
 				>
 					<span className="truncate">{project.label}</span>
 					<IconChevronDown className="size-3 shrink-0" aria-hidden />
 				</ProjectPicker>
-				<h1 className="text-balance text-xl font-medium tracking-tight">
+				<h1 className="text-balance text-xl font-semibold tracking-tight">
 					{greeting}
 				</h1>
-				<p className="max-w-[34rem] text-pretty text-sm leading-[1.55]">
+				<p className="text-pretty text-sm">
 					{local
 						? `What would you like to work on in ${project.label}?`
 						: `Catch up on ${project.label}’s channels on ${[...project.hosts].join(", ")}. ${
@@ -520,7 +523,7 @@ export function Dashboard(
 				)}
 			</section>
 			{needsGit && (
-				<div className="mx-auto mt-9 max-w-[39rem]">
+				<div className="mt-7">
 					<InitGit
 						path={project.path}
 						name={project.label}
@@ -532,7 +535,7 @@ export function Dashboard(
 				</div>
 			)}
 			{creatable && (
-				<div className="mx-auto mt-9 max-w-[39rem]">
+				<div className="mt-7">
 					<ChatComposer
 						ref={composer}
 						scope={scope}
@@ -614,31 +617,27 @@ export function Dashboard(
 						</Button>
 					}
 				>
-					{work.length + drafts.length > 0 && (
-						<ul className="flex flex-col gap-1">
-							{drafts.map((value) => (
-								<PlanRow key={`${value.channel.id}:${value.id}`} draft={value} onChannel={onChannel} />
-							))}
-							{work.map((value) => (
-								<WorkRow
-									key={value.item.url}
-									work={value}
-									owner={owner(value.channel)}
-									busy={busy || !connected}
-									onChannel={onChannel}
-									onStart={creatable ? (item) => void open(item) : undefined}
-								/>
-							))}
-						</ul>
-					)}
-					{!work.length && notice && (
-						<p className={`text-sm text-muted-foreground ${drafts.length ? "mt-3" : ""}`} role="status">{notice}</p>
-					)}
+					<ul className={LIST}>
+						{drafts.map((value) => (
+							<PlanRow key={`${value.channel.id}:${value.id}`} draft={value} onChannel={onChannel} />
+						))}
+						{work.map((value) => (
+							<WorkRow
+								key={value.item.url}
+								work={value}
+								owner={owner(value.channel)}
+								busy={busy || !connected}
+								onChannel={onChannel}
+								onStart={creatable ? (item) => void open(item) : undefined}
+							/>
+						))}
+						{!work.length && notice && <li><p className={EMPTY} role="status">{notice}</p></li>}
+					</ul>
 				</Section>
 			)}
 			{teammates.length > 0 && (
 				<Section title="Team pulse">
-					<ul className="flex flex-col gap-1">
+					<ul className={LIST}>
 						{teammates.map((teammate) => (
 							<TeammateRow
 								key={teammate.id}
@@ -649,41 +648,30 @@ export function Dashboard(
 					</ul>
 				</Section>
 			)}
-			<section className="mx-auto mt-10 max-w-[39rem]">
-				<div className="mb-3 flex items-center justify-between gap-3">
-					<h2 className="text-sm font-medium">Channels</h2>
-					{creatable && (
-						<Button
-							size="sm"
-							variant="ghost"
-							disabled={!startable}
-							onClick={() => void start()}
-						>
-							<IconPlus className="size-3.5" aria-hidden />
-							New channel
-						</Button>
-					)}
+			<Section
+				title="Channels"
+				action={creatable && (
+					<Button size="sm" variant="ghost" disabled={!startable} onClick={() => void start()}>
+						<IconPlus className="size-3.5" aria-hidden />
+						New channel
+					</Button>
+				)}
+			>
+				<div className={`${LIST} overflow-hidden [--focus-offset:-2px]`}>
+					{active.length
+						? active.map((channel) => (
+							<SessionRow
+								key={channel.id}
+								data={rowOf(channel)}
+								onClick={() => onChannel(channel)}
+								className="min-h-14 py-2.5 text-sm hover:bg-muted/60"
+								wide
+								owner={owner(channel)}
+							/>
+						))
+						: <p className={EMPTY}>Your channels in this project will appear here.</p>}
 				</div>
-				{active.length
-					? (
-						<div className="flex flex-col gap-1">
-							{active.map((channel) => (
-								<SessionRow
-									key={channel.id}
-									data={rowOf(channel)}
-									onClick={() => onChannel(channel)}
-									className="gap-1 rounded-lg px-3 py-2.5 touch:min-h-touch touch:justify-center text-sm hover:bg-muted/60"
-									wide
-								/>
-							))}
-						</div>
-					)
-					: (
-						<p className="text-sm text-muted-foreground">
-							Your channels in this project will appear here.
-						</p>
-					)}
-			</section>
+			</Section>
 		</div>
 	);
 }
