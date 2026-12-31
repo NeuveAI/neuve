@@ -28,12 +28,12 @@ const PAD_END = 6;
 const KEEP = 96;
 const STATE_LINE = 20;
 const UNDER_GAP = 6;
-/** What is under the first line starts this much inside it, as the words there sit in the middle of its height. A button as tall as the line leaves no room for that. */
+/** What is under the first line starts this much inside it, as the words there sit in the middle of its height. */
 const PULL_UP = 6;
 
 /**
  * Where a card's head puts its parts at a given width, and how tall it is. Its state and its pinned
- * buttons share the title's line while they fit there; what doesn't goes under it. `meta` is the
+ * buttons share the title's line while they fit there, in height too; what doesn't goes under it. `meta` is the
  * height of a line under them all.
  */
 export function cardHead<T extends { label: string }>({ title, pill, words = [], pins }: CardHead<T>, width: number, meta = 0) {
@@ -53,8 +53,9 @@ export function cardHead<T extends { label: string }>({ title, pill, words = [],
 	let buttons = buttonRows(pins, cardInner(width));
 	let row = pins.length ? GAP + buttons.width : 0;
 	let fits = (beside: number) => titleKeeps + beside <= room;
-	let [stateBeside, pinsBeside] = fits(state + row) ? [true, true] : fits(row) ? [false, true] : [fits(state), false];
-	let pullUp = pinsBeside && pins.length && controlHeight(CARD.button) > LINE - PULL_UP ? 0 : PULL_UP;
+	// A finger's button is as tall as the line, so it goes under it.
+	let low = !pins.length || controlHeight(CARD.button) < LINE;
+	let [stateBeside, pinsBeside] = low && fits(state + row) ? [true, true] : low && fits(row) ? [false, true] : [fits(state), false];
 	let under = [
 		...(stateBeside ? [] : [stateHeight]),
 		...(pinsBeside ? [] : [buttons.height]),
@@ -67,9 +68,8 @@ export function cardHead<T extends { label: string }>({ title, pill, words = [],
 		stateHeight,
 		pinsBeside,
 		rows: buttons.rows,
-		pullUp,
 		height: LINE + (under.length
-			? under.reduce((sum, part) => sum + part, (under.length - 1) * UNDER_GAP) - pullUp + CARD.headPadY
+			? under.reduce((sum, part) => sum + part, (under.length - 1) * UNDER_GAP) - PULL_UP + CARD.headPadY
 			: 0),
 	};
 }
@@ -156,7 +156,7 @@ export function FoldingCard<T extends { label: string }>(
 					</span>
 				</div>
 				{at.height > LINE && (
-					<div className="flex flex-col" style={{ gap: UNDER_GAP, marginBlockStart: -at.pullUp, paddingBlockEnd: CARD.headPadY }}>
+					<div className="flex flex-col" style={{ gap: UNDER_GAP, marginBlockStart: -PULL_UP, paddingBlockEnd: CARD.headPadY }}>
 						{!at.stateBeside && <div className="flex min-w-0 flex-wrap items-center" style={{ ...indent, blockSize: at.stateHeight, columnGap: GAP, rowGap: UNDER_GAP }}>{state}</div>}
 						{!at.pinsBeside && <div className="flex justify-end" style={{ paddingInline: CARD.padX }}>{pins}</div>}
 						{meta && <div className="relative z-1" style={indent}>{meta.content}</div>}

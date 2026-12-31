@@ -318,7 +318,7 @@ describeAce("Ace's Diff tab", (use, ace) => {
 		expect(await whole(page)).toBe(1);
 	}));
 
-	/** What is wrong with how the rows of unchanged lines are drawn: "Expand all" is whole and beside its count, whose number shows, and a row without a count says so whole. */
+	/** What is wrong with how the rows of unchanged lines are drawn: "Expand all" is whole and beside its count, whose number shows, and a row without a count says so, whole but where half a phone's width cuts it short. */
 	const misplaced = (page: Page) =>
 		page.tab.evaluate<string[]>(`(() => {
 			const header = [...document.querySelectorAll("[aria-label]")].find((element) => element.ariaLabel === "Viewed ${GAP}");
@@ -331,7 +331,7 @@ describeAce("Ace's Diff tab", (use, ace) => {
 			const counts = words.filter((count) => count.dataset.hiddenRange);
 			if (counts.length !== new Set(counts.map((count) => count.getBoundingClientRect().top)).size) return ["its count drawn twice"];
 			const unknown = words.filter((count) => !count.dataset.hiddenRange);
-			// Its words, each where it can be seen in one of the row's halves.
+			// Its words that can be seen.
 			const read = unknown.flatMap((copy) => {
 				copy.scrollIntoView({ block: "center" });
 				const text = copy.firstChild, found = [];
@@ -345,7 +345,10 @@ describeAce("Ace's Diff tab", (use, ace) => {
 				return found;
 			}).join(" ");
 			return [
-				...(unknown.length === 0 || read === "${UNKNOWN}" ? [] : ["only says " + read]),
+				// Its ground runs to the row's end.
+				...(unknown.every((copy) => { const file = root.host.getBoundingClientRect(), { top, height } = copy.closest("[data-separator]").getBoundingClientRect(), end = at(file.right - 4, top + height / 2); return end?.closest("[data-separator-wrapper]"); }) ? [] : ["its row stops short"]),
+				...(unknown.length > 1 ? ["its words drawn twice"] : []),
+				...(unknown.length === 0 || read === "${UNKNOWN}" || (innerWidth < 400 && root.querySelector("[data-diff-type=split]") && read === "More") ? [] : ["only says " + read]),
 				...(buttons.length === 0 ? ["none is drawn"] : []),
 				...buttons.flatMap((button) => {
 					button.scrollIntoView({ block: "center" });

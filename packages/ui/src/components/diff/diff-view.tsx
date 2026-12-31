@@ -232,8 +232,8 @@ function option(view: DiffViewMode, wrap: boolean): FileDiffOptions<undefined, u
 				padding-inline: 10px 0;
 			}
 
-			/* A row whose count isn't known says so whole, on two lines where it must. */
-			:is([data-diff-type='single'], [data-content]) [data-separator='line-info'] [data-separator-wrapper] [data-unmodified-lines]:not([data-hidden-range]) {
+			/* Stacked, a row whose count isn't known says so whole, on two lines where it must. */
+			[data-diff-type='single'] [data-separator='line-info'] [data-separator-wrapper] [data-unmodified-lines]:not([data-hidden-range]) {
 				line-height: 16px;
 				white-space: normal;
 			}
@@ -243,7 +243,7 @@ function option(view: DiffViewMode, wrap: boolean): FileDiffOptions<undefined, u
 				max-inline-size: calc(100cqi - var(--diffs-grid-number-column-width));
 			}
 
-			/* Half a phone's width doesn't hold all a row says, so its other half goes on with it. */
+			/* Half a phone's width holds the count or the button, so the button goes on the row's other half. */
 			:host {
 				container: file / inline-size;
 			}
@@ -253,12 +253,12 @@ function option(view: DiffViewMode, wrap: boolean): FileDiffOptions<undefined, u
 					display: none;
 				}
 
-				[data-diff-type='split'] [data-additions] [data-content] [data-separator='line-info'] [data-separator-wrapper] {
+				[data-diff-type='split'] [data-additions] [data-content] [data-separator='line-info'] [data-separator-wrapper]:has([data-expand-all-button]) {
 					display: flex;
 					height: 100%;
 				}
 
-				[data-diff-type='split'] [data-additions] [data-content] [data-separator='line-info'] [data-separator-wrapper] [data-expand-button] {
+				[data-diff-type='split'] [data-additions] [data-content] [data-separator='line-info'] [data-separator-wrapper] > * {
 					display: none;
 
 					&[data-expand-all-button] {
@@ -266,28 +266,8 @@ function option(view: DiffViewMode, wrap: boolean): FileDiffOptions<undefined, u
 					}
 				}
 
-				[data-diff-type='split'] [data-additions] [data-gutter] [data-separator='line-info'] [data-separator-wrapper] {
+				[data-diff-type='split'] [data-additions] [data-gutter] [data-separator='line-info'] [data-separator-wrapper]:has([data-expand-all-button]) {
 					width: 100%;
-				}
-
-				[data-diff-type='split'] [data-additions] [data-content] [data-separator='line-info'] [data-separator-wrapper] [data-separator-content] {
-					display: flex;
-
-					&:has([data-hidden-range]) {
-						display: none;
-					}
-				}
-
-				[data-diff-type='split'] [data-content] [data-separator='line-info'] [data-unmodified-lines]:not([data-hidden-range]) {
-					block-size: 32px;
-					padding-inline-start: 2px;
-					align-content: start;
-				}
-
-				[data-diff-type='split'] [data-additions] [data-content] [data-separator='line-info'] [data-unmodified-lines]:not([data-hidden-range])::before {
-					content: "";
-					display: block;
-					margin-block-start: -32px;
 				}
 			}
 		`,

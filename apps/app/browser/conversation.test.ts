@@ -218,7 +218,7 @@ const told = (page: Page) => page.tab.evaluate<string[]>("__told");
 const buttonsOn = (page: Page) =>
 	page.tab.evaluate<string[]>(`[...document.querySelectorAll("[data-message-toolbar]")].map((bar) => { const { textContent } = bar.closest("[data-message-id]"); return textContent.match(/ Task \\d/)?.[0] ?? textContent; })`);
 
-/** Each card whose state is cut short, that runs past its edge, whose footer squeezes its words beside its buttons, or that needs another height than the one counted for it. */
+/** Each card whose state is cut short, that runs past its edge, whose button touches its top, whose footer squeezes its words beside its buttons, or that needs another height than the one counted for it. */
 const misdrawn = (page: Page) =>
 	page.tab.evaluate<string[]>(`[...document.querySelectorAll("[data-card]")].flatMap((each) => {
 		const { card, counted } = each.dataset;
@@ -237,6 +237,7 @@ const misdrawn = (page: Page) =>
 		for (const button of each.querySelectorAll("footer :is(a, button), header :is(a, button):not([aria-expanded])")) {
 			const { left, right, top, bottom } = button.getBoundingClientRect();
 			if (left < edge.left + 8 || right > edge.right - 8) wrong.push(card + ", pushes out " + button.textContent);
+			if (top < edge.top + 4) wrong.push(card + ", crowds its top edge with " + button.textContent);
 			// Words that need more than one line have the footer's whole width.
 			if (words && words.top < bottom && words.bottom > top && words.height > 1.5 * parseFloat(getComputedStyle(said).lineHeight)) wrong.push(card + ", squeezes its words beside " + button.textContent);
 		}
