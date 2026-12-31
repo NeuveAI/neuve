@@ -158,7 +158,7 @@ export function SetupProject({ project, opened, starting, onSetup, onClose }: {
 						</p>
 					)}
 				</form>
-				<DialogFooter className="flex-nowrap">
+				<DialogFooter className="min-w-0 flex-nowrap">
 					<Button variant="outline" disabled={busy} onClick={onClose}>Cancel</Button>
 					<Button
 						type="submit"

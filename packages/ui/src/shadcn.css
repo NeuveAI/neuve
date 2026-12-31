@@ -686,11 +686,9 @@
 			> :not(header) {
 				pointer-events: auto;
 			}
-		}
 
-		/* The desktop app's window has its own buttons in this corner while the nav is wide. */
-		[data-appearance="native"][data-nav="expanded"] & > header {
-			@media (width >= 48rem) {
+			/* The desktop app's window has its own buttons in this corner. */
+			> header {
 				visibility: hidden;
 			}
 		}

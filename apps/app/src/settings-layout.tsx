@@ -89,7 +89,7 @@ export function Labeled({ label, hint, children, id }: { label: string; hint?: R
 
 /** A read-only value in a row's control slot. */
 export function Value({ children }: { children: ReactNode }) {
-	return <span role="status" data-slot="value" className="text-xs text-(--nv-ink-2)">{children}</span>;
+	return <span role="status" data-slot="value" className="text-xs wrap-anywhere text-(--nv-ink-2)">{children}</span>;
 }
 
 /** A text setting saved explicitly; Save appears once the draft differs from the saved value. */
