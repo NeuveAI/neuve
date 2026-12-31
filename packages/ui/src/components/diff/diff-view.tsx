@@ -1,10 +1,13 @@
 import { memo, useCallback, useLayoutEffect, useMemo, useRef } from "react";
-import { type FileDiffOptions, Virtualizer } from "@workspace/diffs";
+import { type FileDiffOptions, holdEdges, Virtualizer } from "@workspace/diffs";
 import { atom, type PrimitiveAtom, useAtom } from "jotai";
+import { toast } from "@ui-sdk/react/toast";
 
 import { cn } from "../../lib/utils";
 import { diffOptions, parseDiff } from "../../lib/highlighter";
 import { Button } from "../../ui/button";
+import { Checkbox } from "../../ui/checkbox";
+import { CopyButton } from "../../ui/copy-field";
 
 import { NumberedSource } from "../code/numbered-source";
 import { FileTree } from "../file-tree/file-tree";
@@ -13,6 +16,7 @@ import { PullChip, ToolButton } from "./diff-actions";
 import { DiffCode } from "./diff-code";
 import { FileTreeShell } from "./diff-file-tree";
 import type { DiffViewFile, DiffViewMode, DiffViewPr, DiffViewProps } from "./types";
+import { reachesEnd, wholeFiles } from "./whole-file";
 import {
 	IconChevronRight,
 	IconCollapseVertical,
@@ -21,6 +25,7 @@ import {
 	IconListTree,
 	IconRows,
 	IconSplitView,
+	IconTextWrap,
 } from "../../icons";
 import { Spinner } from "../../ui/spinner";
 
@@ -41,6 +46,7 @@ type HeaderProps = {
 	/** Its group, shown when the file is listed in more than one, so its headers differ. */
 	label?: string;
 	onToggle: (file: DiffViewFile, open: boolean) => void;
+	onView: (file: DiffViewFile, viewed: boolean) => void;
 };
 
 /** Lines drawn above and below the view, in pixels, so that a fast scroll meets no blank ones. */
@@ -121,11 +127,11 @@ function text(file: DiffViewFile) {
 	return "Invalid or empty patch.";
 }
 
-function option(view: DiffViewMode): FileDiffOptions<undefined, undefined> {
+function option(view: DiffViewMode, wrap: boolean): FileDiffOptions<undefined, undefined> {
 	let base = diffOptions(view);
 	return {
 		...base,
-		overflow: "scroll",
+		overflow: wrap ? "wrap" : "scroll",
 		unsafeCSS: `
 			${base.unsafeCSS ?? ""}
 
@@ -151,6 +157,71 @@ function option(view: DiffViewMode): FileDiffOptions<undefined, undefined> {
 				padding-block-start: 0;
 				padding-block-end: 0;
 			}
+
+			[data-unmodified-lines][data-hidden-range]::after {
+				content: attr(data-hidden-range);
+				margin-inline-start: 10px;
+			}
+
+			/* Beside the count, over the row's whole height. */
+			[data-separator-wrapper]:has([data-expand-all-button]) {
+				grid-template-columns: 34px minmax(0, max-content) 1fr;
+			}
+
+			[data-separator-wrapper] [data-expand-button][data-expand-all-button] {
+				display: flex;
+				grid-column: 3;
+				grid-row: 1 / -1;
+				justify-content: flex-start;
+				padding-inline: 16px;
+				min-width: max-content;
+				border: 0;
+			}
+
+			[data-separator-wrapper]:has([data-expand-all-button]) [data-separator-content] {
+				flex: 0 1 auto;
+				min-width: 4ch;
+				border-radius: 0;
+			}
+
+			@media (pointer: coarse) {
+				[data-separator='line-info'] {
+					height: var(--spacing-touch);
+				}
+
+				[data-separator-wrapper]:has([data-expand-button]) {
+					grid-template-columns: 44px auto;
+				}
+
+				[data-separator-wrapper]:has([data-expand-all-button]) {
+					grid-template-columns: 44px minmax(0, max-content) 1fr;
+				}
+
+				[data-separator-wrapper][data-separator-multi-button]:has([data-expand-all-button]) {
+					grid-template-columns: 44px 44px minmax(0, max-content) 1fr;
+				}
+
+				[data-separator-wrapper][data-separator-multi-button] [data-expand-button][data-expand-all-button] {
+					grid-column: 4;
+				}
+			}
+
+			/* Side by side, the buttons are in the gutter and the words beside it. */
+			[data-diff-type='split'] [data-gutter] [data-separator-wrapper] [data-expand-button][data-expand-all-button],
+			[data-diff-type='split'] [data-additions] [data-separator-wrapper] [data-expand-button][data-expand-all-button] {
+				display: none;
+			}
+
+			[data-diff-type='split'] [data-deletions] [data-content] [data-separator='line-info'] [data-separator-wrapper] [data-expand-button][data-expand-all-button] {
+				display: flex;
+				flex: 1 0 auto;
+				padding-inline: 10px 0;
+			}
+
+			/* Half a phone's width still holds the whole number. */
+			[data-diff-type='split'] [data-content] [data-separator-wrapper]:has([data-expand-all-button]) [data-unmodified-lines] {
+				padding-inline-start: clamp(2px, 10cqi - 32px, 16px);
+			}
 		`,
 	};
 }
@@ -162,6 +233,7 @@ function Header({
 	subtitle,
 	label,
 	onToggle,
+	onView,
 }: HeaderProps) {
 	let name = basename(file.file);
 	let from = file.from ? basename(file.from) : undefined;
@@ -169,7 +241,7 @@ function Header({
 	return (
 		<div
 			className={cn(
-				"grid h-full grid-cols-[minmax(0,1fr)_auto] items-center gap-1.5 bg-popover/55 py-0 pr-1.5 pl-3 text-foreground transition-[background-color] duration-150 ease-out motion-reduce:transition-none",
+				"group/file flex h-full items-center gap-1.5 bg-popover/55 py-0 pr-1.5 pl-3 text-foreground transition-[background-color] duration-150 ease-out motion-reduce:transition-none",
 				active && "bg-background",
 			)}
 		>
@@ -204,7 +276,7 @@ function Header({
 					{fixed(file)
 						? <span className="shrink-0 text-muted-foreground">{file.note || "Binary"}</span>
 						: (
-							<span className="flex shrink-0 items-center gap-1 tabular-nums">
+							<span className="flex shrink-0 items-center gap-1 tabular-nums @max-[340px]:hidden">
 								<span className="text-accent">+{file.adds}</span>
 								<span className="text-destructive">-{file.dels}</span>
 							</span>
@@ -216,6 +288,24 @@ function Header({
 						: null}
 				</span>
 			</button>
+			<CopyButton
+				value={file.file}
+				name={`Copy path ${file.file}`}
+				className="size-5.5 opacity-0 transition-[background-color,opacity] group-focus-within/file:opacity-100 group-hover/file:opacity-100 data-copied:opacity-100 touch:opacity-100"
+				onResult={(copied) => {
+					if (!copied) toast.error("Could not copy the path");
+				}}
+			/>
+			<label className="ml-auto flex h-full shrink-0 cursor-pointer items-center gap-1.5 px-1.5 text-xs">
+				<Checkbox
+					className="accent-accent"
+					aria-label={`Viewed ${file.file}`}
+					checked={!!file.viewed}
+					disabled={file.pending}
+					onChange={(event) => onView(file, event.target.checked)}
+				/>
+				Viewed
+			</label>
 			{fixed(file)
 				? null
 				: (
@@ -244,6 +334,9 @@ function Header({
 type FileSectionProps = Omit<HeaderProps, "file"> & DiffViewFile & {
 	options: FileDiffOptions<undefined, undefined>;
 	virtualizer: Virtualizer;
+	/** Reads the file's patch with every unchanged line in it. Without one, those lines stay hidden. */
+	loadWhole?: (file: DiffViewFile) => Promise<string>;
+	onOutdated: (file: DiffViewFile) => void;
 };
 
 /** One file: its header, which stays at the top while its lines scroll by, then its lines. The
@@ -254,15 +347,36 @@ const FileSection = memo(function FileSection({
 	subtitle,
 	label,
 	onToggle,
+	onView,
 	options,
 	virtualizer,
+	loadWhole,
+	onOutdated,
 	...file
 }: FileSectionProps) {
 	let { patch } = file;
-	let diff = useMemo(() => patch === undefined ? null : parseDiff(patch), [patch]);
+	let diff = useMemo(() => {
+		let parsed = patch === undefined ? null : parseDiff(patch);
+		return parsed && { ...parsed, reachesEnd: reachesEnd(parsed) };
+	}, [patch]);
+	let section = useRef(file);
+	useLayoutEffect(() => {
+		section.current = file;
+	});
+	let expandable = useMemo<typeof options>(() => loadWhole
+		? {
+			...options,
+			async loadDiffFiles(shown) {
+				let files = wholeFiles(shown, await loadWhole(section.current));
+				if (files) return files;
+				onOutdated(section.current);
+				throw new Error(`${shown.name} changed after its diff was read`);
+			},
+		}
+		: options, [options, loadWhole, onOutdated]);
 	return (
 		<section className="isolate">
-			<div className="touch:[--focus-offset:-2px] sticky top-0 z-1 h-8 touch:h-touch overflow-hidden bg-[color-mix(in_oklch,var(--popover),transparent_4%)] shadow-[inset_0_-1px_var(--border)]">
+			<div className="touch:[--focus-offset:-2px] @container sticky top-0 z-1 h-8 touch:h-touch overflow-hidden bg-[color-mix(in_oklch,var(--popover),transparent_4%)] shadow-[inset_0_-1px_var(--border)]">
 				<Header
 					active={active}
 					file={file}
@@ -270,6 +384,7 @@ const FileSection = memo(function FileSection({
 					subtitle={subtitle}
 					label={label}
 					onToggle={onToggle}
+					onView={onView}
 				/>
 			</div>
 			{!open
@@ -277,7 +392,7 @@ const FileSection = memo(function FileSection({
 				: !diff
 				? <NumberedSource source={text(file)} className="bg-code font-mono text-xs/5" />
 				: diff.hunks.length
-				? <DiffCode file={diff} options={options} virtualizer={virtualizer} />
+				? <DiffCode file={diff} options={expandable} virtualizer={virtualizer} />
 				: null}
 		</section>
 	);
@@ -286,12 +401,13 @@ const FileSection = memo(function FileSection({
 type Kept = {
 	tree: PrimitiveAtom<boolean>;
 	mode: PrimitiveAtom<DiffViewMode>;
+	wrap: PrimitiveAtom<boolean>;
 };
 
 /** The content remounts when the file list changes, so view choices live out here. */
 function DiffView(props: DiffViewProps) {
 	let key = useMemo(() => filesKey(props.files), [props.files]);
-	let kept = useMemo<Kept>(() => ({ tree: atom(false), mode: atom<DiffViewMode>("unified") }), []);
+	let kept = useMemo<Kept>(() => ({ tree: atom(false), mode: atom<DiffViewMode>("unified"), wrap: atom(true) }), []);
 	let keyboard = useGitKeyboard<HTMLDivElement>();
 	return <DiffViewContent key={key} {...props} kept={kept} keyboard={keyboard} />;
 }
@@ -303,10 +419,15 @@ function useDiffView({
 	selectedKey,
 	onSelectedChange,
 	onFileOpen,
+	onViewed,
+	loadWhole,
+	onOutdated,
 }: DiffViewProps & { kept: Kept }) {
 	let [current, setCurrent] = useAtom(useMemo(() => atom(files[0]?.file ?? ""), []));
-	let [collapsed, setCollapsed] = useAtom(useMemo(() => atom<ReadonlySet<string>>(new Set<string>()), []));
+	// What the reader folded or opened. A file they did neither to is folded while it is marked viewed.
+	let [folds, setFolds] = useAtom(useMemo(() => atom<ReadonlyMap<string, boolean>>(new Map<string, boolean>()), []));
 	let [view, setView] = useAtom(kept.mode);
+	let [wrap, setWrap] = useAtom(kept.wrap);
 	let [treeOpen, setTreeOpen] = useAtom(kept.tree);
 	let scroller = useRef<HTMLElement>(null);
 	// The file chosen here, until the parent passes it back as its selection.
@@ -323,26 +444,29 @@ function useDiffView({
 		() =>
 			new Map(
 				files.map(file => [id(file), {
-					text: fixed(file) ? file.note || "Binary" : `+${file.adds} -${file.dels}`,
-					title: fixed(file)
+					text: `${file.viewed ? "✓ " : ""}${fixed(file) ? file.note || "Binary" : `+${file.adds} -${file.dels}`}`,
+					title: `${file.viewed ? "Viewed, " : ""}${fixed(file)
 						? file.note || "Binary file"
 						: `${plural(file.adds, "addition", "additions")}, ${
 							plural(file.dels, "deletion", "deletions")
-						}`,
+						}`}`,
 				}]),
 			),
 		[files],
 	);
-	let options = useMemo(() => option(view), [view]);
+	let options = useMemo(() => option(view, wrap), [view, wrap]);
 	let expandable = useMemo(() => files.filter(file => !fixed(file)), [files]);
-	let allExpanded = expandable.length > 0 && expandable.every(file => !collapsed.has(id(file)));
+	let isOpen = (file: DiffViewFile) => !fixed(file) && !(folds.get(id(file)) ?? file.viewed);
+	let allExpanded = expandable.length > 0 && expandable.every(isOpen);
 
 	let virtualizer = useMemo(() => new Virtualizer({ overscrollSize: BUFFER }), []);
 	let attach = useCallback((element: HTMLElement | null) => {
 		if (!element) return;
 		scroller.current = element;
 		virtualizer.setup(element);
+		let letGo = holdEdges(element, virtualizer);
 		return () => {
+			letGo();
 			scroller.current = null;
 			virtualizer.cleanUp();
 		};
@@ -388,10 +512,7 @@ function useDiffView({
 		if (external === undefined) return;
 		setCurrent(external);
 		if (acknowledged) return;
-		setCollapsed(previous => {
-			let next = new Set(previous);
-			return next.delete(external) ? next : previous;
-		});
+		setFolds(previous => new Map(previous).set(external, false));
 		onFileOpen?.(index.get(external)!);
 		scrollTo(external);
 	}, [external, selectedKey]);
@@ -402,30 +523,41 @@ function useDiffView({
 		if (!open) onFileOpen?.(file);
 		// Closing a file from inside it would leave the view on whatever comes after it.
 		else if (distance(sectionOf(id(file))!) < 0) scrollTo(id(file), "instant");
-		setCollapsed(previous => {
-			let next = new Set(previous);
-			if (open) next.add(id(file));
-			else next.delete(id(file));
-			return next;
-		});
+		setFolds(previous => new Map(previous).set(id(file), open));
 	}
 
-	// Sections keep one handler, so a parent drawn again doesn't draw them all.
-	let toggle = useRef(toggleFile);
+	function viewFile(file: DiffViewFile, viewed: boolean) {
+		toggleFile(file, viewed);
+		// It follows its mark again, so it opens by itself if it changes.
+		setFolds(previous => {
+			let next = new Map(previous);
+			next.delete(id(file));
+			return next;
+		});
+		onViewed?.(file, viewed);
+	}
+
+	// Sections keep one handler of each kind, so a parent drawn again doesn't draw them all.
+	let handlers = useRef({ toggleFile, viewFile, loadWhole, onOutdated });
 	useLayoutEffect(() => {
-		toggle.current = toggleFile;
+		handlers.current = { toggleFile, viewFile, loadWhole, onOutdated };
 	});
-	let onToggle = useCallback<HeaderProps["onToggle"]>((file, open) => toggle.current(file, open), []);
+	let onToggle = useCallback<HeaderProps["onToggle"]>((file, open) => handlers.current.toggleFile(file, open), []);
+	let onView = useCallback<HeaderProps["onView"]>((file, viewed) => handlers.current.viewFile(file, viewed), []);
+	let load = useCallback((file: DiffViewFile) => handlers.current.loadWhole!(file), []);
+	let outdated = useCallback((file: DiffViewFile) => handlers.current.onOutdated?.(file), []);
 
 	function toggleAll() {
 		if (!allExpanded) { for (let file of expandable) onFileOpen?.(file); }
-		setCollapsed(allExpanded ? new Set(expandable.map(id)) : new Set());
+		setFolds(new Map(expandable.map(file => [id(file), allExpanded])));
 	}
 
 	return {
 		summary,
 		view,
 		toggleMode: () => setView(view === "unified" ? "split" : "unified"),
+		wrap,
+		toggleWrap: () => setWrap(!wrap),
 		allExpanded,
 		toggleAll,
 		expandable,
@@ -441,12 +573,15 @@ function useDiffView({
 				key={id(file)}
 				{...file}
 				active={id(file) === active}
-				open={!fixed(file) && !collapsed.has(id(file))}
+				open={isOpen(file)}
 				subtitle={context(file, duplicates)}
 				label={repeated.has(file.file) ? file.group : undefined}
 				onToggle={onToggle}
+				onView={onView}
 				options={options}
 				virtualizer={virtualizer}
+				loadWhole={loadWhole && load}
+				onOutdated={outdated}
 			/>
 		)),
 	};
@@ -466,6 +601,8 @@ function DiffViewContent(props: DiffViewProps & { kept: Kept; keyboard: ReturnTy
 		summary,
 		view,
 		toggleMode,
+		wrap,
+		toggleWrap,
 		allExpanded,
 		toggleAll,
 		expandable,
@@ -539,6 +676,18 @@ function DiffViewContent(props: DiffViewProps & { kept: Kept; keyboard: ReturnTy
 						<GitActionButton key={action.id} action={action} variant="outline" />
 					))}
 					{pr && <PullChip pull={pr} />}
+					<span className="text-xs text-muted-foreground tabular-nums">{files.filter(file => file.viewed).length}/{files.length} viewed</span>
+					<Button
+						type="button"
+						variant="ghost"
+						size="sm"
+						aria-label="Wrap long lines"
+						aria-pressed={wrap}
+						onClick={toggleWrap}
+					>
+						<IconTextWrap aria-hidden />
+						Wrap
+					</Button>
 					<ToolButton
 						label={view === "unified" ? "Switch to split diff" : "Switch to unified diff"}
 						pressed={view === "split"}

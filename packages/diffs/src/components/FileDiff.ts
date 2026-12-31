@@ -994,6 +994,11 @@ export class FileDiff<LAnnotation = undefined, Caret = undefined> {
         throw error;
       }
       console.error(error);
+      // NEUVE FORK: the rows that asked for the lines say that they can't be shown.
+      if (this.fileDiff === fileDiff) {
+        this.hunksRenderer.refuseExpansion();
+        this.rerender();
+      }
     }
   }
 

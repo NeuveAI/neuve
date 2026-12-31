@@ -95,6 +95,7 @@ import {
 	workHeadWidth,
 	workWidth,
 } from "./layout";
+import { foldsAtom } from "./card-fold";
 import { useChatKeys } from "./use-chat-keys";
 import {
 	IconChevronRightMicro,
@@ -1349,6 +1350,7 @@ function useTimeline(
 	let openReview = useReviewOpen();
 	let [expanded, setExpanded] = useLocalAtom(() => new Set<string>());
 	let [expandedResults, setExpandedResults] = useLocalAtom(() => new Set<string>());
+	let [folds, setFolds] = useAtom(foldsAtom);
 	let [openGroups, setOpenGroups] = useLocalAtom(() => new Set<string>());
 	let [openWorking, setOpenWorking] = useLocalAtom(() => new Set<string>());
 	let [settlingWorking, setSettlingWorking] = useLocalAtom(() => new Set<string>());
@@ -1410,6 +1412,10 @@ function useTimeline(
 			else next.add(id);
 			return next;
 		});
+	};
+	let foldCard = (key: string, open: boolean) => {
+		scroll.current?.stay();
+		setFolds(prev => new Map(prev).set(key, open));
 	};
 	let toggleGroup = (id: string) => {
 		setOpenGroups(prev => {
@@ -1596,12 +1602,12 @@ function useTimeline(
 	let labels: Mention[] | undefined = mentions ?? (avatars
 		? Object.entries(avatars).map(([name, avatar]) => ({ name, avatar }))
 		: undefined);
-	let blocks = useBlockMap(timeline, labels, expanded, expandedResults, !!onPlanOpen);
+	let blocks = useBlockMap(timeline, labels, expanded, expandedResults, !!onPlanOpen, folds);
 	// What opens under a pressed row must not carry that row out of view.
 	useLayoutEffect(() => {
 		if (pressed.current) scroll.current?.keep(pressed.current);
 		pressed.current = null;
-	}, [expanded, expandedResults]);
+	}, [expanded, expandedResults, folds]);
 	// A row that folds or goes takes the keyboard on it away. While the chat scrolls, its end puts it back.
 	useLayoutEffect(() => {
 		if (!suppress.current) keys.recover();
@@ -1702,7 +1708,9 @@ function useTimeline(
 		expandedResults,
 		toggle,
 		toggleResult,
+		foldCard,
 		setScroll,
+		pressed,
 		timeline,
 		blocks,
 		openGroups,
@@ -1764,7 +1772,9 @@ function Timeline(input: TimelineProps) {
 		expandedResults,
 		toggle,
 		toggleResult,
+		foldCard,
 		setScroll,
+		pressed,
 		timeline,
 		blocks,
 		openGroups,
@@ -1813,7 +1823,7 @@ function Timeline(input: TimelineProps) {
 	} = useTimeline(input);
 	let ids = useId();
 	return (
-		<ToolProvider value={{ expandedResults, toggle, toggleResult, target }}>
+		<ToolProvider value={{ expandedResults, toggle, toggleResult, foldCard, target }}>
 			{input.events.length > 0 && <span {...keys.start} />}
 			<ScrollView
 				ref={setScroll}
@@ -1823,6 +1833,8 @@ function Timeline(input: TimelineProps) {
 				gap={GAP}
 				end={TAIL}
 				itemKey={(i) => rowKey(timeline[i]!)}
+				// A card that folds on its own gives its space back above what is read after it.
+				keepsEnd={(i) => timeline[i]!.kind === "event" && !pressed.current}
 				head={input.events[0]?.uid}
 				onRangeChange={setRange}
 				onScrollStart={onScrollStart}

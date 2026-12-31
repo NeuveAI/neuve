@@ -163,6 +163,26 @@ export class Virtualizer {
     this.pendingAnchor ??= this.getScrollAnchor(this.getHeight());
   }
 
+  /**
+   * Keeps what is above a file's row of unchanged lines where it is while lines
+   * open there, so that they show beside it. A row scrolled past leaves the
+   * reader's line in place instead.
+   */
+  keepAbove(fileElement: HTMLElement, row: HTMLElement): void {
+    const scrollContainer = this.getScrollContainerElement();
+    if (getRelativeBoundingTop(row, scrollContainer) + row.offsetHeight <= 0) {
+      return;
+    }
+    this.pendingAnchor = {
+      fileElement,
+      fileTypeOffset: 'top',
+      fileOffset: getRelativeBoundingTop(fileElement, scrollContainer),
+      lineIndex: undefined,
+      lineOffset: undefined,
+      getLineTop: undefined,
+    };
+  }
+
   instanceChanged(instance: SubscribedInstance, domDirty: boolean): void {
     this.instancesChanged.add(instance);
     if (domDirty) {
@@ -477,8 +497,8 @@ export class Virtualizer {
 
   /**
    * Keeps the keyboard in the scroll container while lines come and go. Call
-   * what it answers once they are drawn: code that is gone leaves the keyboard
-   * to its file, and anything scrolled far out of view to the file being read.
+   * what it answers once they are drawn: a row of unchanged lines drawn again
+   * keeps the keyboard, other code that is gone leaves it to its file, and anything scrolled far out of view to the file being read.
    */
   private holdFocus(reading: HTMLElement | undefined): () => void {
     const root = this.getScrollContainerElement();
@@ -497,6 +517,7 @@ export class Virtualizer {
     if (inCode) {
       code.tabIndex = 0;
     }
+    const row = code?.closest<HTMLElement>('[data-expand-index]');
     const near = this.isInstanceVisible(
       this.getOffsetInScrollContainer(activeElement),
       activeElement.offsetHeight
@@ -508,9 +529,16 @@ export class Virtualizer {
           code?.isConnected === false &&
           activeElement.shadowRoot?.activeElement == null
         ) {
-          activeElement
-            .closest<HTMLElement>('[tabindex]')
-            ?.focus({ preventScroll: true });
+          const buttons = Array.from(
+            activeElement.shadowRoot?.querySelectorAll<HTMLElement>(
+              `[data-expand-index="${row?.dataset.expandIndex}"] [data-expand-button]`
+            ) ?? []
+          ).filter((button) => button.checkVisibility());
+          const next =
+            buttons.find(({ ariaLabel }) => ariaLabel === code.ariaLabel) ??
+            buttons[0] ??
+            activeElement.closest<HTMLElement>('[tabindex]');
+          next?.focus({ preventScroll: true });
         }
         return;
       }
@@ -562,6 +590,14 @@ export class Virtualizer {
     const lineTop = anchor.getLineTop?.();
     if (lineTop != null && lineOffset != null) {
       this.applyScrollFix(top + lineTop - lineOffset);
+      // Lines that wrap above it are only measured once drawn, so the next pass
+      // puts the line itself back, or leaves the file here if it isn't drawn.
+      this.pendingAnchor = {
+        ...anchor,
+        fileTypeOffset: 'top',
+        fileOffset: lineOffset - lineTop,
+        getLineTop: undefined,
+      };
       return false;
     }
     if (fileTypeOffset === 'top') {

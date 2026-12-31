@@ -479,7 +479,7 @@ describe('FileDiff partial hydration', () => {
         partial.hunks.length
       );
       expect(fileContainer.shadowRoot?.textContent).toContain(
-        'More unchanged context may be available'
+        'More unchanged lines'
       );
 
       instance.expandHunk(partial.hunks.length, 'up');
@@ -498,7 +498,7 @@ describe('FileDiff partial hydration', () => {
       expect(instance.fileDiff).toBe(partial);
       expect(instance.fileDiff?.isPartial).toBe(false);
       expect(fileContainer.shadowRoot?.textContent).not.toContain(
-        'More unchanged context may be available'
+        'More unchanged lines'
       );
       expect(
         querySyntheticBottomSeparator(fileContainer, partial.hunks.length)
@@ -982,6 +982,90 @@ describe('FileDiff partial hydration', () => {
       ]);
     } finally {
       consoleError.mockRestore();
+      instance?.cleanUp();
+      cleanup();
+    }
+  });
+
+  // NEUVE FORK: without this a refused load leaves a press that did nothing,
+  // and the rows it opened would open by themselves on a later load.
+  test('a gap whose lines could not be loaded says so, until a press loads them', async () => {
+    const { cleanup } = installDom();
+    const consoleError = spyOn(console, 'error').mockImplementation(() => {});
+    let instance: TestFileDiff | undefined;
+    try {
+      const { oldFile, newFile, partial } = createPartialChange('partial.ts');
+      let refuse = true;
+      const fileContainer = document.createElement('div');
+      instance = new TestFileDiff({
+        disableFileHeader: true,
+        diffStyle: 'unified',
+        hunkSeparators: 'line-info',
+        loadDiffFiles: () =>
+          refuse
+            ? Promise.reject(new Error('refused'))
+            : Promise.resolve({ oldFile, newFile }),
+      });
+      instance.render({ fileContainer, fileDiff: partial, preventEmit: true });
+      const gap = partial.hunks.length;
+      await waitForSyntheticBottomSeparator(fileContainer, gap);
+      const row = () =>
+        fileContainer.shadowRoot!.querySelector<HTMLElement>(
+          `[data-content] [data-expand-index="${gap}"] [data-unmodified-lines]`
+        );
+      const code = () =>
+        [
+          ...fileContainer.shadowRoot!.querySelectorAll(
+            '[data-content] [data-line]'
+          ),
+        ].map((line) => line.textContent);
+      const before = code();
+
+      row()!.click();
+      await wait(10);
+      expect(row()?.textContent).toBe('More unchanged lines couldn’t be shown');
+      expect(row()?.getAttribute('role')).toBe('alert');
+      expect(code()).toEqual(before);
+
+      refuse = false;
+      row()!.click();
+      await waitForHydrated(instance);
+      expect(row()).toBeNull();
+      expect(code().length).toBeGreaterThan(before.length);
+    } finally {
+      consoleError.mockRestore();
+      instance?.cleanUp();
+      cleanup();
+    }
+  });
+
+  // NEUVE FORK: the row would offer lines that do not exist.
+  test('a partial diff that reaches the end of its file has no row below it', async () => {
+    const { cleanup } = installDom();
+    let instance: TestFileDiff | undefined;
+    try {
+      const { oldFile, newFile, partial } = createPartialChange('partial.ts');
+      const fileContainer = document.createElement('div');
+      instance = new TestFileDiff({
+        disableFileHeader: true,
+        diffStyle: 'unified',
+        hunkSeparators: 'line-info',
+        loadDiffFiles: () => Promise.resolve({ oldFile, newFile }),
+      });
+      instance.render({
+        fileContainer,
+        fileDiff: { ...partial, reachesEnd: true },
+        preventEmit: true,
+      });
+      await wait(50);
+      expect(
+        fileContainer.shadowRoot!.querySelectorAll('[data-content] [data-line]')
+          .length
+      ).toBeGreaterThan(0);
+      expect(
+        querySyntheticBottomSeparator(fileContainer, partial.hunks.length)
+      ).toBeNull();
+    } finally {
       instance?.cleanUp();
       cleanup();
     }

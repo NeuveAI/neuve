@@ -1,3 +1,5 @@
+import "./canvas";
+
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 
@@ -14,7 +16,7 @@ const PLACES = {
 	diff: (state: PullState) => <PullChip pull={pull(state)} />,
 	details: (state: PullState) => <SessionDetailsView pull={pull(state)} onClose={() => {}} />,
 	"a plan in the details": (state: PullState) => <SessionDetailsView plans={[{ id: "p", title: "Retry", pull: pull(state) }]} onClose={() => {}} />,
-	"the build card": (state: PullState) => <BuildCard view={{ status: "Working", agents: [], pull: pull(state) } as never} width={400} />,
+	"the build card": (state: PullState) => <BuildCard view={{ status: "Working", agents: [], pull: pull(state) } as never} width={400} fold={{ key: "b", open: true }} />,
 };
 function link(html: string) {
 	const [, name, icon] = html.match(/<a [^>]*aria-label="(Pull request[^"]*)"[^>]*>(<svg.*?<\/svg>)/)!;

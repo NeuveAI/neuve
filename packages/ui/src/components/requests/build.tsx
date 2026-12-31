@@ -12,8 +12,9 @@ import { checkSummary } from "../checks/checks";
 import { PullIcon, pullName } from "../pull-state";
 import { needPerson } from "../session-details/session-details";
 
-import { buttonRows, ButtonRows, CARD, CARD_HEAD, cardFooterHeight, cardInner, cardWidth, RequestCard, RequestCardBody, RequestCardFooter, RequestCardHead, StatePill, textHeight, textWidth, WrappedText } from "./card";
-import { LaneGlyph, REVIEW_LANE_COLORS, useReviewActions } from "./review";
+import { buttonRows, ButtonRows, CARD, cardFooterHeight, cardInner, RequestCardBody, RequestCardFooter, StatePill, textHeight, textWidth, WrappedText } from "./card";
+import { type CardHead, cardHead, type Fold, FoldingCard } from "./folding-card";
+import { LaneGlyph, REVIEW_LANE_COLORS, ReviewAction, useReviewActions } from "./review";
 
 /** What the build card's controls do; the app provides them around the timeline. */
 type BuildActions = {
@@ -45,6 +46,7 @@ type Review = NonNullable<BuildCardView["review"]>;
 const ROW_GAP = 8;
 const NEWER_COMMITS = "Newer commits";
 const OPEN_DESK = "Open review desk";
+const CONFLICTS = "Conflicts with its base";
 
 function reviewWords({ phase, humanRequired = 0 }: Review) {
 	return phase === "finished" ? needPerson(humanRequired) : `Neuve review ${phase}`;
@@ -67,39 +69,80 @@ function planRows({ pull, review }: BuildCardView, width: number) {
 	return (pull ? 1 : 0) + (review ? reviewRows(review, width) : 0);
 }
 
+type BuildButton = { name: "stop" | "open" | "merge" | "desk"; label: string };
+
+const OPEN_LOG: BuildButton = { name: "open", label: "Open work log" };
+const MERGE: BuildButton = { name: "merge", label: "Merge" };
+
 /** The controls over the build's agents at a given width. */
 function buildButtons({ stoppable, mergeable }: BuildCardView, width: number) {
-	return buttonRows([
+	const buttons: BuildButton[] = [
 		...(stoppable ? [{ name: "stop" as const, label: "Stop all" }] : []),
-		{ name: "open" as const, label: "Open work log" },
-		...(mergeable ? [{ name: "merge" as const, label: "Merge" }] : []),
-	], cardInner(width));
+		OPEN_LOG,
+		...(mergeable ? [MERGE] : []),
+	];
+	return buttonRows(buttons, cardInner(width));
+}
+
+const waiting = ({ agents }: BuildCardView) => agents.find((agent) => agent.state === "waiting");
+/** Whether units of the plan's review wait on a person while it can still merge. */
+const judging = ({ review, settled }: BuildCardView) => settled !== "merged" && review?.phase === "finished" && !!review.humanRequired;
+
+/** Whether the build waits on a person: for an answer, for its review, for a review of its newer commits, or to merge. */
+export function buildNeedsPerson(view: BuildCardView) {
+	return !!waiting(view) || judging(view) || view.mergeable || (view.settled !== "merged" && !!view.review?.stale);
+}
+
+/** What a folded card says of a build that is under way or done, as its first row or agent that has something to say does. */
+function progress(view: BuildCardView): CardHead<never>["words"] {
+	const { agents, pull, review } = view;
+	if (review && judging(view)) return { text: reviewWords(review), tone: "person" };
+	const agent = (["running", "failed", "stopped", "queued", "held"] as const).flatMap((state) => agents.find((each) => each.state === state) ?? [])[0];
+	if (agent) return { text: `${agent.name}: ${agent.caption ?? agent.state}` };
+	if (pull) return { text: [`#${pull.number}`, pull.conflicts ? CONFLICTS : checkSummary(pull.checks)?.[2]].filter(Boolean).join(" · ") };
+	return { text: "Finished" };
+}
+
+/** The card's head. Folded, it keeps the button for what the build waits on. */
+function buildHead(view: BuildCardView, open: boolean): CardHead<BuildButton> {
+	const { settled, state, tone, meta, mergeable, review } = view;
+	const pins = judging(view) && review?.desk ? [{ name: "desk" as const, label: OPEN_DESK }] : mergeable ? [MERGE] : waiting(view) ? [OPEN_LOG] : [];
+	return {
+		title: "Build",
+		pill: settled && (settled === "merged" ? { label: "Merged", tone: "success" } : { label: "Stopped", tone: "muted" }),
+		words: settled
+			? meta === undefined ? undefined : { text: meta }
+			: state !== undefined
+			? { text: state, tone: tone === "error" ? "destructive" : tone ?? "strong" }
+			: open
+			? undefined
+			: progress(view),
+		pins: open ? [] : pins,
+	};
 }
 
 const wraps = (view: BuildCardView) => view.wrap || view.tone === "error";
 
+/** The height of the line under an open card's head, which says why the build cannot go on. */
+function metaHeight(view: BuildCardView, width: number, open: boolean) {
+	if (!open || view.settled || view.meta === undefined) return 0;
+	return wraps(view) ? textHeight(view.meta, 12, CARD.metaLine, cardInner(width) - CARD.icon - CARD.iconGap) : CARD.metaLine;
+}
+
 /**
- * The card's height at a given width: its head when it has one, the plan's rows, a line per agent
+ * The card's height at a given width: its head and, while it is open, the plan's rows, a line per agent
  * and held start, and its footer once it has agents. A second line that wraps is measured with the
  * timeline's own text measurer; any other is one truncated line.
  */
-export function buildCardHeight(view: BuildCardView, width: number) {
-	let head = 0;
-	if (view.title !== undefined) {
-		const inner = cardInner(width) - CARD.icon - CARD.iconGap;
-		const meta = view.meta === undefined
-			? 0
-			: wraps(view)
-			? textHeight(view.meta, 12, CARD.metaLine, inner)
-			: CARD.metaLine;
-		head = CARD_HEAD - CARD.border * 2 - CARD.metaLine + meta;
-	}
+export function buildCardHeight(view: BuildCardView, width: number, open: boolean) {
+	const head = CARD.border * 2 + cardHead(buildHead(view, open), width, metaHeight(view, width, open)).height;
+	if (!open) return head;
 	const plan = planRows(view, width);
-	const rows = (plan ? (head ? CARD.border : 0) + ROWS_PAD_Y * 2 + plan * rowHeight() : 0)
+	return head
+		+ (plan ? CARD.border + ROWS_PAD_Y * 2 + plan * rowHeight() : 0)
 		+ (view.agents.length
-			? (head || plan ? CARD.border : 0) + ROWS_PAD_Y * 2 + view.agents.length * rowHeight() + cardFooterHeight(buildButtons(view, width).height)
+			? CARD.border + ROWS_PAD_Y * 2 + view.agents.length * rowHeight() + cardFooterHeight(buildButtons(view, width).height)
 			: 0);
-	return CARD.border * 2 + head + rows;
 }
 
 /** The plan's pull request on one line: its state and number, then its checks or conflicts. */
@@ -121,7 +164,7 @@ function PullRow({ pull }: { pull: NonNullable<BuildCardView["pull"]> }) {
 			<span className="shrink-0 tabular-nums">#{pull.number}</span>
 			<span className="ml-auto flex shrink-0 items-center gap-1.5 text-muted-foreground">
 				{live && pull.conflicts
-					? <span className="text-destructive">Conflicts with its base</span>
+					? <span className="text-destructive">{CONFLICTS}</span>
 					: Check && (
 						<>
 							<Check className={cn("size-3.5 shrink-0", tone)} aria-hidden />
@@ -180,12 +223,13 @@ function ReviewRow({ review, width }: { review: Review; width: number }) {
 }
 
 /** The agents one approved plan started, what each is doing, and the controls over all of them. */
-export function BuildCard({ view, width }: { view: BuildCardView; width: number }) {
+export function BuildCard({ view, width, fold }: { view: BuildCardView; width: number; fold: Fold }) {
 	let actions = use(BuildActionsContext);
+	let review = useReviewActions();
 	let [stopping, setStopping] = useLocalAtom(() => false);
 	let [merging, setMerging] = useLocalAtom(() => false);
 	let allowed = !!actions?.mayStop;
-	let plan = !!view.pull || !!view.review;
+	let meta = metaHeight(view, width, fold.open);
 	let controls = {
 		stop: (
 			<Button
@@ -207,11 +251,12 @@ export function BuildCard({ view, width }: { view: BuildCardView; width: number 
 			<Button
 				key="open"
 				variant="outline"
-				onClick={() => actions?.open(view.agents.find((agent) => agent.state === "waiting")?.chat)}
+				onClick={() => actions?.open(waiting(view)?.chat)}
 			>
-				Open work log
+				{OPEN_LOG.label}
 			</Button>
 		),
+		desk: <ReviewAction key="desk" action={{ kind: "link", label: OPEN_DESK, path: view.review?.desk ?? null, primary: true }} actions={review} />,
 		merge: (
 			<Button
 				key="merge"
@@ -225,44 +270,43 @@ export function BuildCard({ view, width }: { view: BuildCardView; width: number 
 					void actions.merge(view.build).catch(() => setMerging(false));
 				}}
 			>
-				{merging ? "Merging" : "Merge"}
+				{merging ? "Merging" : MERGE.label}
 			</Button>
 		),
 	};
 	return (
-		<RequestCard
-			aria-label="Build"
+		<FoldingCard
+			label="Build"
 			className={REVIEW_LANE_COLORS}
-			counted={{ width: cardWidth(width), height: buildCardHeight(view, width) }}
+			fold={fold}
+			width={width}
+			height={buildCardHeight(view, width, fold.open)}
+			icon={IconFork}
+			head={buildHead(view, fold.open)}
+			pin={({ name }) => controls[name]}
+			meta={meta
+				? {
+					height: meta,
+					content: (
+						<p
+							className={cn("text-xs/4.5", !wraps(view) && "truncate", view.tone === "error" ? "text-destructive" : "text-muted-foreground")}
+							title={wraps(view) ? undefined : view.meta}
+						>
+							<bdi>{wraps(view) ? <WrappedText>{view.meta!}</WrappedText> : view.meta}</bdi>
+						</p>
+					),
+				}
+				: undefined}
 		>
-			{view.title !== undefined && (
-				<RequestCardHead
-					icon={IconFork}
-					title={<span className="min-w-0 truncate">{view.title}</span>}
-					meta={view.meta === undefined ? undefined : <bdi>{wraps(view) ? <WrappedText>{view.meta}</WrappedText> : view.meta}</bdi>}
-					metaProps={{
-						className: cn(!wraps(view) && "truncate", view.tone === "error" && "text-destructive"),
-						...(wraps(view) ? {} : { title: view.meta }),
-					}}
-				/>
-			)}
-			{plan && (
-				<RequestCardBody
-					bare
-					className={view.title === undefined ? "border-t-0" : undefined}
-					style={{ paddingInline: CARD.padX, paddingBlock: ROWS_PAD_Y }}
-				>
+			{(view.pull || view.review) && (
+				<RequestCardBody bare style={{ paddingInline: CARD.padX, paddingBlock: ROWS_PAD_Y }}>
 					{view.pull && <PullRow pull={view.pull} />}
 					{view.review && <ReviewRow review={view.review} width={width} />}
 				</RequestCardBody>
 			)}
 			{view.agents.length > 0 && (
 				<>
-					<RequestCardBody
-						bare
-						className={view.title === undefined && !plan ? "border-t-0" : undefined}
-						style={{ paddingInline: CARD.padX, paddingBlock: ROWS_PAD_Y }}
-					>
+					<RequestCardBody bare style={{ paddingInline: CARD.padX, paddingBlock: ROWS_PAD_Y }}>
 						<ul>
 							{view.agents.map((agent) => (
 								<li
@@ -282,6 +326,6 @@ export function BuildCard({ view, width }: { view: BuildCardView; width: number 
 					</RequestCardFooter>
 				</>
 			)}
-		</RequestCard>
+		</FoldingCard>
 	);
 }

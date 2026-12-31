@@ -14,6 +14,8 @@ interface CreateSeparatorProps {
   content?: string;
   /** NEUVE FORK: hidden new-side lines ("L12–30"), shown after the count. */
   hiddenRange?: string;
+  /** NEUVE FORK: the last attempt to show these lines failed; `content` says so. */
+  refused?: boolean;
   expandIndex?: number;
   chunked?: boolean;
   slotName?: string;
@@ -53,6 +55,7 @@ export function createSeparator({
   type,
   content,
   hiddenRange,
+  refused = false,
   expandIndex,
   chunked = false,
   slotName,
@@ -101,19 +104,22 @@ export function createSeparator({
             properties: {
               'data-unmodified-lines': '',
               'data-hidden-range': hiddenRange,
+              role: refused ? 'alert' : undefined,
             },
           }),
         ],
         properties: { 'data-separator-content': '' },
       })
     );
-    if (chunked && expandIndex != null) {
+    if (chunked && expandIndex != null && !refused) {
       contentChildren.push(
         createHastElement({
           tagName: 'div',
           children: [createTextNodeElement('Expand all')],
           properties: {
             role: 'button',
+            // NEUVE FORK: in reach of the keyboard, like the buttons beside it.
+            tabindex: 0,
             'data-expand-button': '',
             'data-expand-all-button': '',
           },

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 
-import { DiffView, type DiffViewFile } from "@ace/ui";
+import { DiffView, type DiffViewFile, useLocalStorage } from "@ace/ui";
 import type { Change, Changes } from "@ace/channel/protocol";
 import type { Listing } from "@ace/host/protocol";
 import { useLocalAtom } from "@ace/ui/local-atom";
@@ -20,6 +20,8 @@ const POLL = 2000;
 // Fetching the lane's base is a network round trip, so it runs far less often than the poll.
 const FETCH = 60_000;
 const LIMIT = 4;
+/** No file marked viewed. */
+const UNSEEN: Record<string, string> = {};
 export const GROUPS = {
 	committed: "Committed",
 	uncommitted: "Uncommitted",
@@ -39,6 +41,15 @@ function stamp(change: Change, changes: Changes) {
 	return `${changes.cwd}\0${changes.base}\0${changes.head}\0${
 		change.from || ""
 	}\0${change.version}\0${change.adds},${change.dels},${change.binary}`;
+}
+
+/** Tells whether a file changed since it was marked viewed: what its patch says of both its sides, or its version when it has none. */
+function sides(change: Change, patch: string | undefined) {
+	return patch?.split("\n@@", 1)[0] ?? change.version;
+}
+
+function request(change: Change) {
+	return { file: change.file, ...(change.state ? { state: change.state } : {}) };
 }
 
 function same(a: Changes | undefined, b: Changes) {
@@ -82,6 +93,7 @@ export function Diff({ channel: listing, chat, user, active }: Props) {
 	const [loaded, setLoaded] = useLocalAtom(() => new Map<string, Loaded>());
 	const [first, setFirst] = useLocalAtom<string | undefined>(() => undefined);
 	const [selected, setSelected] = useLocalAtom<{ file?: string; key?: number }>(() => ({}));
+	const [seen, setSeen] = useLocalStorage(`ace:viewed:/channels/${channel}/${chat}`, UNSEEN);
 	const inflight = useRef(new Set<string>());
 
 	useEffect(() => {
@@ -143,17 +155,16 @@ export function Diff({ channel: listing, chat, user, active }: Props) {
 			if (inflight.current.size >= LIMIT) return;
 			const id = key(change.file, group(change));
 			const version = stamp(change, changes);
-			const request = `${id}\0${version}`;
-			if (inflight.current.has(request)) continue;
-			inflight.current.add(request);
-			const { file, state } = change;
-			host.channel<string>(channel, { op: "patch", chat, file, ...(state ? { state } : {}) }).then(
+			const read = `${id}\0${version}`;
+			if (inflight.current.has(read)) continue;
+			inflight.current.add(read);
+			host.channel<string>(channel, { op: "patch", chat, ...request(change) }).then(
 				(patch) => ({ stamp: version, patch }),
 				(error: Error) =>
 					// A dropped connection isn't the file's failure; it reloads once reconnected.
 					host.status === "open" ? { stamp: version, error: error.message } : undefined,
 			).then((value) => {
-				inflight.current.delete(request);
+				inflight.current.delete(read);
 				setLoaded((current) => {
 					const next = new Map(current);
 					if (value) next.set(id, value);
@@ -163,12 +174,20 @@ export function Diff({ channel: listing, chat, user, active }: Props) {
 		}
 	}, [channel, chat, changes, loaded, first, status]);
 
-	const files = useMemo(
+	const { files, now } = useMemo(
 		() => {
-			if (!changes) return [];
+			const now = new Map<string, string | undefined>();
+			if (!changes) return { files: [], now };
+			/** Whether a file is viewed, given what it is now. One being read again keeps its mark until it is known. */
+			const viewed = (id: string, sides: string | undefined) => {
+				now.set(id, sides);
+				return seen[id] !== undefined && (sides === undefined || sides === seen[id]);
+			};
 			const files = changes.files.map((change): DiffViewFile => {
-				const value = loaded.get(key(change.file, group(change)));
+				const id = key(change.file, group(change));
+				const value = loaded.get(id);
 				const current = value?.stamp === stamp(change, changes) ? value : undefined;
+				const pending = !change.binary && !current;
 				return {
 					group: group(change),
 					file: change.file,
@@ -178,7 +197,8 @@ export function Diff({ channel: listing, chat, user, active }: Props) {
 					dels: change.dels,
 					patch: current?.patch,
 					error: current?.error,
-					pending: !change.binary && !current,
+					pending,
+					viewed: viewed(id, pending ? undefined : sides(change, current?.patch)),
 				};
 			});
 			for (const { dir, files: count } of changes.dirs || []) {
@@ -189,23 +209,44 @@ export function Diff({ channel: listing, chat, user, active }: Props) {
 					dels: 0,
 					note: `${count.toLocaleString()} files`,
 					count,
+					viewed: viewed(key(dir, GROUPS.untracked), `${count}`),
 				});
 			}
-			return files;
+			return { files, now };
 		},
-		[changes, loaded],
+		[changes, loaded, seen],
 	);
 
 	function open(file: DiffViewFile) {
 		const id = key(file.file, file.group);
 		setFirst(id);
 		// Reopening a file that failed retries it.
-		if (!loaded.get(id)?.error) return;
+		if (loaded.get(id)?.error) reload(file);
+	}
+
+	/** Reads a file's patch again. */
+	function reload(file: DiffViewFile) {
 		setLoaded((current) => {
 			const next = new Map(current);
-			next.delete(id);
+			next.delete(key(file.file, file.group));
 			return next;
 		});
+	}
+
+	/** Marks a file viewed, or not, and forgets the marks of files that changed or are no longer listed. */
+	function view({ file, group }: DiffViewFile, viewed: boolean) {
+		const id = key(file, group);
+		setSeen((seen) => Object.fromEntries([
+			...Object.entries(seen).filter(([other, sides]) => other !== id && now.has(other) && (now.get(other) ?? sides) === sides),
+			...(viewed ? [[id, now.get(id)!]] : []),
+		]));
+	}
+
+	function whole(file: DiffViewFile) {
+		const change = changes!.files.find((change) => key(change.file, group(change)) === key(file.file, file.group));
+		return change
+			? host.channel<string>(channel, { op: "patch", chat, ...request(change), whole: true })
+			: Promise.reject(new Error(`${file.file} is no longer changed`));
 	}
 
 	if (!changes) return <Note>{error || "Loading changes…"}</Note>;
@@ -218,6 +259,9 @@ export function Diff({ channel: listing, chat, user, active }: Props) {
 			pr={git.create ? undefined : pull ?? undefined}
 			actions={git.create ? [...git.actions, git.create] : git.actions}
 			onFileOpen={open}
+			onViewed={view}
+			loadWhole={whole}
+			onOutdated={reload}
 			selected={selected.file}
 			selectedKey={selected.key}
 			onSelectedChange={(file) => setSelected({ file })}

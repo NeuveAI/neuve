@@ -16,6 +16,11 @@ const SMALL = EDITED;
 /** Lines in each of them, all changed: stacked they take twice the rows that they take side by side. */
 const SMALL_LINES = 40;
 
+/** A file with one line changed, far from both its ends. */
+const GAP = "src/gap.ts";
+const GAP_LINES = 100;
+const GAP_LINE = 61;
+
 /** The most lines the page may hold: several screens of them, and far fewer than the long file has. */
 const ROWS = 400;
 
@@ -71,13 +76,18 @@ describeAce("Ace's Diff tab", (use, ace) => {
 	const small = (file: string, value: number) =>
 		Array.from({ length: SMALL_LINES }, (_, line) => `export const ${file.replace(/\W/g, "_")}_${line} = ${value};${line === 3 ? ` // ${"wide ".repeat(80)}` : ""}\n`).join("");
 
+	/** The file above, `value` being what its changed line says. */
+	const gap = (value: number) => Array.from({ length: GAP_LINES }, (_, line) => `export const gap${line + 1} = ${line + 1 === GAP_LINE ? value : 0};\n`).join("");
+
 	const tall = (value: number, lines: number) => Array.from({ length: lines }, (_, line) => `export const line${line} = ${value};\n`).join("");
 
 	beforeAll(async () => {
 		for (const file of SMALL) write(file, small(file, 1));
+		write(GAP, gap(1));
 		const git = Bun.$.cwd(ace().project);
 		await git`git add . && git -c user.name=Test -c user.email=test@example.invalid commit --quiet -m small`;
 		for (const file of SMALL) write(file, small(file, 2));
+		write(GAP, gap(2));
 		write(LONG_FILE_PATH, `${longNew.join("\n")}\n`);
 	});
 
@@ -144,7 +154,7 @@ describeAce("Ace's Diff tab", (use, ace) => {
 			});
 		})()`);
 		write(SMALL[0]!, tall(2, 121));
-		await page.wait("the new total", () => page.tab.evaluate<boolean>(`document.body.textContent.includes("+${(SMALL.length - 1) * SMALL_LINES + 121}-${SMALL.length * SMALL_LINES}")`));
+		await page.wait("the new total", () => page.tab.evaluate<boolean>(`document.body.textContent.includes("+${(SMALL.length - 1) * SMALL_LINES + 121 + 1}-${SMALL.length * SMALL_LINES + 1}")`));
 		await page.rest();
 		expect(await page.tab.evaluate(first)).toEqual(before);
 		expect(await page.tab.evaluate<number>("Math.min(...__shown)")).toBeGreaterThan(10);
@@ -205,6 +215,8 @@ describeAce("Ace's Diff tab", (use, ace) => {
 
 	test("with the keyboard alone, Tab reaches a file's wide code, Page Down reads on past the file, and Tab goes on from there", use(async (page) => {
 		await openDiff(page);
+		await page.press("button", "Wrap long lines");
+		await page.rest();
 		const focused = () => page.tab.evaluate<string>("(document.activeElement.shadowRoot?.activeElement ?? document.activeElement).outerHTML");
 		while (!(await focused()).startsWith("<code")) await page.key("Tab");
 		for (let press = 1; press <= 12; press++) {
@@ -244,5 +256,229 @@ describeAce("Ace's Diff tab", (use, ace) => {
 			await page.rest();
 			expect(await scrolled(page, { x, y })).toBeGreaterThan(before);
 		}
+	}));
+
+	/** Opens the Diff tab at the file with one line changed, and counts from there what the page asks of each file whole. */
+	const openGap = async (page: Page) => {
+		await page.tab.evaluate(`(() => {
+			const { send } = WebSocket.prototype;
+			window.__whole = 0;
+			WebSocket.prototype.send = function (data) {
+				if (data.includes('"whole":true')) {
+					__whole++;
+					if (window.__refuse) data = data.replace("${GAP}", "../${GAP}");
+				}
+				if (window.__hold && data.includes('"op":"changes"')) return;
+				return send.call(this, data);
+			};
+		})()`);
+		await openDiff(page);
+		await page.press("button", "Show file tree");
+		await page.press("treeitem", "gap.ts");
+		await page.rest();
+	};
+
+	/** The lines of that file on the page, by number, and what its rows of unchanged lines say. */
+	const inGap = (page: Page) =>
+		page.tab.evaluate<{ lines: number[]; rows: string[]; text: string }>(`(() => {
+			const header = [...document.querySelectorAll("[aria-label]")].find((element) => element.ariaLabel === "Viewed ${GAP}");
+			const root = header.closest("section").querySelector("diffs-container").shadowRoot;
+			const lines = [...root.querySelectorAll("[data-content] [data-line]")];
+			return {
+				lines: [...new Set(lines.map((line) => Number(line.dataset.line)))],
+				rows: [...root.querySelectorAll("[data-content] [data-unmodified-lines], [data-unmodified-lines]")].map((row) => row.textContent).filter((text, index, all) => all.indexOf(text) === index),
+				text: lines.map((line) => line.textContent).join(""),
+			};
+		})()`);
+
+	const numbers = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, index) => from + index);
+	const whole = (page: Page) => page.tab.evaluate<number>("__whole");
+
+	test("unchanged lines open 20 at a time or all at once under the row pressed, and the file is read whole only once one is asked for", use(async (page) => {
+		await openGap(page);
+		const row = (await page.find("button", "Expand unchanged lines below")).top;
+		expect(await whole(page)).toBe(0);
+		expect((await inGap(page)).lines).toEqual(numbers(58, 64));
+		await page.press("button", "Expand unchanged lines below");
+		await page.wait("20 more lines above", async () => (await inGap(page)).lines.length === 27);
+		expect(await inGap(page)).toMatchObject({ lines: numbers(38, 64), rows: ["37 unchanged lines", "36 unchanged lines"] });
+		expect((await page.find("button", "Expand unchanged lines below")).top).toBe(row);
+		await page.press("button", "Expand unchanged lines above");
+		await page.wait("20 more lines below", async () => (await inGap(page)).lines.length === 47);
+		expect(await inGap(page)).toMatchObject({ lines: numbers(38, 84), rows: ["37 unchanged lines", "16 unchanged lines"] });
+		await page.press("button", "Expand all");
+		await page.wait("every line above", async () => (await inGap(page)).lines.length === 84);
+		expect((await inGap(page)).rows).toEqual(["16 unchanged lines"]);
+		expect(await whole(page)).toBe(1);
+	}));
+
+	/** What is wrong with how "Expand all" is drawn: each is whole, on its row, and beside a count that still shows. */
+	const misplaced = (page: Page) =>
+		page.tab.evaluate<string[]>(`(() => {
+			const header = [...document.querySelectorAll("[aria-label]")].find((element) => element.ariaLabel === "Viewed ${GAP}");
+			const root = header.closest("section").querySelector("diffs-container").shadowRoot;
+			const drawn = [...root.querySelectorAll("[data-expand-all-button]")].filter((button) => button.checkVisibility());
+			// Split, the line numbers' column holds a copy of the count, for its buttons alone to show.
+			const copies = [...root.querySelectorAll("[data-diff-type=split] [data-gutter] [data-unmodified-lines]")].filter((copy) => {
+				const words = document.createRange();
+				words.selectNodeContents(copy);
+				return copy.checkVisibility() && words.getBoundingClientRect().left < copy.closest("[data-separator-wrapper]").getBoundingClientRect().right;
+			});
+			if (copies.length > 0) return ["its count drawn twice"];
+			return drawn.length === 0 ? ["none is drawn"] : drawn.flatMap((button) => {
+				const row = button.closest("[data-separator]").getBoundingClientRect();
+				const words = document.createRange();
+				words.selectNodeContents(button);
+				const { left, right, top, bottom } = words.getBoundingClientRect();
+				const shown = button.parentElement.querySelector("[data-unmodified-lines]");
+				const count = shown.getBoundingClientRect();
+				const number = document.createRange();
+				number.setStart(shown.firstChild, 0);
+				number.setEnd(shown.firstChild, String(parseInt(shown.textContent)).length);
+				const middle = (row.top + row.bottom) / 2;
+				return [
+					...(root.elementFromPoint(left + 2, middle) === button && root.elementFromPoint(right - 2, middle) === button ? [] : ["cut off"]),
+					...(top >= row.top && bottom <= row.bottom ? [] : ["off its row"]),
+					...(row.height >= (matchMedia("(pointer: coarse)").matches ? 44 : 32) ? [] : ["in a low row"]),
+					...(count.right <= left ? [] : ["over the count"]),
+					// Room for the number and the mark that says the words go on.
+					...(count.right - number.getBoundingClientRect().right >= 10 ? [] : ["without its number"]),
+				];
+			});
+		})()`);
+
+	test("Expand all is whole beside its row's count, stacked and split, at a desk and on a phone", use(async (page) => {
+		// A second change, so that a row has an arrow for each of its ends.
+		write(GAP, gap(2).replace("gap10 = 0", "gap10 = 2"));
+		await openGap(page);
+		await page.wait("both changes", async () => (await inGap(page)).lines.includes(10));
+		await page.press("button", "Hide file tree");
+		for (const [device, width] of [["desk", 1280], ["phone", 320]] as const) {
+			if (device === "phone") await page.touch();
+			await page.size(800, width);
+			for (const layout of ["split", "unified"]) {
+				await page.press("button", `Switch to ${layout} diff`);
+				await page.rest();
+				expect([device, layout, ...(await misplaced(page))]).toEqual([device, layout]);
+			}
+		}
+		write(GAP, gap(2));
+		// A window as narrow as a phone closes the sidebar for the next page too.
+		await page.tab.evaluate("localStorage.clear()");
+	}));
+
+	test("with the keyboard, Enter opens unchanged lines again and again from the same row", use(async (page) => {
+		await openGap(page);
+		const focused = () => page.tab.evaluate<string>("(document.activeElement.shadowRoot?.activeElement ?? document.activeElement).ariaLabel");
+		await page.focus("checkbox", `Viewed ${GAP}`);
+		do await page.key("Tab");
+		while ((await focused()) !== "Expand unchanged lines below");
+		await page.key("Enter");
+		await page.wait("20 more lines", async () => (await inGap(page)).lines.length === 27);
+		expect(await focused()).toBe("Expand unchanged lines below");
+		await page.key("Enter");
+		await page.wait("20 more lines again", async () => (await inGap(page)).lines.length === 47);
+		const all = () => page.tab.evaluate<string | undefined>("document.activeElement.shadowRoot?.activeElement?.textContent");
+		while ((await all()) !== "Expand all") await page.key("Tab");
+		await page.key("Enter");
+		await page.wait("every line above", async () => (await inGap(page)).lines[0] === 1);
+	}));
+
+	test("a file that can't be read whole says so in its row, and the rest of its diff stays", use(async (page) => {
+		await openGap(page);
+		const before = await inGap(page);
+		await page.tab.evaluate("void (__refuse = true)");
+		await page.press("button", "Expand unchanged lines below");
+		await page.wait("the row says so", async () => (await inGap(page)).rows.includes("57 unchanged lines couldn’t be shown"));
+		expect(await inGap(page)).toEqual({ ...before, rows: ["57 unchanged lines couldn’t be shown", before.rows[1]!] });
+		expect(await misplaced(page)).toEqual(["none is drawn"]);
+		await page.tab.evaluate("void (__refuse = false)");
+		await page.press("button", "Expand unchanged lines below");
+		await page.wait("20 more lines", async () => (await inGap(page)).lines.length === 27);
+	}));
+
+	// Nothing else tells the page of the change here: it no longer hears what changed.
+	test("a file that changed after its diff was read is read again rather than filled with other lines", use(async (page) => {
+		await openGap(page);
+		await page.tab.evaluate("void (__hold = true)");
+		write(GAP, gap(3));
+		await page.press("button", "Expand unchanged lines below");
+		await page.wait("the new line", async () => (await inGap(page)).text.includes(`gap${GAP_LINE} = 3;`));
+		await page.rest();
+		expect(await inGap(page)).toMatchObject({ lines: numbers(58, 64), rows: ["57 unchanged lines", "More unchanged lines"] });
+	}));
+
+	const viewed = (page: Page) => page.tab.evaluate<string>(`document.body.textContent.match(/\\d+\\/\\d+ viewed/)[0]`);
+
+	test("a file marked viewed folds and is counted and checked in the tree until it changes, whatever else does", use(async (page) => {
+		await openGap(page);
+		const total = SMALL.length + 2;
+		expect(await viewed(page)).toBe(`0/${total} viewed`);
+		await page.press("checkbox", `Viewed ${GAP}`);
+		await page.find("button", `Expand ${GAP}`);
+		expect(await viewed(page)).toBe(`1/${total} viewed`);
+		const marked = () => page.tab.evaluate<string>(`[...document.querySelectorAll("*")].flatMap((host) => [...(host.shadowRoot?.querySelectorAll('[role=treeitem]') ?? [])]).filter((item) => item.textContent.includes("✓")).map((item) => item.ariaLabel).join()`);
+		await page.wait("its check in the tree", async () => (await marked()) === "gap.ts");
+
+		await page.tab.send("Page.reload");
+		await openGap(page);
+		await page.find("button", `Expand ${GAP}`);
+		expect(await viewed(page)).toBe(`1/${total} viewed`);
+
+		// Written again as it was, it hasn't changed. Work committed on another file moves the branch, and this one stays as it was.
+		write(GAP, gap(2));
+		await Bun.$`git -c user.name=Test -c user.email=test@example.invalid commit --quiet -m other ${SMALL[2]!}`.cwd(ace().project);
+		await page.wait("a file fewer", async () => (await viewed(page)).endsWith(`/${total - 1} viewed`));
+		expect(await viewed(page)).toBe(`1/${total - 1} viewed`);
+
+		write(GAP, gap(4));
+		await page.wait("its mark to go", async () => (await viewed(page)) === `0/${total - 1} viewed`);
+		await page.find("button", `Collapse ${GAP}`);
+		expect(await marked()).toBe("");
+	}));
+
+	test("a file marked viewed from inside it leaves its header at the top", use(async (page) => {
+		write(SMALL[0]!, tall(1, 120));
+		await openDiff(page);
+		await page.wait("the file as it is now", () => page.tab.evaluate<boolean>(`document.body.textContent.includes("+120-${SMALL_LINES}")`));
+		await page.rest();
+		await page.tab.evaluate(inDiff("void (scroller.scrollTop = 1500)"));
+		await page.rest();
+		await page.press("checkbox", `Viewed ${SMALL[0]}`);
+		await page.rest();
+		const { top } = await page.find("button", `Expand ${SMALL[0]}`);
+		expect(top - (await page.tab.evaluate<number>(inDiff("top")))).toBeWithin(0, 32);
+		await page.press("checkbox", `Viewed ${SMALL[0]}`);
+		await page.find("button", `Collapse ${SMALL[0]}`);
+	}));
+
+	test("long lines wrap until Wrap is turned off, and either way the reader's line stays", use(async (page) => {
+		await openDiff(page);
+		await page.press("button", "Show file tree");
+		await page.press("treeitem", "small-20.ts");
+		await page.rest();
+		const { x, y } = await page.find("button", `Collapse ${EDITED[19]}`);
+		await page.wheel(x, y, 200);
+		await page.rest();
+		const sideways = () => page.tab.evaluate<boolean>(inDiff("hosts.some((host) => [...host.shadowRoot.querySelectorAll('[data-code]')].some((code) => code.scrollWidth > code.clientWidth))"));
+		const before = await place(page);
+		expect(await sideways()).toBe(false);
+		for (const wide of [true, false]) {
+			await page.press("button", "Wrap long lines");
+			await page.rest();
+			expect(await sideways()).toBe(wide);
+			expect(await place(page)).toBe(before);
+		}
+	}));
+
+	test("a file's path is copied, and a refusal says so", use(async (page) => {
+		await openGap(page);
+		await page.tab.evaluate("void (navigator.clipboard.writeText = async (text) => void (window.__copied = text))");
+		await page.press("button", `Copy path ${GAP}`);
+		await page.text("Copied");
+		expect(await page.tab.evaluate<string>("__copied")).toBe(GAP);
+		await page.tab.evaluate("void (navigator.clipboard.writeText = () => Promise.reject(new Error()))");
+		await page.press("button", `Copy path ${GAP}`);
+		await page.text("Could not copy the path");
 	}));
 });

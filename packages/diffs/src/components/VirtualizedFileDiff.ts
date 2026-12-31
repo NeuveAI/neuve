@@ -120,6 +120,8 @@ export class VirtualizedFileDiff<
   private virtualizer: Virtualizer;
   private layoutDirty = true;
   private forceRenderOverride: true | undefined;
+  // NEUVE FORK: the hunk whose unchanged lines were last asked for.
+  private openedHunk: number | undefined;
   // Remember which diff the layout was calculated from, even when only a
   // placeholder is rendered. Async highlighting clears this through rerender()
   // so layout can use the newly available content.
@@ -603,11 +605,23 @@ export class VirtualizedFileDiff<
       direction,
       expansionLineCountOverride
     );
+    this.openedHunk = hunkIndex;
+    this.keepAboveOpened();
     this.resetLayoutCache({ includeEstimatedHeights: true });
     this.computeApproximateSize();
     this.forceRenderOverride = true;
     this.virtualizer.instanceChanged(this, true);
   };
+
+  // NEUVE FORK: opened lines show where their row was pressed.
+  private keepAboveOpened(): void {
+    const row = this.fileContainer?.shadowRoot?.querySelector<HTMLElement>(
+      `[data-expand-index="${this.openedHunk}"]`
+    );
+    if (this.fileContainer != null && row != null) {
+      this.virtualizer.keepAbove(this.fileContainer, row);
+    }
+  }
 
   protected override async handleFilesLoaded(
     expectedDiff: FileDiffMetadata,
@@ -622,6 +636,7 @@ export class VirtualizedFileDiff<
     if (this.fileDiff !== expectedDiff) {
       return;
     }
+    this.keepAboveOpened();
     this.resetLayoutCache({ includeEstimatedHeights: true });
     this.computeApproximateSize();
     this.forceRenderOverride = true;
@@ -1758,6 +1773,7 @@ function canHydrateCollapsedContext(
 ): boolean {
   return (
     fileDiff.isPartial &&
+    fileDiff.reachesEnd !== true &&
     hasFileLoader &&
     (fileDiff.type === 'change' || fileDiff.type === 'rename-changed')
   );

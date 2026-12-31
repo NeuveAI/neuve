@@ -23,6 +23,7 @@ const { createRoot } = await import("react-dom/client");
 const { BuildActionsProvider, BuildCard } = await import("../../../packages/ui/src/components/requests/build");
 import type { BuildCardView } from "@ace/ui";
 
+const OPEN = { key: "build-card:b", open: true };
 const view = (states: BuildCardView["agents"][number]["state"][]): BuildCardView => ({
 	build: "b",
 	agents: states.map((state, index) => ({ chat: index + 2, role: "implementer", name: `Agent ${index}`, state })),
@@ -38,7 +39,7 @@ test("Merge pressed twice merges once, and a refusal offers it again", async () 
 	await act(async () =>
 		root.render(
 			<BuildActionsProvider value={{ open: () => {}, stop: async () => {}, merge, mayStop: true }}>
-				<BuildCard view={{ ...view(["done"]), mergeable: true }} width={440} />
+				<BuildCard view={{ ...view(["done"]), mergeable: true }} width={440} fold={OPEN} />
 			</BuildActionsProvider>,
 		)
 	);
@@ -60,7 +61,7 @@ async function opened(card: BuildCardView) {
 	await act(async () =>
 		root.render(
 			<BuildActionsProvider value={{ open: (chat) => void asked.push(chat), stop: async () => {}, mayStop: true }}>
-				<BuildCard view={card} width={440} />
+				<BuildCard view={card} width={440} fold={OPEN} />
 			</BuildActionsProvider>,
 		)
 	);

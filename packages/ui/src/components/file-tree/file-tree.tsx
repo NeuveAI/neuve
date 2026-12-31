@@ -148,6 +148,11 @@ function Tree({
 		},
 	});
 
+	// The tree draws its rows again only when told to, and reads each row's decoration as it does.
+	useEffect(() => {
+		model.setComposition(model.getComposition());
+	}, [model, decorations]);
+
 	function click(event: MouseEvent<HTMLElement>) {
 		let path = clicked(event);
 		let tab = event.metaKey || event.ctrlKey;

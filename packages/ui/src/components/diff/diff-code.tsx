@@ -8,6 +8,7 @@ import {
 	type Virtualizer,
 } from "@workspace/diffs";
 
+import { controlHeight } from "../../lib/control-height";
 import { cn } from "../../lib/utils";
 
 declare module "react" {
@@ -23,7 +24,6 @@ declare module "react" {
 const METRICS = {
 	diffHeaderHeight: 0,
 	hunkLineCount: 8,
-	hunkSeparatorHeight: 32,
 	lineHeight: 20,
 	paddingTop: 0,
 	spacing: 0,
@@ -57,13 +57,15 @@ function DiffCode({ file, options, virtualizer, className, style }: DiffCodeProp
 	}, [virtualizer]);
 
 	useLayoutEffect(() => {
-		// The sideways scrollbar takes height below the lines, unless it lies over them.
-		let bar = getMeasuredScrollbarGutter(host.current!.shadowRoot!) ?? 0;
+		// The sideways scrollbar takes height below the lines, unless it lies over them. Wrapped lines have none.
+		let bar = options.overflow === "wrap" ? 0 : getMeasuredScrollbarGutter(host.current!.shadowRoot!) ?? 0;
+		let metrics = { ...METRICS, hunkSeparatorHeight: controlHeight(32), paddingBottom: bar };
 		let diff = drawn.current ??= virtualizer
-			? new VirtualizedFileDiff(options, virtualizer, { ...METRICS, paddingBottom: bar }, undefined, true)
+			? new VirtualizedFileDiff(options, virtualizer, metrics, undefined, true)
 			: new FileDiff(options, undefined, true);
 		// Changed in place, so that the virtualizer can keep the reader's line.
 		if (diff.options !== options) virtualizer?.keepPlace();
+		if (diff instanceof VirtualizedFileDiff) diff.setMetrics(metrics);
 		diff.setOptions(options);
 		diff.render({ fileContainer: host.current!, fileDiff: file });
 		// Its lines can wait for a language to load, and mustn't push what is below them once drawn.

@@ -95,6 +95,7 @@ import {
 	Terminal,
 	TextQuote,
 	Trash,
+	TextWrap,
 	TriangleAlert,
 	Type,
 	Underline,
@@ -206,6 +207,7 @@ export const IconStop = outline(Square);
 export const IconTasks = outline(ListTodo);
 export const IconTerminal = outline(Terminal);
 export const IconTrash = outline(Trash);
+export const IconTextWrap = outline(TextWrap);
 export const IconTriangleAlert = outline(TriangleAlert);
 export const IconUndo = outline(Undo2);
 export const IconWrench = outline(Wrench);

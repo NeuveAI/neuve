@@ -40,6 +40,7 @@ export const Parts: Story = {
       <CanvasOpenProvider value={open}>
         <CanvasCard
           width={420}
+          fold={{ key: "bench", open: true }}
           view={{
             canvas: "bench",
             title: "Build queue bench",

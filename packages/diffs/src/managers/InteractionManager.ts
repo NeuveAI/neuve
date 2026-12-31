@@ -2405,13 +2405,19 @@ export class InteractionManager<TMode extends InteractionManagerMode> {
         (element.hasAttribute('data-expand-button') ||
           element.hasAttribute('data-unmodified-lines'))
       ) {
+        // NEUVE FORK: the count opens what the row's first button opens.
+        const button = element.hasAttribute('data-unmodified-lines')
+          ? (element
+              .closest('[data-separator-wrapper]')
+              ?.querySelector('[data-expand-button]') ?? element)
+          : element;
         expandInfo = {
           hunkIndex: undefined,
           direction: (() => {
-            if (element.hasAttribute('data-expand-up')) {
+            if (button.hasAttribute('data-expand-up')) {
               return 'up';
             }
-            if (element.hasAttribute('data-expand-down')) {
+            if (button.hasAttribute('data-expand-down')) {
               return 'down';
             }
             return 'both';

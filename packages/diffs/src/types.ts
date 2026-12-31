@@ -329,6 +329,12 @@ export interface FileDiffMetadata {
   isPartial: boolean;
 
   /**
+   * NEUVE FORK: a partial diff whose last hunk is known to end at the file's
+   * last line, so nothing is hidden below it and no row says that there may be.
+   */
+  reachesEnd?: boolean;
+
+  /**
    * Array of lines from previous version of the file. If `isPartial` is false,
    * it means that `deletionLines` can be considered the entire contents of the
    * old version of the file.  Otherwise `deletionLines` will just be an array
