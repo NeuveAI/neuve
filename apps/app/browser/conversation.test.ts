@@ -740,6 +740,32 @@ describeAce("Ace's chat", (use, ace) => {
 		expect(await inRow(page)).toBe(true);
 	}));
 
+	// Only what the browser draws shows whether the picture fades or turns.
+	test("while Neuve works its picture stays solid in a ring that turns, or stands whole and still under reduced motion", use(async (page) => {
+		await page.press("button", "Channel blank");
+		await page.find("tab", "blank");
+		await page.rest();
+		ace().play([]);
+		await send(page, "work");
+		await page.find("button", "Stop response");
+		const drawn = () =>
+			page.tab.evaluate<{ solid: boolean; moves: string; sides: number }[]>(`[...document.querySelectorAll("div:has(> [data-message-lane]) img[alt='']:not([data-message-lane] *)")].map((picture) => {
+				const ring = getComputedStyle(picture.parentElement, "::after"), { opacity, animationName } = getComputedStyle(picture);
+				const sides = ["Top", "Right", "Bottom", "Left"].filter((side) => ring["border" + side + "Style"] === "solid" && parseFloat(ring["border" + side + "Width"]) > 0 && !/, 0\\)$|\\/ 0\\)$|transparent/.test(ring["border" + side + "Color"]));
+				return { solid: opacity === "1" && animationName === "none", moves: ring.content === "none" ? "no ring" : ring.animationName, sides: ring.content === "none" ? 0 : sides.length };
+			}).filter(({ moves }, index, all) => moves !== "no ring" || index === all.length - 1)`);
+		// Before its first words, and with them.
+		expect(await drawn()).toEqual([{ solid: true, moves: "spin", sides: 2 }]);
+		await stream(page, "going");
+		expect(await drawn()).toEqual([{ solid: true, moves: "spin", sides: 2 }]);
+		await page.motion("reduce");
+		expect(await drawn()).toEqual([{ solid: true, moves: "none", sides: 4 }]);
+		ace().reply(null);
+		await page.gone("button", "Stop response");
+		await page.rest();
+		expect(await drawn()).toEqual([{ solid: true, moves: "no ring", sides: 0 }]);
+	}));
+
 	test("a message on its way says Sending and moves nothing, and one the host refuses stays in the box", use(async (page) => {
 		await open(page, "short", "Answer 2");
 		ace().play([]);

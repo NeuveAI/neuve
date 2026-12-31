@@ -34,7 +34,6 @@ import {
 	FileText,
 	Film,
 	FolderSearch,
-	FoldVertical,
 	GitBranch,
 	GitCommitHorizontal,
 	GitFork,
@@ -100,7 +99,6 @@ import {
 	Type,
 	Underline,
 	Undo2,
-	UnfoldVertical,
 	Users,
 	Wrench,
 	X,
@@ -141,7 +139,6 @@ export const IconCircleDashed = outline(CircleDashed);
 export const IconCircleX = outline(CircleX);
 export const IconCloud = outline(Cloud);
 export const IconCode = outline(Code);
-export const IconCollapseVertical = outline(FoldVertical);
 export const IconCommand = outline(Command);
 export const IconCommit = outline(GitCommitHorizontal);
 export const IconConsole = outline(SquareTerminal);
@@ -150,7 +147,6 @@ export const IconDatabase = outline(Database);
 export const IconDots = outline(Ellipsis);
 export const IconExit = outline(LogOut);
 export const IconExpand = outline(Maximize2);
-export const IconExpandVertical = outline(UnfoldVertical);
 export const IconExternal = outline(ExternalLink);
 export const IconEye = outline(Eye);
 export const IconFile = outline(File);

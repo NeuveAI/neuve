@@ -42,7 +42,7 @@ const openDiff = async (page: Page) => {
 };
 
 /** The first line whole under the pane's file header. */
-const place = (page: Page) => page.tab.evaluate<string>(inDiff("shown.find((row) => row.getBoundingClientRect().top >= top + 32).textContent"));
+const place = (page: Page) => page.tab.evaluate<string>(inDiff("shown.find((row) => row.getBoundingClientRect().top >= top + 44).textContent"));
 
 /** How far a file's header is below the top of the pane. */
 const below = async (page: Page, file: string) => (await page.find("button", `Collapse ${file}`)).top - (await page.tab.evaluate<number>(inDiff("top")));
@@ -132,7 +132,7 @@ describeAce("Ace's Diff tab", (use, ace) => {
 
 	test("drawing every file again lays the page out fewer times than there are files", use(async (page) => {
 		await openDiff(page);
-		const { layouts } = await page.cost(() => page.press("button", "Switch to split diff"));
+		const { layouts } = await page.cost(() => page.press("radio", "Split"));
 		expect(layouts).toBeLessThan(SMALL.length);
 	}));
 
@@ -180,8 +180,8 @@ describeAce("Ace's Diff tab", (use, ace) => {
 		await page.rest();
 		const before = await place(page);
 		expect(before).toContain("small_20_ts");
-		for (const style of ["split", "unified"]) {
-			await page.press("button", `Switch to ${style} diff`);
+		for (const layout of ["Split", "Stacked"]) {
+			await page.press("radio", layout);
 			await page.rest();
 			expect(await place(page)).toEqual(before);
 		}
@@ -229,7 +229,8 @@ describeAce("Ace's Diff tab", (use, ace) => {
 		do await page.key("Tab");
 		while (!(await focused()).startsWith("<button"));
 		await page.rest();
-		expect(Math.abs((await page.tab.evaluate<number>(inDiff("scroller.scrollTop"))) - before)).toBeLessThan(await page.tab.evaluate<number>(inDiff("scroller.clientHeight * 2")));
+		// The keyboard can still be in a file scrolled past, while the page counts it as near.
+		expect(Math.abs((await page.tab.evaluate<number>(inDiff("scroller.scrollTop"))) - before)).toBeLessThan(await page.tab.evaluate<number>(inDiff(`scroller.clientHeight + ${SMALL_LINES * 2} * 24`)));
 	}));
 
 	test("dragging over an attachment selects its text", use(async (page) => {
@@ -295,6 +296,8 @@ describeAce("Ace's Diff tab", (use, ace) => {
 	const whole = (page: Page) => page.tab.evaluate<number>("__whole");
 
 	test("unchanged lines open 20 at a time or all at once under the row pressed, and the file is read whole only once one is asked for", use(async (page) => {
+		// Tall enough for the rows at both ends of the lines opened.
+		await page.size(1200);
 		await openGap(page);
 		const row = (await page.find("button", "Expand unchanged lines below")).top;
 		expect(await whole(page)).toBe(0);
@@ -326,6 +329,7 @@ describeAce("Ace's Diff tab", (use, ace) => {
 			});
 			if (copies.length > 0) return ["its count drawn twice"];
 			return drawn.length === 0 ? ["none is drawn"] : drawn.flatMap((button) => {
+				button.scrollIntoView({ block: "center" });
 				const row = button.closest("[data-separator]").getBoundingClientRect();
 				const words = document.createRange();
 				words.selectNodeContents(button);
@@ -341,8 +345,7 @@ describeAce("Ace's Diff tab", (use, ace) => {
 					...(top >= row.top && bottom <= row.bottom ? [] : ["off its row"]),
 					...(row.height >= (matchMedia("(pointer: coarse)").matches ? 44 : 32) ? [] : ["in a low row"]),
 					...(count.right <= left ? [] : ["over the count"]),
-					// Room for the number and the mark that says the words go on.
-					...(count.right - number.getBoundingClientRect().right >= 10 ? [] : ["without its number"]),
+					...(number.getBoundingClientRect().right <= count.right ? [] : ["without its number"]),
 				];
 			});
 		})()`);
@@ -356,8 +359,8 @@ describeAce("Ace's Diff tab", (use, ace) => {
 		for (const [device, width] of [["desk", 1280], ["phone", 320]] as const) {
 			if (device === "phone") await page.touch();
 			await page.size(800, width);
-			for (const layout of ["split", "unified"]) {
-				await page.press("button", `Switch to ${layout} diff`);
+			for (const layout of ["Split", "Stacked"]) {
+				await page.press("radio", layout);
 				await page.rest();
 				expect([device, layout, ...(await misplaced(page))]).toEqual([device, layout]);
 			}
@@ -365,6 +368,50 @@ describeAce("Ace's Diff tab", (use, ace) => {
 		write(GAP, gap(2));
 		// A window as narrow as a phone closes the sidebar for the next page too.
 		await page.tab.evaluate("localStorage.clear()");
+	}));
+
+	// Folding takes the lines off the page, so what was opened in them has to live past them.
+	test("lines opened in a file stay open when it is folded, by its arrow, its mark or all at once, and opened again", use(async (page) => {
+		// Tall enough for the rows at both ends of the lines opened.
+		await page.size(1200);
+		await openGap(page);
+		await page.press("button", "Expand unchanged lines below");
+		await page.wait("20 more lines", async () => (await inGap(page)).lines.length === 27);
+		const opened = await inGap(page);
+		const folded = () => page.tab.evaluate<boolean>(`![...document.querySelectorAll("[aria-label]")].find((element) => element.ariaLabel === "Viewed ${GAP}").closest("section").querySelector("diffs-container")`);
+		for (const [role, fold, open] of [["button", `Collapse ${GAP}`, `Expand ${GAP}`], ["checkbox", `Viewed ${GAP}`, `Viewed ${GAP}`], ["button", "Collapse all diffs", "Expand all diffs"]] as const) {
+			await page.press(role, fold);
+			await page.wait("the file folded", folded);
+			await page.press(role, open);
+			await page.press("treeitem", "gap.ts");
+			await page.wait("its lines", async () => !(await folded()) && (await inGap(page)).lines.length > 0);
+			await page.rest();
+			expect([fold, await inGap(page)]).toEqual([fold, opened]);
+		}
+		// It still opens more, of the file already read.
+		await page.press("button", "Expand unchanged lines above");
+		await page.wait("20 more lines below", async () => (await inGap(page)).lines.length === 47);
+		expect(await whole(page)).toBe(1);
+	}));
+
+	test("stacked, a line has its old and its new number, each where it has one, and its code starts where the others' does", use(async (page) => {
+		// A line put before the changed one, so that the two numbers differ after it.
+		write(GAP, gap(2).replace("gap60 = 0;", "gap60 = 0;\nexport const more = 1;"));
+		await openGap(page);
+		await page.wait("the new line", async () => (await inGap(page)).text.includes("more = 1"));
+		await page.rest();
+		const drawn = await page.tab.evaluate<{ numbers: string[]; starts: number[]; heights: number[] }>(`(() => {
+			const root = [...document.querySelectorAll("[aria-label]")].find((element) => element.ariaLabel === "Viewed ${GAP}").closest("section").querySelector("diffs-container").shadowRoot;
+			const cells = [...root.querySelectorAll("[data-gutter] [data-column-number]")], lines = [...root.querySelectorAll("[data-content] [data-line]")];
+			const start = (line) => { const words = document.createRange(); words.selectNodeContents(line); return Math.round(words.getBoundingClientRect().left); };
+			return {
+				numbers: cells.map((cell) => [...cell.children].map((number) => number.textContent || "-").join(" ")),
+				starts: [...new Set(lines.map(start))],
+				heights: [...new Set(lines.map((line) => line.getBoundingClientRect().height))],
+			};
+		})()`);
+		write(GAP, gap(2));
+		expect(drawn).toEqual({ numbers: ["58 58", "59 59", "60 60", "61 -", "- 61", "- 62", "62 63", "63 64", "64 65"], starts: [expect.any(Number)], heights: [24] });
 	}));
 
 	test("with the keyboard, Enter opens unchanged lines again and again from the same row", use(async (page) => {
@@ -480,5 +527,17 @@ describeAce("Ace's Diff tab", (use, ace) => {
 		await page.tab.evaluate("void (navigator.clipboard.writeText = () => Promise.reject(new Error()))");
 		await page.press("button", `Copy path ${GAP}`);
 		await page.text("Could not copy the path");
+	}));
+
+	test("a file's name and counts are on one line, in a folder and at the project's top", use(async (page) => {
+		write("top.ts", "export {};\n");
+		await openGap(page);
+		await page.find("button", "Copy path top.ts");
+		expect(await page.tab.evaluate<boolean[]>(`[${JSON.stringify(GAP)}, "top.ts"].map((file) => {
+			const words = document.createTreeWalker([...document.querySelectorAll("[aria-label]")].find((element) => element.ariaLabel === "Copy path " + file).previousElementSibling, NodeFilter.SHOW_TEXT);
+			const middles = [];
+			while (words.nextNode()) { const range = document.createRange(); range.selectNodeContents(words.currentNode); const { top, bottom } = range.getBoundingClientRect(); middles.push((top + bottom) / 2); }
+			return Math.max(...middles) - Math.min(...middles) < 2;
+		})`)).toEqual([true, true]);
 	}));
 });

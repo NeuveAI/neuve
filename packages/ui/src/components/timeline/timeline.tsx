@@ -872,7 +872,11 @@ function GroupAvatar({ props, state }: GroupRender) {
 				: group.role === "assistant"
 				? (
 					<div
-						className="rounded-full sticky top-3"
+						className={cn(
+							"rounded-full sticky top-3",
+							// A ring turns round the picture while Neuve works, and is whole and still under reduced motion.
+							loading && src && "after:absolute after:-inset-[3px] after:rounded-full after:border-[1.5px] after:border-transparent after:border-t-accent after:border-r-accent after:animate-spin motion-reduce:after:animate-none motion-reduce:after:border-accent",
+						)}
 						style={{ inlineSize: AVATAR, blockSize: AVATAR, marginBlockStart: AVATAR_NUDGE }}
 					>
 						{src
@@ -880,10 +884,7 @@ function GroupAvatar({ props, state }: GroupRender) {
 								<img
 									src={src}
 									alt=""
-									className={cn(
-										"size-full rounded-full",
-										loading && "animate-pulse motion-reduce:animate-none",
-									)}
+									className="size-full rounded-full"
 								/>
 							)
 							: <AceAvatar className="rounded-full" loading={loading} />}
@@ -1231,6 +1232,8 @@ type TimelineProps =
 		intro?: TimelineIntro;
 		/** Whether the agent is actively working — controls intent row visibility. */
 		working?: boolean;
+		/** The sender value of the agent that works, whose picture stands here before its first words. */
+		agent?: string;
 		/** Avatar URLs keyed by sender value (e.g. `"terkelg"`, `"ace:bot"`); an agent's replaces Ace's own. */
 		avatars?: Record<string, string>;
 		/** Roles keyed by sender value; an agent with one is drawn under its role's avatar. */
@@ -1313,6 +1316,7 @@ function useTimeline(
 		actions,
 		intro,
 		working = false,
+		agent,
 		avatars,
 		roles,
 		mentions,
@@ -1365,7 +1369,7 @@ function useTimeline(
 	let point = useRef<{ x: number; y: number } | null>(null);
 	let suppress = useRef(false);
 	let pressed = useRef<Element | null>(null);
-	let timeline = useMemo(() => compile(events, working, unread), [events, working, unread]);
+	let timeline = useMemo(() => compile(events, working, unread, agent), [events, working, unread, agent]);
 	let [caughtUp, setCaughtUp] = useLocalAtom(() => false);
 	let away = useMemo(
 		() => caughtUp ? undefined : missed(timeline, mentioned),

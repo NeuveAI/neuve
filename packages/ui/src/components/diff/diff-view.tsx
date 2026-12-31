@@ -1,5 +1,5 @@
-import { memo, useCallback, useLayoutEffect, useMemo, useRef } from "react";
-import { type FileDiffOptions, holdEdges, Virtualizer } from "@workspace/diffs";
+import { memo, type RefObject, useCallback, useLayoutEffect, useMemo, useRef } from "react";
+import { type FileDiff, type FileDiffOptions, holdEdges, Virtualizer } from "@workspace/diffs";
 import { atom, type PrimitiveAtom, useAtom } from "jotai";
 import { toast } from "@ui-sdk/react/toast";
 
@@ -8,8 +8,8 @@ import { diffOptions, parseDiff } from "../../lib/highlighter";
 import { Button } from "../../ui/button";
 import { Checkbox } from "../../ui/checkbox";
 import { CopyButton } from "../../ui/copy-field";
+import { Segmented } from "../../ui/segmented";
 
-import { NumberedSource } from "../code/numbered-source";
 import { FileTree } from "../file-tree/file-tree";
 import { GitActionButton, useGitKeyboard } from "../git-action";
 import { PullChip, ToolButton } from "./diff-actions";
@@ -19,12 +19,8 @@ import type { DiffViewFile, DiffViewMode, DiffViewPr, DiffViewProps } from "./ty
 import { reachesEnd, wholeFiles } from "./whole-file";
 import {
 	IconChevronRight,
-	IconCollapseVertical,
-	IconExpandVertical,
 	IconFileDiff,
 	IconListTree,
-	IconRows,
-	IconSplitView,
 	IconTextWrap,
 } from "../../icons";
 import { Spinner } from "../../ui/spinner";
@@ -39,15 +35,18 @@ type Totals = {
 };
 
 type HeaderProps = {
-	active: boolean;
 	file: DiffViewFile;
 	open: boolean;
-	subtitle?: string;
 	/** Its group, shown when the file is listed in more than one, so its headers differ. */
 	label?: string;
 	onToggle: (file: DiffViewFile, open: boolean) => void;
 	onView: (file: DiffViewFile, viewed: boolean) => void;
 };
+
+const LAYOUTS: { value: DiffViewMode; label: string }[] = [
+	{ value: "unified", label: "Stacked" },
+	{ value: "split", label: "Split" },
+];
 
 /** Lines drawn above and below the view, in pixels, so that a fast scroll meets no blank ones. */
 const BUFFER = 1600;
@@ -82,11 +81,6 @@ function basename(path: string) {
 	return index === -1 ? path : path.slice(index + 1);
 }
 
-function dirname(path: string) {
-	let index = path.lastIndexOf("/");
-	return index === -1 ? "" : path.slice(0, index);
-}
-
 function filesKey(files: DiffViewFile[]) {
 	return files.map(file => `${file.from ?? ""}->${id(file)}`).join("\0");
 }
@@ -106,20 +100,6 @@ function regrouped(files: DiffViewFile[]) {
 	return repeated;
 }
 
-function duplicateNames(files: DiffViewFile[]) {
-	let counts = new Map<string, number>();
-	for (let file of files) {
-		let name = basename(file.file);
-		counts.set(name, (counts.get(name) ?? 0) + 1);
-	}
-	return new Set([...counts].filter(([, count]) => count > 1).map(([name]) => name));
-}
-
-function context(file: DiffViewFile, duplicates: Set<string>) {
-	if (file.from) return `${file.from} -> ${file.file}`;
-	if (duplicates.has(basename(file.file))) return dirname(file.file);
-}
-
 function text(file: DiffViewFile) {
 	if (file.pending) return `Loading diff for ${file.file}...`;
 	if (file.error) return file.error;
@@ -132,30 +112,64 @@ function option(view: DiffViewMode, wrap: boolean): FileDiffOptions<undefined, u
 	return {
 		...base,
 		overflow: wrap ? "wrap" : "scroll",
+		unifiedLineNumbers: "both",
 		unsafeCSS: `
 			${base.unsafeCSS ?? ""}
 
 			:host {
-				--diffs-light-bg: transparent;
-				--diffs-dark-bg: transparent;
-				--diffs-header-font-family: var(--font-sans);
 				--diffs-font-family: var(--font-mono);
-				--diffs-font-size: 12px;
-				--diffs-line-height: 20px;
+				--diffs-font-size: 12.5px;
+				--diffs-line-height: 24px;
 				--diffs-gap-fallback: 0px;
-				--diffs-bg-buffer-override: transparent;
-				--diffs-bg-separator-override: var(--background);
-				--diffs-bg-context-override: color-mix(in oklch, var(--code), transparent 18%);
-				--diffs-bg-context-gutter-override: color-mix(in oklch, var(--code), transparent 8%);
-				--diffs-bg-addition-override: color-mix(in oklch, var(--accent), transparent 82%);
-				--diffs-bg-deletion-override: color-mix(in oklch, var(--destructive), transparent 84%);
-				--diffs-addition-color-override: var(--accent);
-				--diffs-deletion-color-override: var(--destructive);
+				--diffs-bg: var(--card);
+				--diffs-bg-buffer-override: var(--nv-expand);
+				--diffs-bg-separator-override: var(--nv-expand);
+				--diffs-bg-context-override: var(--card);
+				--diffs-bg-context-gutter-override: var(--card);
+				--diffs-bg-addition-override: var(--nv-add-bg);
+				--diffs-bg-addition-number-override: var(--nv-add-num);
+				--diffs-bg-addition-emphasis-override: var(--nv-add-num);
+				--diffs-bg-deletion-override: var(--nv-del-bg);
+				--diffs-bg-deletion-number-override: var(--nv-del-num);
+				--diffs-bg-deletion-emphasis-override: var(--nv-del-num);
+				--diffs-addition-color-override: var(--nv-add-fg);
+				--diffs-deletion-color-override: var(--nv-del-fg);
+				--diffs-fg-number-addition-override: var(--nv-add-ln);
+				--diffs-fg-number-deletion-override: var(--nv-del-ln);
+			}
+
+			/* Files of any length start their code at one place, up to three digits. */
+			[data-diff-type='single'] {
+				--diffs-min-number-column-width: max(3ch, var(--diffs-min-number-column-width-default));
+				--diffs-grid-number-column-width: calc(2 * var(--diffs-min-number-column-width) + 1.5ch + 24px);
+			}
+
+			/* The row colours are drawn as they are, not mixed into the ground. */
+			[data-line], [data-no-newline], [data-gutter-buffer], [data-column-number] {
+				--mix-light: 0%;
+				--mix-dark: 0%;
+			}
+
+			[data-gutter] [data-column-number][data-line-type='context'] {
+				color: var(--nv-ink-2);
+			}
+
+			/* A changed line's code starts where the unchanged code does. */
+			[data-content] :is([data-line-type='change-addition'], [data-line-type='change-deletion']) {
+				padding-inline-start: 2ch;
 			}
 
 			[data-code] {
 				padding-block-start: 0;
 				padding-block-end: 0;
+			}
+
+			[data-separator='line-info'] {
+				font-size: 12px;
+			}
+
+			[data-separator='line-info']:has([data-expand-button]) [data-separator-wrapper] {
+				border-radius: 0;
 			}
 
 			[data-unmodified-lines][data-hidden-range]::after {
@@ -215,68 +229,69 @@ function option(view: DiffViewMode, wrap: boolean): FileDiffOptions<undefined, u
 			[data-diff-type='split'] [data-deletions] [data-content] [data-separator='line-info'] [data-separator-wrapper] [data-expand-button][data-expand-all-button] {
 				display: flex;
 				flex: 1 0 auto;
-				padding-inline: 10px 0;
+				padding-inline: clamp(4px, 10cqi - 22px, 10px) 0;
 			}
 
-			/* Half a phone's width still holds the whole number. */
+			/* Half a phone's width still holds the whole number: words that don't fit beside it wrap out of sight. */
 			[data-diff-type='split'] [data-content] [data-separator-wrapper]:has([data-expand-all-button]) [data-unmodified-lines] {
+				block-size: 1lh;
 				padding-inline-start: clamp(2px, 10cqi - 32px, 16px);
+				white-space: normal;
 			}
 		`,
 	};
 }
 
 function Header({
-	active,
 	file,
 	open,
-	subtitle,
 	label,
 	onToggle,
 	onView,
 }: HeaderProps) {
-	let name = basename(file.file);
-	let from = file.from ? basename(file.from) : undefined;
-	let dir = !from && subtitle ? dirname(file.file) : undefined;
+	let path = file.from ? `${file.from} -> ${file.file}` : file.file;
+	let before = file.from ? `${basename(file.from)} → ` : file.file.slice(0, -basename(file.file).length);
 	return (
-		<div
-			className={cn(
-				"group/file flex h-full items-center gap-1.5 bg-popover/55 py-0 pr-1.5 pl-3 text-foreground transition-[background-color] duration-150 ease-out motion-reduce:transition-none",
-				active && "bg-background",
-			)}
-		>
+		<div className="group/file flex h-full items-center gap-1.5 pr-1.5 pl-1.5 touch:pl-0">
+			{fixed(file)
+				? <span className="w-7 shrink-0 touch:w-touch" />
+				: (
+					<Button
+						type="button"
+						variant="ghost"
+						size="icon-sm"
+						className="aria-expanded:bg-transparent aria-expanded:hover:bg-muted dark:aria-expanded:hover:bg-muted/50"
+						aria-label={open ? `Collapse ${file.file}` : `Expand ${file.file}`}
+						aria-expanded={open}
+						onClick={() => onToggle(file, open)}
+					>
+						<IconChevronRight
+							className={cn(
+								"size-3.5 transition-transform duration-150 ease-in-out motion-reduce:transition-none",
+								open && "rotate-90",
+							)}
+							aria-hidden
+						/>
+					</Button>
+				)}
 			<button
 				type="button"
-				className="min-w-0 rounded-md text-left transition-[color] duration-150 ease-out motion-reduce:transition-none"
+				className="min-w-0 rounded-md text-left"
 				aria-expanded={fixed(file) ? undefined : open}
-				title={label ? `${subtitle ?? file.file} (${label})` : subtitle ?? file.file}
+				title={label ? `${path} (${label})` : path}
 				onClick={() => onToggle(file, open)}
 			>
-				<span className="flex min-w-0 items-baseline gap-3 text-xs font-medium">
-					<span className="min-w-0 truncate">
-						{from
-							? (
-								<>
-									<span className="text-muted-foreground">{from} →</span>
-									{" "}
-								</>
-							)
-							: null}
-						{name}
-						{dir
-							? (
-								<>
-									{" "}
-									<span className="text-muted-foreground">{dir}</span>
-								</>
-							)
-							: null}
+				<span className="flex min-w-0 items-baseline gap-2 font-mono text-xs/5">
+					<span className="flex min-w-0 text-[12.5px]">
+						{/* It gives way to the name, which is cut short only where it is wider than the line. */}
+						{before && <span className="min-w-0 overflow-hidden text-ellipsis whitespace-pre text-(--nv-ink-2)">{before}</span>}
+						<span className="max-w-full shrink-0 truncate font-semibold">{basename(file.file)}</span>
 					</span>
-					{label ? <span className="shrink-0 text-muted-foreground">{label}</span> : null}
+					{label ? <span className="shrink-0 text-(--nv-ink-2)">{label}</span> : null}
 					{fixed(file)
-						? <span className="shrink-0 text-muted-foreground">{file.note || "Binary"}</span>
+						? <span className="shrink-0 text-(--nv-ink-2)">{file.note || "Binary"}</span>
 						: (
-							<span className="flex shrink-0 items-center gap-1 tabular-nums @max-[340px]:hidden">
+							<span className="flex shrink-0 items-center gap-2 tabular-nums @max-[340px]:hidden">
 								<span className="text-accent">+{file.adds}</span>
 								<span className="text-destructive">-{file.dels}</span>
 							</span>
@@ -306,27 +321,6 @@ function Header({
 				/>
 				Viewed
 			</label>
-			{fixed(file)
-				? null
-				: (
-					<Button
-						type="button"
-						variant="ghost"
-						size="icon-sm"
-						className="size-5.5 aria-expanded:bg-transparent aria-expanded:hover:bg-muted dark:aria-expanded:hover:bg-muted/50"
-						aria-label={open ? `Collapse ${file.file}` : `Expand ${file.file}`}
-						aria-expanded={open}
-						onClick={() => onToggle(file, open)}
-					>
-						<IconChevronRight
-							className={cn(
-								"size-3 transition-transform duration-150 ease-in-out motion-reduce:transition-none",
-								open && "rotate-90",
-							)}
-							aria-hidden
-						/>
-					</Button>
-				)}
 		</div>
 	);
 }
@@ -339,12 +333,10 @@ type FileSectionProps = Omit<HeaderProps, "file"> & DiffViewFile & {
 	onOutdated: (file: DiffViewFile) => void;
 };
 
-/** One file: its header, which stays at the top while its lines scroll by, then its lines. The
+/** One file on a card: its header, which stays at the top while its lines scroll by, then its lines. The
  *  file's fields are props of their own, so a file listed again unchanged isn't drawn again. */
 const FileSection = memo(function FileSection({
-	active,
 	open,
-	subtitle,
 	label,
 	onToggle,
 	onView,
@@ -374,26 +366,27 @@ const FileSection = memo(function FileSection({
 			},
 		}
 		: options, [options, loadWhole, onOutdated]);
+	// Kept while the file is folded, and with it the unchanged lines opened in it. A changed file starts anew.
+	let drawn = useMemo<RefObject<FileDiff | null>>(() => ({ current: null }), [diff]);
+	let lines = !open
+		? null
+		: !diff
+		? <p className={cn("px-4 py-3 text-xs [overflow-wrap:anywhere]", file.error && !file.pending && "text-destructive")}>{text(file)}</p>
+		: diff.hunks.length
+		? <DiffCode file={diff} options={expandable} virtualizer={virtualizer} drawn={drawn} />
+		: null;
 	return (
-		<section className="isolate">
-			<div className="touch:[--focus-offset:-2px] @container sticky top-0 z-1 h-8 touch:h-touch overflow-hidden bg-[color-mix(in_oklch,var(--popover),transparent_4%)] shadow-[inset_0_-1px_var(--border)]">
+		<section className="isolate overflow-clip rounded-lg border border-border bg-card">
+			<div className={cn("touch:[--focus-offset:-2px] @container sticky top-0 z-1 h-11 overflow-hidden border-border bg-card", lines && "border-b")}>
 				<Header
-					active={active}
 					file={file}
 					open={open}
-					subtitle={subtitle}
 					label={label}
 					onToggle={onToggle}
 					onView={onView}
 				/>
 			</div>
-			{!open
-				? null
-				: !diff
-				? <NumberedSource source={text(file)} className="bg-code font-mono text-xs/5" />
-				: diff.hunks.length
-				? <DiffCode file={diff} options={expandable} virtualizer={virtualizer} />
-				: null}
+			{lines}
 		</section>
 	);
 });
@@ -438,7 +431,6 @@ function useDiffView({
 	let external = selected && index.has(selected) ? selected : undefined;
 	let active = external ?? (index.has(current) ? current : files[0]?.file ?? "");
 	let summary = useMemo(() => total(files), [files]);
-	let duplicates = useMemo(() => duplicateNames(files), [files]);
 	let repeated = useMemo(() => regrouped(files), [files]);
 	let decorations = useMemo(
 		() =>
@@ -555,7 +547,7 @@ function useDiffView({
 	return {
 		summary,
 		view,
-		toggleMode: () => setView(view === "unified" ? "split" : "unified"),
+		setView,
 		wrap,
 		toggleWrap: () => setWrap(!wrap),
 		allExpanded,
@@ -572,9 +564,7 @@ function useDiffView({
 			<FileSection
 				key={id(file)}
 				{...file}
-				active={id(file) === active}
 				open={isOpen(file)}
-				subtitle={context(file, duplicates)}
 				label={repeated.has(file.file) ? file.group : undefined}
 				onToggle={onToggle}
 				onView={onView}
@@ -600,7 +590,7 @@ function DiffViewContent(props: DiffViewProps & { kept: Kept; keyboard: ReturnTy
 	let {
 		summary,
 		view,
-		toggleMode,
+		setView,
 		wrap,
 		toggleWrap,
 		allExpanded,
@@ -637,22 +627,17 @@ function DiffViewContent(props: DiffViewProps & { kept: Kept; keyboard: ReturnTy
 				className,
 			)}
 		>
-			<header className="touch:[--focus-offset:-2px] flex min-h-9 shrink-0 flex-wrap items-center gap-x-3 border-b border-border py-0.5 pr-1 pl-3">
-				{/* The names take a line of their own once they would have less than this beside the buttons. */}
-				<div className="flex min-h-7 min-w-0 flex-1 touch:min-h-8 basis-56 items-center">
-					<div className="flex min-w-0 items-center gap-2 text-xs font-medium">
-						<IconFileDiff className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-						<span className="min-w-0 truncate">{head}</span>
-						<span className="shrink-0 text-muted-foreground">-&gt;</span>
-						<span className="min-w-0 truncate text-muted-foreground">{base}</span>
-					</div>
-					{/* One line tall, so totals that don't fit wrap out of sight; the empty first item lets the first of them wrap too. */}
-					<div className="flex h-4 min-w-0 flex-1 basis-0 flex-wrap items-center gap-x-4 overflow-hidden before:h-4">
+			<header {...keyboard} className="touch:[--focus-offset:-2px] shrink-0">
+				<div className="flex min-h-10 gap-x-3 border-b border-border pr-1.5 pl-4">
+					<div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-1 py-2.5 text-xs font-medium">
+						<div className="flex min-w-0 items-center gap-2">
+							<IconFileDiff className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+							<span className="min-w-0 truncate">{head}</span>
+							<span className="shrink-0 text-muted-foreground">-&gt;</span>
+							<span className="min-w-0 truncate text-muted-foreground">{base}</span>
+						</div>
 						{summary.map(sum => (
-							<div
-								key={sum.group || ""}
-								className="flex shrink-0 items-center gap-2 text-xs font-medium tabular-nums"
-							>
+							<div key={sum.group || ""} className="flex items-center gap-2 tabular-nums">
 								{sum.group ? <span className="text-muted-foreground">{sum.group}</span> : null}
 								{sum.fixed
 									? (
@@ -670,13 +655,17 @@ function DiffViewContent(props: DiffViewProps & { kept: Kept; keyboard: ReturnTy
 							</div>
 						))}
 					</div>
+					{(actions?.length || pr) && (
+						<div className="flex max-w-[70%] shrink-0 flex-wrap items-center touch:py-1 justify-end gap-1.5 self-start py-2">
+							{actions?.map((action) => (
+								<GitActionButton key={action.id} action={action} variant="outline" />
+							))}
+							{pr && <PullChip pull={pr} />}
+						</div>
+					)}
 				</div>
-				<div {...keyboard} className="ml-auto flex max-w-full shrink-0 flex-wrap items-center justify-end gap-1.5">
-					{actions?.map((action) => (
-						<GitActionButton key={action.id} action={action} variant="outline" />
-					))}
-					{pr && <PullChip pull={pr} />}
-					<span className="text-xs text-muted-foreground tabular-nums">{files.filter(file => file.viewed).length}/{files.length} viewed</span>
+				<div className="touch:gap-y-1 touch:py-1 flex flex-wrap items-center gap-2 px-4 py-2.5">
+					<Segmented aria-label="Diff layout" value={view} options={LAYOUTS} onValueChange={setView} />
 					<Button
 						type="button"
 						variant="ghost"
@@ -685,38 +674,32 @@ function DiffViewContent(props: DiffViewProps & { kept: Kept; keyboard: ReturnTy
 						aria-pressed={wrap}
 						onClick={toggleWrap}
 					>
-						<IconTextWrap aria-hidden />
+						<IconTextWrap className="@max-[560px]/diff:hidden" aria-hidden />
 						Wrap
 					</Button>
-					<ToolButton
-						label={view === "unified" ? "Switch to split diff" : "Switch to unified diff"}
-						pressed={view === "split"}
-						onClick={toggleMode}
-					>
-						{view === "unified"
-							? <IconSplitView aria-hidden />
-							: <IconRows aria-hidden />}
-					</ToolButton>
-					{expandable.length
-						? (
-							<ToolButton
-								label={allExpanded ? "Collapse all diffs" : "Expand all diffs"}
-								pressed={allExpanded}
-								onClick={toggleAll}
-							>
-								{allExpanded
-									? <IconCollapseVertical aria-hidden />
-									: <IconExpandVertical aria-hidden />}
-							</ToolButton>
-						)
-						: null}
-					<ToolButton
-						label={treeOpen ? "Hide file tree" : "Show file tree"}
-						pressed={treeOpen}
-						onClick={() => setTreeOpen(open => !open)}
-					>
-						<IconListTree aria-hidden />
-					</ToolButton>
+					<span className="text-xs text-muted-foreground tabular-nums">{files.filter(file => file.viewed).length}/{files.length} viewed</span>
+					<div className="ml-auto flex items-center gap-2">
+						{expandable.length
+							? (
+								<Button
+									type="button"
+									variant="ghost"
+									size="sm"
+									aria-label={allExpanded ? "Collapse all diffs" : "Expand all diffs"}
+									onClick={toggleAll}
+								>
+									{allExpanded ? "Collapse all" : "Expand all"}
+								</Button>
+							)
+							: null}
+						<ToolButton
+							label={treeOpen ? "Hide file tree" : "Show file tree"}
+							pressed={treeOpen}
+							onClick={() => setTreeOpen(open => !open)}
+						>
+							<IconListTree aria-hidden />
+						</ToolButton>
+					</div>
 				</div>
 			</header>
 
@@ -734,7 +717,7 @@ function DiffViewContent(props: DiffViewProps & { kept: Kept; keyboard: ReturnTy
 						tabIndex={-1}
 						className="h-full w-full overflow-x-hidden overflow-y-auto overscroll-contain outline-none"
 					>
-						<div>{sections}</div>
+						<div className="flex flex-col gap-5 px-4 pb-24">{sections}</div>
 					</div>
 				</main>
 

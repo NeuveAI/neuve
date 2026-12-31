@@ -1,6 +1,7 @@
 import { layout, measureNaturalWidth, prepare, prepareWithSegments } from "@chenglou/pretext";
 import { type ComponentPropsWithRef, type ComponentType, type CSSProperties, Fragment, type ReactNode } from "react";
 
+import { IconChevronRight } from "../../icons";
 import { controlHeight } from "../../lib/control-height";
 import { cn } from "../../lib/utils";
 import { SANS } from "../blocks/constants";
@@ -181,9 +182,9 @@ export function RequestDetails(
 ) {
 	return (
 		// Without `onToggle` only a person's press changes it, so `open` then means that it opened by itself, until the first press.
-		<details className="text-xs" open={open || undefined} data-default-open={(open && !onToggle) || undefined}>
+		<details className="group/details text-xs" open={open || undefined} data-default-open={(open && !onToggle) || undefined}>
 			<summary
-				className="cursor-pointer text-muted-foreground select-none"
+				className="-ml-1 flex w-max cursor-pointer list-none items-center gap-1 rounded-sm px-1 font-medium text-(--nv-ink-2) select-none hover:bg-muted hover:text-foreground [&::-webkit-details-marker]:hidden"
 				style={{ lineHeight: `${detailsLine()}px` }}
 				onClick={(event) => {
 					if (!onToggle) return event.currentTarget.parentElement!.removeAttribute("data-default-open");
@@ -191,6 +192,7 @@ export function RequestDetails(
 					onToggle();
 				}}
 			>
+				<IconChevronRight className="size-3 transition-transform duration-200 ease-out group-open/details:rotate-90 motion-reduce:transition-none" aria-hidden />
 				Details
 			</summary>
 			<div style={{ marginBlockStart: CARD.detailsGap }}>{children}</div>
