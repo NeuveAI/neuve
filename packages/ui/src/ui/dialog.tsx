@@ -61,6 +61,7 @@ function DialogHeader({ className, ...props }: ComponentProps<"div">) {
 	);
 }
 
+/** A dialog's buttons, under a line that crosses the dialog. It comes last, since it fills the dialog's bottom padding. */
 function DialogFooter({
 	className,
 	showCloseButton = false,
@@ -70,7 +71,7 @@ function DialogFooter({
 	return (
 		<div
 			data-slot="dialog-footer"
-			className={cn("flex flex-wrap items-center justify-end gap-2", className)}
+			className={cn("-mx-4 -mb-4 flex flex-wrap items-center justify-end gap-2 border-t px-4 py-3.5", className)}
 			{...props}
 		>
 			{children}

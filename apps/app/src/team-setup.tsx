@@ -5,6 +5,7 @@ import {
 	Button,
 	buttonVariants,
 	ChoiceCards,
+	CodeChip,
 	CopyField,
 	Dialog,
 	DialogContent,
@@ -125,7 +126,7 @@ export function TeamSetup({ github, invite, inviting, onClose }: {
 						<Nearby peers={peers} onJoined={onClose} team={new URL(directory.url!).host} />
 						<Footer
 							back={
-								<Button variant="ghost" onClick={() => setStep("directory")}>
+								<Button variant="outline" onClick={() => setStep("directory")}>
 									List channels elsewhere…
 								</Button>
 							}
@@ -157,7 +158,7 @@ export function TeamSetup({ github, invite, inviting, onClose }: {
 							]}
 						/>
 						<Footer
-							back={<Button variant="ghost" onClick={onClose}>Just me for now</Button>}
+							back={<Button variant="outline" onClick={onClose}>Just me for now</Button>}
 							next={
 								<Button onClick={() => setStep(starting ? "directory" : "join")}>Continue</Button>
 							}
@@ -215,7 +216,7 @@ export function TeamSetup({ github, invite, inviting, onClose }: {
 						<Footer
 							back={
 								<>
-									<Button variant="ghost" onClick={() => setStep("fork")}>Back</Button>
+									<Button variant="outline" onClick={() => setStep("fork")}>Back</Button>
 									<a
 										href={`${DOCS}#on-celld`}
 										target="_blank"
@@ -276,7 +277,7 @@ export function TeamSetup({ github, invite, inviting, onClose }: {
 						</Invite>
 						<Footer
 							back={
-								<Button variant="ghost" onClick={() => setStep("directory")}>
+								<Button variant="outline" onClick={() => setStep("directory")}>
 									Add a directory
 								</Button>
 							}
@@ -356,7 +357,7 @@ function Setup({ provider, back, onJoined }: {
 			<Header step="setup" title="Deploy to Fly.io" />
 			<DialogDescription>
 				Neuve deploys to Cloudflare for you. For Fly.io, run this from an Ace checkout signed in
-				to <code>fly</code>, then enter what it prints.
+				to <CodeChip>fly</CodeChip>, then enter what it prints.
 			</DialogDescription>
 			<CopyField value={command} />
 			<Join deployed onJoined={onJoined} back={back} />
@@ -414,7 +415,7 @@ function Deploy({ command, back, onJoined }: {
 				{stages.map(({ label }, index) => (
 					<li key={label} className="flex items-center gap-2">
 						{index < stage
-							? <IconCheck className="size-3.5 text-primary" aria-hidden />
+							? <IconCheck className="size-3.5 text-success" aria-hidden />
 							: index === stage && busy
 							? <Spinner />
 							: index === stage
@@ -432,8 +433,8 @@ function Deploy({ command, back, onJoined }: {
 			<Footer
 				back={
 					<>
-						<Button variant="ghost" disabled={busy} onClick={back}>Back</Button>
-						<Button variant="link" onClick={() => setCommands(!commands)}>
+						<Button variant="outline" disabled={busy} onClick={back}>Back</Button>
+						<Button variant="outline" onClick={() => setCommands(!commands)}>
 							{commands ? "Hide the command" : "Show the command"}
 						</Button>
 					</>
@@ -651,7 +652,7 @@ function Join({ initial, deployed, onJoined, back }: {
 				{error && <p role="alert" className="text-xs text-destructive">{error}</p>}
 			</form>
 			<Footer
-				back={<Button variant="ghost" disabled={busy} onClick={back}>Back</Button>}
+				back={<Button variant="outline" disabled={busy} onClick={back}>Back</Button>}
 				next={
 					<Button
 						type="submit"
@@ -685,12 +686,12 @@ export function Checks({ github }: { github?: string }) {
 				{login ? `GitHub · ${login}` : cli && !cli.path
 					? (
 						<>
-							GitHub: install GitHub CLI, then run <code>gh auth login</code>
+							GitHub: install GitHub CLI, then run <CodeChip>gh auth login</CodeChip>
 						</>
 					)
 					: (
 						<>
-							GitHub: run <code>gh auth login</code>
+							GitHub: run <CodeChip>gh auth login</CodeChip>
 						</>
 					)}
 			</Check>
@@ -702,8 +703,8 @@ function Check({ ok, children }: { ok: boolean; children: ReactNode }) {
 	return (
 		<span className="inline-flex items-center gap-1.5">
 			{ok
-				? <IconCheck className="size-3.5 text-primary" aria-hidden />
-				: <span className="font-semibold text-warning-strong">!</span>}
+				? <IconCheck className="size-3.5 text-success" aria-hidden />
+				: <IconCircleAlert className="size-3.5 shrink-0 text-warning-strong" aria-hidden />}
 			{children}
 		</span>
 	);
@@ -743,8 +744,8 @@ export function Header({ title, description, step }: { title: string; descriptio
 export function Footer({ back, next }: { back?: ReactNode; next: ReactNode }) {
 	return (
 		<DialogFooter>
-			<div className="flex items-center gap-1">{back}</div>
-			<div className="ml-auto">{next}</div>
+			<div className="mr-auto flex items-center gap-2">{back}</div>
+			{next}
 		</DialogFooter>
 	);
 }

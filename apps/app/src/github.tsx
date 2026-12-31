@@ -686,7 +686,7 @@ export function Github(
 								placeholder={`Search ${NAMES[kind].toLowerCase()}…`}
 								aria-label={`Search ${NAMES[kind].toLowerCase()}`}
 							/>
-							<Button type="submit" variant="outline" size="icon" className="border-input" aria-label="Search GitHub">
+							<Button type="submit" variant="outline" size="icon" className="border border-input bg-card shadow-none" aria-label="Search GitHub">
 								<IconSearch aria-hidden />
 							</Button>
 						</div>

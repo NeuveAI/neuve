@@ -1,7 +1,7 @@
 import { atom, useAtom } from "jotai";
 import { type FormEvent, type ReactNode, type RefObject, useEffect, useId, useMemo, useRef } from "react";
 
-import { Button, CopyField, DESTRUCTIVE_ACTION, Dialog, DialogContent, Field, FieldLabel, Input } from "@ace/ui";
+import { Button, CopyField, DESTRUCTIVE_ACTION, Dialog, DialogContent, DialogFooter, Field, FieldLabel, Input } from "@ace/ui";
 
 import { account, ours, restart } from "./hosted";
 import { Link, Problem, Status } from "./settings-layout";
@@ -280,7 +280,7 @@ export function InviteTeammate({ channel, opener, onClose }: {
 					? (
 						<>
 							<Problem>Your session ended, or you no longer manage this team.</Problem>
-							<Button ref={arrive} className="justify-self-end" onClick={restart}>Reload</Button>
+							<DialogFooter><Button ref={arrive} onClick={restart}>Reload</Button></DialogFooter>
 						</>
 					)
 					: (

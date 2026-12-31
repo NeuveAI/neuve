@@ -192,7 +192,7 @@ export function PermissionsDialog({ channel, user, owner, access, people, onClos
 				</form>
 				{owner && stale && staleNotice}
 				{/* Stays in view while the rules scroll under it, clear of the outline high contrast draws inside the dialog. */}
-				<DialogFooter className="sticky -bottom-4 -mx-4 -mb-4 border-t bg-popover px-4 py-3 forced-colors:[clip-path:inset(0_1px_1px_round_0_0_13px_13px)]">
+				<DialogFooter className="sticky -bottom-4 bg-popover forced-colors:[clip-path:inset(0_1px_1px_round_0_0_13px_13px)]">
 					{!owner
 						? <Button type="button" variant="outline" onClick={onClose}>Close</Button>
 						: (

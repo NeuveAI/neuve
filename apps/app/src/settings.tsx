@@ -410,7 +410,7 @@ export function Settings(
 		>
 			<DialogContent
 				initialFocus={() => current.current}
-				className="grid h-[min(40rem,var(--dialog-max))] w-[min(56rem,calc(100vw-2rem))] max-w-none grid-rows-1 gap-0 overflow-hidden bg-background p-0 sm:max-w-none sm:grid-cols-[13rem_minmax(0,1fr)]"
+				className="grid h-[min(40rem,var(--dialog-max))] w-[min(56rem,calc(100vw-2rem))] max-w-none grid-rows-1 gap-0 overflow-hidden bg-background p-0 sm:max-w-none sm:grid-cols-[13rem_minmax(0,1fr)] sm:not-touch:*:[button]:top-4.5 sm:not-touch:*:[button]:right-4.5"
 			>
 				{/* Stacked, the list and the section scroll as one under the title; side by side, each scrolls on its own. */}
 				<div className="isolate min-w-0 scroll-pt-14 overflow-y-auto overscroll-contain sm:contents">
@@ -458,9 +458,9 @@ export function Settings(
 						</nav>
 					</div>
 					<div className="min-w-0 sm:grid sm:min-h-0 sm:grid-rows-[auto_minmax(0,1fr)]">
-						<header className="flex items-center justify-between gap-2 py-4 pr-6 pl-6 sm:pr-12">
+						<header className="flex items-center justify-between gap-2 py-4 pr-6 pl-6 sm:pr-12 sm:touch:pr-13">
 							<h2 className="text-xl font-semibold">{labels[section]}</h2>
-							{section === "plugins" && <div className="-my-2">{refresh("Refresh")}</div>}
+							{section === "plugins" && <div className="-my-2 flex">{refresh("Refresh")}</div>}
 						</header>
 						<div className="@container -mt-1 px-6 pt-1 pb-6 sm:min-h-0 sm:overflow-y-auto sm:overscroll-contain">
 							{visited.has("general") && (
