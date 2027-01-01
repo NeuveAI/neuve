@@ -49,7 +49,7 @@ export type DetailsSubagent = {
 export type DetailsPlan = {
 	id: string;
 	title: string;
-	/** What it waits for before it is built. */
+	/** Why it isn't the plan to build: what it waits for, or that another replaced it. */
 	note?: string;
 	branch?: string;
 	pull?: DetailsPull;
@@ -516,11 +516,7 @@ export function SessionDetailsView(
 						{facts.map((fact) => (
 							<div key={fact.label} className="contents">
 								<dt className="text-muted-foreground">{fact.label}</dt>
-								{/* A value its title repeats ends in an ellipsis; any other is only here, so it wraps. */}
-								<dd
-									className={cn("min-w-0 text-right tabular-nums", fact.title?.includes(fact.value) ? "truncate" : "break-words")}
-									title={fact.title}
-								>
+								<dd className="min-w-0 text-right break-words tabular-nums" title={fact.title}>
 									{fact.value}
 								</dd>
 							</div>

@@ -45,7 +45,7 @@ const RequestedOpsSchema = requestedOpsSchema();
 /**
  * What a frame's page adds to the app's styles. Webfonts are refused to an opaque origin, so it uses the
  * system's. The name of the part pointed at hangs on the part, or in a corner where a browser cannot
- * hang it.
+ * hang it. While the box that asks is open the name shows only above a part that has the box under it.
  */
 const FRAME_STYLES = `
 :root { --font-sans: system-ui, sans-serif; --font-mono: ui-monospace, monospace; }
@@ -55,8 +55,12 @@ body { accent-color: var(--foreground); }
 :where([data-pointed]) { border-radius: 8px; }
 [data-pointed] { anchor-name: --pointed; outline: 2px solid var(--foreground) !important; outline-offset: 2px !important; }
 #pointed { position: fixed; left: 8px; top: 8px; }
+[data-pointing=asking] #pointed { display: none; }
 @supports (left: anchor(--pointed left)) {
 	#pointed { left: anchor(--pointed left, 8px); top: auto; bottom: anchor(--pointed top, calc(100% - 32px)); margin-block: 4px; position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline, --inside; }
+}
+@supports (position-visibility: no-overflow) {
+	[data-pointing=asking][data-under] #pointed:not(:empty) { display: block; position-try-fallbacks: flip-inline; position-visibility: no-overflow; }
 }
 @position-try --inside { left: 8px; top: 8px; bottom: auto; }
 `;
@@ -312,6 +316,7 @@ function Drawing({
 					error={question.error}
 					onSend={onSend}
 					onClose={onEscape}
+					onUnder={(under) => tell(port, { under })}
 					returnFocus={() => frame.current}
 				/>
 			)}

@@ -166,7 +166,7 @@ describeAce("Ace on GitHub", (use, ace) => {
 		/** How many totals there are, and each that a button covers or that is more than one line of text high. */
 		const totals = () => page.tab.evaluate<{ count: number; broken: string[] }>(`(() => {
 			const header = document.querySelector("section > header > div"), buttons = [...header.querySelectorAll("button, a")].map((each) => each.getBoundingClientRect());
-			const totals = [...header.querySelectorAll(".tabular-nums")].filter((each) => /^(Uncommitted|Untracked|Committed)/.test(each.textContent));
+			const totals = [...header.querySelectorAll(".tabular-nums")].filter((each) => each.checkVisibility() && /^(Uncommitted|Untracked|Committed)/.test(each.textContent));
 			return { count: totals.length, broken: totals.filter((each) => {
 				const { right, top, bottom } = each.getBoundingClientRect();
 				return bottom - top > parseFloat(getComputedStyle(each).lineHeight) + 1 || buttons.some((button) => button.left < right && button.top < bottom && button.bottom > top);

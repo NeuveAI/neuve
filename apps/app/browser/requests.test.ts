@@ -127,7 +127,9 @@ describeAce("Permission requests", (use, ace) => {
 		const { outside, ask } = await elsewhere(page, "short");
 		try {
 			await ask("Push from elsewhere");
-			await page.press("button", "Show in chat");
+			await page.find("button", "Show in work log");
+			expect(await page.tab.evaluate(`document.querySelector("${LIST} li > button[title]").title`)).toBe("Show in work log");
+			await page.press("button", "Show in work log");
 			await page.wait("the chat's line, chosen", () => page.tab.evaluate<boolean>(`!!document.querySelector("[aria-label=Agents] [aria-label=Neuve][aria-pressed=true]")`));
 			await onScreen(page, "elsewhere");
 			await page.wait("the keyboard on the step, which still waits", () => on(page, "[data-step=elsewhere]"));
@@ -140,7 +142,7 @@ describeAce("Permission requests", (use, ace) => {
 	}));
 
 	// A chat shown again is drawn as it was left until its watch has caught up, and what was loaded into that copy goes with it.
-	test("Show in chat reaches a step above what is loaded in a chat the Work log showed a moment ago", use(async (page) => {
+	test("Show in work log reaches a step above what is loaded in a chat the Work log showed a moment ago", use(async (page) => {
 		await page.size(800, 1280);
 		await fresh(page);
 		await page.press("button", "Channel short");
@@ -189,7 +191,7 @@ describeAce("Permission requests", (use, ace) => {
 	}));
 
 	// The chat draws no row until it has its size, and its newest rows first, so a landing asked for before then can miss.
-	test("Show in chat opens the Work log on a step late in another chat's long turn, with the keyboard on it", use(async (page) => {
+	test("Show in work log opens it on a step late in another chat's long turn, with the keyboard on it", use(async (page) => {
 		await page.press("button", "Channel other");
 		await page.find("tab", "other");
 		await requests(page);
@@ -210,7 +212,7 @@ describeAce("Permission requests", (use, ace) => {
 			await page.rest();
 			expect(await page.all("tab", "Work log")).toEqual([]);
 			await row(page, "git push origin late");
-			await page.press("button", "Show in chat");
+			await page.press("button", "Show in work log");
 			await onScreen(page, "late");
 			await page.wait("the keyboard on the step", () => on(page, "[data-step=late]"));
 		} finally {
@@ -419,6 +421,51 @@ describeAce("Permission requests", (use, ace) => {
 			next.outside.close();
 			await page.tab.send("Page.removeScriptToEvaluateOnNewDocument", { identifier });
 		}
+	}));
+
+	// The filters go with the last request that waits, whoever answers it, and the browser shortens the list's scroll as they do.
+	test("another window's answer that takes the filters away leaves what is read in place, and the keyboard in the tab", use(async (page) => {
+		await page.size(800, 1280);
+		await page.press("button", "Channel long");
+		await page.find("tab", "long");
+		await requests(page);
+		await page.size(360, 1280);
+		const push = (id: string) => ({ tool: "bash", args: { command: `git push origin ${id}` }, id });
+		const first = await elsewhere(page, "long");
+		const next = await elsewhere(page, "long");
+		await use(async (other) => {
+			await other.press("button", "Channel long");
+			await listed(other);
+			const waiting = (page: Page) => page.tab.evaluate<number>(`[...document.querySelectorAll("${LIST} button")].filter((each) => each.textContent === "Deny").length`);
+			const deny = async () => {
+				const before = await waiting(other);
+				await other.tab.evaluate(`[...document.querySelectorAll("${LIST} button")].findLast((each) => each.textContent === "Deny").click()`);
+				await other.wait("the answer", async () => await waiting(other) < before);
+				await page.wait("the answer", async () => await waiting(page) < before);
+				await page.rest();
+			};
+			ace().play([push("above"), push("opened"), { text: "Done" }, { text: "Done" }]);
+			await first.ask("Push one");
+			await other.wait("the first request", async () => await waiting(other) === 1);
+			await next.ask("Push another");
+			await other.wait("the next request", async () => await waiting(other) === 2);
+			await deny();
+			await page.tab.front();
+			await row(page, "git push origin opened");
+			await page.tab.evaluate(`document.querySelector("${LIST} [role=radio][aria-checked=true]").focus()`);
+			await page.rest();
+			await page.tab.evaluate(`document.querySelector("${LIST} .overflow-y-auto").scrollTo(0, 1e6)`);
+			await page.rest();
+			expect(await atEnd(page)).toBe(true);
+			const top = () => page.tab.evaluate<number>(`Math.round([...document.querySelectorAll("li > button[aria-expanded=true]")].find((each) => each.textContent.startsWith("git push origin opened")).getBoundingClientRect().top)`);
+			const before = await top();
+			await deny();
+			expect(await page.all("radio")).toEqual([]);
+			expect({ top: await top(), on: await page.tab.evaluate<string | null>("document.activeElement.role") }).toEqual({ top: before, on: "tabpanel" });
+		})().finally(() => {
+			first.outside.close();
+			next.outside.close();
+		});
 	}));
 
 	// The landing waits for a frame, which a busy or hidden tab gives late. Whoever has moved on by then must not be pulled back.

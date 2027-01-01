@@ -108,6 +108,8 @@ type RowProps = {
 	away?: string;
 	/** A time whose day the row's group already shows. */
 	shown?: number;
+	/** Where `onShow` shows a step, as its buttons say. */
+	place: string;
 	onShow?: (step: ShownStep) => void;
 };
 
@@ -115,7 +117,7 @@ type RowProps = {
  * A request: what was asked, who answered and when, opening to all of it, to what its step printed, and to
  * Deny and Allow while it waits. One that waits starts open, and closes once it is answered.
  */
-const Row = memo(function Row({ channel, chat, row: { request, step }, user, name, mayAnswer, owner, requester, away, shown, onShow }: RowProps) {
+const Row = memo(function Row({ channel, chat, row: { request, step }, user, name, mayAnswer, owner, requester, away, shown, place, onShow }: RowProps) {
 	const waiting = request.state.kind === "open";
 	const [chosen, setChosen] = useLocalAtom<boolean | undefined>(() => undefined);
 	const open = chosen ?? waiting;
@@ -130,7 +132,7 @@ const Row = memo(function Row({ channel, chat, row: { request, step }, user, nam
 	const { answer, why, at } = answerOf(request, name, shown);
 	const Icon = ICONS[request.asked.kind];
 	const show = step && onShow && (
-		<Button variant="secondary" size="sm" onClick={() => onShow({ chat, entry: step.entry, call: step.call })}>Show in chat</Button>
+		<Button variant="secondary" size="sm" onClick={() => onShow({ chat, entry: step.entry, call: step.call })}>{place}</Button>
 	);
 	return (
 		<li onClickCapture={() => (pressed.current = true)}>
@@ -212,7 +214,7 @@ const Group = memo(function Group({ group: { chat, message, rows }, filter, auth
 			{message && (
 				<button
 					type="button"
-					title="Show in chat"
+					title={row.place}
 					className="-mx-2 flex min-h-8 min-w-0 flex-wrap items-baseline gap-x-2 rounded-md px-2 py-1.5 text-left text-ui transition-colors hover:bg-muted touch:min-h-touch"
 					onClick={() => row.onShow?.({ chat, entry: message.entry, call: `e${message.entry}` })}
 				>
@@ -228,8 +230,8 @@ const Group = memo(function Group({ group: { chat, message, rows }, filter, auth
 	);
 });
 
-/** Every permission request in the channel, under the message that led to it. */
-export function Requests({ channel, channels, user }: { channel: Listing; channels: Listing[]; user: string }) {
+/** Every permission request in the channel, under the message that led to it. `chat` is the one in the Chat tab; the Work log shows any other. */
+export function Requests({ channel, channels, chat, user }: { channel: Listing; channels: Listing[]; chat: number; user: string }) {
 	const groups = useRequestGroups(channel.id);
 	const gone = awayFrom(channel);
 	const { lost, asking } = useRequestsLost(channel.id);
@@ -270,14 +272,16 @@ export function Requests({ channel, channels, user }: { channel: Listing; channe
 	// a person opened a row or a card's Details and hasn't scrolled past it.
 	const view = useRef<HTMLDivElement>(null);
 	const atEnd = useRef(true);
-	const filters = useRef<HTMLDivElement>(null);
-	// The filters push the list down as they come and let it up as they go, so it scrolls as far, which leaves what is read in place.
-	useLayoutEffect(() => {
-		const list = view.current, height = filters.current?.offsetHeight;
-		if (!list || !height) return;
-		list.scrollTop += height;
-		return () => void (list.scrollTop -= height);
-	}, [narrows]);
+	// The filters push the list down as they come and let it up as they go, so it scrolls as far, which leaves what is read in
+	// place. The clean-up runs while they are still there: the browser has not shortened the scroll by itself, and they still
+	// have the keyboard, which goes to the tab's panel.
+	const filters = useCallback((row: HTMLDivElement) => {
+		if (view.current) view.current.scrollTop += row.offsetHeight;
+		return () => {
+			if (view.current) view.current.scrollTop -= row.offsetHeight;
+			if (row.contains(document.activeElement)) row.closest<HTMLElement>("[role=tabpanel]")?.focus();
+		};
+	}, []);
 	useLayoutEffect(() => {
 		const list = view.current;
 		if (!list || !atEnd.current) return;
@@ -364,6 +368,7 @@ export function Requests({ channel, channels, user }: { channel: Listing; channe
 								owner={people[channel.owner] || unnamed(channel.owner)}
 								requester={requester(group.chat)}
 								away={away}
+								place={group.chat === chat ? "Show in chat" : "Show in work log"}
 								onShow={show}
 							/>
 						))}

@@ -714,8 +714,8 @@ describeAce("Ace's Diff tab", (use, ace) => {
 					reach: parts.slice(1).every(({ width, height }) => width >= 44 && height >= 44),
 				}];
 			}))`)).toEqual({
-				"src/logo.png": { shown: { 16: "src/ logo.png Viewed", 20: "src/ logo.png", 24: "logo.png" }[text], cut: false, title: "src/logo.png (Binary)", apart: true, reach: true },
-				[LONG]: { shown: text === 16 ? `${LONG} Viewed` : LONG, cut: true, title: `${LONG} (+1 −0)`, apart: true, reach: true },
+				"src/logo.png": { shown: { 16: "src/ logo.png Binary", 20: "src/ logo.png", 24: "logo.png" }[text], cut: false, title: "src/logo.png (Binary)", apart: true, reach: true },
+				[LONG]: { shown: LONG, cut: true, title: `${LONG} (+1 −0)`, apart: true, reach: true },
 			});
 			// The actions lie beside the name and the sums, and never over what is drawn of them.
 			expect(await page.tab.evaluate(`(() => {
@@ -739,7 +739,7 @@ describeAce("Ace's Diff tab", (use, ace) => {
 				const mark = [...document.querySelectorAll("[aria-label]")].find((element) => element.ariaLabel === "Viewed ${PHONE}");
 				const name = [...mark.closest("section").querySelectorAll("button span")].find((element) => element.textContent === ${JSON.stringify(PHONE.slice(4))});
 				return { whole: name.scrollWidth <= name.clientWidth, word: mark.closest("label").lastElementChild.checkVisibility() };
-			})()`) }).toEqual({ width, whole: width === 430, word: true });
+			})()`) }).toEqual({ width, whole: true, word: false });
 		}
 		for (const file of ["src/logo.png", "src/many.ts", LONG, PHONE]) rmSync(join(ace().project, file));
 		// A window as narrow as a phone closes the sidebar for the next page too.

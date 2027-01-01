@@ -255,7 +255,7 @@ export function planDetails(
 	const row = ({ id, title, state }: Pick<Plan, "id" | "title"> & { state?: Plan["state"] }) => ({
 		id,
 		title,
-		...(state === "draft" ? { note: "Not approved yet" } : {}),
+		...(state === "draft" ? { note: "Not approved yet" } : state === "replaced" ? { note: "Replaced" } : {}),
 		...(state && open ? { open: () => open(id) } : {}),
 	});
 	const waiting = plans.filter(({ id }) => !newest.has(id)).toReversed().map(row);

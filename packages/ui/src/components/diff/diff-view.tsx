@@ -355,7 +355,7 @@ function Header({
 	let before = file.from ? `${basename(file.from)} → ` : file.file.slice(0, -basename(file.file).length);
 	return (
 		// Its buttons are a finger wide whatever the size of the text, which leaves larger names their room.
-		<div className="group/file flex h-full items-center gap-2 pr-2 pl-1.5 [--spacing-touch:44px] touch:gap-0 touch:pl-0" onKeyDown={pressOnce}>
+		<div className="group/file flex h-full items-center gap-2 pr-2 pl-1.5 [--spacing-touch:44px] touch:gap-0 touch:pr-1.5 touch:pl-0" onKeyDown={pressOnce}>
 			{kind
 				? (
 					<span className="grid size-7 shrink-0 place-items-center text-muted-foreground touch:w-touch">
@@ -420,7 +420,7 @@ function Header({
 					/>
 					<IconCheckMicro className="pointer-events-none absolute size-[11px] text-accent-foreground not-peer-checked:hidden forced-colors:hidden" aria-hidden />
 				</span>
-				<span className="@max-[16rem]:hidden">Viewed</span>
+				<span className="@max-[24rem]:hidden">Viewed</span>
 			</label>
 		</div>
 	);

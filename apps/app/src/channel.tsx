@@ -182,7 +182,7 @@ function facts(channel: Listing, info: ChannelInfo | undefined, chat: number, pe
 		},
 		...where(channel),
 		{ label: "Owner", value: name || channel.owner.split("@")[0]!, title: name || channel.owner },
-		...(here.length ? [{ label: "Here", value: names(here), title: names(here) }] : []),
+		...(here.length ? [{ label: "Here", value: names(here) }] : []),
 		...(model
 			? [{
 				label: "Model",
@@ -479,7 +479,7 @@ export function Channel(
 						/>
 					);
 				}
-				if (data.type === "requests") return <Requests channel={channel} channels={channels} user={user} />;
+				if (data.type === "requests") return <Requests channel={channel} channels={channels} chat={chat} user={user} />;
 				if (data.type === "canvas") {
 					return (
 						<Canvas

@@ -97,7 +97,7 @@ function List(listing: Partial<Listing>) {
 	const value = { ...channel, ...listing };
 	useChannelRequests(value);
 	view.offered = useRequestsOffered("c");
-	return <div role="tabpanel" tabIndex={0}><Requests channel={value} channels={[]} user="me" /></div>;
+	return <div role="tabpanel" tabIndex={0}><Requests channel={value} channels={[]} chat={1} user="me" /></div>;
 }
 
 const sent = (op: string) => asked.filter((each) => each.op === op);
@@ -426,12 +426,13 @@ const opened = async (result: object, state: ApprovalRequest["state"] = allowed)
 test("only an allowed step that went wrong by itself reads Failed", async () => {
 	expect(await opened({ stopped: true })).toContain("Stopped");
 	expect(document.body.textContent).not.toContain("Failed");
-	expect(document.body.textContent).toContain("Show in chat");
+	// Its chat is not the one beside the tab, so the Work log shows it.
+	expect(document.body.textContent).toContain("Show in work log");
 	await show({ chat: false, tab: false });
 	expect(await opened({})).toContain("Failed");
 	await show({ chat: false, tab: false });
 	const refused = await opened({}, denied);
-	expect(refused).toContain("Show in chat");
+	expect(refused).toContain("Show in work log");
 	expect(refused).not.toMatch(/Failed|Output/);
 });
 
@@ -459,13 +460,13 @@ test("an allowed step whose result is only an image shows the image", async () =
 });
 
 // Why: a request can outlive its step. It must still be listed and open, with no way to a step that isn't there.
-test("a request whose step is gone lists, opens and offers no Show in chat", async () => {
+test("a request whose step is gone lists, opens and offers no way to it", async () => {
 	await show();
 	await says(list(1, [request("a", closed)]));
 	await says(live);
 	await press("run a");
 	expect(document.body.textContent).toContain("Folder/repo");
-	expect(document.body.textContent).not.toContain("Show in chat");
+	expect(document.body.textContent).not.toContain("Show in");
 	expect(sent("history")).toHaveLength(0);
 });
 

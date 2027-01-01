@@ -1194,6 +1194,37 @@ describeAce("A live canvas", (use, ace) => {
 		expect(await first.all("group", "Start")).toEqual([]);
 	}));
 
+	// The box opens in the app and the name in the canvas's own frame, so neither keeps clear of the other by itself.
+	test("the name of a part being asked about shows across from the box, and goes where there is room for one of them only", use(async (page) => {
+		const title = "Edges";
+		const source = `export default ({ React }) => () => React.createElement("div", { style: { height: "calc(100vh - 32px)", display: "flex", flexDirection: "column", justifyContent: "space-between" } },
+			...["top", "middle", "bottom"].map((part) => React.createElement("button", { key: part, "data-part": part }, "Press " + part)));`;
+		await page.size(800, 1280);
+		await page.press("button", "Channel other");
+		await page.rest();
+		await makeCanvas(page, ace(), source, title);
+		await page.press("button", "Point");
+		const seen: Record<string, unknown> = {};
+		for (const part of ["top", "middle", "bottom"]) {
+			await page.press("button", `Press ${part}`);
+			await page.focuses("textbox", `Ask about ${part}`);
+			await page.rest();
+			// A name that is hidden for want of room keeps its box, and only a press passes through it.
+			const name = await page.inside<{ x: number; y: number } | null>(title, `(() => {
+				const name = document.querySelector("#pointed"), { left, top, width, height } = name.getBoundingClientRect(), at = { x: left + width / 2, y: top + height / 2 };
+				name.style.pointerEvents = "auto";
+				const hit = document.elementFromPoint(at.x, at.y) === name;
+				name.style.pointerEvents = "";
+				return hit ? at : null;
+			})()`);
+			seen[part] = name && await page.tab.evaluate(`(() => {
+				const frame = document.querySelector("iframe[title='${title}']"), { left, top } = frame.getBoundingClientRect();
+				return document.elementFromPoint(left + ${name.x}, top + ${name.y}) === frame ? "in the open" : "under the box";
+			})()`);
+		}
+		expect(seen).toEqual({ top: null, middle: "in the open", bottom: null });
+	}));
+
 	// Each reason hides the next one, so only the whole order shows that none is lost.
 	test("Start says why it cannot send, and Point is not in a canvas of an agent's own chat", use(async (page) => {
 		await page.press("button", "Channel other");

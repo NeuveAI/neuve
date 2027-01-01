@@ -78,10 +78,15 @@ describeAce("The Plan tab", (ace) => {
 		}
 	}));
 
-	test("the channel's details say which plan nobody has approved yet", use(async (page) => {
+	test("the channel's details say which plan nobody has approved yet, and each fact whole", use(async (page) => {
 		await open(page);
 		await page.press("button", "Toggle details sidebar");
 		await page.text("Not approved yet");
+		// A finger has no tooltip to read the rest of a fact in.
+		expect(await page.tab.evaluate(`[...document.querySelectorAll("[aria-label='Channel details'] dd")].filter((fact) => {
+			fact.textContent = "a long name, ".repeat(9);
+			return fact.scrollWidth > fact.clientWidth;
+		}).length`)).toBe(0);
 	}));
 
 	test("what the plan's comments close or remove leaves the keyboard with the plan or the comment", use(async (page) => {

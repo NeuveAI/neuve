@@ -36,6 +36,8 @@ export type ToFrame = {
 	parts?: string[];
 	pointing?: "choosing" | "asking" | null;
 	picked?: string;
+	/** The box that asks about the part is under it. */
+	under?: boolean;
 	source?: string;
 };
 /** What the frame sends the app, as JSON text. The app treats it as untrusted. */
@@ -425,6 +427,7 @@ function connect(port: MessagePort) {
 			picked = data.picked;
 			locate();
 		}
+		if (data.under !== undefined) document.documentElement.toggleAttribute("data-under", data.under);
 		if (data.archived !== undefined) archived = data.archived;
 		if (archived) show([]);
 		if (data.parts) {

@@ -267,11 +267,13 @@ type CanvasAskProps = {
 	error?: string;
 	onSend: () => void;
 	onClose: () => void;
+	/** Hears whether the box is under the part, as it opens and whenever that changes. */
+	onUnder: (under: boolean) => void;
 	returnFocus: () => HTMLElement | null;
 };
 
 /** The box beside a part of a live canvas that asks about it. A press elsewhere does not close it, so it loses no words. */
-export function CanvasAsk({ part, pick, at, text, onText, sending, error, onSend, onClose, returnFocus }: CanvasAskProps) {
+export function CanvasAsk({ part, pick, at, text, onText, sending, error, onSend, onClose, onUnder, returnFocus }: CanvasAskProps) {
 	const box = useRef<HTMLDivElement>(null);
 	const field = useRef<HTMLTextAreaElement>(null);
 	const label = `Ask about ${part}`;
@@ -283,6 +285,13 @@ export function CanvasAsk({ part, pick, at, text, onText, sending, error, onSend
 		// Words kept from another part are written on from their end.
 		element?.setSelectionRange(element.value.length, element.value.length);
 	}, [pick]);
+	const side = useEffectEvent(() => onUnder(box.current?.dataset.side === "bottom"));
+	useEffect(() => {
+		side();
+		const changes = new MutationObserver(() => side());
+		changes.observe(box.current!, { attributeFilter: ["data-side"] });
+		return () => changes.disconnect();
+	}, []);
 	return (
 		<Popover open dismissible={false} onDismissAttempt={({ reason }) => reason === "escape-key" && onClose()}>
 			<PopoverContent
