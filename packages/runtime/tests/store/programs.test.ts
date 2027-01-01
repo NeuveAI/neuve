@@ -105,11 +105,11 @@ test("an unavailable program reads as the runtime's fix, else its name and the r
       reason: "not-installed",
       program: "Claude Code",
     }),
-  ).toBe("Claude Code isn't installed");
+  ).toBe("Claude Code isn’t installed");
   // A state stored without a program name, or built where none is known, names Claude Code.
   expect(
     unavailableText({ state: "runtime-unavailable", reason: "not-registered" }),
-  ).toBe("Claude Code isn't set up for Neuve");
+  ).toBe("Claude Code isn’t set up for Neuve");
 });
 
 // Reason: a built-in account is never removed, and the reason given is its own: by what its

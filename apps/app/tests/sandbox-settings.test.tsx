@@ -145,6 +145,8 @@ const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { ThemeProvider } = await import("@ace/ui");
 const { Settings } = await import("../src/settings");
+const { useSettingsSection } = await import("../src/settings-address");
+const Opened = () => <Settings section={useSettingsSection() ?? "general"} onClose={() => {}} />;
 
 let root: ReturnType<typeof createRoot> | undefined;
 beforeEach(() => {
@@ -174,12 +176,13 @@ afterEach(async () => {
 	await act(async () => root?.unmount());
 	root = undefined;
 	document.body.replaceChildren();
+	window.location.hash = "";
 });
 
 const settle = () => act(async () => await new Promise((resolve) => setTimeout(resolve, 30)));
 async function open() {
 	root = createRoot(document.body.appendChild(document.createElement("div")));
-	await act(async () => root!.render(<ThemeProvider><Settings initialSection="general" onClose={() => {}} /></ThemeProvider>));
+	await act(async () => root!.render(<ThemeProvider><Opened /></ThemeProvider>));
 	await settle();
 }
 /** Tells the app the host changed, as its settings broadcast and its connection do. */
@@ -561,7 +564,7 @@ test("on another device both folders can be chosen, and stored work is neither s
 		picked = "/Volumes/Work";
 		await click("Choose projects folder…");
 		expect(of("preferences").at(-1)).toEqual({ folder: "/Volumes/Work" });
-		await click("Choose work lanes folder…");
+		await click("Choose lanes folder…");
 		expect(of("preferences").at(-1)).toEqual({ lanesFolder: "/Volumes/Work" });
 		await act(async () => root?.unmount());
 		document.body.replaceChildren();

@@ -42,6 +42,7 @@ export {
 	type QuestionViewHandle,
 } from "./components/requests/question";
 export { DESTRUCTIVE_ACTION, LIST } from "./lib/control";
+export { face, initials } from "./lib/format";
 export { OPTION, QuestionInput } from "./components/requests/question-input";
 export { NOT_ALLOWED_TO_APPROVE, PlanActionsProvider } from "./components/requests/plan";
 export { BuildActionsProvider } from "./components/requests/build";
@@ -115,6 +116,9 @@ export {
 	DropdownMenuContent,
 	DropdownMenuGroup,
 	DropdownMenuItem,
+	CHEVRON,
+	ChoiceItem,
+	ChoiceMenu,
 	DropdownMenuLabel,
 	DropdownMenuSeparator,
 	DropdownMenuTrigger,

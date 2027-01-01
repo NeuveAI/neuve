@@ -40,9 +40,9 @@
 	--accent: light-dark(var(--nv-agt-fg), var(--nv-agt));
 	--accent-text: var(--nv-agt-fg);
 	--accent-foreground: light-dark(#ffffff, #0a1f14);
-	--destructive: var(--nv-del-fg);
+	--destructive: light-dark(#8a2a20, var(--nv-del-fg));
 	--destructive-foreground: var(--nv-on-del);
-	--success: var(--nv-add-fg);
+	--success: var(--nv-agt-fg);
 	--warning: var(--nv-warn);
 	--warning-strong: var(--nv-sug-fg);
 	--merged: var(--nv-merged);
@@ -59,6 +59,12 @@
 	--sidebar: var(--nv-raised);
 	--sidebar-foreground: var(--nv-ink);
 	--sidebar-accent: var(--nv-surface);
+	/* People without a photo: each has one of these, by name. */
+	--face: light-dark(#cfe3cb, #2b3d30);
+	--face-2: light-dark(#efd3e4, #47293b);
+	--face-3: light-dark(#e6dfcf, #3b362c);
+	/* The chosen row of a list that says where you are. */
+	--chosen: light-dark(#e3dccd, #38342f);
 	--selection: var(--nv-lit);
 	--code: var(--nv-raised);
 
@@ -74,14 +80,15 @@
 	--agent-6: light-dark(oklch(0.59 0.15 335), oklch(0.73 0.15 335));
 
 	--shadow-popover: var(--nv-shadow-card);
-	--shadow-modal: var(--nv-shadow-dock);
+	--shadow-modal: 0 0 0 1px rgb(28 26 22 / 0.1), 0 24px 60px -16px rgb(28 26 22 / 0.4);
 	--shadow-surface: 0 0 0 1px rgb(28 26 22 / 0.07), 0 1px 2px rgb(28 26 22 / 0.06);
 	--shadow-button-primary: 0 0 0 0.5px rgb(28 26 22 / 0.7), 0 1px 2px rgb(28 26 22 / 0.2);
-	--shadow-button-neutral: 0 0 0 1px rgb(28 26 22 / 0.08), 0 1px 2px rgb(28 26 22 / 0.06);
+	--shadow-button-neutral: 0 0 0 1px rgb(28 26 22 / 0.12), 0 1px 2px rgb(28 26 22 / 0.06);
 }
 
 /* A shadow's dark mode differs in size as well as colour, which light-dark() cannot carry. */
 .dark {
+	--shadow-modal: var(--nv-shadow-dock);
 	--shadow-surface: 0 0 0 1px rgb(255 255 255 / 0.08);
 	--shadow-button-primary: 0 0 0 0.5px rgb(255 255 255 / 0.2), 0 1px 2px rgb(0 0 0 / 0.3);
 	--shadow-button-neutral: 0 0 0 0.5px rgb(255 255 255 / 0.14), 0 1px 2px rgb(0 0 0 / 0.24);

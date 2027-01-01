@@ -39,7 +39,8 @@ export const RAIL: { to: Page; label: string; icon: ReactNode }[] = [
 const SEARCH = "Search channels, tabs, and actions";
 
 export function Navigation({ page, user, github, repo, channel, needy, onPage, onSettings, onSignOut }: {
-	page: Page;
+	/** Nothing on a page that isn't one of these, such as Settings. */
+	page?: Page;
 	user: string;
 	/** Shows the owner's GitHub avatar; initials without one. Null where people don't have GitHub logins here. */
 	github?: string | null;
@@ -197,7 +198,8 @@ export function WindowControls({ onOpen, onClone, onSettings, onPage, connected 
 	useEffect(() => {
 		if (!connected) return;
 		const action = location.hash.slice(1);
-		if (!ACTIONS.includes(action)) return;
+		// Settings keeps its address.
+		if (action === "settings" || !ACTIONS.includes(action)) return;
 		history.replaceState(null, "", location.pathname + location.search);
 		run(action, "startup");
 	}, [connected]);

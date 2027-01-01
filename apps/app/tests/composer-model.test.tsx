@@ -315,7 +315,7 @@ test("a new channel and a fork made without the sandbox the person switched on e
 	unsandboxed = true;
 	await clickNew();
 	expect(created).toHaveLength(2);
-	expect(warning()?.textContent).toBe("Sandboxes aren't available, so this channel's agents run directly on this host, with your permissions.");
+	expect(warning()?.textContent).toBe("Sandboxes aren’t available, so this channel’s agents run directly on this host, with your permissions.");
 	await act(async () => warning()!.querySelector<HTMLElement>("[data-slot=button][aria-label='Close toast']")!.click());
 	await act(() => new Promise((resolve) => setTimeout(resolve, 300)));
 	expect(warning()).toBeNull();
@@ -329,7 +329,7 @@ test("a new channel and a fork made without the sandbox the person switched on e
 	await settle();
 	expect(created).toHaveLength(3);
 	expect(document.querySelectorAll("[data-slot=toast]")).toHaveLength(1);
-	expect(warning()?.textContent).toBe("Sandboxes aren't available, so this channel's agents run directly on this host, with your permissions.Forked new-1 into new-3");
+	expect(warning()?.textContent).toBe("Sandboxes aren’t available, so this channel’s agents run directly on this host, with your permissions.Forked new-1 into new-3");
 });
 
 test("a channel on this host that lost its sandbox warns, and one on another host does not", async () => {
@@ -340,7 +340,7 @@ test("a channel on this host that lost its sandbox warns, and one on another hos
 	expect(warnings()).toEqual([]);
 	await act(async () => host.onUnsandboxed!(channel));
 	await settle();
-	expect(warnings()).toEqual(["Sandboxes aren't available, so this channel's agents run directly on this host, with your permissions.Work"]);
+	expect(warnings()).toEqual(["Sandboxes aren’t available, so this channel’s agents run directly on this host, with your permissions.Work"]);
 });
 
 test("New channel starts on a remembered model the host lists", async () => {

@@ -628,7 +628,7 @@ describeAce("Ace's layers", (use, ace) => {
 	}));
 
 	// A line that comes and goes with the connection must not move what a person is reading or about to press.
-	test("losing the host says so over the chat and leaves it where it was", use(async (page) => {
+	test("losing the host says so above the page, which gives it the room and covers nothing", use(async (page) => {
 		await page.tab.send("Page.addScriptToEvaluateOnNewDocument", { source: `globalThis.WebSocket = class extends WebSocket {
 			constructor(...address) {
 				if (globalThis.__away) throw new Error("away");
@@ -641,11 +641,12 @@ describeAce("Ace's layers", (use, ace) => {
 		await page.press("button", "Channel other");
 		await page.text("Edited them");
 		await page.rest();
-		const chat = () => page.tab.evaluate("(({ x, y, width, height }) => ({ x, y, width, height }))(document.querySelector('[data-slot=scroll-view]').getBoundingClientRect())");
+		const chat = () => page.tab.evaluate<{ x: number; width: number; top: number; bottom: number }>("(({ x, width, top, bottom }) => ({ x, width, top, bottom }))(document.querySelector('[data-slot=scroll-view]').getBoundingClientRect())");
 		const before = await chat();
 		await page.tab.evaluate("void (globalThis.__away = true, __socket.close())");
 		await page.text("Disconnected from your host. Reconnecting…");
-		expect(await chat()).toEqual(before);
+		const notice = await page.tab.evaluate<number>("[...document.querySelectorAll('[role=status]')].find(({ textContent }) => textContent.startsWith('Disconnected')).getBoundingClientRect().height");
+		expect(await chat()).toEqual({ ...before, top: before.top + notice });
 	}));
 
 	// Beside the tabs of the narrowest window there is room for one button, and none for a tooltip's hover.
@@ -910,7 +911,7 @@ describeAce("Ace's layers", (use, ace) => {
 		expect(await page.all("dialog", "Command Palette")).toHaveLength(1);
 		await page.key("Enter");
 		await page.gone("dialog", "Command Palette");
-		await page.find("dialog", "Settings");
+		await page.find("main", "Settings");
 	}));
 
 	test("the rail and the command palette show the keys of the person's own system", use(async (page) => {
@@ -956,7 +957,7 @@ describeAce("Ace's layers", (use, ace) => {
 		expect(await heard()).toContain("2 results");
 		await page.type(" ");
 		await page.key("Enter");
-		await page.find("dialog", "Settings");
+		await page.find("main", "Settings");
 		expect(await heard()).not.toContain("No results");
 	}));
 
@@ -966,9 +967,9 @@ describeAce("Ace's layers", (use, ace) => {
 		for (let press = 0; press < 4; press++) await page.key("ArrowDown");
 		await page.type("settings");
 		await page.key("Enter");
-		await page.find("dialog", "Settings");
-		await page.key("Escape");
-		await page.gone("dialog", "Settings");
+		await page.find("main", "Settings");
+		await page.press("button", "Close");
+		await page.gone("main", "Settings");
 		// "Toggle channels sidebar" comes first in the list, and is the weaker match.
 		await page.palette();
 		await page.focuses("combobox", "Command Palette");
@@ -993,7 +994,7 @@ describeAce("Ace's layers", (use, ace) => {
 				await page.rest();
 				expect(await selected(page)).toContain("Team settings");
 				await page.key("Enter");
-				await page.find("dialog", "Settings");
+				await page.find("main", "Settings");
 			} finally {
 				await rename("other");
 			}
@@ -1144,17 +1145,18 @@ describeAce("Ace's layers", (use, ace) => {
 		for (const _ of "kept words") await page.key("Backspace");
 	}));
 
-	test("a dialog opened from the command palette gives focus back to where the palette was opened", use(async (page) => {
+	test("Settings and a dialog opened from the command palette give focus back to where the palette was opened", use(async (page) => {
 		for (const command of ["Settings", "Clone from URL"]) {
+			const role = command === "Settings" ? "main" : "dialog";
 			await page.focus("button", "New tab");
 			await page.palette();
 			await page.focuses("combobox", "Command Palette");
 			await page.type(command);
 			await page.key("Enter");
 			await page.gone("combobox", "Command Palette");
-			await page.find("dialog");
-			await page.key("Escape");
-			await page.gone("dialog");
+			await page.find(role, command);
+			await page.press("button", "Close");
+			await page.gone(role, command);
 			await page.focuses("button", "New tab");
 		}
 	}));
@@ -1561,7 +1563,7 @@ describeAce("Ace's layers", (use, ace) => {
 		// A tone meant for a menu's chosen row would hide which option of a control is chosen.
 		expect(await page.tab.evaluate<string[]>(`(() => {
 			const chosen = document.querySelector("[role=radiogroup] [aria-checked=true]"), page = document.createElement("i");
-			page.style.background = "var(--background)";
+			page.style.background = "var(--card)";
 			document.body.append(page);
 			return [chosen, page].map((each) => getComputedStyle(each).backgroundColor);
 		})()`).then(([chosen, page]) => chosen === page)).toBe(true);
@@ -1722,7 +1724,10 @@ describeAce("Ace's layers", (use, ace) => {
 			for (const width of [1280, 900, 375, 320]) {
 				await page.size(HEIGHT, width);
 				await page.rest();
-				expect(await page.tab.evaluate<number>(`document.querySelector("[role=dialog]").getBoundingClientRect().top - document.querySelector("[data-slot=toast]").getBoundingClientRect().bottom`)).toBeGreaterThan(0);
+				expect(await page.tab.evaluate<number>(`(() => {
+					const [dialog, toast] = ["[role=dialog]", "[data-slot=toast]"].map((each) => document.querySelector(each).getBoundingClientRect());
+					return Math.max(dialog.top - toast.bottom, toast.top - dialog.bottom);
+				})()`)).toBeGreaterThan(0);
 			}
 			await page.key("Escape");
 			await page.gone("dialog");

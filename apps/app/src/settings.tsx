@@ -1,12 +1,14 @@
-import { type ComponentType, useEffect, useRef, useSyncExternalStore } from "react";
+import { type ComponentType, type ReactNode, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 
 import {
 	Button,
-	Dialog,
-	DialogContent,
-	DialogTitle,
+	CHEVRON,
+	ChoiceItem,
+	ChoiceMenu,
+	DropdownMenuGroup,
+	DropdownMenuLabel,
+	Main,
 	Segmented,
-	Select,
 	Switch,
 	type Theme,
 	useTheme,
@@ -14,15 +16,17 @@ import {
 import {
 	IconArrowDownToLine,
 	IconBolt,
+	IconChevronDown,
 	IconGlobe,
 	IconKey,
-	IconPointer,
+	IconPointerArrow,
 	IconReview,
 	IconRows,
 	type IconProps,
 	IconServer,
 	IconSettings,
 	IconWrench,
+	IconX,
 } from "@ace/ui/icons";
 import type { ProviderSettings, Settings as HostSettings } from "@ace/host/protocol";
 import { useLocalAtom } from "@ace/ui/local-atom";
@@ -35,7 +39,7 @@ import { useFolder } from "./folder";
 import { FolderRow } from "./folder-chooser";
 import { host } from "./host";
 import { hosted } from "./hosted";
-import { HostStatus } from "./host-settings";
+import { HostStatus, useDiagnostics } from "./host-settings";
 import { NativeStatus } from "./native-settings";
 import { Plugin } from "./plugin-settings";
 import { ReviewOptions } from "./review-settings";
@@ -52,31 +56,13 @@ import {
 	Status,
 	TextRow,
 } from "./settings-layout";
+import { has, openSettings, type Section } from "./settings-address";
 import { UpdateSettings } from "./updates";
 
-export type Section =
-	| "general"
-	| "neuve"
-	| "providers"
-	| "routing"
-	| "plugins"
-	| "team"
-	| "beta"
-	| "host"
-	| "computer"
-	| "updates";
-
-type Info = { id: Section; label: string; icon: ComponentType<IconProps>; desktop?: boolean };
-
-const only = (sections: Info[]) => sections.filter((section) => !section.desktop || desktop);
-
-const general: Info = { id: "general", label: "General", icon: IconSettings };
-
-// Everything but this browser's own appearance is set by whoever runs a hosted service.
-const groups: { label?: string; sections: Info[] }[] = hosted ? [{ sections: [general] }] : [
+const all: { label?: string; sections: { id: Section; label: string; icon: ComponentType<IconProps> }[] }[] = [
 	{
 		sections: [
-			general,
+			{ id: "general", label: "General", icon: IconSettings },
 			{ id: "neuve", label: "Neuve", icon: IconReview },
 			{ id: "providers", label: "Providers", icon: IconKey },
 			{ id: "routing", label: "Usage & routing", icon: IconRows },
@@ -87,13 +73,17 @@ const groups: { label?: string; sections: Info[] }[] = hosted ? [{ sections: [ge
 	},
 	{
 		label: desktop ? "This Mac" : "This host",
-		sections: only([
+		sections: [
 			{ id: "host", label: desktop ? "Neuve Helper" : "Host", icon: IconServer },
-			{ id: "computer", label: "Computer use", icon: IconPointer, desktop: true },
-			{ id: "updates", label: "Updates", icon: IconArrowDownToLine, desktop: true },
-		]),
+			{ id: "computer", label: "Computer use", icon: IconPointerArrow },
+			{ id: "updates", label: "Updates", icon: IconArrowDownToLine },
+		],
 	},
 ];
+
+const groups = all
+	.map((group) => ({ ...group, sections: group.sections.filter(({ id }) => has(id)) }))
+	.filter(({ sections }) => sections.length);
 
 const labels = Object.fromEntries(
 	groups.flatMap((group) => group.sections).map(({ id, label }) => [id, label]),
@@ -138,6 +128,11 @@ function DefaultModel({ settings, disabled, onRouting }: {
 	const value = chosen ? `${chosen.provider}/${chosen.modelId}` : "";
 	const available = new Set(settings?.models.map((model) => `${model.provider}/${model.modelId}`));
 	const servers = settings?.models.filter((model) => serverName(model.provider)) ?? [];
+	const name = !settings
+		? "Loading…"
+		: chosen
+		? `${serverName(chosen.provider) || !available.has(value) ? routeLabel(chosen) : chosen.modelId}${available.has(value) ? "" : " (unavailable)"}`
+		: "Automatic";
 
 	async function save(value: string) {
 		const split = value.indexOf("/");
@@ -166,50 +161,55 @@ function DefaultModel({ settings, disabled, onRouting }: {
 				</>
 			}
 		>
-			<Select
-				aria-labelledby="default-model-label"
-				className="w-64"
+			<ChoiceMenu
+				align="end"
+				className="inline-60 max-inline-(--available-width)"
 				value={value}
-				disabled={!settings || disabled || action.busy || !!settings.modelOverride}
-				onChange={(event) => void save(event.target.value)}
+				onChoose={(next) => void save(next)}
+				trigger={
+					<Button
+						variant="outline"
+						className="max-w-full"
+						aria-label={`Default model: ${name}`}
+						disabled={!settings || disabled || action.busy || !!settings.modelOverride}
+					>
+						<span className="truncate">{name}</span>
+						<IconChevronDown aria-hidden className={CHEVRON} />
+					</Button>
+				}
 			>
-				<option value="">{settings ? "Automatic" : "Loading…"}</option>
-				{value && !available.has(value) && chosen && (
-					<option value={value} disabled>{routeLabel(chosen)} (unavailable)</option>
-				)}
+				<ChoiceItem value="">Automatic</ChoiceItem>
+				{value && !available.has(value) && <ChoiceItem value={value} disabled>{name}</ChoiceItem>}
 				{servers.length > 0 && (
-					<optgroup label="Connected servers">
+					<DropdownMenuGroup>
+						<DropdownMenuLabel className="font-normal">Connected servers</DropdownMenuLabel>
 						{servers.map((model) => (
-							<option key={`${model.provider}/${model.modelId}`} value={`${model.provider}/${model.modelId}`}>
+							<ChoiceItem key={`${model.provider}/${model.modelId}`} value={`${model.provider}/${model.modelId}`}>
 								{routeLabel(model)}
-							</option>
+							</ChoiceItem>
 						))}
-					</optgroup>
+					</DropdownMenuGroup>
 				)}
 				{settings?.providers.map((provider) => {
 					const models = settings.models.filter((model) => model.provider === provider.id);
-					if (models.length) {
-						return (
-							<optgroup key={provider.id} label={provider.name}>
-								{models.map(({ modelId }) => (
-									<option key={modelId} value={`${provider.id}/${modelId}`}>{modelId}</option>
-								))}
-							</optgroup>
-						);
-					}
 					const missing = provider.source === "missing";
 					return (
-						<optgroup
-							key={provider.id}
-							label={`${provider.name} (${missing ? "no key" : "unavailable"})`}
-						>
-							<option disabled>
-								{missing ? "Add a key" : "Check its key"} in Providers to use {provider.name} models
-							</option>
-						</optgroup>
+						<DropdownMenuGroup key={provider.id}>
+							<DropdownMenuLabel className="font-normal">
+								{provider.name}{models.length ? "" : ` (${missing ? "no key" : "unavailable"})`}
+							</DropdownMenuLabel>
+							{models.map(({ modelId }) => (
+								<ChoiceItem key={modelId} value={`${provider.id}/${modelId}`}>{modelId}</ChoiceItem>
+							))}
+							{!models.length && (
+								<ChoiceItem value={provider.id} disabled>
+									{missing ? "Add a key" : "Check its key"} in Providers to use {provider.name} models
+								</ChoiceItem>
+							)}
+						</DropdownMenuGroup>
 					);
 				})}
-			</Select>
+			</ChoiceMenu>
 		</Row>
 	);
 }
@@ -273,18 +273,17 @@ function CloudCompute({ disabled }: { disabled: boolean }) {
 	);
 }
 
-export function Settings(
-	{ onClose, initialSection }: { onClose: () => void; initialSection?: Section },
-) {
+/**
+ * Settings, over the whole window but the navigation. Closed, it stays mounted but out of sight while `open` is
+ * false, so what was typed in it waits for the person to come back; `onClose` drops it. `notice` stands over the page.
+ */
+export function Settings({ section, open = true, notice, onClose }: { section: Section; open?: boolean; notice?: ReactNode; onClose: () => void }) {
 	const status = useSyncExternalStore(host.subscribe, () => host.status);
-	const [section, setSection] = useLocalAtom<Section>(
-		// Updates exist only in the desktop app; browsers keep their usual first section.
-		() => hosted ? "general" : (initialSection !== "updates" || desktop ? initialSection : undefined)
-			|| (status === "open" ? "general" : "host"),
-	);
 	// Sections stay mounted after their first visit so in-flight key, helper, and update actions
 	// keep their busy state and results; hidden sections stop their own polling.
-	const [visited, setVisited] = useLocalAtom(() => new Set([section]));
+	const [visited] = useLocalAtom(() => new Set<Section>());
+	visited.add(section);
+	const at = (value: Section) => open && section === value;
 	const version = useSyncExternalStore(host.subscribe, () => host.settingsVersion);
 	const [retry, setRetry] = useLocalAtom(() => 0);
 	/** Only Refresh reads again a key whose last read waited on a Keychain prompt. */
@@ -294,50 +293,42 @@ export function Settings(
 	const { theme, set: setTheme } = useTheme();
 	const { folder, error: folderError } = useFolder();
 	const offline = status !== "open";
+	const team = useDiagnostics(at("team"));
+	const page = useRef<HTMLElement>(null);
 	const current = useRef<HTMLButtonElement>(null);
+	const content = useRef<HTMLDivElement>(null);
 
-	function show(next: Section) {
-		setSection(next);
-		setVisited((seen) => seen.has(next) ? seen : new Set(seen).add(next));
-	}
-
-	const [led, setLed] = useLocalAtom(() => 0);
-	/** Shows a section asked for anywhere but in the list, and gives the keyboard to its name there, which brings the list into view. */
-	function lead(next: Section) {
-		show(next);
-		setLed((count) => count + 1);
-	}
-	// A frame later, since the command palette gives focus back to the section it was opened over as it closes.
+	// Leaving gives the keyboard back to what had it before. Both wait a frame, since a menu or the command palette
+	// first gives it back to where it was opened from.
 	useEffect(() => {
-		if (!led) return;
-		const frame = requestAnimationFrame(() => current.current?.focus());
+		const element = page.current;
+		if (!open || !element) return;
+		let before: Element | null = null;
+		const frame = requestAnimationFrame(() => (before = document.activeElement));
+		return () => {
+			cancelAnimationFrame(frame);
+			const { activeElement } = document;
+			if (before instanceof HTMLElement && (activeElement === document.body || element.contains(activeElement))) before.focus();
+		};
+	}, [open]);
+	useLayoutEffect(() => {
+		if (content.current) content.current.scrollTop = 0;
+	}, [section]);
+	// The keyboard goes to the name of the section asked for, and a narrow window's row of names scrolls to it.
+	useEffect(() => {
+		if (!open) return;
+		const frame = requestAnimationFrame(() => {
+			current.current?.focus();
+			current.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+		});
 		return () => cancelAnimationFrame(frame);
-	}, [led]);
+	}, [open, section]);
 
 	const [servers, setServers] = useLocalAtom(() => 0);
 	function showServers() {
 		setServers((count) => count + 1);
-		lead("routing");
+		openSettings("routing");
 	}
-
-	useEffect(() => {
-		if (!desktop) return;
-		const updates = () => lead("updates");
-		const helper = () => lead("host");
-		window.addEventListener("ace:updates", updates);
-		window.addEventListener("ace:helper", helper);
-		return () => {
-			window.removeEventListener("ace:updates", updates);
-			window.removeEventListener("ace:helper", helper);
-		};
-	}, []);
-
-	useEffect(() => {
-		if (hosted) return;
-		const team = () => lead("team");
-		window.addEventListener("ace:team", team);
-		return () => window.removeEventListener("ace:team", team);
-	}, []);
 
 	// Reading provider settings touches Keychain, so only pages that show them, or Neuve, which needs to
 	// know whether this is the host's owner, request them.
@@ -370,7 +361,7 @@ export function Settings(
 	const waiting = !!result.settings?.waiting
 		|| !!result.settings?.providers.some((provider) => provider.waiting)
 		|| !!result.settings?.plugins.some((plugin) => plugin.credentials.some((key) => key.waiting));
-	const shown = section === "general" || section === "providers" || section === "plugins";
+	const shown = at("general") || at("providers") || at("plugins");
 	useEffect(() => {
 		if (!shown || !waiting) return;
 		const timer = setTimeout(() => setRetry((value) => value + 1), 3000);
@@ -382,6 +373,7 @@ export function Settings(
 		<Button
 			variant="ghost"
 			size="sm"
+			className={section === "providers" ? "-mr-2" : undefined}
 			disabled={offline || again === "busy"}
 			onClick={() => {
 				refreshing.current = true;
@@ -402,217 +394,210 @@ export function Settings(
 	);
 
 	return (
-		<Dialog
-			open
-			onOpenChange={(open) => {
-				if (!open) onClose();
-			}}
-		>
-			<DialogContent
-				initialFocus={() => current.current}
-				className="grid h-[min(40rem,var(--dialog-max))] w-[min(56rem,calc(100vw-2rem))] max-w-none grid-rows-1 gap-0 overflow-hidden bg-background p-0 sm:max-w-none sm:grid-cols-[13rem_minmax(0,1fr)] sm:not-touch:*:[button]:top-4.5 sm:not-touch:*:[button]:right-4.5"
-			>
-				{/* Stacked, the list and the section scroll as one under the title; side by side, each scrolls on its own. */}
-				<div className="isolate min-w-0 scroll-pt-14 overflow-y-auto overscroll-contain sm:contents">
-					<div className="contents sm:flex sm:flex-col sm:gap-3 sm:overflow-y-auto sm:overscroll-contain sm:border-r sm:border-border sm:p-2 sm:pt-3">
-						<DialogTitle className="sticky top-0 z-10 bg-background px-4 pt-4 pb-3 sm:static sm:px-2 sm:pt-1 sm:pb-0">Settings</DialogTitle>
-						<nav
-							aria-label="Settings sections"
-							// From the last control Tab comes round to the list, which may have scrolled away.
-							onFocus={({ target }) => { if (target.matches(":focus-visible")) target.scrollIntoView({ block: "nearest" }); }}
-							className="flex flex-wrap gap-0.5 border-b border-border px-2 pb-2 sm:flex-col sm:flex-nowrap sm:gap-4 sm:border-b-0 sm:p-0"
-						>
-							{groups.map((group) => (
-								<div
-									key={group.label || "app"}
-									className="contents sm:flex sm:shrink-0 sm:flex-col sm:gap-0.5"
-								>
-									{group.label && (
-										<h3 className="hidden px-2 pb-1 text-xs font-semibold text-(--nv-ink-2) sm:block">
-											{group.label}
-										</h3>
-									)}
-									<ul className="contents sm:flex sm:flex-col sm:gap-0.5">
-										{group.sections.map(({ id, label, icon: Icon }) => (
-											<li key={id} className="shrink-0">
-												<button
-													type="button"
-													ref={section === id ? current : undefined}
-													aria-current={section === id ? "page" : undefined}
-													// WebKit leaves focus where it was when a button is pressed, so the
-													// focus ring would stay on the section the dialog opened with.
-													onClick={(event) => {
-														event.currentTarget.focus();
-														show(id);
-													}}
-													className="flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-ui font-medium text-(--nv-ink-2) transition-colors duration-100 hover:bg-muted hover:text-foreground aria-[current=page]:bg-(--nv-raised-2) aria-[current=page]:text-foreground touch:h-touch motion-reduce:transition-none"
-												>
-													<Icon className="size-3.5 shrink-0" aria-hidden />
-													{label}
-												</button>
-											</li>
-										))}
-									</ul>
-								</div>
-							))}
-						</nav>
-					</div>
-					<div className="min-w-0 sm:grid sm:min-h-0 sm:grid-rows-[auto_minmax(0,1fr)]">
-						<header className="flex items-center justify-between gap-2 py-4 pr-6 pl-6 sm:pr-12 sm:touch:pr-13">
-							<h2 className="text-xl font-semibold">{labels[section]}</h2>
-							{section === "plugins" && <div className="-my-2 flex">{refresh("Refresh")}</div>}
+		<Main ref={page} aria-label="Settings" hidden={!open} className="layout:cover bg-background">
+			{notice}
+			<div className="flex min-h-0 flex-1 flex-col md:flex-row">
+				<div className="flex flex-none flex-col gap-2 border-b border-border px-4 pt-3 pb-2 sm:px-3 sm:pt-10 sm:pb-2.5 md:w-52 md:gap-3.5 md:overflow-y-auto md:overscroll-contain md:border-r md:border-b-0 md:pt-9 md:pr-2 md:pb-4 md:pl-4">
+					<h1 className="px-2 text-lg font-semibold">Settings</h1>
+					<nav aria-label="Settings sections" className="scrollbar-none flex gap-1 overflow-x-auto overscroll-contain sm:gap-0 md:flex-col md:gap-4 md:overflow-visible">
+						{groups.map((group) => (
+							<div key={group.label || "app"} className="contents md:flex md:flex-col">
+								{group.label && <h3 className="hidden px-2 pb-1.25 text-xs/4.5 font-semibold text-(--nv-ink-2) md:block">{group.label}</h3>}
+								<ul className="contents md:flex md:flex-col md:gap-px">
+									{group.sections.map(({ id, label, icon: Icon }) => (
+										<li key={id} className="shrink-0">
+											<button
+												type="button"
+												ref={section === id ? current : undefined}
+												aria-current={section === id ? "page" : undefined}
+												// WebKit leaves the keyboard where it was when a button is pressed.
+												onClick={(event) => {
+													event.currentTarget.focus();
+													openSettings(id);
+												}}
+												className="flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-sm whitespace-nowrap -outline-offset-2 transition-colors duration-100 hover:bg-(--nv-raised-2) aria-[current=page]:bg-(--chosen) touch:h-touch motion-reduce:transition-none"
+											>
+												<Icon className="size-3.5 shrink-0" aria-hidden />
+												{label}
+											</button>
+										</li>
+									))}
+								</ul>
+							</div>
+						))}
+					</nav>
+				</div>
+				<div ref={content} className="@container [--focus-offset:-1px] min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain px-4 pt-5 pb-8 md:px-8 md:pt-9 md:pb-12">
+					<div className="mx-auto flex max-w-170 flex-col gap-7">
+						<header className="flex min-h-7 items-center">
+							<h2 className="grow text-lg font-semibold">{labels[section]}</h2>
+							{section === "plugins" && refresh("Refresh")}
+							{section === "team" && (
+								<Button variant="ghost" size="sm" disabled={!team.open} onClick={() => team.refresh(true)}>Refresh</Button>
+							)}
+							<Button variant="ghost" size="icon" aria-label="Close" title="Close" className="-mr-1.5 size-6.5 text-(--nv-ink-2)" onClick={onClose}>
+								<IconX aria-hidden />
+							</Button>
 						</header>
-						<div className="@container -mt-1 px-6 pt-1 pb-6 sm:min-h-0 sm:overflow-y-auto sm:overscroll-contain">
-							{visited.has("general") && (
-								<div hidden={section !== "general"}>
-									<Page>
-										<Group title="Appearance">
-											<Row id="theme-label" label="Theme">
-												<Segmented
-													aria-labelledby="theme-label"
-													value={theme}
-													options={themes}
-													onValueChange={setTheme}
-												/>
-											</Row>
-										</Group>
-										{!hosted && (
-											<>
-												<Group title="Projects">
-													<FolderRow
-														label="Projects folder"
-														description="Where Clone from URL puts repositories"
-														placeholder="~/code"
-														saved={folder}
-														disabled={offline}
-														footer={folderError && <Problem>{folderError}</Problem>}
-														onSave={async (value) => {
-															await host.request({ op: "preferences", folder: value });
-														}}
-													/>
-													<TextRow
-														label="Branch prefix"
-														description="What new channels' branch names start with"
-														placeholder="neuve"
-														saved={result.settings?.branchPrefix}
-														disabled={offline}
-														onSave={async (value) => {
-															await host.request({ op: "preferences", branchPrefix: value });
-														}}
-													/>
-												</Group>
-												<StorageSettings
-													settings={result.settings}
-													active={section === "general"}
-													offline={offline}
-												/>
-												<Group title="Models">
-													<DefaultModel settings={result.settings} disabled={offline} onRouting={() => lead("routing")} />
-												</Group>
-											</>
-										)}
-										<Group title="About">
-											<Row
-												label="Neuve"
-												description={
-													<>
-														Built on <Link href="https://github.com/githubnext/ace">Ace</Link>, © 2026
-														Ace contributors, under the MIT License.
-													</>
-												}
+						{visited.has("general") && (
+							<div hidden={section !== "general"}>
+								<Page>
+									<Group title="Appearance">
+										<Row id="theme-label" label="Theme">
+											<Segmented
+												aria-labelledby="theme-label"
+												value={theme}
+												options={themes}
+												onValueChange={setTheme}
 											/>
-										</Group>
-										{!hosted && problems}
-										{result.error && <div>{refresh("Try again")}</div>}
-									</Page>
-								</div>
-							)}
-							{!hosted && visited.has("neuve") && (
-								<div hidden={section !== "neuve"}>
-									<Page>
-										<ReviewOptions settings={result.settings} active={section === "neuve"} offline={offline} />
-										{problems}
-										{result.error && <div>{refresh("Try again")}</div>}
-									</Page>
-								</div>
-							)}
-							{visited.has("providers") && (
-								<div hidden={section !== "providers"}>
-									<Page>
-										<HostAccounts host={host} />
-										{/* Keychain unlocks and environment changes happen outside Ace. */}
-										<Group title="API keys" action={refresh("Refresh")}>
-											{result.settings?.providers.map((provider) => (
-												<Provider key={provider.id} provider={provider} disabled={offline} />
-											))}
-										</Group>
-										{again === "done" && <Status>Read the keys again.</Status>}
-										<Group title="Model servers">
-											<Row label="OpenAI-compatible server" description="Local or remote, connected by its URL">
-												<Button variant="outline" onClick={showServers}>Open Servers</Button>
-											</Row>
-										</Group>
-										{problems}
-									</Page>
-								</div>
-							)}
-							{visited.has("routing") && (
-								<div hidden={section !== "routing"}>
-									<RoutingSettings
-										active={section === "routing"}
-										override={result.settings?.modelOverride}
-										servers={servers}
-									/>
-								</div>
-							)}
-							{visited.has("plugins") && (
-								<div hidden={section !== "plugins"}>
-									<Page>
-										<Group>
-											{result.settings?.plugins.map((plugin) => (
-												<Plugin
-													key={plugin.name}
-													plugin={plugin}
+										</Row>
+									</Group>
+									{!hosted && (
+										<>
+											<Group title="Projects">
+												<FolderRow
+													label="Projects folder"
+													description="Where Clone from URL puts repositories"
+													placeholder="~/code"
+													saved={folder}
 													disabled={offline}
-													request={(request) => host.request(request)}
+													footer={folderError && <Problem>{folderError}</Problem>}
+													onSave={async (value) => {
+														await host.request({ op: "preferences", folder: value });
+													}}
 												/>
-											))}
-										</Group>
-										{problems}
-									</Page>
-								</div>
-							)}
-							{visited.has("team") && (
-								<div hidden={section !== "team"}>
-									<TeamSettings active={section === "team"} />
-								</div>
-							)}
-							{visited.has("beta") && (
-								<div hidden={section !== "beta"}>
-									<Page>
-										<CloudCompute disabled={offline} />
-									</Page>
-								</div>
-							)}
-							{visited.has("host") && (
-								<div hidden={section !== "host"}>
-									<HostStatus active={section === "host"} />
-								</div>
-							)}
-							{desktop && visited.has("computer") && (
-								<div hidden={section !== "computer"}>
-									<NativeStatus native={desktop.native} active={section === "computer"} />
-								</div>
-							)}
-							{desktop && visited.has("updates") && (
-								<div hidden={section !== "updates"}>
-									<UpdateSettings />
-								</div>
-							)}
-						</div>
+												<FolderRow
+													label="Lanes folder"
+													description="Where new channels keep their work lanes"
+													placeholder="Default"
+													saved={result.settings?.lanesFolder}
+													disabled={offline}
+													onSave={async (value) => {
+														await host.request({ op: "preferences", lanesFolder: value });
+													}}
+												/>
+												<TextRow
+													label="Branch prefix"
+													description="What new channels’ branch names start with"
+													placeholder="neuve"
+													saved={result.settings?.branchPrefix}
+													disabled={offline}
+													onSave={async (value) => {
+														await host.request({ op: "preferences", branchPrefix: value });
+													}}
+												/>
+											</Group>
+											<StorageSettings
+												settings={result.settings}
+												active={at("general")}
+												offline={offline}
+											/>
+											<Group title="Models">
+												<DefaultModel settings={result.settings} disabled={offline} onRouting={() => openSettings("routing")} />
+											</Group>
+										</>
+									)}
+									<Group title="About">
+										<Row
+											label="Neuve"
+											description={
+												<>
+													Built on <Link href="https://github.com/githubnext/ace">Ace</Link>, © 2026
+													Ace contributors, under the MIT License.
+												</>
+											}
+										/>
+									</Group>
+									{!hosted && problems}
+									{result.error && <div>{refresh("Try again")}</div>}
+								</Page>
+							</div>
+						)}
+						{!hosted && visited.has("neuve") && (
+							<div hidden={section !== "neuve"}>
+								<Page>
+									<ReviewOptions settings={result.settings} active={at("neuve")} offline={offline} />
+									{problems}
+									{result.error && <div>{refresh("Try again")}</div>}
+								</Page>
+							</div>
+						)}
+						{visited.has("providers") && (
+							<div hidden={section !== "providers"}>
+								<Page>
+									<HostAccounts host={host} />
+									{/* Keychain unlocks and environment changes happen outside Ace. */}
+									<Group title="API keys" action={refresh("Refresh")}>
+										{result.settings?.providers.map((provider) => (
+											<Provider key={provider.id} provider={provider} disabled={offline} />
+										))}
+									</Group>
+									{again === "done" && <Status>Read the keys again.</Status>}
+									<Group title="Model servers">
+										<Row label="OpenAI-compatible server" description="Local or remote, connected by its URL">
+											<Button variant="outline" onClick={showServers}>Open Servers</Button>
+										</Row>
+									</Group>
+									{problems}
+								</Page>
+							</div>
+						)}
+						{visited.has("routing") && (
+							<div hidden={section !== "routing"}>
+								<RoutingSettings
+									active={at("routing")}
+									override={result.settings?.modelOverride}
+									servers={servers}
+								/>
+							</div>
+						)}
+						{visited.has("plugins") && (
+							<div hidden={section !== "plugins"}>
+								<Page>
+									<Group>
+										{result.settings?.plugins.map((plugin) => (
+											<Plugin
+												key={plugin.name}
+												plugin={plugin}
+												disabled={offline}
+												request={(request) => host.request(request)}
+											/>
+										))}
+									</Group>
+									{problems}
+								</Page>
+							</div>
+						)}
+						{visited.has("team") && (
+							<div hidden={section !== "team"}>
+								<TeamSettings checks={team} />
+							</div>
+						)}
+						{visited.has("beta") && (
+							<div hidden={section !== "beta"}>
+								<Page>
+									<CloudCompute disabled={offline} />
+								</Page>
+							</div>
+						)}
+						{visited.has("host") && (
+							<div hidden={section !== "host"}>
+								<HostStatus active={at("host")} />
+							</div>
+						)}
+						{desktop && visited.has("computer") && (
+							<div hidden={section !== "computer"}>
+								<NativeStatus native={desktop.native} active={at("computer")} />
+							</div>
+						)}
+						{desktop && visited.has("updates") && (
+							<div hidden={section !== "updates"}>
+								<UpdateSettings />
+							</div>
+						)}
 					</div>
 				</div>
-			</DialogContent>
-		</Dialog>
+			</div>
+		</Main>
 	);
 }

@@ -38,7 +38,7 @@ function CopyButton({ value, name, className, onResult, ref }: {
 				type="button"
 				variant="ghost"
 				size="icon-sm"
-				className={cn(copied && "bg-(--nv-raised-2)", className)}
+				className={cn("size-6.5 rounded-sm text-(--nv-ink-2)", copied && "bg-(--nv-raised-2)", className)}
 				data-copied={copied || undefined}
 				aria-label={name}
 				onClick={copy}
@@ -51,7 +51,7 @@ function CopyButton({ value, name, className, onResult, ref }: {
 }
 
 /**
- * A value to take elsewhere, shown whole, with a button that copies it. When the browser refuses,
+ * A value to take elsewhere, on one line, with a button that copies all of it. When the browser refuses,
  * the value is left selected and the field says so.
  */
 function CopyField({ value, shown, name = "Copy", refused, ref }: {
@@ -76,13 +76,13 @@ function CopyField({ value, shown, name = "Copy", refused, ref }: {
 
 	return (
 		<div className="flex min-w-0 flex-col gap-1.5">
-			<div className="flex items-center gap-2 rounded-md border border-input bg-card py-1 pr-1 pl-3 font-mono text-xs/5 text-foreground">
-				<span ref={text} translate="no" data-slot={shown ? undefined : "value"} className="min-w-0 flex-1 wrap-anywhere">{shown ?? value}</span>
+			<div className="flex min-w-0 items-center gap-2 min-h-8.5 rounded-[9px] border border-edge bg-card py-0.75 pr-1 pl-3 font-mono text-xs/4.5 text-foreground">
+				<span ref={text} translate="no" data-slot={shown ? undefined : "value"} title={shown ? undefined : value} className="min-w-0 flex-1 truncate">{shown ?? value}</span>
 				<CopyButton ref={ref} value={value} name={name} onResult={finish} />
 			</div>
 			{denied && (
 				<p role="alert" className="text-xs/relaxed text-destructive">
-					{refused ?? `Your browser didn't allow copying.${shown ? "" : ` Copy the selected ${kind} yourself.`}`}
+					{refused ?? `Your browser didn’t allow copying.${shown ? "" : ` Copy the selected ${kind} yourself.`}`}
 				</p>
 			)}
 		</div>

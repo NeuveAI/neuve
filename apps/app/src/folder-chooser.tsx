@@ -21,16 +21,17 @@ export function PathEnd({ children, className = "" }: { children: string; classN
 }
 
 /** A field for a path that shows the path's end until it is focused. `className` sizes the whole field. */
-export function PathInput({ className = "", ...props }: ComponentProps<typeof Input>) {
+export function PathInput({ className = "", tall, ...props }: ComponentProps<typeof Input>) {
 	return (
 		<div className={`relative min-w-0 ${className}`}>
 			<Input
 				{...props}
+				tall={tall}
 				className="peer transition-none not-focus:text-transparent disabled:text-transparent forced-colors:not-focus:text-[FieldText]"
 			/>
 			<span
 				aria-hidden
-				className="pointer-events-none absolute inset-x-2.25 inset-y-0 flex items-center text-ui peer-focus:hidden peer-disabled:text-(--nv-ink-2) touch:text-base forced-colors:hidden"
+				className={`pointer-events-none absolute inset-x-2.75 inset-y-0 flex items-center ${tall ? "text-sm" : "text-ui"} peer-focus:hidden touch:text-base forced-colors:hidden`}
 			>
 				<PathEnd className="flex-1">{String(props.value ?? "")}</PathEnd>
 			</span>
@@ -217,7 +218,7 @@ export function FolderRow({ footer, onSave, reset, ...props }:
 		<TextRow
 			{...props}
 			field={PathInput}
-			className="w-48 @min-[40rem]:w-64"
+			className="w-full @xl:w-61"
 			title={props.saved}
 			footer={(footer || error) && (
 				<>

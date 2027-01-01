@@ -113,7 +113,7 @@
 
 /*
  * The faces, sizes and corners Ace has; Tailwind's other steps are taken away, so a class for one
- * draws nothing. Text is 12, 13, 14, 16 and 20, with 11 only for counts and key hints. Corners are
+ * draws nothing. Text is 12, 13, 14, 16, 18 and 20, with 11 only for counts and key hints. Corners are
  * 6 inside a control or menu, 8 on a control or row, 10 on a menu, 14 on a card, dialog or window
  * and 18 on a message. blocks/constants.ts measures text in these faces and sizes.
  */
@@ -139,6 +139,8 @@
 	--text-sm--line-height: calc(1.25 / 0.875);
 	--text-base: 1rem;
 	--text-base--line-height: calc(1.5 / 1);
+	--text-lg: 1.125rem;
+	--text-lg--line-height: calc(1.5 / 1.125);
 	--text-xl: 1.25rem;
 	--text-xl--line-height: calc(1.75 / 1.25);
 
@@ -616,6 +618,25 @@
 					border-width: 1px 1px 1px 0;
 				}
 			}
+		}
+
+		/* A page over the whole window but the navigation. What it covers keeps its place and its state, out of sight and reach. */
+		.layout\:cover {
+			grid-area: 1 / 1 / 2 / -1;
+			z-index: 3;
+			scale: 1;
+
+			&::after {
+				display: none;
+			}
+
+			@media (width >= 40rem) {
+				grid-area: 1 / 2 / -1 / -1;
+			}
+		}
+
+		&:has(> .layout\:cover:not([hidden])) > :is(.layout\:left, .layout\:main, .layout\:right):not(.layout\:cover) {
+			visibility: hidden;
 		}
 	}
 

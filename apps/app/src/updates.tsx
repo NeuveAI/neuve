@@ -109,7 +109,7 @@ export function UpdateSettings() {
 									? labels[update.phase]
 									: undefined,
 								channel,
-								update.checked && `Checked ${recordTime(update.checked)}`,
+								update.checked && `Checked ${recordTime(update.checked, Date.now())}`,
 							].filter(Boolean).join(" · ")}
 						</span>
 					}

@@ -50,7 +50,7 @@ import {
 	Image,
 	Info,
 	Italic,
-	KeyRound,
+	Key,
 	Laptop,
 	LayoutPanelLeft,
 	Link,
@@ -70,6 +70,7 @@ import {
 	MessageSquareDiff,
 	Mic,
 	Monitor,
+	MousePointer,
 	MousePointer2,
 	MousePointerClick,
 	Music,
@@ -86,7 +87,7 @@ import {
 	Rows2,
 	Search,
 	Server,
-	Settings2,
+	Settings,
 	Sparkles,
 	Square,
 	SquareTerminal,
@@ -166,7 +167,7 @@ export const IconHourglass = outline(Hourglass);
 export const IconImage = outline(Image);
 export const IconInfo = outline(Info);
 export const IconIssue = outline(CircleDot);
-export const IconKey = outline(KeyRound);
+export const IconKey = outline(Key);
 export const IconLaptop = outline(Laptop);
 export const IconListFilter = outline(ListFilter);
 export const IconListTree = outline(ListTree);
@@ -185,6 +186,7 @@ export const IconPlay = outline(Play);
 export const IconPlus = outline(Plus);
 export const IconPoint = outline(MousePointerClick);
 export const IconPointer = outline(MousePointer2);
+export const IconPointerArrow = outline(MousePointer);
 export const IconPullRequest = outline(GitPullRequest);
 export const IconPullRequestClosed = outline(GitPullRequestClosed);
 export const IconPullRequestDraft = outline(GitPullRequestDraft);
@@ -196,7 +198,7 @@ export const IconRotate = outline(RotateCw);
 export const IconRows = outline(Rows2);
 export const IconSearch = outline(Search);
 export const IconServer = outline(Server);
-export const IconSettings = outline(Settings2);
+export const IconSettings = outline(Settings);
 export const IconSidebar = outline(PanelLeft);
 export const IconSplitView = outline(Columns2);
 export const IconStop = outline(Square);

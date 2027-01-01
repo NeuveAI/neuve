@@ -123,7 +123,7 @@ export function RoutingSettings({ active, override, servers = 0 }: {
 					</ul>
 				)}
 				<div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-3">
-					<Segmented aria-labelledby="routing-views" value={shown} options={VIEWS} onValueChange={show} />
+					<Segmented className="@max-md:*:px-2" aria-labelledby="routing-views" value={shown} options={VIEWS} onValueChange={show} />
 					<span id="routing-views" hidden>Usage and routing views</span>
 					<div className={shown === "usage" ? "contents" : "hidden"}>
 						<UsageView

@@ -211,6 +211,7 @@ export function HostStatus({ active }: { active: boolean }) {
 					<Button
 						variant="ghost"
 						size="sm"
+						className="-mr-2"
 						disabled={!checks.open}
 						onClick={() => checks.refresh(true)}
 					>
@@ -272,7 +273,7 @@ function Phone({ web: secure, http }: { web?: string; http?: string }) {
 		return (
 			<Row
 				label="Open on your phone"
-				description="Turn on HTTPS in the Tailscale admin console's DNS settings, then restart Neuve Helper."
+				description="Turn on HTTPS in the Tailscale admin console’s DNS settings, then restart Neuve Helper."
 			/>
 		);
 	}
@@ -281,10 +282,10 @@ function Phone({ web: secure, http }: { web?: string; http?: string }) {
 			label="Open on your phone"
 			description={secure
 				? "Scan with a phone on your tailnet."
-				: "Scan with a phone on your tailnet. Browsers keep the microphone off over HTTP; for voice input, turn on HTTPS in the Tailscale admin console's DNS settings, then restart Neuve Helper."}
+				: "Scan with a phone on your tailnet. Browsers keep the microphone off over HTTP; for voice input, turn on HTTPS in the Tailscale admin console’s DNS settings, then restart Neuve Helper."}
 			footer={
 				<div className="flex flex-wrap items-center gap-4">
-					<Qr value={web} label={`QR code for ${web}`} className="size-36 rounded-md" />
+					<Qr value={web} label={`QR code for ${web}`} className="size-33 rounded-md border" />
 					<div className="min-w-0 flex-[1_1_12rem]">
 						<CopyField value={web} name="Copy address" />
 					</div>

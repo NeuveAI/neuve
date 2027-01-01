@@ -66,7 +66,7 @@ export function Live(
 		if (!live || !element || !active) return;
 		const box = () => {
 			const rect = element.getBoundingClientRect();
-			return isCovered(rect) ? HIDDEN : rect;
+			return !element.checkVisibility({ visibilityProperty: true }) || isCovered(rect) ? HIDDEN : rect;
 		};
 		const send = () => {
 			const request = relink.current;

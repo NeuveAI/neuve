@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useRef } from "react";
+import { type FormEvent, useEffect, useId, useRef } from "react";
 
 import {
 	Button,
@@ -6,8 +6,8 @@ import {
 	DialogContent,
 	DialogDescription,
 	DialogFooter,
-	DialogHeader,
 	DialogTitle,
+	Input,
 } from "@ace/ui";
 import { useLocalAtom } from "@ace/ui/local-atom";
 
@@ -36,6 +36,7 @@ export function Rename(
 		onCancel,
 	}: Props,
 ) {
+	const id = useId();
 	const input = useRef<HTMLInputElement>(null);
 	const [busy, setBusy] = useLocalAtom(() => false);
 	const [error, setError] = useLocalAtom(() => "");
@@ -67,31 +68,32 @@ export function Rename(
 
 	return (
 		<Dialog open onOpenChange={next => (next || busy ? undefined : onCancel())}>
-			<DialogContent className="gap-3 sm:max-w-80" showCloseButton={false}>
-				<form className="flex flex-col gap-3" onSubmit={save}>
-					<DialogHeader>
-						<DialogTitle>{title}</DialogTitle>
-						<DialogDescription className={description ? undefined : "sr-only"}>
+			<DialogContent className="sm:max-w-80" showCloseButton={false}>
+				<form className="flex flex-col gap-3.5" onSubmit={save}>
+					<DialogTitle>{title}</DialogTitle>
+					<div className="grid gap-1.5">
+						<label htmlFor={id} className="text-xs/4 font-medium">{label}</label>
+						<Input
+							ref={input}
+							id={id}
+							tall
+							defaultValue={name}
+							maxLength={maxLength}
+							pattern={pattern}
+							required={required}
+							disabled={busy}
+							aria-invalid={!!error}
+							// The browser blocks a malformed submit before save() could clear a refusal.
+							onChange={() => setError("")}
+							autoCorrect="off"
+							autoCapitalize="off"
+							spellCheck={false}
+						/>
+						{error && <p role="alert" className="text-xs/4.5 text-destructive">{error}</p>}
+						<DialogDescription className={description && !error ? "text-xs/4.5 text-(--nv-ink-2)" : "sr-only"}>
 							{description || "Set a custom tab name."}
 						</DialogDescription>
-					</DialogHeader>
-					<input
-						ref={input}
-						defaultValue={name}
-						aria-label={label}
-						maxLength={maxLength}
-						pattern={pattern}
-						required={required}
-						disabled={busy}
-						aria-invalid={!!error}
-						// The browser blocks a malformed submit before save() could clear a refusal.
-						onChange={() => setError("")}
-						autoCorrect="off"
-						autoCapitalize="off"
-						spellCheck={false}
-						className="h-8 touch:h-touch w-full min-w-0 rounded-md border border-input bg-card px-2 text-base transition-colors placeholder:text-muted-foreground md:text-xs/relaxed"
-					/>
-					{error && <p role="alert" className="text-xs text-destructive">{error}</p>}
+					</div>
 					<DialogFooter>
 						<Button type="button" variant="outline" disabled={busy} onClick={onCancel}>
 							Cancel

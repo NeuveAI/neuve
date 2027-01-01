@@ -46,11 +46,18 @@ const tabToGroup = (page: Page) =>
 		return held(page);
 	});
 
+/** Presses a section's name, which a narrow window's row of them may have scrolled out of view. */
+const choose = async (page: Page, section: string) => {
+	await page.tab.evaluate(`[...document.querySelectorAll("nav[aria-label='Settings sections'] button")].find(({ textContent }) => textContent === ${JSON.stringify(section)}).scrollIntoView({ inline: "nearest" })`);
+	await page.press("button", section);
+	await page.rest();
+};
+
 const openSettings = async (page: Page, section?: string) => {
 	await page.press("button", "Open account menu");
 	await page.press("menuitem", "Settings");
-	await page.find("dialog", "Settings");
-	if (section) await page.press("button", section);
+	await page.find("main", "Settings");
+	if (section) await choose(page, section);
 };
 
 /** Runs a case in a narrow window, then clears what Ace kept of it, such as a closed sidebar, also when the case fails. */
@@ -62,12 +69,15 @@ const narrow = (body: (page: Page) => Promise<void>) => async (page: Page) => {
 	}
 };
 
-/** What in a dialog holds more than its width shows, apart from text cut on purpose and fields, which scroll their own text. */
+/** What holds the screen in front: a dialog, or Settings where none is open. */
+const FRONT = ":is([role=dialog], body:not(:has([role=dialog])) main[aria-label=Settings])";
+
+/** What in it holds more than its width shows, apart from text cut on purpose, and fields and the list of sections, which scroll. */
 const wide = (page: Page) =>
-	page.tab.evaluate<string[]>(`[...document.querySelectorAll("[role=dialog], [role=dialog] *")].filter((each) => {
+	page.tab.evaluate<string[]>(`[...document.querySelectorAll("${FRONT}, ${FRONT} *")].filter((each) => {
 		const { overflowX, textOverflow, display } = getComputedStyle(each);
 		return each.checkVisibility() && each.scrollWidth > each.clientWidth + 1 && display !== "inline" && overflowX !== "visible" && textOverflow !== "ellipsis" && !each.matches("input, select, textarea, .sr-only");
-	}).map((each) => (each.className || each.tagName) + " holds " + each.scrollWidth + " in " + each.clientWidth)`);
+	}).filter((each) => !each.matches("nav[aria-label='Settings sections'], nav[aria-label='Settings sections'] *")).map((each) => (each.className || each.tagName) + " holds " + each.scrollWidth + " in " + each.clientWidth)`);
 
 const sectionNames = (page: Page) => page.tab.evaluate<string[]>(`[...document.querySelectorAll("nav[aria-label='Settings sections'] button")].map(({ textContent }) => textContent)`);
 const largeText = (page: Page) => page.tab.evaluate(`document.documentElement.style.setProperty("--font-size", "20px")`);
@@ -93,7 +103,7 @@ const usage = () => Array.from({ length: 150 }, (_, at) => {
 });
 
 describeAce("Ace's choices and questions", (use) => {
-	test("an arrow changes the theme, whose chosen option is outlined without moving its neighbours", use(async (page) => {
+	test("an arrow changes the theme, whose chosen option stands out without moving its neighbours", use(async (page) => {
 		const options = () => page.tab.evaluate<{ chosen: string; boxes: string; dark: boolean }>(`(() => {
 			const all = [...document.querySelector('[role=radiogroup][aria-labelledby=theme-label]').querySelectorAll("[role=radio]")];
 			return {
@@ -102,8 +112,8 @@ describeAce("Ace's choices and questions", (use) => {
 				dark: document.documentElement.classList.contains("dark"),
 			};
 		})()`);
-		/** The options that draw a line inside themselves. */
-		const ringed = () => page.tab.evaluate<string>(`[...document.querySelectorAll('[role=radiogroup][aria-labelledby=theme-label] [role=radio]')].filter((option) => /0px 0px 0px 1px inset/.test(getComputedStyle(option).boxShadow)).map(({ textContent }) => textContent).join()`);
+		/** The options raised off the ground the rest stand on. */
+		const raised = () => page.tab.evaluate<string>(`[...document.querySelectorAll('[role=radiogroup][aria-labelledby=theme-label] [role=radio]')].filter((option) => getComputedStyle(option).backgroundColor !== "rgba(0, 0, 0, 0)").map(({ textContent }) => textContent).join()`);
 		/** The options that draw an outline where the system replaces every colour, as with high contrast. */
 		const outlined = () => page.tab.evaluate<string>(`[...document.querySelectorAll('[role=radiogroup][aria-labelledby=theme-label] [role=radio]')].filter((option) => getComputedStyle(option).outlineStyle !== "none").map(({ textContent }) => textContent).join()`);
 		await openSettings(page);
@@ -111,12 +121,12 @@ describeAce("Ace's choices and questions", (use) => {
 		await page.rest();
 		const light = await options();
 		expect(light).toMatchObject({ chosen: "Light", dark: false });
-		expect(await ringed()).toBe("Light");
+		expect(await raised()).toBe("Light");
 		await page.key("ArrowRight");
 		await page.rest();
 		expect(await held(page)).toBe("Theme: Dark");
 		expect(await options()).toEqual({ ...light, chosen: "Dark", dark: true });
-		expect(await ringed()).toBe("Dark");
+		expect(await raised()).toBe("Dark");
 		await page.key("Tab");
 		expect(await held(page)).toBeUndefined();
 		await page.tab.send("Emulation.setEmulatedMedia", { features: [{ name: "forced-colors", value: "active" }] });
@@ -149,7 +159,7 @@ describeAce("Ace's choices and questions", (use) => {
 		await page.press("button", "Test and save");
 		await page.find("button", "Testing…");
 		// A field that can't be changed keeps its text as easy to read.
-		expect(await page.tab.evaluate<string[]>(`[...document.querySelectorAll("[role=dialog] input[id]:disabled")].filter((field) => field.checkVisibility()).map((field) => getComputedStyle(field).opacity)`)).toEqual(["1", "1", "1", "1", "1"]);
+		expect(await page.tab.evaluate<string[]>(`[...document.querySelectorAll("${FRONT} input[id]:disabled")].filter((field) => field.checkVisibility()).map((field) => getComputedStyle(field).opacity)`)).toEqual(["1", "1", "1", "1", "1"]);
 		await page.press("radio", "This machine");
 		await page.key("ArrowLeft");
 		await page.rest();
@@ -195,7 +205,7 @@ describeAce("Ace's choices and questions", (use) => {
 		await page.tab.evaluate(`dispatchEvent(new Event("ace:team-setup"))`);
 		await page.press("button", "Continue");
 		await page.find("radio", "Cloudflare");
-		const directory = "Where should your team's channels be listed?";
+		const directory = "Where should your team’s channels be listed?";
 		const focusCards = () => page.tab.evaluate(`document.querySelector("fieldset [type=radio]:checked").focus()`);
 		await focusCards();
 		expect(await held(page)).toBe(`${directory}: hosted`);
@@ -232,7 +242,7 @@ describeAce("Ace's choices and questions", (use) => {
 		expect(await page.tab.evaluate<string>("String(getSelection())")).toBe("");
 		await page.tab.evaluate(`navigator.clipboard.writeText = () => Promise.reject(new DOMException("", "NotAllowedError"))`);
 		await page.press("button", "Copy address");
-		await page.text("Your browser didn't allow copying. Copy the selected link yourself.");
+		await page.text("Your browser didn’t allow copying. Copy the selected link yourself.");
 		expect(await page.tab.evaluate<string>("String(getSelection())")).toBe(web);
 	}));
 
@@ -243,7 +253,7 @@ describeAce("Ace's choices and questions", (use) => {
 		await page.press("button", "Copy the URL and secret separately");
 		await page.press("button", "Copy invite link");
 		await page.press("button", "Copy team secret");
-		await page.wait("both refusals", async () => (await page.count("Your browser didn't allow copying.")) === 2);
+		await page.wait("both refusals", async () => (await page.count("Your browser didn’t allow copying.")) === 2);
 		expect(await page.tab.evaluate<boolean>("getSelection().isCollapsed")).toBe(true);
 		const [link, secret] = await page.tab.evaluate<string[]>("tried");
 		expect(link).toContain("made-up-secret");
@@ -321,6 +331,33 @@ describeAce("Ace's choices and questions", (use) => {
 		expect(await page.tab.evaluate<number>(`(({ scrollWidth, clientWidth }) => scrollWidth - clientWidth)(document.querySelector("[role=dialog]"))`)).toBe(0);
 	})));
 
+	test("Settings has an address: a reload and a link open its section, and Back leaves through the pages it was reached by", use(async (page) => {
+		const shown = () => page.tab.evaluate<string | undefined>(`document.querySelector("main[aria-label=Settings]:not([hidden]) header h2")?.textContent`);
+		const section = (name?: string) => page.wait(`${name ?? "no"} section`, async () => (await shown()) === name);
+		const hash = () => page.tab.evaluate<string>("location.hash");
+		await page.press("button", "Channel other");
+		await page.rest();
+		const before = await hash();
+		await openSettings(page, "Providers");
+		await section("Providers");
+		expect(await hash()).toBe("#settings/providers");
+		await page.tab.evaluate("history.back()");
+		await section("General");
+		await page.tab.evaluate("history.back()");
+		await section();
+		expect(await hash()).toBe(before);
+		await page.find("textbox", "Message");
+		await page.tab.evaluate("history.forward()");
+		await section("General");
+		await page.tab.send("Page.reload");
+		await section("General");
+		await page.tab.evaluate(`location.hash = "#settings/routing"`);
+		await section("Usage & routing");
+		await page.press("button", "Close");
+		await section();
+		await page.find("textbox", "Message");
+	}));
+
 	test("every section of Settings fits a narrow phone with large text", use(narrow(async (page) => {
 		await page.touch();
 		await page.size(800, 320);
@@ -336,7 +373,7 @@ describeAce("Ace's choices and questions", (use) => {
 		const sections = await sectionNames(page);
 		expect(sections).toHaveLength(8);
 		for (const section of sections) {
-			await page.press("button", section);
+			await choose(page, section);
 			const tabs = section === "Usage & routing" ? ["Usage", "Limits", "Routing", "Servers"] : [undefined];
 			for (const tab of tabs) {
 				if (tab) await page.press("radio", tab);
@@ -350,7 +387,7 @@ describeAce("Ace's choices and questions", (use) => {
 		}
 	})));
 
-	test("a finger reaches every section of Settings on a short phone, upright or sideways, and Tab brings the list back", use(narrow(async (page) => {
+	test("a finger reaches every section of Settings on a short phone, upright or sideways, and the list of them stays in view", use(narrow(async (page) => {
 		await page.touch();
 		const worktree = { key: "made-up", project: "/made-up/shop", channel: "short", chat: 1, folder: "/made-up/work", path: "/made-up/work/shop", branch: "made-up", state: "ready", bytes: 4096 };
 		await intercept(page, { routing: ROUTING, "routing-usage": { rows: usage(), gaps: [] }, "worktree-storage": { folder: "/made-up/work", worktrees: [worktree] } });
@@ -360,41 +397,40 @@ describeAce("Ace's choices and questions", (use) => {
 			await openSettings(page);
 			if (width < height) await largeText(page);
 			await page.rest();
-			const { y, bottom } = await page.tab.evaluate<{ y: number; bottom: number }>(`document.querySelector("[role=dialog]").getBoundingClientRect().toJSON()`);
-			/** Drags a finger from the dialog's bottom to its top, and holds it there so that nothing glides on. */
-			const pan = async (x: number) => {
-				const touch = (type: string, ...at: number[]) => page.tab.send("Input.dispatchTouchEvent", { type, touchPoints: at.map((y) => ({ x, y })) });
-				const from = bottom - 20, by = (from - y - 20) / 10;
+			const { x, y, right, bottom } = await page.tab.evaluate<{ x: number; y: number; right: number; bottom: number }>(`document.querySelector("${FRONT}").getBoundingClientRect().toJSON()`);
+			type Point = { x: number; y: number };
+			/** Drags a finger from one point to another, and holds it there so that nothing glides on. */
+			const drag = async (from: Point, to: Point) => {
+				const touch = (type: string, ...touchPoints: Point[]) => page.tab.send("Input.dispatchTouchEvent", { type, touchPoints });
 				await touch("touchStart", from);
-				for (let move = 1; move <= 10; move++) await touch("touchMove", from - move * by);
+				for (let move = 1; move <= 10; move++) await touch("touchMove", { x: from.x + (to.x - from.x) * move / 10, y: from.y + (to.y - from.y) * move / 10 });
 				await Bun.sleep(100);
-				await touch("touchMove", from - 10 * by);
+				await touch("touchMove", to);
 				await touch("touchEnd");
 				await page.rest();
 			};
+			const up = (at: number) => drag({ x: at, y: bottom - 20 }, { x: at, y: y + 20 });
 			/** Scrolls to a button and taps it. */
 			const reach = async (name: string) => {
 				await page.wait(name, () => page.tab.evaluate<boolean>(`(() => {
-					const found = [...document.querySelectorAll("[role=dialog] button")].find(({ textContent }) => textContent === ${JSON.stringify(name)});
+					const found = [...document.querySelectorAll("${FRONT} button")].find(({ textContent }) => textContent === ${JSON.stringify(name)});
 					found?.scrollIntoView({ block: "end" });
 					return !!found;
 				})()`));
 				await page.rest();
 				await page.tap(await page.find("button", name));
 			};
-			const list = () => page.tab.evaluate<string>(`(() => {
-				let box = document.querySelector("nav[aria-label='Settings sections']");
-				while (!/auto|scroll/.test(getComputedStyle(box).overflowY)) box = box.parentElement;
-				return "the list at " + box.scrollTop + " of " + (box.scrollHeight - box.clientHeight) + ", " + box.clientHeight + " high";
-			})()`);
 			for (const section of await sectionNames(page)) {
-				if ((await page.find("button", section)).bottom > bottom) await pan(100);
+				const name = await page.find("button", section);
+				if (name.bottom > bottom) await up(100);
+				else if (name.x > right - 20) await drag({ x: right - 40, y: name.y }, { x: right - 40 - (name.x - (x + right) / 2), y: name.y });
 				await page.tap(await page.find("button", section));
-				await page.wait(`${section} shown at ${width}, ${await list()}`, () => page.tab.evaluate<boolean>(`document.querySelector("[role=dialog] header h2").textContent === ${JSON.stringify(section)}`));
+				await page.wait(`${section} shown at ${width}`, () => page.tab.evaluate<boolean>(`document.querySelector("${FRONT} header h2").textContent === ${JSON.stringify(section)}`));
+				await page.rest();
 				for (const tab of width < height ? [] : section === "Usage & routing" ? ["Usage", "Limits", "Routing", "Servers"] : [undefined]) {
 					if (tab) await page.press("radio", tab);
 					await page.rest();
-					expect({ section, tab, missed: await page.missed("[role=dialog]") }).toEqual({ section, tab, missed: [] });
+					expect({ section, tab, missed: await page.missed(FRONT) }).toEqual({ section, tab, missed: [] });
 				}
 			}
 			await reach("General");
@@ -406,27 +442,20 @@ describeAce("Ace's choices and questions", (use) => {
 				await page.key("Escape");
 				await page.gone("dialog", "Manage storage");
 			} else {
-				await pan(160);
-				// The list has left with the scroll, so the section has the room.
-				expect((await page.find("button", "Host")).bottom, await list()).toBeLessThan(y);
-				await page.focus("button", "Close");
-				await page.key("Tab");
-				await page.focuses("button", "General");
-				await page.rest();
-				expect((await page.find("button", "General")).top).toBeGreaterThanOrEqual((await page.find("heading", "Settings")).bottom);
-				// Pressed at the end of one section, the way to another shows that one's name in the list and over it.
+				await up(160);
+				expect((await page.find("button", "General")).top).toBeGreaterThanOrEqual(y);
+				// Pressed at the end of one section, the way to another shows that one's name in the list and its start under it.
 				await reach("Open Usage & routing");
 				await page.focuses("button", "Usage & routing");
 				await page.rest();
-				const title = await page.find("heading", "Settings");
-				for (const [role, name] of [["button", "Usage & routing"], ["heading", "Usage & routing"]] as const) {
-					const { top, bottom: end } = await page.find(role, name);
-					expect(top, `the ${role}, ${await list()}`).toBeGreaterThanOrEqual(title.bottom);
-					expect(end, `the ${role}, ${await list()}`).toBeLessThanOrEqual(bottom);
-				}
+				const chosen = await page.find("button", "Usage & routing");
+				expect(chosen.x).toBeWithin(0, width);
+				expect((await page.find("heading", "Usage & routing")).top).toBeGreaterThanOrEqual(chosen.bottom);
 			}
+			await page.tab.evaluate(`document.querySelector("main[aria-label=Settings] header").scrollIntoView()`);
+			await page.rest();
 			await page.tap(await page.find("button", "Close"));
-			await page.gone("dialog", "Settings");
+			await page.gone("main", "Settings");
 		}
 	})));
 
@@ -459,16 +488,16 @@ describeAce("Ace's choices and questions", (use) => {
 		await page.size(800, 320);
 		await largeText(page);
 		await intercept(page, { "team-invite": { url: "https://directory.example.test", secret: "made-up-secret" } });
-		for (const [event, name] of [["ace:create-directory", "Create your team's directory"], ["ace:team-invite", "Invite your team"]] as const) {
+		for (const [event, name] of [["ace:create-directory", "Create your team’s directory"], ["ace:team-invite", "Invite your team"]] as const) {
 			await page.tab.evaluate(`dispatchEvent(new Event(${JSON.stringify(event)}))`);
 			await page.find("dialog", name);
 			await page.find("button", name === "Invite your team" ? "Copy the URL and secret separately" : "Create");
 			await page.rest();
 			const room = await page.tab.evaluate<number>(`(() => {
 				const dialog = document.querySelector("[role=dialog]"), text = document.createRange();
-				text.selectNodeContents(dialog.querySelector("[data-slot=dialog-header]"));
-				const close = [...dialog.querySelectorAll("button")].find(({ textContent }) => textContent === "Close");
-				return close.getBoundingClientRect().left - Math.max(...[...text.getClientRects()].map(({ right }) => right));
+				text.selectNodeContents(dialog.querySelector("[data-slot=dialog-header] h2").firstChild);
+				const close = [...dialog.querySelectorAll("button")].find(({ textContent }) => textContent === "Close").getBoundingClientRect();
+				return close.left - Math.max(...[...text.getClientRects()].map(({ right }) => right));
 			})()`);
 			expect(room).toBeGreaterThanOrEqual(0);
 			expect({ name, wide: await wide(page) }).toEqual({ name, wide: [] });
@@ -506,7 +535,7 @@ describeAce("Ace's choices and questions", (use) => {
 			const { x, y } = await page.find("button", name);
 			expect(await page.tab.evaluate<boolean>(`!!document.elementFromPoint(${x}, ${y})?.closest("[data-slot=dialog-footer]")`)).toBe(true);
 		}
-		await page.press("textbox", "Allow");
+		await page.focus("textbox", "Allow");
 		await page.tab.send("Input.insertText", { text: "\nbun run made-up *".repeat(5) });
 		await page.rest();
 		const { line, bar } = await page.tab.evaluate<{ line: number; bar: number }>(`(() => {

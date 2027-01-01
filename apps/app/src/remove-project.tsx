@@ -29,6 +29,7 @@ export function RemoveProject({ name, path, channels, onRemove, onCancel }: {
 		const one = channels === 1;
 		return (
 			<ConfirmDialog
+				className="sm:max-w-90"
 				title={`${name} still has ${one ? "a channel" : "channels"}`}
 				description={`It has ${one ? "a channel" : `${channels} channels`}, counting archived ones. Archive ${
 					one ? "it" : "each"
@@ -40,6 +41,7 @@ export function RemoveProject({ name, path, channels, onRemove, onCancel }: {
 
 	return (
 		<ConfirmDialog
+			className="sm:max-w-90"
 			title={`Remove ${name}?`}
 			description={`Neuve forgets the project. Its files and lanes stay in ${path}, and opening the folder adds it back.`}
 			action="Remove project"
@@ -48,14 +50,14 @@ export function RemoveProject({ name, path, channels, onRemove, onCancel }: {
 			onConfirm={confirm}
 			onCancel={onCancel}
 		>
-			<label className={`${OPTION} -mx-2 w-fit text-xs`}>
+			<label className={`${OPTION} -mx-2 -my-1 w-fit text-ui/5`}>
 				<Checkbox
-					className="mt-px"
+					className="mt-0.5"
 					checked={skip}
 					disabled={busy}
 					onChange={(event) => setSkip(event.target.checked)}
 				/>
-				Don't ask again
+				Don’t ask again
 			</label>
 		</ConfirmDialog>
 	);

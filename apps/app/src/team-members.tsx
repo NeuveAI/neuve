@@ -20,7 +20,7 @@ type Ask = { op: "list" } | { op: "lookup"; login: string } | { op: "add"; id: n
 type Answer = { status: number; error: string; people?: Person[] };
 
 const ENDED: Answer = { status: 401, error: "" };
-const UNREADABLE = "The team's service gave an answer this page can't read.";
+const UNREADABLE = "The team’s service gave an answer this page can’t read.";
 /** Longer than the 15 seconds the service gives GitHub, so its own answer comes first. */
 const PATIENCE = 20_000;
 const LOGIN = /^[a-z\d][\w-]{0,38}$/i;
@@ -43,7 +43,7 @@ async function send(ask: Ask): Promise<Answer> {
 	}).catch(() => undefined);
 	const value: unknown = await response?.json().catch(() => undefined);
 	if (!ours()) return ENDED;
-	if (!response) return { status: 0, error: "Can't reach the team's service." };
+	if (!response) return { status: 0, error: "Can’t reach the team’s service." };
 	const body = typeof value === "object" && value !== null ? value : {};
 	if (response.ok) {
 		const people: unknown = ask.op === "lookup" ? [body] : "members" in body && body.members;
@@ -52,7 +52,7 @@ async function send(ask: Ask): Promise<Answer> {
 	}
 	return {
 		status: response.status < 500 ? response.status : 0,
-		error: "error" in body && typeof body.error === "string" ? body.error : `The team's service answered HTTP ${response.status}.`,
+		error: "error" in body && typeof body.error === "string" ? body.error : `The team’s service answered HTTP ${response.status}.`,
 	};
 }
 
@@ -175,7 +175,7 @@ export function InviteTeammate({ channel, opener, onClose }: {
 		const list = await ask({ op: "list" });
 		take(list);
 		const found: Change = { op: "add", person };
-		if (!list.people) return say(`Couldn't check whether ${person.login} has access. Try again.`, true);
+		if (!list.people) return say(`Couldn’t check whether ${person.login} has access. Try again.`, true);
 		if (account === `github-${person.id}` || shows(list, found)) return say(`${named(person)} already has access.`);
 		propose(found);
 		setDoing(REST);
@@ -240,7 +240,7 @@ export function InviteTeammate({ channel, opener, onClose }: {
 				)
 				: (
 					<p className="break-words">
-						This closes all of {change.person.login}'s sessions in this workspace and prevents new access. Work already running
+						This closes all of {change.person.login}’s sessions in this workspace and prevents new access. Work already running
 						continues.
 					</p>
 				)}
@@ -271,10 +271,10 @@ export function InviteTeammate({ channel, opener, onClose }: {
 	return (
 		// A change under way keeps this open, so its outcome is always seen.
 		<Dialog open onOpenChange={(next) => next || busy === "add" || busy === "remove" || onClose()}>
-			<DialogContent className="gap-4 sm:max-w-[30rem]" finalFocus={() => opener.current}>
+			<DialogContent className="sm:max-w-120" finalFocus={() => opener.current}>
 				<Header
 					title="Invite a teammate"
-					description="People you add can open this project and all its channels. Each channel's agent access is set separately."
+					description="People you add can open this project and all its channels. Each channel’s agent access is set separately."
 				/>
 				{doing.at === "ended"
 					? (
@@ -315,13 +315,13 @@ export function InviteTeammate({ channel, opener, onClose }: {
 							</form>
 							<CopyTeamLink link={teamLink(location.origin, channel)} button={copy} />
 							<section className="flex flex-col gap-2">
-								<h3 ref={heading} tabIndex={-1} className="self-start rounded-sm font-medium">People you've added</h3>
+								<h3 ref={heading} tabIndex={-1} className="self-start rounded-sm font-medium">People you’ve added</h3>
 								{note?.list && <Said note={note} />}
 								{unsure.map(({ op, person }) => (
 									<Problem key={person.id}>The request to {op} {named(person)} may still complete. Refresh the list, or try again.</Problem>
 								))}
 								{!team && <Status>Loading…</Status>}
-								{team?.error && <Problem>Who has access isn't known right now. {team.error}</Problem>}
+								{team?.error && <Problem>Who has access isn’t known right now. {team.error}</Problem>}
 								{(team?.error || unsure.length > 0) && (
 									<Button
 										variant="outline"
@@ -377,7 +377,7 @@ function CopyTeamLink({ link, button }: { link: string; button: RefObject<HTMLBu
 		<Field aria-labelledby={id}>
 			<p id={id} className="font-medium">Team link</p>
 			<CopyField ref={button} value={link} name="Copy link" />
-			<p className="text-muted-foreground">Neuve doesn't send it. It opens only for people on the team.</p>
+			<p className="text-muted-foreground">Neuve doesn’t send it. It opens only for people on the team.</p>
 		</Field>
 	);
 }

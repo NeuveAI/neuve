@@ -237,7 +237,7 @@ test("in a sandbox, Full access stays inside it and says nothing about the host"
 	await click(mode("full-access"));
 	await click(named("Save")!);
 	expect(description()).toBe(
-		"Agents in this channel will run commands and change files without asking, inside this channel's sandbox, except where Ask and Deny rules apply.",
+		"Agents in this channel will run commands and change files without asking, inside this channel’s sandbox, except where Ask and Deny rules apply.",
 	);
 });
 
@@ -280,7 +280,7 @@ test("turning on agent access under Full access names the access that was confir
 	await render("me");
 	await click(agentAccess());
 	expect(description()).toBe(
-		"Teammates can run commands as you on this machine, with Neuve's macOS permissions such as Screen Recording. Full access is on. Commands and file changes run without asking, with your files, credentials and network, except where Ask and Deny rules apply.",
+		"Teammates can run commands as you on this machine, with Neuve’s macOS permissions such as Screen Recording. Full access is on. Commands and file changes run without asking, with your files, credentials and network, except where Ask and Deny rules apply.",
 	);
 	await click(named("Turn on")!);
 	expect(sent).toEqual([{
@@ -332,7 +332,7 @@ test("in a sandbox, the agent access confirmation says commands stay inside it",
 	await render("me");
 	await click(agentAccess());
 	const text = dialogs().at(-1)!.textContent;
-	expect(text).toContain("Teammates can run commands inside this channel's sandbox.");
+	expect(text).toContain("Teammates can run commands inside this channel’s sandbox.");
 	expect(text).not.toContain("as you on this machine");
 	expect(text).not.toContain("Screen Recording");
 });
@@ -350,6 +350,6 @@ test("in a sandbox under Full access, the agent access confirmation names no hos
 	await render("me");
 	await click(agentAccess());
 	expect(description()).toBe(
-		"Teammates can run commands inside this channel's sandbox. Full access is on. Commands and file changes run without asking, except where Ask and Deny rules apply.",
+		"Teammates can run commands inside this channel’s sandbox. Full access is on. Commands and file changes run without asking, except where Ask and Deny rules apply.",
 	);
 });

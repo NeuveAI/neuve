@@ -9,6 +9,7 @@ import {
 	DialogHeader,
 	DialogTitle,
 	Input,
+	Spinner,
 } from "@ace/ui";
 import { githubRepo, NOT_GITHUB, type Project } from "@ace/host/protocol";
 import { useLocalAtom } from "@ace/ui/local-atom";
@@ -70,14 +71,14 @@ export function SetupProject({ project, opened, starting, onSetup, onClose }: {
 				if (!value && !busy) onClose();
 			}}
 		>
-			<DialogContent>
+			<DialogContent className="sm:max-w-130">
 				<DialogHeader>
 					<DialogTitle>
 						{project ? `Set up ${project.label} on ${here}` : "Clone from URL"}
 					</DialogTitle>
 					<DialogDescription>
 						{project
-							? `${project.label} isn't on ${here} yet. Clone ${project.repo} from GitHub to get a copy here${
+							? `${project.label} isn’t on ${here} yet. Clone ${project.repo} from GitHub to get a copy here${
 								starting ? ", then start the channel." : "."
 							}`
 							: `Clone a GitHub repository to ${here} and add it as a project.`}
@@ -89,14 +90,15 @@ export function SetupProject({ project, opened, starting, onSetup, onClose }: {
 						event.preventDefault();
 						void setup();
 					}}
-					className="flex min-w-0 flex-col gap-3"
+					className="flex min-w-0 flex-col gap-2.5"
 				>
 					{!project && (
 						<div>
-							<label htmlFor={`${id}-url`} className="mb-1.5 block text-xs font-medium">
+							<label htmlFor={`${id}-url`} className="mb-1.5 block text-xs/4 font-medium">
 								Repository URL
 							</label>
 							<Input
+								tall
 								id={`${id}-url`}
 								autoFocus
 								value={url}
@@ -109,22 +111,23 @@ export function SetupProject({ project, opened, starting, onSetup, onClose }: {
 								}}
 							/>
 							{url.trim() && !full && (
-								<p className="mt-1.5 text-xs text-muted-foreground">{NOT_GITHUB}</p>
+								<p className="mt-1.5 text-xs/4.5 text-muted-foreground">{NOT_GITHUB}</p>
 							)}
 							{existing && (
-								<p className="mt-1.5 text-xs text-muted-foreground wrap-anywhere">
+								<p className="mt-1.5 text-xs/4.5 text-muted-foreground wrap-anywhere">
 									{full} is already a project at{" "}
-									{existing.path}. Another copy won't add a second project.
+									{existing.path}. Another copy won’t add a second project.
 								</p>
 							)}
 						</div>
 					)}
 					<div>
-						<label htmlFor={`${id}-path`} className="mb-1.5 block text-xs font-medium">
+						<label htmlFor={`${id}-path`} className="mb-1.5 block text-xs/4 font-medium">
 							Folder
 						</label>
-						<div className="flex flex-wrap gap-2">
+						<div className="flex flex-wrap items-center gap-2">
 							<PathInput
+								tall
 								id={`${id}-path`}
 								className="min-w-48 flex-1"
 								title={path}
@@ -138,6 +141,7 @@ export function SetupProject({ project, opened, starting, onSetup, onClose }: {
 								}}
 							/>
 							<ChooseFolder
+								size="lg"
 								title="Choose another folder"
 								start={base}
 								disabled={busy}
@@ -153,7 +157,7 @@ export function SetupProject({ project, opened, starting, onSetup, onClose }: {
 						</div>
 					</div>
 					{error && (
-						<p role="alert" className="whitespace-pre-wrap text-xs text-destructive wrap-anywhere">
+						<p role="alert" className="mt-1 whitespace-pre-wrap text-xs/4.5 text-destructive wrap-anywhere">
 							{error}
 						</p>
 					)}
@@ -167,6 +171,7 @@ export function SetupProject({ project, opened, starting, onSetup, onClose }: {
 						disabled={busy || !ready}
 						className="min-w-0 shrink"
 					>
+						{busy && <Spinner />}
 						{busy ? "Setting up…" : ready ? <>Clone to <PathEnd>{path.trim()}</PathEnd></> : "Clone"}
 					</Button>
 				</DialogFooter>
