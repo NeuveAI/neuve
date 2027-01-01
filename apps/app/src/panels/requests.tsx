@@ -265,10 +265,19 @@ export function Requests({ channel, channels, user }: { channel: Listing; channe
 	}, [groups]);
 	// A filter goes with the last request it lists.
 	const listed = options.some(({ value }) => value === filter) ? filter : "all";
+	const narrows = options.some(({ count }) => count < options[0]!.count);
 	// The newest request is at the end, as in the chat, so the list opens there and stays there as more arrive, unless
 	// a person opened a row or a card's Details and hasn't scrolled past it.
 	const view = useRef<HTMLDivElement>(null);
 	const atEnd = useRef(true);
+	const filters = useRef<HTMLDivElement>(null);
+	// The filters push the list down as they come and let it up as they go, so it scrolls as far, which leaves what is read in place.
+	useLayoutEffect(() => {
+		const list = view.current, height = filters.current?.offsetHeight;
+		if (!list || !height) return;
+		list.scrollTop += height;
+		return () => void (list.scrollTop -= height);
+	}, [narrows]);
 	useLayoutEffect(() => {
 		const list = view.current;
 		if (!list || !atEnd.current) return;
@@ -309,7 +318,8 @@ export function Requests({ channel, channels, user }: { channel: Listing; channe
 	}
 	return (
 		<section ref={tab} aria-label="Permission requests" className="@container/requests flex h-full min-h-0 flex-col bg-background">
-			{options.length > 2 && <div
+			{narrows && <div
+				ref={filters}
 				className="shrink-0 overflow-x-auto scroll-px-4 px-4 pt-3 pb-2 whitespace-nowrap [scrollbar-width:none]"
 				// WebKit leaves a filter that takes the keyboard where it is when only part of it is out of view.
 				onFocus={({ target }) => target.scrollIntoView({ block: "nearest", inline: "nearest" })}

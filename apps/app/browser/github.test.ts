@@ -163,20 +163,21 @@ describeAce("Ace on GitHub", (use, ace) => {
 		await page.key("Escape");
 		await page.gone("menuitem", "Close PR");
 		await page.rest();
-		/** Each total that a button covers, or that is more than one line of text high. */
-		const broken = () => page.tab.evaluate<string[]>(`(() => {
+		/** How many totals there are, and each that a button covers or that is more than one line of text high. */
+		const totals = () => page.tab.evaluate<{ count: number; broken: string[] }>(`(() => {
 			const header = document.querySelector("section > header > div"), buttons = [...header.querySelectorAll("button, a")].map((each) => each.getBoundingClientRect());
-			return [...header.querySelectorAll(".tabular-nums")].filter((each) => /^(Uncommitted|Untracked|Committed)/.test(each.textContent)).filter((each) => {
+			const totals = [...header.querySelectorAll(".tabular-nums")].filter((each) => /^(Uncommitted|Untracked|Committed)/.test(each.textContent));
+			return { count: totals.length, broken: totals.filter((each) => {
 				const { right, top, bottom } = each.getBoundingClientRect();
 				return bottom - top > parseFloat(getComputedStyle(each).lineHeight) + 1 || buttons.some((button) => button.left < right && button.top < bottom && button.bottom > top);
-			}).map((each) => each.textContent);
+			}).map((each) => each.textContent) };
 		})()`);
-		expect(await broken()).toEqual([]);
+		expect(await totals()).toEqual({ count: 3, broken: [] });
 		await page.touch();
 		for (const size of ["1rem", "20px"]) {
 			await page.tab.evaluate(`document.documentElement.style.setProperty("--font-size", "${size}")`);
 			await page.rest();
-			expect({ size, broken: await broken() }).toEqual({ size, broken: [] });
+			expect({ size, ...await totals() }).toEqual({ size, count: 3, broken: [] });
 		}
 		await forget(page);
 	}));

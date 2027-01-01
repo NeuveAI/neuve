@@ -173,9 +173,10 @@ export function Terminal({ channel, chat, active, terminal, onTerminal }: Props)
 		shell.current = term;
 		fit.current = addon;
 		replaying.current = 0;
-		// xterm measures its cells once per font, so it gets the page's only when that can be measured.
+		// xterm measures its cells once per font, so it gets the page's only when that can be measured. Where that
+		// font can't load, the next in the list is there to measure.
 		const { fontFamily } = getComputedStyle(node);
-		void document.fonts.load(`13px ${fontFamily}`).then(() => {
+		void document.fonts.load(`13px ${fontFamily}`).catch(() => {}).then(() => {
 			if (shell.current !== term) return;
 			term.options.fontFamily = fontFamily;
 			addon.fit();

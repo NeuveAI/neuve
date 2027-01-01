@@ -329,7 +329,10 @@ describeAce("Permission requests", (use, ace) => {
 		try {
 			await arrives(`after-${what}`);
 			expect(await top(2)).toBe(before);
+			// With the keyboard elsewhere, as when another window answers, nothing but the filters' going moves the list.
+			if (what === "row") await page.focus("tab", "Permission requests");
 			await deny();
+			if (what === "row") expect(await top(2)).toBe(before);
 			// The answer takes the open Details away without a press on them, and the open row is scrolled past. Either way
 			// nothing open is in view any more, so the list follows its end again.
 			if (what === "row") {

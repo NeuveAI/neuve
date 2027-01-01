@@ -265,7 +265,7 @@ test("an answer goes to its request's own chat, once, whatever the filter shows 
 	const reply = Promise.withResolvers<void>();
 	answer = ({ op }) => op === "info" ? { chats: [{ id: 1 }, { id: 2 }] } : op === "approval-answer" ? reply.promise : undefined;
 	await show();
-	await says(list(1, [request("same", open, 1), request("b", allowed, 3), request("d", denied, 4)]));
+	await says(list(1, [request("same", open, 1), request("d", denied, 3)]));
 	await says(list(2, [request("same", open, 2)]));
 	await says(live);
 	await choose("Allow", 1);
@@ -345,6 +345,22 @@ test("each filter lists what it counts", async () => {
 		await press(name);
 		expect([button(name).textContent, rows()]).toEqual([`${name} ${count}`, count]);
 	}
+});
+
+// Why: a request still open is in no filter but All, so one filter beside All can already narrow the list. One that
+// lists all there is can't.
+test("the filters are there while one of them lists fewer requests than All", async () => {
+	const filters = () => [...document.querySelectorAll("[role=radio]")].map((each) => each.textContent);
+	await show();
+	await says(list(1, [request("a", open), request("b", open)]));
+	await says(live);
+	expect(filters()).toEqual([]);
+	await says(list(1, [request("a", open), request("b", open), request("d", denied)]));
+	expect(filters()).toEqual(["All 3", "Denied 1"]);
+	await press("Denied");
+	expect([...document.querySelectorAll("ul ul > li")].map((each) => each.textContent)).toEqual([expect.stringContaining("run d")]);
+	await says(list(1, [request("a", denied), request("b", denied), request("d", denied)]));
+	expect(filters()).toEqual([]);
 });
 
 // Why: a request that waits is read before it is answered, so it opens by itself. Once answered it closes like any
