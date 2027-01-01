@@ -683,7 +683,7 @@ export const Conversation = memo(function Conversation(
 				 * first thing for its focus ring. None of it depends on where the keyboard is: a press moves it, and must move
 				 * nothing else. The files waiting to be sent scroll in a row of their own, which gives up no height.
 				 */}
-				<div className="-mt-1 grid min-h-0 scroll-pb-29 grid-cols-1 grid-rows-[minmax(var(--least,0px),max-content)_max-content_auto_1fr_auto] overflow-y-auto px-3 pt-1 pb-3 has-[[data-slot=request-card]]:[--least:--spacing(30)] not-has-[[data-slot=request-card]]:has-[[data-slot=checks]]:[--least:--spacing(11.5)]">
+				<div className="-mt-1 grid min-h-0 [anchor-name:--message-box] scroll-pt-1 scroll-pb-29 grid-cols-1 grid-rows-[minmax(var(--least,0px),max-content)_max-content_auto_1fr_auto] overflow-y-auto px-3 pt-1 pb-3 has-[[data-slot=request-card]]:[--least:--spacing(30)] not-has-[[data-slot=request-card]]:has-[[data-slot=checks]]:[--least:--spacing(11.5)]">
 					{/* Scrolls only once the message's text is down to its smallest. */}
 					<div className="overflow-y-auto">
 						{transcript.live && (notice || changing || transcript.restarting || retrying) && (

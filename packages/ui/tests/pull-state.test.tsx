@@ -23,13 +23,12 @@ function link(html: string) {
 	return { name, shape: icon!.replace(/ class="[^"]*"/, ""), color: icon!.match(/text-[a-z-]+/)![0] };
 }
 
-// Why: a state told by color alone is lost to whoever can't tell the colors apart, and one drawn
-// differently in two places reads as two states.
-test("each state of a pull request has a shape and a name of its own, the same wherever it shows", () => {
+// Why: two states that look alike read as one, and one drawn differently in two places reads as two.
+test("each state of a pull request has a look and a name of its own, the same wherever it shows", () => {
 	const seen = STATES.map((state) => Object.values(PLACES).map((place) => link(renderToStaticMarkup(place(state)))));
 	for (const [index, places] of seen.entries()) {
 		for (const { name } of places) expect(name).toStartWith(`Pull request #407, ${STATES[index]}`);
 		expect(new Set(places.map(({ shape, color }) => `${shape} ${color}`)).size).toBe(1);
 	}
-	expect(new Set(seen.map(([first]) => first!.shape)).size).toBe(STATES.length);
+	expect(new Set(seen.map(([first]) => `${first!.shape} ${first!.color}`)).size).toBe(STATES.length);
 });

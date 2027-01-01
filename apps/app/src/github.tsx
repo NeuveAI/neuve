@@ -33,15 +33,15 @@ import {
 	IconListTree,
 	IconRotate,
 	IconSearch,
-	IconSidebar,
 	IconX,
 } from "@ace/ui/icons";
 import { useLocalAtom } from "@ace/ui/local-atom";
-import { age, recordTime } from "@ace/ui/time";
+import { recordTime } from "@ace/ui/time";
 
 import { AGENT_ALIAS } from "./agent-mention";
 import { type Query, useGithub } from "./github-cache";
 import { host } from "./host";
+import { ListToggle } from "./layout/bar";
 import { githubReturnList, githubReturnQuery, type GithubReturnTarget } from "./github-return";
 import type { AppProject } from "./projects";
 import { openReviewWhenShown, reviewChannel } from "./review-destination";
@@ -91,16 +91,15 @@ export function GithubSidebar(
 			onAddRepo={connected ? onOpen : undefined}
 			onCloneRepo={connected ? onClone : undefined}
 		>
-			<h2 className="px-3 pt-2 pb-1.5 text-xs font-semibold text-muted-foreground">{NAMES[kind]}</h2>
-			<nav className="flex flex-col gap-0.5 px-1.5" aria-label={`${NAMES[kind]} state`}>
+			<h2 className="px-2.5 pt-1.5 pb-1 text-xs font-semibold text-muted-foreground">{NAMES[kind]}</h2>
+			<nav className="flex flex-col gap-0.5 px-0.5" aria-label={`${NAMES[kind]} state`}>
 				{(["open", "closed", "all"] as const).map((state) => {
 					const Icon = state === "all" ? IconListTree : (kind === "prs" ? PULL_ICONS : ISSUE_ICONS)[state][0];
 					return (
 						<Button
 							key={state}
 							variant="ghost"
-							size="sm"
-							className="h-7 justify-start gap-2 rounded-lg border border-transparent px-2 text-muted-foreground aria-pressed:selected-surface aria-pressed:bg-background"
+							className="h-7.5 justify-start gap-2.5 text-sm font-[450] not-aria-pressed:hover:bg-sidebar-hover aria-pressed:selected-surface aria-pressed:bg-background"
 							aria-pressed={filter.state === state}
 							onClick={() => {
 								setFilter({ ...filter, state, limit: 50 });
@@ -108,7 +107,7 @@ export function GithubSidebar(
 								if (phone) left.setOpen(false);
 							}}
 						>
-							<Icon className="size-4" aria-hidden />
+							<Icon className="size-4 text-muted-foreground group-aria-pressed/button:text-foreground" aria-hidden />
 							{state[0]!.toUpperCase() + state.slice(1)}
 						</Button>
 					);
@@ -132,12 +131,12 @@ function Notice({ error, loading, empty, onRetry }: {
 }) {
 	return (
 		<div
-			className="flex flex-col items-center justify-center gap-3 px-5 py-16 text-center text-sm"
+			className="flex min-h-60 flex-col items-center justify-center gap-3 px-5 py-4 text-center text-ui text-muted-foreground"
 			role={error ? "alert" : "status"}
 		>
 			{loading && !error && <Spinner className="size-5" />}
 			<p>{error || (loading ? "Loading from GitHub…" : empty)}</p>
-			{error && <Button variant="outline" size="sm" onClick={onRetry}>Try again</Button>}
+			{error && <Button variant="outline" size="sm" className="text-foreground" onClick={onRetry}>Try again</Button>}
 		</div>
 	);
 }
@@ -147,6 +146,7 @@ function Refresh({ loading, onClick }: { loading: boolean; onClick: () => void }
 		<Button
 			variant="ghost"
 			size="icon-sm"
+			className="size-6.5 text-muted-foreground"
 			aria-label="Refresh from GitHub"
 			disabled={loading}
 			focusableWhenDisabled
@@ -162,10 +162,10 @@ function Labels({ labels }: Pick<GithubItem, "labels">) {
 	return labels.map((label) => (
 		<span
 			key={label.name}
-			className="inline-flex max-w-[min(12rem,100%)] items-center gap-1.5 rounded-full border border-border px-2 py-0.5 text-xs"
+			className="inline-flex h-5 max-w-[min(12rem,100%)] items-center gap-1.25 rounded-full border border-border bg-card px-2 text-xs"
 		>
 			<span
-				className="size-1.5 shrink-0 rounded-full"
+				className="size-2 shrink-0 rounded-full"
 				style={{ backgroundColor: `#${label.color}` }}
 			/>
 			<span className="truncate">{label.name}</span>
@@ -290,6 +290,7 @@ function ReviewActions({ item, reviews, described, disabled, onReview, onPast }:
 				<Button
 					variant="ghost"
 					size="sm"
+					className="h-6.5"
 					aria-label="Review with Neuve"
 					aria-describedby={described}
 					disabled={disabled}
@@ -307,13 +308,14 @@ function ReviewActions({ item, reviews, described, disabled, onReview, onPast }:
 							<Button
 								variant="ghost"
 								size="icon-sm"
+								className="size-6.5"
 								aria-label="Neuve review history"
 								title="Neuve review history"
 								aria-describedby={described}
 							/>
 						}
 					>
-						<IconListTree className="size-3" aria-hidden />
+						<IconListTree aria-hidden />
 					</DropdownMenuTrigger>
 					<DropdownMenuContent align="end" className="inline-auto min-inline-60">
 						{error
@@ -351,35 +353,35 @@ function Item({ item, channel, busy, onChannel, onOpen, onPast, project, id }: {
 	const described = `${id}-${item.number}`;
 	const opens = channel ? `Continue in #${channel.name}` : "Open in a channel";
 	return (
-		<li className="group/row flex flex-wrap items-start gap-x-3 gap-y-1 px-2 py-3 hover:bg-muted/40 has-focus-visible:bg-muted/40">
-			<span className="pt-0.5">
+		<li className="group/row relative flex flex-wrap items-start gap-x-3 gap-y-1 px-2 py-3">
+			<span className="pt-0.75">
 				<StateIcon item={item} />
 			</span>
-			<span className="flex min-w-0 flex-1 flex-col gap-1.5 wrap-anywhere">
+			<span className="flex min-w-0 flex-1 flex-col gap-0.5 wrap-anywhere">
 				<a
 					id={described}
 					href={item.url}
 					target="_blank"
 					rel="noopener noreferrer"
-					className="self-start rounded-sm text-sm font-medium text-pretty hover:underline touch:-mt-3 touch:-mb-1.5 touch:min-w-touch touch:py-3"
+					className="self-start rounded-sm text-sm/5.5 font-medium text-pretty hover:underline touch:-mt-3 touch:-mb-0.5 touch:min-w-touch touch:py-3"
 				>
 					{item.title}
 				</a>
-				<span className="text-xs">
+				<span className="text-xs text-muted-foreground">
 					#{item.number} <span className="capitalize">{item.state}</span> by {item.author}
 					{DOT}
-					<span title={recordTime(Date.parse(item.updated))}>Updated {age(item.updated)}</span>
+					<span title={recordTime(Date.parse(item.updated))}>Updated {new Date(item.updated).toLocaleDateString(undefined, { dateStyle: "medium" })}</span>
 					{channel && <>{DOT}in #{channel.name}</>}
 					<ReviewMeta receipts={reviews.receipts} />
 				</span>
 				{item.labels.length > 0 && (
-					<span className="flex flex-wrap gap-1">
+					<span className="mt-1 flex flex-wrap gap-1.5">
 						<Labels labels={item.labels} />
 					</span>
 				)}
 			</span>
-			{/* A line of their own, always shown, where the list is narrow or nothing hovers. Beside the text, opacity keeps them in the tab order. */}
-			<span className="flex basis-full flex-wrap items-center gap-0.5 pl-5 transition-opacity duration-150 motion-reduce:transition-none notouch:@3xl:basis-auto notouch:@3xl:pl-0 notouch:@3xl:not-group-hover/row:not-group-focus-within/row:not-has-aria-expanded:opacity-0">
+			{/* A line of their own, always shown, where the list is narrow or nothing hovers. Over the row's end, opacity keeps them in the tab order. */}
+			<span className="flex basis-full flex-wrap items-center gap-0.5 pl-5 transition-opacity duration-150 motion-reduce:transition-none notouch:@3xl:absolute notouch:@3xl:inset-y-0 notouch:@3xl:right-0 notouch:@3xl:mb-px notouch:@3xl:bg-background notouch:@3xl:px-2 notouch:@3xl:pl-3 notouch:@3xl:not-group-hover/row:not-group-focus-within/row:not-has-aria-expanded:opacity-0">
 				<ReviewActions
 					item={ref}
 					reviews={reviews}
@@ -392,6 +394,7 @@ function Item({ item, channel, busy, onChannel, onOpen, onPast, project, id }: {
 					<Button
 						variant="ghost"
 						size="sm"
+						className="h-6.5"
 						aria-label={opens}
 						title={opens}
 						aria-describedby={described}
@@ -409,14 +412,13 @@ function Item({ item, channel, busy, onChannel, onOpen, onPast, project, id }: {
 					target="_blank"
 					rel="noopener noreferrer"
 					title="Open on GitHub"
-					className={buttonVariants({ variant: "ghost", size: "sm" })}
+					className={`${buttonVariants({ variant: "ghost", size: "icon-sm" })} size-6.5!`}
 					aria-label="Open on GitHub"
 					// WebKit skips links on Tab unless macOS keyboard navigation is on.
 					tabIndex={0}
 					aria-describedby={described}
 				>
-					<IconExternal className="size-3" aria-hidden />
-					<span className="hidden @lg:inline">Open on GitHub</span>
+					<IconExternal aria-hidden />
 				</a>
 			</span>
 		</li>
@@ -459,10 +461,10 @@ function Items({ items, on, busy, onChannel, onOpen, onPast, project }: Rows & {
 /** A return link that can't be followed says why above the list, with the way back to the whole list. */
 function ReturnNotice({ kind, error, onClear }: { kind: GithubKind; error: string; onClear?: () => void }) {
 	return (
-		<Alert variant="destructive" className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-			<AlertDescription className="min-w-0">{error}</AlertDescription>
+		<Alert variant="destructive" className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-destructive/20 bg-(--nv-del-bg) py-1 pr-1 pl-3">
+			<AlertDescription className="min-w-0 text-[light-dark(#6f1d15,var(--destructive))]!">{error}</AlertDescription>
 			{onClear && (
-				<Button variant="outline" size="sm" className="shrink-0 border text-foreground" onClick={onClear}>
+				<Button variant="outline" size="sm" className="shrink-0 text-foreground" onClick={onClear}>
 					Show all {NAMES[kind].toLowerCase()}
 				</Button>
 			)}
@@ -473,7 +475,7 @@ function ReturnNotice({ kind, error, onClear }: { kind: GithubKind; error: strin
 /** The return link's item as a filter beside the search, cleared back to the whole list. */
 function ReturnChip({ kind, number, onClear }: { kind: GithubKind; number: number; onClear?: () => void }) {
 	return (
-		<span className="inline-flex min-h-7 shrink-0 items-center gap-1 rounded-full border bg-muted/40 pr-0.5 pl-2.5 text-xs">
+		<span className="inline-flex min-h-8.5 shrink-0 items-center gap-0.5 rounded-md bg-(--nv-raised-2) pr-1.25 pl-3 text-ui">
 			<span className="tabular-nums">Showing #{number}</span>
 			{onClear && (
 				<Button
@@ -481,7 +483,6 @@ function ReturnChip({ kind, number, onClear }: { kind: GithubKind; number: numbe
 					variant="ghost"
 					size="icon-sm"
 					aria-label={`Clear the filter and show all ${NAMES[kind].toLowerCase()}`}
-					className="rounded-full"
 					onClick={onClear}
 				>
 					<IconX className="size-3" aria-hidden />
@@ -586,7 +587,6 @@ export function Github(
 	const [filter, setFilter] = useGithubFilter(kind, project);
 	const [search, setSearch] = useLocalAtom(() => filter.search);
 	const [busy, setBusy] = useLocalAtom(() => false);
-	const left = useLayoutLeft();
 	const heading = useRef<HTMLHeadingElement>(null);
 	const repo = useGithub<string | null>({
 		op: "project-repo",
@@ -649,29 +649,18 @@ export function Github(
 	}
 	return (
 		<section className="flex h-full min-h-0 flex-col bg-background">
-			<header className="flex h-bar shrink-0 items-center gap-3 border-b pr-2 electrobun-webkit-app-region-drag">
-				<div className="flex h-full w-bar shrink-0 items-center justify-center border-r electrobun-webkit-app-region-no-drag">
-					<Button
-						variant="ghost"
-						size="icon-sm"
-						aria-label={`Toggle ${NAMES[kind].toLowerCase()} sidebar`}
-						aria-controls="sidebar"
-						aria-expanded={left.open}
-						onClick={() => left.setOpen((value) => !value)}
-					>
-						<IconSidebar className="size-4" aria-hidden />
-					</Button>
-				</div>
-				<h1 ref={heading} tabIndex={-1} className="shrink-0 rounded-sm text-base font-semibold">{NAMES[kind]}</h1>
-				<span className="min-w-0 truncate font-mono text-xs">{repo.value}</span>
-				<div className="-ml-2 flex shrink-0 electrobun-webkit-app-region-no-drag">
+			<header className="flex min-h-14 shrink-0 flex-wrap items-center gap-2 border-b py-2.5 pr-4 pl-10 sm:pr-6 electrobun-webkit-app-region-drag">
+				<ListToggle label={NAMES[kind].toLowerCase()} className="mr-px -ml-8.75 size-6.5" />
+				<h1 ref={heading} tabIndex={-1} className="shrink-0 rounded-sm text-lg font-semibold">{NAMES[kind]}</h1>
+				<span className="ml-1 min-w-0 truncate font-mono text-ui text-muted-foreground">{repo.value}</span>
+				<div className="flex shrink-0 electrobun-webkit-app-region-no-drag">
 					<Refresh loading={loading} onClick={refresh} />
 				</div>
 			</header>
-			<div className="min-h-0 flex-1 overflow-y-auto px-4" aria-busy={loading}>
+			<div className="min-h-0 flex-1 overflow-y-auto px-8 pt-4 pb-8" aria-busy={loading}>
 				<div className="@container mx-auto max-w-240">
 					<form
-						className="flex flex-wrap gap-2 py-3"
+						className="flex flex-wrap gap-2 pb-3"
 						onSubmit={(event) => {
 							event.preventDefault();
 							setFilter({ ...filter, search: search.trim(), limit: 50 });
@@ -681,12 +670,13 @@ export function Github(
 						{target?.status === "item" && <ReturnChip kind={kind} number={target.number} onClear={clear} />}
 						<div className="flex flex-1 basis-56 gap-2">
 							<Input
+								className="h-9 px-2.5 text-sm/5.5"
 								value={search}
 								onChange={(event) => setSearch(event.target.value)}
 								placeholder={`Search ${NAMES[kind].toLowerCase()}…`}
 								aria-label={`Search ${NAMES[kind].toLowerCase()}`}
 							/>
-							<Button type="submit" variant="outline" size="icon" className="border border-input bg-card shadow-none" aria-label="Search GitHub">
+							<Button type="submit" variant="outline" size="icon" className="size-8.5 self-center border border-input bg-card shadow-none" aria-label="Search GitHub">
 								<IconSearch aria-hidden />
 							</Button>
 						</div>

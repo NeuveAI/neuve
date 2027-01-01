@@ -18,7 +18,7 @@ export function Presence({ members, className }: { members: SidebarRow["online"]
 			<TooltipTrigger render={<span role="img" aria-label={`Here: ${names(members)}`} className={cn("shrink-0 rounded-full", className)} />}>
 				<Facepile
 					avatars={members.map(({ id, name, avatar, away }) => ({
-						src: avatar || `https://github.com/${id}.png?size=40`,
+						src: avatar ?? `https://github.com/${id}.png?size=40`,
 						alt: name,
 						away,
 					}))}

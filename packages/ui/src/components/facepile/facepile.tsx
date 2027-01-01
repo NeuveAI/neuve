@@ -1,9 +1,10 @@
 import { type ComponentPropsWithRef, type ReactNode, useId } from "react";
 
+import { face, initials } from "../../lib/format";
 import { cn } from "../../lib/utils";
 
 type Avatar = {
-	/** Image URL; the label's initial stands in without one. */
+	/** Image URL; the label's initials stand in without one. */
 	src?: string;
 	/** Accessible label (usually the user's name or handle). */
 	alt?: string;
@@ -56,6 +57,42 @@ function Facepile({
 			{visible.map((avatar, i) => {
 				let cut = i < (overflow ? visible.length : visible.length - 1);
 				let mask = `facepile-${id}-${i}`;
+				let ground = avatar.src ? "var(--muted)" : avatar.away ? "var(--nv-expand)" : face(avatar.alt ?? "");
+				let picture = (
+					<>
+						{cut && <circle cx={center} cy={center} r={radius} style={{ fill: ground }} />}
+						{avatar.src
+							? (
+								<image
+									aria-label={avatar.alt}
+									x="0"
+									y="0"
+									width="100%"
+									height="100%"
+									preserveAspectRatio="xMidYMid slice"
+									href={avatar.src}
+								/>
+							)
+							: (
+								<text
+									role="img"
+									aria-label={avatar.alt}
+									x="50%"
+									y="50%"
+									textAnchor="middle"
+									dominantBaseline="central"
+									fontSize={Math.round(size * 0.43)}
+									fontWeight={600}
+									style={{ fill: avatar.away ? "var(--muted-foreground)" : "var(--foreground)" }}
+								>
+									{initials(avatar.alt ?? "")}
+								</text>
+							)}
+						{avatar.away && (
+							<circle cx={center} cy={center} r={inner - 0.5} fill="none" strokeWidth={1} className="stroke-(--input)" />
+						)}
+					</>
+				);
 				return (
 					<svg
 						key={avatar.alt || avatar.src}
@@ -63,56 +100,24 @@ function Facepile({
 						width={size}
 						height={size}
 						className={cn("block shrink-0 contain-strict", avatar.away && "grayscale")}
-						style={{ marginInlineStart: i === 0 ? 0 : offset }}
+						style={{ marginInlineStart: i === 0 ? 0 : offset, ...(!cut && { background: ground, clipPath: `circle(${inner}px)` }) }}
 					>
-						<mask id={mask}>
-							<circle cx={center} cy={center} r={inner} fill="white" />
-							{cut && (
-								<circle
-									cx={size - (size + gap) * overlap + center}
-									cy={center}
-									r={radius + gap * 0.5}
-									fill="black"
-								/>
-							)}
-						</mask>
-						<g mask={`url(#${mask})`}>
-							<circle
-								cx={center}
-								cy={center}
-								r={radius}
-								style={{ fill: "var(--muted)" }}
-							/>
-							{avatar.src
-								? (
-									<image
-										aria-label={avatar.alt}
-										x="0"
-										y="0"
-										width="100%"
-										height="100%"
-										preserveAspectRatio="xMidYMid slice"
-										href={avatar.src}
-									/>
-								)
-								: (
-									<text
-										role="img"
-										aria-label={avatar.alt}
-										x="50%"
-										y="50%"
-										textAnchor="middle"
-										dominantBaseline="central"
-										fontSize={Math.round(size * 0.5)}
-										style={{ fill: "var(--muted-foreground)" }}
-									>
-										{avatar.alt?.trim().charAt(0).toUpperCase()}
-									</text>
-								)}
-							{avatar.away && (
-								<circle cx={center} cy={center} r={inner - 0.75} fill="none" strokeWidth={1.5} className="stroke-(--nv-muted)" />
-							)}
-						</g>
+						{cut
+							? (
+								<>
+									<mask id={mask}>
+										<circle cx={center} cy={center} r={inner} fill="white" />
+										<circle
+											cx={size - (size + gap) * overlap + center}
+											cy={center}
+											r={radius + gap * 0.5}
+											fill="black"
+										/>
+									</mask>
+									<g mask={`url(#${mask})`}>{picture}</g>
+								</>
+							)
+							: picture}
 					</svg>
 				);
 			})}

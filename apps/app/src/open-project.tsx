@@ -15,25 +15,21 @@ export function EmptyProjects({ onOpen, onClone, disabled }: {
 }) {
 	const keys = desktop && actionFor("project-open")?.shortcut;
 	return (
-		<div className="mx-auto flex min-h-full w-full max-w-[42rem] flex-col justify-center px-5 py-10">
-			<div className="flex flex-col items-center gap-5 text-center">
-				<div className="grid size-10 place-items-center rounded-md border border-border/70 bg-muted/40 text-muted-foreground">
-					<IconFolderSearch className="size-5" aria-hidden />
-				</div>
-				<div className="flex flex-col gap-2">
-					<h1 className="text-xl font-medium tracking-normal">Open a project</h1>
-					<p className="text-sm leading-6 text-muted-foreground">
-						Choose a folder or clone a GitHub repository to get started.
-					</p>
-				</div>
-				<div className="flex flex-wrap justify-center gap-2">
-					<Button onClick={onOpen} disabled={disabled}>
-						<IconFolderSearch aria-hidden data-icon="inline-start" />
+		<div className="mx-auto flex w-full max-w-[42rem] grow flex-col justify-center px-5 py-10">
+			<div className="flex flex-col items-center gap-2 text-center">
+				<IconFolderSearch className="size-6 text-muted-foreground" aria-hidden />
+				<h1 className="text-xl font-semibold">Open a project</h1>
+				<p className="text-ui text-muted-foreground">
+					Choose a folder or clone a GitHub repository to get started.
+				</p>
+				<div className="flex flex-wrap justify-center gap-2 *:gap-2 *:px-3 *:text-ui">
+					<Button size="lg" onClick={onOpen} disabled={disabled}>
+						<IconFolderSearch aria-hidden className="size-3.5" />
 						Open folder…
 						{keys && <kbd className="ml-2 text-xs">{formatShortcut(keys)}</kbd>}
 					</Button>
-					<Button variant="outline" onClick={onClone} disabled={disabled}>
-						<IconArrowDownToLine aria-hidden data-icon="inline-start" />
+					<Button size="lg" variant="outline" onClick={onClone} disabled={disabled}>
+						<IconArrowDownToLine aria-hidden className="size-3.5" />
 						Clone from URL…
 					</Button>
 				</div>

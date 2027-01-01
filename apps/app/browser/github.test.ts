@@ -331,10 +331,7 @@ describeAce("Ace on GitHub", (use, ace) => {
 			await page.text("Plan the retries");
 			await front("planned");
 			// Left on another tab, the channel comes back to that one, except to go on with the plan.
-			if (width === 320) {
-				await page.press("button", "Tabs");
-				await page.press("menuitem", "Diff");
-			} else await page.press("tab", "Diff");
+			await page.press("tab", "Diff");
 			await front("Diff");
 			await page.press("link", "Dashboard");
 			await page.press("link", "Channels");

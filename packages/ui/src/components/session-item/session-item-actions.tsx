@@ -88,7 +88,7 @@ function MoveSection(
 					<ContextMenuItem disabled>
 						<span className="flex min-w-0 flex-1 flex-col">
 							<span className="truncate">Move to… no available destinations</span>
-							<span className="text-muted-foreground">
+							<span className="w-0 min-w-full text-muted-foreground">
 								Cloud compute and a GitHub repository let a channel move
 							</span>
 						</span>
@@ -274,13 +274,13 @@ export function RowMenu(
 						aria-label={`Options for ${data.name}`}
 						aria-haspopup="menu"
 						aria-expanded={open}
-						className="absolute top-0.5 right-1 z-2 hidden opacity-0 notouch:inline-flex focus-visible:opacity-100 group-hover/menu:opacity-100 group-data-menu-open/menu:opacity-100"
+						className="absolute top-0.75 right-0.75 z-2 hidden rounded-[7px] text-muted-foreground opacity-0 hover:bg-sidebar-edge aria-expanded:bg-sidebar-edge dark:hover:bg-sidebar-edge notouch:inline-flex focus-visible:opacity-100 group-hover/menu:opacity-100 group-data-menu-open/menu:opacity-100"
 					>
 						<Dots className="size-3.5" aria-hidden />
 					</Button>
 				)}
 			</ContextMenuTrigger>
-			<ContextMenuContent>
+			<ContextMenuContent align="end" className="inline-fit min-inline-54 max-inline-72">
 				{!lobby && !archived && (
 					<>
 						<ContextMenuGroup>

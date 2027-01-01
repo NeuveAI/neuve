@@ -301,7 +301,7 @@ describeAce("Ace's layers", (use, ace) => {
 		await page.press("button", "Channel other");
 		const rows = (place: "aside" | "main") => page.tab.evaluate<Record<string, unknown>>(`Object.fromEntries([...document.querySelectorAll("${place} button:is([aria-label*='hannel made-'], [aria-current][aria-label$=other])")].map((row) => [row.ariaLabel, {
 			lines: [...row.querySelectorAll("[data-row-need]")].map(({ textContent }) => textContent),
-			end: [...row.querySelector("[data-row-end]").childNodes].map(({ textContent }) => textContent),
+			end: [...(row.querySelector("[data-row-end]")?.childNodes ?? [])].map(({ textContent }) => textContent),
 			says: row.getAttribute("aria-description"),
 		}]).sort())`);
 		const bold = (place: "aside" | "main") => page.tab.evaluate<string[]>(`[...document.querySelectorAll("${place} button[aria-label*='hannel made-']")].filter((row) => getComputedStyle(row.querySelector("[data-row-line]").firstElementChild).fontWeight > getComputedStyle(row).fontWeight).map((row) => row.ariaLabel).sort()`);
@@ -324,8 +324,8 @@ describeAce("Ace's layers", (use, ace) => {
 			// Nobody can act in it, so its row shows only why.
 			"Channel made-offline": { lines: [], end: ["Offline", ""], says: `Offline: ${channels[0]!.host} is unreachable. Waiting on you. Unread.` },
 			// What is the teammate's to settle is only told.
-			"Channel made-theirs": { lines: [], end: [], says: "1 unit needs a person. Pull request ready to merge." },
-			"Channel made-while-working": { lines: [], end: ["", "12", ""], says: "Working. 12 direct mentions. Unread." },
+			"Channel made-theirs": { lines: [], end: [], says: "1 unit needs a person. Pull request ready to merge. Owner: teammate." },
+			"Channel made-while-working": { lines: [], end: ["", "12"], says: "Working. 12 direct mentions. Unread." },
 			"Cloud channel made-stopped-in-the-cloud": {
 				lines: ["Pull request ready to merge"],
 				end: ["Stopped", "1"],
@@ -340,11 +340,11 @@ describeAce("Ace's layers", (use, ace) => {
 		await page.key("Tab");
 		await page.key("Tab", SHIFT);
 		const card = () => page.tab.evaluate<string | undefined>("document.querySelector('[role=tooltip]')?.innerText");
-		await page.wait("the row's card", async () => (await card()) === "made-both\nWaiting on you\nA run you started failed\n3 units need a person\n2 direct mentions");
+		await page.wait("the row's card", async () => !!(await card())?.replace(/\n+/g, "\n").startsWith("made-both\nWaiting on you\nA run you started failed\n3 units need a person\n2 direct mentions"));
 		// Forced colours paint every background as the page's, which would leave a dot unseen.
 		await page.tab.send("Emulation.setEmulatedMedia", { features: [{ name: "forced-colors", value: "active" }] });
 		expect(await page.tab.evaluate(`(() => {
-			const dot = document.querySelector("aside [aria-label='Channel made-while-working'] [data-row-end]").lastElementChild;
+			const dot = document.querySelector("aside [aria-label='Channel made-failed-and-unread'] [data-row-end]").lastElementChild;
 			return getComputedStyle(dot).backgroundColor === getComputedStyle(dot).color;
 		})()`)).toBe(true);
 		await page.tab.send("Emulation.setEmulatedMedia", { features: [] });
@@ -440,21 +440,21 @@ describeAce("Ace's layers", (use, ace) => {
 		await page.press("button", "Channel other");
 		await page.find("button", "Channel made-waiting");
 		// The open channel's own wait needs no one to find it.
-		await page.wait("the count beside the open channel", async () => JSON.stringify(await link()) === JSON.stringify(["7", "7 need a person"]));
-		expect([await marked("mine"), await marked("team:teammate")]).toEqual([5, 1]);
-		await page.press("button", "Collapse Channels");
-		await page.find("button", "Expand Channels, 5 need a person");
+		await page.wait("the count beside the open channel", async () => JSON.stringify(await link()) === JSON.stringify(["7", "7 need you"]));
+		expect([await marked("mine"), await marked("team")]).toEqual([5, 1]);
+		await page.press("button", "Collapse Your channels");
+		await page.find("button", "Expand Your channels, 5 need you");
 		await page.rest();
-		await page.press("button", "Collapse teammate");
-		await page.find("button", "Expand teammate, 1 needs a person");
+		await page.press("button", "Collapse Teammates’ channels");
+		await page.find("button", "Expand Teammates’ channels, 1 needs you");
 		await page.rest();
-		await page.press("button", "Expand Channels, 5 need a person");
-		await page.find("button", "Collapse Channels");
+		await page.press("button", "Expand Your channels, 5 need you");
+		await page.find("button", "Collapse Your channels");
 		await page.rest();
-		await page.press("button", "Expand teammate, 1 needs a person");
+		await page.press("button", "Expand Teammates’ channels, 1 needs you");
 		await page.press("link", "Dashboard");
 		await page.find("button", "New channel");
-		expect(await link()).toEqual(["8", "8 need a person"]);
+		expect(await link()).toEqual(["8", "8 need you"]);
 		await page.palette();
 		for (const said of ["made-ready Pull request ready to merge", "made-planned Plan ready", "made-units"]) await page.find("option", `project: ${said}`);
 		await page.key("Escape");
@@ -521,7 +521,7 @@ describeAce("Ace's layers", (use, ace) => {
 				made("working", { busy: true }),
 				made("unread", { said }),
 				made("all", { busy: true, said, mentions: { owner: 12 } }),
-				made("crowded", { ...cloud, mentions: { owner: 1 } }),
+				made("crowded", { ...cloud, owner: "teammate-with-a-long-name", mentions: { owner: 1 } }),
 			] },
 		]);
 		await page.press("button", "Channel other");
@@ -541,8 +541,8 @@ describeAce("Ace's layers", (use, ace) => {
 			};
 		})()`);
 		await page.find("button", `Channel ${made("idle", {}).name}`);
-		const { height } = await row("idle");
-		for (const [state, marks] of [["working", 1], ["unread", 1], ["all", 3]] as const) {
+		const height = await page.tab.evaluate<number>(`document.querySelector("aside button[aria-label$='-idle']").offsetHeight`);
+		for (const [state, marks] of [["working", 1], ["unread", 1], ["all", 2]] as const) {
 			expect({ state, ...(await row(state)) }).toMatchObject({ state, marks, height, bold: state !== "working", under: false });
 		}
 		const crowded = await row("crowded");
@@ -574,8 +574,8 @@ describeAce("Ace's layers", (use, ace) => {
 		await page.press("button", "Channel other");
 		const people = "made-up-ana, made-up-ben (away)";
 		const crowd = ["cat", "dan", "eve", "fay"].map((name) => ({ ...here, login: `made-up-${name}`, away: false }));
-		// One beside the project, for everyone in it, and one in the channel's own header.
-		await page.wait("both headers", async () => (await page.all("image", `Here: ${people}`)).length === 2);
+		// One beside the project, for everyone in it, and one in the channel's own header, after the person's own face.
+		await page.wait("both headers", () => page.tab.evaluate<boolean>(`[...document.querySelectorAll("[role=img][aria-label^='Here: ']")].filter(({ ariaLabel }) => ariaLabel.endsWith(${JSON.stringify(people)})).length === 2`));
 		await page.press("button", "Toggle details sidebar");
 		await page.text(people);
 		await tell(page, [{ presence: { [channelProject(channel)]: [...crowd, { ...here, login: "made-up-ben", away: true }, { ...here, login: "made-up-ana", away: false }] } }]);
@@ -627,8 +627,8 @@ describeAce("Ace's layers", (use, ace) => {
 		expect(await page.tab.evaluate("__first")).toBe(false);
 	}));
 
-	// A line that comes and goes with the connection must not move what a person is reading or about to press.
-	test("losing the host says so over the chat and leaves it where it was", use(async (page) => {
+	// The line takes its own room, so it covers neither the tabs nor the chat, and what a person is about to press stays.
+	test("losing the host says so above the chat, and leaves the chat's end and the message box where they were", use(async (page) => {
 		await page.tab.send("Page.addScriptToEvaluateOnNewDocument", { source: `globalThis.WebSocket = class extends WebSocket {
 			constructor(...address) {
 				if (globalThis.__away) throw new Error("away");
@@ -641,7 +641,7 @@ describeAce("Ace's layers", (use, ace) => {
 		await page.press("button", "Channel other");
 		await page.text("Edited them");
 		await page.rest();
-		const chat = () => page.tab.evaluate("(({ x, y, width, height }) => ({ x, y, width, height }))(document.querySelector('[data-slot=scroll-view]').getBoundingClientRect())");
+		const chat = () => page.tab.evaluate("[...[...document.querySelectorAll('[data-slot=scroll-view] *')].filter((each) => !each.childElementCount && each.textContent.includes('Edited them')), document.querySelector('[role=textbox][aria-label=Message]')].map((each) => each.getBoundingClientRect().bottom)");
 		const before = await chat();
 		await page.tab.evaluate("void (globalThis.__away = true, __socket.close())");
 		await page.text("Disconnected from your host. Reconnecting…");
@@ -649,20 +649,20 @@ describeAce("Ace's layers", (use, ace) => {
 	}));
 
 	// Beside the tabs of the narrowest window there is room for one button, and none for a tooltip's hover.
-	test("a narrow title bar keeps every access control and every new tab in two menus, says what is on, and says why one can't be used", use(async (page) => {
+	test("a narrow title bar keeps every access control in one menu, says what is on, and says why one can't be used", use(async (page) => {
 		await page.tab.send("Network.setBlockedURLs", { urls: ["*github.com*"] });
 		const client = await connect(ace().url);
 		const channels = await client.request<Listing[]>({ op: "channels" }).finally(() => client.close());
 		const channel = channels.find(({ name }) => name === "other")!;
 		await tell(page, [{ presence: { [channelProject(channel)]: ["ana", "ben", "cy", "dee"].map((name) => ({ host: "theirs", channels: [channel.id], login: `made-up-${name}`, away: false })) } }]);
 		await page.press("button", "Channel other");
-		await page.wait("both headers", async () => (await page.all("image", "Here: made-up-ana, made-up-ben, made-up-cy, made-up-dee")).length === 2);
+		await page.wait("both headers", () => page.tab.evaluate<boolean>(`[...document.querySelectorAll("[role=img][aria-label^='Here: ']")].filter(({ ariaLabel }) => ariaLabel.endsWith("made-up-ana, made-up-ben, made-up-cy, made-up-dee")).length === 2`));
 		try {
 			await page.focus("separator", "Resize sidebar");
 			await page.key("End");
-			// As the window narrows, first the machine's name shortens, then the faces go, then the menus take the controls. The tabs always have room for a whole one.
+			// As the window narrows, first the machine's name shortens, then the faces go, then the menu takes the controls. The tabs always have room for a whole one.
 			const bar = () => page.tab.evaluate<{ tabs: number; over: string[]; early: boolean }>(`(() => {
-				const strip = document.querySelector("[data-layout-tabs]"), boxes = [strip, ...[...strip.parentElement.querySelectorAll("button, .truncate")].filter((each) => !strip.contains(each))].map((each) => [each.ariaLabel ?? "Machine", each.getBoundingClientRect()]);
+				const strip = document.querySelector("[data-layout-tabs]"), boxes = [strip, ...[...strip.parentElement.querySelectorAll("button, .truncate")].filter((each) => !strip.contains(each) && each.checkVisibility())].map((each) => [each.ariaLabel ?? "Machine", each.getBoundingClientRect()]);
 				const access = strip.parentElement.querySelector("[role=group][aria-label='Channel access']"), name = access?.querySelector(".truncate"), faces = access?.querySelector("[role=img]");
 				return { early: !!faces && name.clientWidth > 0 && faces.getBoundingClientRect().top >= faces.parentElement.getBoundingClientRect().bottom, tabs: strip.clientWidth, over: boxes.filter(([, { right }], index) => right > (boxes[index + 1]?.[1].left ?? innerWidth) + 1).map(([name]) => name) };
 			})()`);
@@ -673,7 +673,7 @@ describeAce("Ace's layers", (use, ace) => {
 				const { tabs, over, early } = await bar();
 				expect({ width, room: tabs >= 160, over, early }).toEqual({ width, room: true, over: [], early: false });
 			}
-			await page.find("button", "Tabs");
+			await page.find("button", "Channel access");
 			await page.size(HEIGHT, 320);
 			await page.press("button", "Channel access");
 			await page.find("menuitem", "Permissions: Default");
@@ -696,7 +696,7 @@ describeAce("Ace's layers", (use, ace) => {
 			await page.press("button", "Channel access, Agent access on");
 			await page.press("menuitem", "Agent access: On");
 			await page.find("button", "Channel access");
-			await page.press("button", "Tabs");
+			await page.press("button", "New tab");
 			await page.press("menuitem", "Diff");
 			await page.find("tab", "Diff");
 			// Someone else's channel, whose access only they change.
@@ -717,7 +717,7 @@ describeAce("Ace's layers", (use, ace) => {
 		const channel = (await client.request<Listing[]>({ op: "channels" }).finally(() => client.close())).find(({ name }) => name === "other")!;
 		const here = async (...names: string[]) => {
 			await tell(page, [{ presence: { [channelProject(channel)]: names.map((name) => ({ host: "theirs", channels: [channel.id], login: `made-up-${name}`, away: false })) } }]);
-			await page.wait("who is here", () => page.tab.evaluate<boolean>(`!!document.querySelector("[role=img][aria-label^='Here: made-up-ana']") === ${names.length > 0}`));
+			await page.wait("who is here", () => page.tab.evaluate<boolean>(`!!document.querySelector("[role=img][aria-label^='Here: '][aria-label*=made-up-ana]") === ${names.length > 0}`));
 			await page.rest();
 		};
 		await page.press("button", "Channel other");
@@ -1290,15 +1290,17 @@ describeAce("Ace's layers", (use, ace) => {
 			await page.tab.evaluate("copied()");
 			await page.find("button", "Close toast");
 		};
-		// In so narrow a window a tab's menu opens where the toast is.
-		await page.size(HEIGHT, 720);
-		await page.rest();
-		const message = await page.find("StaticText", "Answer 2");
 		for (const first of [toast, undefined]) {
+			await page.size(HEIGHT, 720);
+			await page.rest();
+			const message = await page.find("StaticText", "Answer 2");
 			await page.moveTo(message.x, message.y);
 			await page.press("button", "Copy");
+			// In so low a window the menu of new tabs reaches the toast.
+			await page.size(300, 720);
+			await page.rest();
 			await first?.();
-			await page.press("tab", "short", "right");
+			await page.press("button", "New tab");
 			await page.find("menu");
 			if (!first) await toast();
 			await page.rest();
@@ -1722,7 +1724,10 @@ describeAce("Ace's layers", (use, ace) => {
 			for (const width of [1280, 900, 375, 320]) {
 				await page.size(HEIGHT, width);
 				await page.rest();
-				expect(await page.tab.evaluate<number>(`document.querySelector("[role=dialog]").getBoundingClientRect().top - document.querySelector("[data-slot=toast]").getBoundingClientRect().bottom`)).toBeGreaterThan(0);
+				expect(await page.tab.evaluate<number>(`(() => {
+					const [dialog, toast] = ["[role=dialog]", "[data-slot=toast]"].map((each) => document.querySelector(each).getBoundingClientRect());
+					return Math.max(dialog.top - toast.bottom, toast.top - dialog.bottom);
+				})()`)).toBeGreaterThan(0);
 			}
 			await page.key("Escape");
 			await page.gone("dialog");

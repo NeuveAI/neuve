@@ -73,7 +73,7 @@ function DropdownMenuContent({ className, ...props }: ComponentProps<typeof Menu
 			container={menuLayer()}
 			onKeyDown={(event) => event.repeat && [" ", "Enter"].includes(event.key) && event.preventDefault()}
 			className={cn(
-				"max-block-(--available-height) inline-(--anchor-width) min-inline-32 origin-(--transform-origin) overflow-x-hidden overflow-y-auto rounded-lg bg-popover p-1 text-popover-foreground shadow-popover outline-none",
+				"max-block-(--available-height) inline-(--anchor-width) min-inline-36 origin-(--transform-origin) overflow-x-hidden overflow-y-auto rounded-lg bg-popover p-1 text-popover-foreground shadow-popover outline-none [&_[role^=menuitem]+[role^=menuitem]]:mt-px",
 				motion,
 				className,
 			)}
@@ -94,7 +94,7 @@ function DropdownMenuLabel({
 		<MenuGroupLabel
 			data-inset={inset}
 			className={cn(
-				"px-2 py-1.5 text-xs font-semibold text-muted-foreground data-inset:pl-7.5",
+				"px-2 pt-1.5 pb-0.5 text-xs font-semibold text-muted-foreground data-inset:pl-7.5",
 				className,
 			)}
 			{...props}
@@ -104,7 +104,7 @@ function DropdownMenuLabel({
 
 /** What every row of a menu that can be chosen looks like. */
 const ROW =
-	"group/dropdown-menu-item relative flex min-h-7 touch:min-h-touch cursor-default items-center gap-2 rounded-sm px-2 py-1 text-xs/relaxed outline-hidden select-none hover:bg-muted hover:text-foreground focus:bg-muted focus:text-foreground data-disabled:pointer-events-none data-disabled:text-(--nv-muted)! [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5";
+	"group/dropdown-menu-item relative flex min-h-7 touch:min-h-touch cursor-default items-center gap-2 rounded-sm px-2 py-1 text-xs/4 outline-hidden select-none hover:bg-muted hover:text-foreground focus:bg-muted focus:text-foreground data-disabled:pointer-events-none data-disabled:text-muted-foreground! [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5 not-data-[variant=destructive]:[&_svg:not([class*='text-'])]:text-muted-foreground";
 
 /**
  * Interactive menu item. Supports destructive variant for dangerous actions. `onClick` runs however the
@@ -128,7 +128,7 @@ function DropdownMenuItem({
 			onSelect={(event) => void onClick?.(event)}
 			className={cn(
 				ROW,
-				"data-inset:pl-7.5 data-[variant=destructive]:text-destructive data-[variant=destructive]:focus:bg-destructive/10 data-[variant=destructive]:focus:text-destructive dark:data-[variant=destructive]:focus:bg-destructive/20 data-[variant=destructive]:*:[svg]:text-destructive",
+				"data-inset:pl-7.5 data-[variant=destructive]:text-destructive data-[variant=destructive]:*:[svg]:text-destructive",
 				className,
 			)}
 			{...props}
@@ -183,14 +183,14 @@ function ChoiceItem({ children, ...props }: Pick<ComponentProps<typeof MenuRadio
 	return (
 		<MenuRadioItem closeOnSelect className={ROW} {...props}>
 			{children}
-			<MenuItemIndicator className="flex"><IconCheckMicro className="size-3.5" /></MenuItemIndicator>
+			<MenuItemIndicator className="flex"><IconCheckMicro className="size-3.5 text-foreground" /></MenuItemIndicator>
 		</MenuRadioItem>
 	);
 }
 
 /** Visual separator between menu items. */
 function DropdownMenuSeparator({ className, ...props }: ComponentProps<typeof MenuSeparator>) {
-	return <MenuSeparator className={cn("-mx-1 my-1 h-px bg-border/50", className)} {...props} />;
+	return <MenuSeparator className={cn("-mx-1 my-1.25 h-px bg-border", className)} {...props} />;
 }
 
 export {

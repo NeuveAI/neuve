@@ -443,7 +443,7 @@ describeAce("Ace's buttons", (use, ace) => {
 			};
 			await look("a channel");
 			if (width < 640) {
-				for (const menu of ["Tabs", "Channel access"]) {
+				for (const menu of ["New tab", "Channel access"]) {
 					await tap("button", menu);
 					await page.find("menu");
 					await look(`${menu}'s menu`, "[role=menu]");

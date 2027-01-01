@@ -84,6 +84,7 @@ import {
 	Redo2,
 	RotateCw,
 	Rows2,
+	Rows3,
 	Search,
 	Server,
 	Settings2,
@@ -194,6 +195,7 @@ export const IconReact = outline(FaceSlightlySmilingPlus);
 export const IconReview = outline(MessageSquareDiff);
 export const IconRotate = outline(RotateCw);
 export const IconRows = outline(Rows2);
+export const IconRowsThree = outline(Rows3);
 export const IconSearch = outline(Search);
 export const IconServer = outline(Server);
 export const IconSettings = outline(Settings2);

@@ -411,7 +411,7 @@ function LeftDivider() {
 		<Divider
 			vertical
 			className={cn(
-				"absolute -inset-y-2 left-0 h-auto! hidden sm:block transition-opacity duration-250",
+				"absolute -inset-y-2 -left-2.25 h-auto! w-px hidden bg-sidebar-border sm:block transition-opacity duration-250",
 				!left.open && "opacity-0",
 			)}
 		/>
@@ -469,7 +469,7 @@ function LeftResize() {
 			// Hidden rather than unmounted when closed, so a focused grip is still inside the sidebar
 			// when it hands focus to its toggle.
 			className={cn(
-				"absolute inset-y-0 right-0 z-10 hidden before:right-0 before:left-auto before:translate-x-0 before:bg-transparent focus-visible:before:bg-transparent",
+				"absolute inset-y-0 right-0 z-10 hidden w-2.25 before:right-0.75 before:left-auto before:w-0.5 before:translate-x-0 before:rounded-full before:bg-transparent focus-visible:before:bg-transparent",
 				left.open && "sm:block",
 			)}
 		/>

@@ -32,8 +32,8 @@ export type PageNavigationOrigin = "startup" | "user";
 export const RAIL: { to: Page; label: string; icon: ReactNode }[] = [
 	{ to: "dashboard", label: "Dashboard", icon: <IconHome /> },
 	{ to: "channels", label: "Channels", icon: <IconHash /> },
-	{ to: "issues", label: "Issues", icon: <IconIssue className="size-4" /> },
-	{ to: "prs", label: "PRs", icon: <IconPullRequest className="size-4" /> },
+	{ to: "issues", label: "Issues", icon: <IconIssue /> },
+	{ to: "prs", label: "PRs", icon: <IconPullRequest /> },
 ];
 
 const SEARCH = "Search channels, tabs, and actions";
@@ -58,7 +58,7 @@ export function Navigation({ page, user, github, repo, channel, needy, onPage, o
 	const [inviting, setInviting] = useAtom(useMemo(() => atom(false), []));
 	return (
 		<Nav
-			header={<NeuveMark size={22} className="ml-1 touch:ml-2.75" />}
+			header={<NeuveMark size={22} className="ml-1.25 touch:ml-2.75" />}
 			footer={
 				<>
 					<Tooltip>
@@ -67,7 +67,7 @@ export function Navigation({ page, user, github, repo, channel, needy, onPage, o
 								<Button
 									variant="ghost"
 									size="icon-lg"
-									className="text-muted-foreground -outline-offset-2 hover:bg-background/50"
+									className="-outline-offset-2 hover:bg-sidebar-hover active:bg-sidebar-press"
 									aria-label={SEARCH}
 									// WebKit leaves the keyboard where it was when a button is pressed, and the palette gives it back there.
 									onClick={(event) => {

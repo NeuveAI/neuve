@@ -15,7 +15,7 @@ function NavList({ className, ref, ...props }: Props) {
 			ref={ref}
 			orientation={vertical ? "vertical" : "horizontal"}
 			className={cn(
-				"h-fit flex flex-row justify-start gap-0 max-sm:min-w-0 sm:-mr-1 sm:pr-1 sm:flex-col sm:overflow-y-auto sm:contain-paint sm:scroll-fade",
+				"h-fit flex flex-row justify-start gap-1 max-sm:min-w-0 sm:-m-1 sm:p-1 sm:flex-col sm:overflow-y-auto sm:contain-paint sm:scroll-fade",
 				className,
 			)}
 			{...props}

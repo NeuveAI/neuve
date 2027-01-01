@@ -22,26 +22,26 @@ const icons: Partial<Record<ToastType, ReactNode>> = {
 	loading: <Spinner />,
 };
 
-/** Shows what `toast` is given, at the window's top centre, below the title bar and above any dialog. An app renders it once. */
+/** Shows what `toast` is given, in the window's bottom corner, over any dialog and above the message box and what waits over it. An app renders it once. */
 function Toaster() {
 	return (
-		<ToastRegion side="top" align="center" className="mt-[calc(var(--spacing-bar)+1rem)] inline-89 max-sm:inline-[calc(100vw-2rem)]">
+		<ToastRegion side="bottom" align="end" expanded className="mr-4 mb-4 has-data-[slot=toast]:[bottom:max(0px,anchor(--message-box_top,0px)-0.75rem)]! [body:has([role=dialog])_&]:bottom-0! inline-89 max-sm:inline-[calc(100vw-2rem)]">
 			{({ type = "default", duration, action }) => (
-				<Toast className="flex items-start gap-2 rounded-xl bg-popover p-3 text-popover-foreground shadow-popover outline-ring select-none focus-visible:outline-2 [&>svg]:mt-0.5 [&>svg]:size-4 [&>svg]:shrink-0">
+				<Toast className="flex items-start gap-2 rounded-lg bg-popover p-3 text-popover-foreground shadow-popover outline-ring select-none focus-visible:outline-2 [&>svg]:mt-0.75 [&>svg]:size-3.5 [&>svg]:shrink-0">
 					{icons[type]}
-					<div className="min-w-0 flex-1 pt-px">
+					<div className="min-w-0 flex-1">
 						<ToastTitle className="text-sm font-medium wrap-anywhere" />
 						<ToastDescription
 							className={cn(
-								"text-xs wrap-anywhere whitespace-pre-line select-text",
+								"text-xs text-muted-foreground wrap-anywhere whitespace-pre-line select-text",
 								// Errors from services can be whole pages. One that stays is there to be read, so it scrolls.
 								duration === Infinity ? "max-h-[calc(var(--viewport-height,100dvh)*0.28)] overflow-y-auto" : "line-clamp-6",
 							)}
 						/>
 					</div>
 					{action && <ToastAction render={<Button variant="outline" size="sm" />} />}
-					<ToastClose render={<Button variant="ghost" size="icon-sm" aria-label="Close toast" />}>
-						<IconX />
+					<ToastClose render={<Button variant="ghost" size="icon-sm" className="-mt-0.5 -mr-1 rounded-[7px] text-muted-foreground" aria-label="Close toast" />}>
+						<IconX className="size-3" />
 					</ToastClose>
 				</Toast>
 			)}
