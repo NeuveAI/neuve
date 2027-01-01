@@ -783,6 +783,54 @@ describeAce("Ace's layers", (use, ace) => {
 		}
 	}));
 
+	// Each pane has a bar of its own, and only one of them has the channel's access to fold.
+	test("every pane's title bar keeps its buttons and its open tab in sight, and lists the tabs it can't show", use(async (page) => {
+		await page.press("button", "Channel other");
+		const opened: string[] = [], wrong: unknown[] = [];
+		const open = async (choice: string, name = choice) => {
+			await page.press("button", "New tab");
+			await page.press("menuitem", choice);
+			await page.find("tab", name);
+			opened.push(name);
+		};
+		const look = async () => {
+			for (const width of [1280, 1440, 1160, 1000, 860]) {
+				await page.size(HEIGHT, width);
+				await page.rest();
+				wrong.push(...await page.tab.evaluate<unknown[]>(`[...document.querySelectorAll("[data-layout-tabs]")].flatMap((strip, pane) => {
+					const bar = strip.parentElement, tabs = [...strip.querySelectorAll("[role=tab]")];
+					const out = (element, box) => { const a = element.getBoundingClientRect(), b = box.getBoundingClientRect(); return !a.width || a.left < b.left - 1 || a.right > b.right + 1; };
+					const lost = [...bar.querySelectorAll("button")].filter((each) => !strip.contains(each) && out(each, bar)).map((each) => each.ariaLabel);
+					const cut = (tab) => out(tab, strip) || out(tab, bar);
+					if (cut(strip.querySelector("[aria-selected=true]"))) lost.push("the open tab");
+					if (tabs.some(cut) && !bar.querySelector("[aria-label^='All ']")) lost.push("the menu of tabs");
+					return lost.length ? [{ width: ${width}, tabs: tabs.length, pane, lost }] : [];
+				})`));
+			}
+			await page.size(HEIGHT, 1280);
+		};
+		try {
+			for (const name of ["Diff", "Terminal", "Plan"]) await open(name);
+			for (const more of [[], ["Terminal 2", "Review"]]) {
+				for (const name of more) await open(name.replace(" 2", ""), name);
+				await look();
+				await page.press("button", "Split right");
+				await page.find("tab", "Blank");
+				await look();
+				await page.press("button", "Close Blank");
+				await page.gone("tab", "Blank");
+			}
+			expect(wrong).toEqual([]);
+		} finally {
+			// The cases after this one open the same channel, without these tabs.
+			for (const name of opened.toReversed()) {
+				await page.press("button", `Close ${name}`);
+				await page.gone("tab", name);
+			}
+			await page.tab.evaluate("localStorage.clear()");
+		}
+	}));
+
 	// Presence changes while a person works, and a title bar that folded for it would take the open menu and the keyboard away.
 	test("someone arriving in half a laptop's window takes no button, menu or keyboard from the title bar", use(async (page) => {
 		const client = await connect(ace().url);

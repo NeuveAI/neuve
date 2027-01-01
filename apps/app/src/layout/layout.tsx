@@ -723,12 +723,13 @@ function Bar({
 	const [fold, setFold] = useNow(useMemo(() => atom<Fold>("words"), []));
 	const add = useRef<HTMLButtonElement>(null);
 	const names = pane.tabs.map((id) => items.get(id)?.name).join();
-	// What the channel's access takes without its words, in bar heights: a face, an icon and 3 buttons, or 4.
-	const access = actions ? hosted ? 5 : 4 : 0;
+	// What the channel's access takes without its words, in bar heights: a face, an icon and 3 buttons.
+	const access = actions ? 4 : 0;
 
 	// Keep the active tab in view, offer every tab in a menu once the strip overflows, and fold the channel's
-	// access where the bar has no room for it beside the tabs' whole names. Nothing measured for the fold may
-	// change with it, or it would undo its own reason.
+	// access where the bar has no room for it beside the tabs' whole names. The fold is measured only from what
+	// neither it nor the strip's least width moves: that width is set beside the access alone, which gives way to
+	// it until the bar needs the menu.
 	useLayoutEffect(() => {
 		const el = strip.current;
 		if (!el) return;
@@ -738,6 +739,8 @@ function Bar({
 			const bar = el.parentElement!;
 			const high = bar.clientHeight;
 			const { right } = bar.getBoundingClientRect();
+			// A bar that isn't laid out has nothing to measure.
+			if (!right) return;
 			const room = right - el.getBoundingClientRect().left;
 			const wide = (element: Element) => element.getBoundingClientRect().width;
 			// Without calc-size a tab never grows past its most, so it asks for no more.
@@ -755,7 +758,7 @@ function Bar({
 			const next = room < icons ? "menu" : !labels.length || room <= 560 || room < icons + words ? "icons" : "words";
 			setFold(next);
 			// The faces give way to the tabs, so nobody's arrival folds the buttons.
-			el.style.minWidth = next === "menu" ? "" : `${tabs}px`;
+			el.style.minWidth = next === "menu" || !access ? "" : `${tabs}px`;
 			setMore(el.scrollWidth > el.clientWidth + 1);
 			if (!pane.active) return;
 			const tab = el.querySelector(`[data-layout-tab="${CSS.escape(pane.active)}"]`);
