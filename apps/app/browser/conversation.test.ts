@@ -756,6 +756,8 @@ describeAce("Ace's chat", (use, ace) => {
 		await send(page, "Plan it");
 		await page.find("button", "Approve and implement");
 		ace().play([{ text: "On it" }, { text: "Only the docs are left" }, { text: "" }]);
+		// The card moves up as its turn ends and folds.
+		await page.rest();
 		await page.press("button", "Approve and implement");
 		await page.find("tab", "Agent thread New");
 		await page.find("tab", "Work log New");
