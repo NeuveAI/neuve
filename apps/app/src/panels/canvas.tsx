@@ -57,7 +57,7 @@ body { accent-color: var(--foreground); }
 #pointed { position: fixed; left: 8px; top: 8px; }
 [data-pointing=asking] #pointed { display: none; }
 @supports (left: anchor(--pointed left)) {
-	#pointed { left: anchor(--pointed left, 8px); top: auto; bottom: anchor(--pointed top, calc(100% - 32px)); margin-block: 4px; position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline, --inside; }
+	#pointed { position-anchor: --pointed; left: anchor(--pointed left, 8px); top: auto; bottom: anchor(--pointed top, calc(100% - 32px)); margin-block: 4px; position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline, --inside; }
 }
 @supports (position-visibility: no-overflow) {
 	[data-pointing=asking][data-under] #pointed:not(:empty) { display: block; position-try-fallbacks: flip-inline; position-visibility: no-overflow; }

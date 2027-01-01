@@ -1195,9 +1195,9 @@ describeAce("A live canvas", (use, ace) => {
 	}));
 
 	// The box opens in the app and the name in the canvas's own frame, so neither keeps clear of the other by itself.
-	test("the name of a part being asked about shows across from the box, and goes where there is room for one of them only", use(async (page) => {
+	test("the name of a part being asked about shows across from the box, goes where there is room for one of them only, and scrolls with its part", use(async (page) => {
 		const title = "Edges";
-		const source = `export default ({ React }) => () => React.createElement("div", { style: { height: "calc(100vh - 32px)", display: "flex", flexDirection: "column", justifyContent: "space-between" } },
+		const source = `export default ({ React }) => () => React.createElement("div", { style: { height: "calc(100vh - 32px)", marginBottom: 200, display: "flex", flexDirection: "column", justifyContent: "space-between" } },
 			...["top", "middle", "bottom"].map((part) => React.createElement("button", { key: part, "data-part": part }, "Press " + part)));`;
 		await page.size(800, 1280);
 		await page.press("button", "Channel other");
@@ -1223,6 +1223,19 @@ describeAce("A live canvas", (use, ace) => {
 			})()`);
 		}
 		expect(seen).toEqual({ top: null, middle: "in the open", bottom: null });
+		await page.press("button", "Press middle");
+		await page.focuses("textbox", "Ask about middle");
+		await page.rest();
+		const places = () => page.inside<{ name: number; part: number }>(title, `(() => {
+			const [name, part] = ["#pointed", "[data-part=middle]"].map((each) => Math.round(document.querySelector(each).getBoundingClientRect().top));
+			return { name, part };
+		})()`);
+		const before = (await places())!;
+		const { x, top } = await page.find("button", "Press middle");
+		await page.wheel(x, top - 100, 120);
+		await page.wait("the canvas to scroll", async () => (await places())!.part === before.part - 120);
+		await page.rest();
+		expect(await places()).toEqual({ name: before.name - 120, part: before.part - 120 });
 	}));
 
 	// Each reason hides the next one, so only the whole order shows that none is lost.
