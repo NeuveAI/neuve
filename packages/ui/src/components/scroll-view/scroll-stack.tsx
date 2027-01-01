@@ -68,7 +68,8 @@ function keeper(area: () => HTMLElement | null) {
 		if (followed) {
 			let { top, bottom, height } = followed.getBoundingClientRect();
 			off = height > el.clientHeight ? bottom - box.top - el.clientHeight : top - box.top;
-		} else if (read?.block.isConnected) {
+		} else if (now >= 1 && read?.block.isConnected) {
+			// At its start the area stays there, as a browser's own scroll anchoring does.
 			off = read.block.getBoundingClientRect().top - box.top - (read.top - scrolled);
 			if (view && read.block.contains(view)) off += moved;
 		}

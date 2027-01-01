@@ -1050,7 +1050,9 @@ describeAce("Ace's chat", (use, ace) => {
 			await page.rest();
 			return (await at())[0];
 		};
-		// Opening it shows its first section, not its end.
+		// Opening it shows its first section, not its end, also once older turns have come above those an agent in view loaded first.
+		expect(await page.tab.evaluate<string[]>("window.__asked")).toContain(`history ${of.queue}`);
+		expect(await page.tab.evaluate<number>("document.querySelector('[data-scroll-stack]').scrollTop")).toBe(0);
 		expect((await at())[0]).toBeGreaterThan(1000);
 		await toEnd();
 		const outside = await connect(ace().url);
