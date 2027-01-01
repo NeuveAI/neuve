@@ -13,7 +13,8 @@
     "./random-id": "./src/lib/random-id.ts",
     "./refuse-link": "./src/lib/refuse-link.ts",
     "./review-link": "./src/lib/review-link.ts",
-    "./time": "./src/lib/time.ts"
+    "./time": "./src/lib/time.ts",
+    "./visible": "./src/lib/visible.ts"
   },
   "scripts": {
     "lint": "eslint",
@@ -27,7 +28,6 @@
     "@fontsource-variable/geist-mono": "5.3.0",
     "@neuve/review-rules": "workspace:*",
     "@pierre/trees": "1.0.0-beta.4",
-    "@shikijs/langs": "4.4.3",
     "@ui-sdk/core": "0.1.0-beta.25",
     "@ui-sdk/react": "0.1.0-beta.25",
     "@workspace/diffs": "workspace:*",

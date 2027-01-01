@@ -13,8 +13,6 @@ body {
 
 body {
 	font-synthesis: none;
-	text-rendering: optimizeLegibility;
-	-webkit-font-smoothing: antialiased;
 }
 
 #root {

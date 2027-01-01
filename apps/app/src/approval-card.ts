@@ -1,6 +1,7 @@
 import type { ApprovalAsked, ApprovalPath, ApprovalRequest } from "@ace/channel/protocol";
 import type { Tool as Step } from "@ace/ui";
 import { recordTime } from "@ace/ui/time";
+import { visible, visiblePath } from "@ace/ui/visible";
 import { isRequestFor } from "@neuve/runtime/approval";
 
 import type { Item, Tool } from "./transcript";
@@ -15,7 +16,7 @@ export type ApprovalCardView = {
 	/** This version can't read the whole request, so Allow is not offered. */
 	unreadable?: true;
 	/** The command, exactly as sent. */
-	code?: { text: string; language?: string };
+	code?: { text: string };
 	/** Labelled values such as the folder, each path asked for, or the network. */
 	rows: { key: string; value: string }[];
 	/** Each file a file change names; `patch` is a unified diff with file headers. */
@@ -31,27 +32,6 @@ export type ApprovalCardView = {
 	/** The card cannot summarise the request, so the raw input is shown open. */
 	partial: boolean;
 };
-
-/**
- * Control, format and line-separator characters other than newline and tab: escapes, backspace,
- * bidirectional overrides and isolates, zero-width characters. Each could make the text a person
- * reads differ from the text that runs.
- */
-const HIDDEN = /(?![\n\t])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
-/** In a path, which is one line, a newline or tab is hidden too. */
-const HIDDEN_IN_PATH = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
-
-const escape = (char: string) => `\\u{${char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}}`;
-
-/** The text with each hidden character written as `\u{XXXX}`, so a person sees it. */
-export function visible(text: string) {
-	return text.replace(HIDDEN, escape);
-}
-
-/** A path with every control character escaped, newlines and tabs included. */
-export function visiblePath(text: string) {
-	return text.replace(HIDDEN_IN_PATH, escape);
-}
 
 /** Whether any string or key in a JSON value holds a hidden character. */
 function holdsHidden(value: unknown): boolean {
@@ -102,9 +82,9 @@ function closed(state: Extract<ApprovalRequest["state"], { kind: "closed" }>, na
  * What became of a request, or that it still waits. The time names its day unless that is
  * the day of `shown`. An unreadable request's stored reason is a placeholder, so it gives none.
  */
-export function answerOf(request: ApprovalRequest, name: Name, shown?: number): Pick<Step.Request, "answer" | "allowed" | "why" | "at"> {
+export function answerOf(request: ApprovalRequest, name: Name, shown?: number): Pick<Step.Request, "answer" | "allowed" | "waiting" | "why" | "at"> {
 	const { state } = request;
-	if (state.kind === "open") return { answer: "Waiting for an answer" };
+	if (state.kind === "open") return { answer: "Waiting for an answer", waiting: true };
 	const at = state.at === undefined ? {} : { at: recordTime(state.at, shown) };
 	return state.kind === "answered"
 		? { answer: `${state.decision === "allow" ? "Allowed" : "Denied"} by ${name(state.by, state.label)}`, ...(state.decision === "allow" ? { allowed: true } : {}), ...at }
@@ -166,8 +146,8 @@ function parts(asked: ApprovalAsked, toolName: string | undefined): Parts {
 	switch (asked.kind) {
 		case "command":
 			return {
-				title: "Asked to run a command",
-				code: { text: visible(asked.command), language: "bash" },
+				title: "Command",
+				code: { text: visible(asked.command) },
 				rows: [
 					{ key: "Folder", value: visiblePath(asked.folder) },
 					...(asked.network
@@ -178,9 +158,7 @@ function parts(asked: ApprovalAsked, toolName: string | undefined): Parts {
 			};
 		case "file-change":
 			return {
-				title: `Asked to change ${
-					asked.changes === null ? "files" : asked.changes.length === 1 ? "a file" : `${asked.changes.length} files`
-				}`,
+				title: "File change",
 				rows: [],
 				changes: (asked.changes ?? []).map((change) => ({
 					kind: CHANGE[change.kind],
@@ -192,7 +170,7 @@ function parts(asked: ApprovalAsked, toolName: string | undefined): Parts {
 			};
 		case "wider-access":
 			return {
-				title: "Asked for more access",
+				title: "More access",
 				rows: [
 					...asked.paths.map((path) => ({ key: ACCESS[path.access], value: target(path.target) })),
 					...(asked.paths.length ? [] : [{ key: "Paths", value: "None" }]),
@@ -205,7 +183,7 @@ function parts(asked: ApprovalAsked, toolName: string | undefined): Parts {
 			};
 		case "server-prompt":
 			return {
-				title: `Asked by ${visible(asked.server)}`,
+				title: `Prompt from ${visible(asked.server)}`,
 				rows: asked.url === undefined ? [] : [{ key: "Link", value: visiblePath(asked.url) }],
 				changes: [],
 				text: visible(asked.message),

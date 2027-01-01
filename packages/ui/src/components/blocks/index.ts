@@ -2,7 +2,6 @@ export { code } from "./code";
 export {
 	CODE_FONT,
 	CODE_LINE_HEIGHT,
-	CODE_PADDING,
 	FILE_HEIGHT,
 	FONT,
 	INLINE_CODE_PADDING,
@@ -20,7 +19,7 @@ export {
 	parseSegments,
 	type Segment,
 } from "./parse";
-export { reviewNewCommits, reviewTold } from "./system";
+export { note, reviewNewCommits } from "./system";
 export { buildCard } from "./build";
 export { canvasCard } from "./canvas";
 export { planCard } from "./plan";

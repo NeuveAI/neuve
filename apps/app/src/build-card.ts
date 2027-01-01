@@ -75,7 +75,7 @@ export function mentionable(builds: Build[]): Mention[] {
 export function neuveMention(builds: Build[], chats: Chat[], avatar: string): Mention | undefined {
 	const chat = builds.at(-1)?.chat;
 	if (chat === undefined) return;
-	return { name: AGENT_ALIAS.name, label: AGENT_ALIAS.label, avatar, id: String(chat), agent: neuveLine(chat, chats, avatar) };
+	return { name: AGENT_ALIAS.name, label: AGENT_ALIAS.label, avatar, id: String(chat), agent: neuveLine(chat, builds, chats, avatar) };
 }
 
 /** The author an agent's messages to another agent carry. */
@@ -99,6 +99,11 @@ export function readOnly(id: ChatId, chat: Chat | undefined, builds: Build[]): b
 /** A line for an agent that has its own chat. */
 export type ChatLineView = AgentLineView & { chat: ChatId };
 
+const alive = (agent: BuildAgent) => agent.state === "queued" || agent.state === "running" || agent.state === "waiting";
+
+/** What an agent last landed, and on which branch. */
+const landing = (head: string, branch: string | undefined) => `Landed ${head.slice(0, 7)}${branch ? ` on ${branch}` : ""}`;
+
 export function lineView(agent: BuildAgent, others: readonly AgentName[] = []): ChatLineView {
 	const caption = agent.state === "failed" && agent.failure ? failureCaption(agent.failure) : agent.caption;
 	return {
@@ -110,12 +115,30 @@ export function lineView(agent: BuildAgent, others: readonly AgentName[] = []): 
 	};
 }
 
-function neuveLine(chat: ChatId, chats: Chat[], avatar: string): ChatLineView {
+/** The lines of a build's path scopes, its reviewer's last: a held one with what it needs, a landed one with what it landed. */
+export function scopeLines(build: Build, others: readonly AgentName[]): AgentLineView[] {
+	return buildPathScopes(build).toSorted((a, b) => Number(a.role === "reviewer") - Number(b.role === "reviewer")).map((scope) => {
+		if (scope.state === "held") {
+			return {
+				role: scope.role,
+				name: agentName(scope, others),
+				caption: `Needs ${scope.needs.map((part) => shortPart({ role: scope.role, part }, others)).join(", ")}`,
+				state: scope.state,
+			};
+		}
+		const agent = build.agents.find((agent) => agent.chat === scope.chat)!;
+		const line = lineView(agent, others);
+		return scope.state === "landed" && agent.landed ? { ...line, caption: landing(agent.landed.head, build.branch), state: scope.state } : { ...line, state: scope.state };
+	});
+}
+
+function neuveLine(chat: ChatId, builds: Build[], chats: Chat[], avatar: string): ChatLineView {
+	const building = builds.some((build) => build.chat === chat && build.agents.some(alive));
 	return {
 		chat,
 		name: AGENT_ALIAS.label,
 		avatar,
-		state: chats.find((value) => value.id === chat)?.busy ? "running" : "done",
+		state: chats.find((value) => value.id === chat)?.busy ? "running" : building ? "awaiting" : "done",
 	};
 }
 
@@ -127,7 +150,7 @@ export function mainLines(builds: Build[], chats: Chat[], avatar: string): ChatL
 	const planned = new Map<ChatId, string>();
 	for (const build of builds) if (build.agents.length) planned.set(build.chat, build.plan.title);
 	return [...planned].map(([chat, title]) => ({
-		...neuveLine(chat, chats, avatar),
+		...neuveLine(chat, builds, chats, avatar),
 		...(planned.size > 1 ? { caption: title } : {}),
 	}));
 }
@@ -141,8 +164,6 @@ export function otherLine(chat: Chat, avatar: string): ChatLineView {
 		state: chat.busy ? "running" : "done",
 	};
 }
-
-const alive = (agent: BuildAgent) => agent.state === "queued" || agent.state === "running" || agent.state === "waiting";
 
 /**
  * The plan's newest Neuve review as its card shows it. Once the pull request's head has moved past
@@ -175,17 +196,7 @@ function buildView(
 ): BuildCardView | undefined {
 	const { state, agents, merged } = build;
 	const review = build.review && reviewView(build.review, pull);
-	const scopes = buildPathScopes(build);
-	const rows = scopes.map((scope): AgentLineView =>
-		scope.state === "held"
-			? {
-				role: scope.role,
-				name: agentName(scope, scopes),
-				caption: `Needs ${scope.needs.map((part) => shortPart({ role: scope.role, part }, scopes)).join(", ")}`,
-				state: scope.state,
-			}
-			: { ...lineView(agents.find((agent) => agent.chat === scope.chat)!, scopes), state: scope.state }
-	);
+	const rows = scopeLines(build, buildPathScopes(build));
 	const card = (head: Pick<BuildCardView, "settled" | "state" | "meta" | "wrap" | "tone"> = {}): BuildCardView => ({
 		build: build.id,
 		...head,
@@ -195,6 +206,7 @@ function buildView(
 			? {
 				pull: {
 					number: pull.number,
+					title: pull.title,
 					url: pull.url,
 					state: pull.state,
 					checks: pull.checks,
@@ -308,7 +320,7 @@ export function withNotes(items: Item[], agent: BuildAgent | undefined, branch: 
 	const started = agent && (agent.state !== "queued" || items.some((item) => item.kind === "reply"));
 	const known = [
 		...(started ? [note("started", agent.started, "Started")] : []),
-		...(agent?.landed ? [note("landed", agent.landed.at, `Landed ${agent.landed.head.slice(0, 7)}${branch ? ` on ${branch}` : ""}`)] : []),
+		...(agent?.landed ? [note("landed", agent.landed.at, landing(agent.landed.head, branch))] : []),
 	].reduce(add, items);
 	return failures.reduce((list, message) => {
 		const next = place(list, message.at);

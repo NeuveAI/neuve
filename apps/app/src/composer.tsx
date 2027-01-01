@@ -53,10 +53,10 @@ const AGENT_MODE = {
 	mention: AGENT_ALIAS.name,
 	mentionAliases: ["ace"],
 };
-const MODES = [
+export const MODES = [
 	{ id: "chat", name: "Chat", placeholder: "Mention @neuve to ask the agent" },
 	// No mention marks Plan: its messages are for the agent because of their mode.
-	{ id: "plan", name: "Plan", placeholder: "Say what to plan", color: "var(--agent-plan)" },
+	{ id: "plan", name: "Plan", placeholder: "Plan with the agent", color: "var(--agent-plan)" },
 	AGENT_MODE,
 ];
 // A teammate the owner hasn't let invoke sees no @neuve; the stored mode brings it back with access.
@@ -437,7 +437,7 @@ export function Composer(
 	return (
 		<>
 			{/* Over the line of who is typing. A screen reader has these words as the send button's name. */}
-			{pending && (
+			{pending && waiting !== "Sending" && (
 				<p aria-hidden className="absolute right-5 bottom-full mb-0.5 [[data-typing]~*_&]:mb-5.5 max-w-[calc(100%-2.5rem)] rounded-md bg-background px-1 text-end text-xs text-muted-foreground wrap-anywhere">
 					{waiting}
 				</p>
@@ -448,7 +448,9 @@ export function Composer(
 				accessory={accessory}
 				scope={scope}
 				tools={!phone}
+				joinedTools={thread}
 				mic
+				off={channel.state === "archived"}
 				modes={thread ? agents ? THREAD_MODES : READER_MODES : agents ? MODES : blocked ? BLOCKED_MODES : UNKNOWN_MODES}
 				mode={mode}
 				onModeChange={changeMode}

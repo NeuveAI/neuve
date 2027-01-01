@@ -1,18 +1,27 @@
-import type { ComarkNode } from "comark";
+import { measureNaturalWidth, prepareWithSegments } from "@chenglou/pretext";
+
 import type { Block } from "../../lib/block";
 
 import { CodeView } from "./code-view";
-import { CODE_LABEL_HEIGHT as LABEL_HEIGHT, CODE_LINE_HEIGHT, CODE_PADDING } from "./constants";
+import { BOX_MARGIN, CODE_FONT, CODE_LINE_HEIGHT } from "./constants";
+
+const BORDER = 1;
+const PAD_X = 12;
+const PAD_TOP = 8;
+const PAD_END = 10;
+const LABEL = 24;
 
 /** Fenced code block with syntax label. */
-function code(source: string, language?: string, streaming = false, nodes?: ComarkNode[]): Block {
-	let lines = source.split("\n").length;
-	let height = lines * CODE_LINE_HEIGHT + CODE_PADDING * 2 + (language ? LABEL_HEIGHT : 0);
+function code(source: string, language?: string, streaming = false): Block {
+	let lines = source.replaceAll("\t", "    ").split("\n");
+	let height = lines.length * CODE_LINE_HEIGHT + PAD_TOP + PAD_END + BORDER * 2 + (language ? LABEL : 0);
+	let longest = lines.reduce((a, b) => b.length > a.length ? b : a);
+	let natural = Math.ceil(measureNaturalWidth(prepareWithSegments(longest, CODE_FONT, { whiteSpace: "pre-wrap" }))) + (PAD_X + BORDER) * 2;
 	let block: Block & { streaming: boolean } = {
 		streaming,
 
 		measure(width) {
-			return { height, fit: width };
+			return { height: height + BOX_MARGIN * 2, fit: Math.min(natural, width) };
 		},
 		render() {
 			return (
@@ -20,7 +29,6 @@ function code(source: string, language?: string, streaming = false, nodes?: Coma
 					source={source}
 					language={language}
 					streaming={block.streaming}
-					nodes={nodes}
 					height={height}
 				/>
 			);

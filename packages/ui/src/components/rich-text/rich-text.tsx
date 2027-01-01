@@ -80,10 +80,11 @@ async function searchEmoji(query: string): Promise<Suggestion[]> {
 	let found: { id: string; name: string; skins: { native?: string; src?: string }[] }[] | null =
 		await SearchIndex.search(query, { maxResults: 8, caller: null });
 	return (found ?? []).map(({ id, name, skins }) => {
+		let words = id.replaceAll("_", " ");
 		let { native, src } = skins[0]!;
 		return native
-			? { key: id, label: `${native} ${name}`, insert: native }
-			: { key: id, label: name, avatar: src, insert: { type: "emoji", value: id, label: name, data: { id, name, src } } };
+			? { key: id, label: `${native} ${words}`, insert: native }
+			: { key: id, label: words, avatar: src, insert: { type: "emoji", value: id, label: name, data: { id, name, src } } };
 	});
 }
 

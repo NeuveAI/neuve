@@ -17,6 +17,7 @@ import {
 import { IconCheckMicro } from "../icons";
 import { cn } from "../lib/utils";
 import { keptOnLeave, motion } from "./popup";
+import { Tooltip, TooltipContent, TooltipTrigger } from "./tooltip";
 
 /**
  * Root dropdown menu container. A press outside only closes it: nothing beneath gets any part of the press,
@@ -94,7 +95,7 @@ function DropdownMenuLabel({
 		<MenuGroupLabel
 			data-inset={inset}
 			className={cn(
-				"px-2 py-1.5 text-xs font-semibold text-muted-foreground data-inset:pl-7.5",
+				"px-2.5 py-1.5 text-xs text-muted-foreground data-inset:pl-7.5",
 				className,
 			)}
 			{...props}
@@ -104,7 +105,7 @@ function DropdownMenuLabel({
 
 /** What every row of a menu that can be chosen looks like. */
 const ROW =
-	"group/dropdown-menu-item relative flex min-h-7 touch:min-h-touch cursor-default items-center gap-2 rounded-sm px-2 py-1 text-xs/relaxed outline-hidden select-none hover:bg-muted hover:text-foreground focus:bg-muted focus:text-foreground data-disabled:pointer-events-none data-disabled:text-(--nv-muted)! [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5";
+	"group/dropdown-menu-item relative flex min-h-7 touch:min-h-touch cursor-default items-center gap-2 rounded-sm px-2 py-1 text-xs/4 outline-hidden not-first:mt-px select-none hover:bg-muted hover:text-foreground focus:bg-muted focus:text-foreground data-disabled:pointer-events-none data-disabled:text-(--nv-muted)! [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5";
 
 /**
  * Interactive menu item. Supports destructive variant for dangerous actions. `onClick` runs however the
@@ -143,12 +144,14 @@ const CHEVRON = "size-3 transition-transform duration-150 motion-reduce:transiti
  * A menu of choices, of which the row for `value` is checked. Choosing a row closes the menu and runs `onChoose`, for the
  * checked row too, which the library's radio group doesn't report. `trigger` is the menu's button.
  */
-function ChoiceMenu({ value, onChoose, finalFocus, trigger, label, className, children }: {
+function ChoiceMenu({ value, onChoose, finalFocus, trigger, hint, label, className, children }: {
 	value?: string;
 	onChoose: (value: string) => void;
 	/** What a choice gives the keyboard to, instead of the button. */
 	finalFocus?: () => HTMLElement | null | undefined;
 	trigger: ReactElement;
+	/** What a pointer resting on the button reads. */
+	hint?: string;
 	/** A heading over the choices, which also names them. */
 	label?: string;
 	className?: string;
@@ -162,10 +165,17 @@ function ChoiceMenu({ value, onChoose, finalFocus, trigger, label, className, ch
 				else if (reason === "item-press" && (chosen.current ??= value) !== undefined) onChoose(chosen.current);
 			}}
 		>
-			<DropdownMenuTrigger render={trigger} />
+			{hint
+				? (
+					<Tooltip>
+						<TooltipTrigger render={<DropdownMenuTrigger render={trigger} />} />
+						<TooltipContent>{hint}</TooltipContent>
+					</Tooltip>
+				)
+				: <DropdownMenuTrigger render={trigger} />}
 			<DropdownMenuContent
 				align="start"
-				sideOffset={6}
+				sideOffset={4}
 				className={className}
 				finalFocus={() => chosen.current === undefined ? null : finalFocus?.()}
 			>
@@ -190,7 +200,7 @@ function ChoiceItem({ children, ...props }: Pick<ComponentProps<typeof MenuRadio
 
 /** Visual separator between menu items. */
 function DropdownMenuSeparator({ className, ...props }: ComponentProps<typeof MenuSeparator>) {
-	return <MenuSeparator className={cn("-mx-1 my-1 h-px bg-border/50", className)} {...props} />;
+	return <MenuSeparator className={cn("my-1 h-px bg-border", className)} {...props} />;
 }
 
 export {

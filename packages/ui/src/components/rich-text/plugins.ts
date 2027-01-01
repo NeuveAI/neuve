@@ -177,6 +177,7 @@ type EmojiHit = {
  */
 function emojiPlugin() {
 	return createSuggestPlugin(emojiKey, findEmoji, {
+		decoration: "emoji-suggest",
 		input: (view, _from, _to, text, state) => {
 			if (text !== ":" || !state.active || !state.range || !state.query) return false;
 

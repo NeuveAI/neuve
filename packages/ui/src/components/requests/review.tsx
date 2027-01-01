@@ -1,18 +1,15 @@
-import { type ComponentProps, createContext, type MouseEvent, use } from "react";
+import { createContext, type MouseEvent, use } from "react";
 
 import { useLocalAtom } from "../../hooks/use-local-atom";
-import { IconCircleX } from "../../icons";
+import { IconCircleCheck, IconCircleDashed, IconCircleDot, IconCircleStop, IconCircleX } from "../../icons";
 import type { ReviewCardView } from "../../types";
 import { buttonVariants } from "../../lib/button-variants";
 import { cn } from "../../lib/utils";
 import { Spinner } from "../../ui/spinner";
 import { Button } from "../../ui/button";
 
-import { NeuveMark } from "../neuve-mark/neuve-mark";
-import { needPerson } from "../session-details/session-details";
-
 import { buttonRows, ButtonRows, CARD, cardFooterHeight, cardInner, RequestCardBody, RequestCardFooter, textHeight, textWidth, WrappedText } from "./card";
-import { type CardHead, cardHead, type Fold, FoldingCard } from "./folding-card";
+import { type CardHead, cardHead, type CardIcon, type Fold, FoldingCard } from "./folding-card";
 
 type Review = Extract<ReviewCardView, { kind: "review" }>;
 
@@ -36,23 +33,30 @@ export function useReviewActions() {
 // its content and width alone. Each line has a fixed box; the few lines that wrap are measured with
 // the timeline's own text measurer and given exactly that height.
 
-const BODY_GAP = 12;
-const LINE = 18;
-const TEXT_LINE = 20;
-const STAGE_BAR = 4;
+/** The widest the card is drawn. */
+const MAX_WIDTH = 600;
+const LINE = 16;
+const TEXT_GAP = 8;
+const JUDGMENT_LINE = 22;
+const JUDGMENT_GAP = 12;
+const STAGE_BAR = 3;
 const STAGE_GAP = 6;
 const LANE_BAR = 6;
 const LANE_GAP = 8;
 const LANE_ROW_GAP = 4;
-const FOOT_GAP = 8;
-// Room left over so a slightly wider rendering truncates the status instead of wrapping it.
-const SLACK = 16;
-const CELL_GAP = 12;
-// The footer's spinner and the gap after it.
-const SPINNER = 18;
+const LANE_COLUMN_GAP = 12;
+/** A lane's square and count, with the gaps between them and its name. */
+const LANE_MARKS = 8 + 6 * 2;
+const SPINNER = 14;
+const SPINNER_GAP = 8;
+const FOOT_GAP = 12;
+/** What the footer's note keeps beside the buttons, which take rows of their own first. */
+const NOTE_KEEP = 72;
 
 const TITLE = "Neuve review";
 const NO_APPROVAL = "Completing a review does not approve the change.";
+const NOTHING_NEEDED = "Nothing needs your judgment";
+const OPEN_DESK = "Open review desk";
 const NO_SUBSTITUTE = "No chat review replaces a Neuve review.";
 export const NOT_ALLOWED = "Only people who may ask this channel's agent can request a review";
 
@@ -60,32 +64,31 @@ type Action =
 	& { label: string; primary?: boolean; quiet?: boolean }
 	& ({ kind: "link"; path: string | null } | { kind: "again"; review: string; source: string });
 
-type Item =
-	| { kind: "working"; text: string }
+/** A part of the open card, under a line of its own. */
+type Section =
 	| { kind: "stages"; stages: string[]; done: number; live?: number; halt?: number }
-	| { kind: "lanes"; lanes: Review["finished"] & {}; columns: 1 | 2 | 4 }
-	| { kind: "fact"; text: string }
-	| { kind: "text"; text: string; strong: boolean; height: number };
+	| { kind: "judgment"; finished: Review["finished"] & {}; rows: number[] }
+	| { kind: "text"; busy?: boolean; lines: { text: string; strong?: boolean; height: number }[] };
 
 type Footer = {
 	status?: string;
 	busy?: boolean;
-	/** The actions in order, split into rows that each fit the card's width. */
+	/** The actions in order, split into rows that each fit beside the status. */
 	rows: Action[][];
-	/** Status and actions share one row when both fit. */
-	inline: boolean;
-	statusHeight: number;
+	/** The width its rows take. */
+	width: number;
 	height: number;
 };
 
 type Plan = {
-	refused?: boolean;
+	width: number;
+	icon: CardIcon;
 	head: CardHead<Action>;
 	meta: string;
-	/** The end of the meta line, kept whole while `meta` truncates. */
-	metaTail?: string;
-	mono: boolean;
-	items: Item[];
+	mono?: boolean;
+	/** The line under the title says why there is no review. */
+	refused?: boolean;
+	sections: Section[];
 	footer?: Footer;
 	/** What a screen reader hears when the card changes. */
 	announce: string;
@@ -111,80 +114,44 @@ function base(card: Review) {
 	return OID.test(name) ? short(name) : name;
 }
 
-/** The range line: the branch truncates first, so the range and its commit count stay whole. */
-function range(card: Review): Pick<Plan, "meta" | "metaTail"> {
+/** The branch, the range and its commit count, which truncate as one line. */
+function range(card: Review) {
 	let name = card.source === "pull_request" ? card.label : card.range.branch;
-	return {
-		meta: name,
-		metaTail: `· ${base(card)}..${short(card.range.head)} · ${plural(card.range.commits, "commit")}`,
-	};
+	return `${name} · ${base(card)}..${short(card.range.head)} · ${plural(card.range.commits, "commit")}`;
 }
 
-function lanesHeight(columns: number) {
-	let rows = 4 / columns;
-	return LANE_BAR + LANE_GAP + rows * LINE + (rows - 1) * LANE_ROW_GAP;
+/** The height of each of the legend's two rows, whose names wrap in their column. */
+function laneRows({ byReviewLane }: Review["finished"] & {}, inner: number) {
+	let column = (inner - LANE_COLUMN_GAP) / 2 - LANE_MARKS;
+	let heights = LANES.map(({ key, label }) => textHeight(label, 12, LINE, column - textWidth(String(byReviewLane[key]), 12, 500)));
+	return [Math.max(heights[0]!, heights[1]!), Math.max(heights[2]!, heights[3]!)];
 }
 
-/** As many legend columns as fit untruncated: one row, two columns, or one. */
-function laneColumns(lanes: Review["finished"] & {}, inner: number): 1 | 2 | 4 {
-	// Glyph, two 6px gaps, label, count, and a little room for rounding.
-	let cells = LANES.map((lane) =>
-		10 + 12 + textWidth(lane.label, 12) + textWidth(String(lanes.byReviewLane[lane.key]), 12, 500) + 4
-	);
-	if (cells.reduce((sum, cell) => sum + cell, 0) + CELL_GAP * 3 <= inner) return 4;
-	if (Math.max(...cells) * 2 + CELL_GAP <= inner) return 2;
-	return 1;
-}
-
-function itemHeight(item: Item) {
-	switch (item.kind) {
-		case "working":
-		case "fact":
-			return LINE;
+function sectionHeight(section: Section) {
+	switch (section.kind) {
 		case "stages":
 			return STAGE_BAR + STAGE_GAP + LINE;
-		case "lanes":
-			return lanesHeight(item.columns);
+		case "judgment":
+			return JUDGMENT_LINE + JUDGMENT_GAP
+				+ LANE_BAR + LANE_GAP + section.rows[0]! + LANE_ROW_GAP + section.rows[1]!
+				+ JUDGMENT_GAP + LINE;
 		case "text":
-			return item.height;
+			return section.lines.reduce((sum, line) => sum + line.height, (section.lines.length - 1) * TEXT_GAP);
 	}
 }
 
-function footer(
-	inner: number,
-	actions: Action[],
-	status?: string,
-	busy?: boolean,
-): Footer | undefined {
+/** The note at the start and the buttons at the end, on one row. */
+function footer(inner: number, actions: Action[], status?: string, busy?: boolean): Footer | undefined {
 	if (!actions.length && !status) return;
-	let { rows, width: widest, height: buttons } = buttonRows(actions, inner);
-	let spinner = busy ? SPINNER : 0;
-	let text = status ? textWidth(status, 12) + spinner : 0;
-	// Actions alone sit in rows; a status alone wraps; both share a row only when they fit in one.
-	let inline = !status || (rows.length === 1 && text + FOOT_GAP + widest + SLACK <= inner);
-	let statusHeight = status && !inline ? textHeight(status, 12, LINE, inner - spinner) : LINE;
-	let body = !rows.length
-		? statusHeight
-		: inline
-		? buttons
-		: statusHeight + FOOT_GAP + buttons;
-	return {
-		status,
-		busy,
-		rows,
-		inline,
-		statusHeight,
-		height: cardFooterHeight(body),
-	};
+	let widest = buttonRows(actions, 0).width;
+	let { rows, width, height } = buttonRows(actions, status ? Math.max(widest, inner - FOOT_GAP - NOTE_KEEP) : inner);
+	let beside = (actions.length ? width + FOOT_GAP : 0) + (busy ? SPINNER + SPINNER_GAP : 0);
+	let note = status ? textHeight(status, 12, LINE, inner - beside) : 0;
+	return { status, busy, rows, width, height: cardFooterHeight(Math.max(note, height)) };
 }
 
-function stagesItem(
-	card: Review,
-	done: number,
-	{ live, halt }: { live?: number; halt?: number } = {},
-): Item[] {
-	if (!card.stages.length) return [];
-	return [{ kind: "stages", stages: card.stages, done, live, halt }];
+function stages(card: Review, done: number, { live, halt }: { live?: number; halt?: number } = {}): Section[] {
+	return card.stages.length ? [{ kind: "stages", stages: card.stages, done, live, halt }] : [];
 }
 
 /** Whether the review waits on a person, or they on it: anything but one that finished with nothing left to decide and no newer commits. */
@@ -192,153 +159,134 @@ export function reviewNeedsPerson(view: ReviewCardView) {
 	return view.kind !== "review" || view.phase !== "finished" || !!view.finished?.needJudgment || !!view.newCommits;
 }
 
-/** What a folded card says beside its state. */
-function foldedWords(view: ReviewCardView): CardHead<Action>["words"] {
-	if (view.kind === "asked") return [{ text: "Starting" }];
-	if (view.kind === "refused") return;
-	if (view.newCommits) return [{ text: "Newer commits", tone: "strong" }];
-	let { stage } = view;
-	if (stage && (view.phase === "running" || view.phase === "connection_lost")) {
-		return [{ text: `Stage ${stage.done + 1} of ${stage.of || view.stages.length}: ${stage.name}` }];
-	}
-	if (view.phase === "connection_lost") return [{ text: "Reconnecting to Neuve", tone: "strong" }];
-}
-
 /** The one button a folded card of a finished review keeps: what it waits on, else the way into it. */
 function foldedPin(view: Review, actions: Action[]): Action[] {
 	let again = actions.find((action) => action.kind === "again");
-	let desk = actions[0];
+	let desk = actions.find((action) => action.label === OPEN_DESK);
 	if (again) return [again];
-	return desk ? [{ ...desk, primary: false, quiet: !view.finished?.needJudgment }] : [];
+	return desk ? [{ ...desk, quiet: !view.finished?.needJudgment }] : [];
 }
 
-/** The card's content and exact height at a given content width, open or folded to its head. */
+const judgment = (count: number) => `${count} need your judgment`;
+
+const MUTED = "text-muted-foreground";
+/** A review's icon: what it is doing, or how it ended and whether its units wait on a person. */
+export function reviewIcon(phase: Review["phase"] | "asked" | "refused", needsPerson = false): CardIcon {
+	switch (phase) {
+		case "refused":
+			return [IconCircleX, "text-destructive"];
+		case "stopped":
+			return [IconCircleStop, "text-destructive"];
+		case "asked":
+		case "running":
+			return [Spinner, MUTED];
+		case "queued":
+		case "connection_lost":
+			return [IconCircleDashed, MUTED];
+		case "finished":
+			return needsPerson ? [IconCircleDot, "text-(--nv-req)"] : [IconCircleCheck, MUTED];
+	}
+}
+
+/** The card's content and exact size at a given width, open or folded to its head. */
 export function reviewCardPlan(view: ReviewCardView, available: number, open: boolean): Plan {
-	let inner = cardInner(available);
-	let text = (value: string, strong = false): Item => ({
-		kind: "text",
-		text: value,
-		strong,
-		height: textHeight(value, 13, TEXT_LINE, inner, strong ? 500 : 400),
-	});
-	let plan: Omit<Plan, "height" | "head"> & { state?: CardHead<Action>["pill"]; pins?: Action[] };
+	let width = Math.min(available, MAX_WIDTH);
+	let inner = cardInner(width);
+	let line = (text: string, strong = false, beside = 0) => ({ text, strong, height: textHeight(text, 12, LINE, inner - beside, strong ? 600 : 400) });
+	let plan: Omit<Plan, "width" | "icon" | "height" | "head"> & Pick<CardHead<Action>, "pill" | "words"> & { pins?: Action[] };
 
 	if (view.kind === "asked") {
 		plan = {
+			words: [{ text: "Starting" }],
 			meta: view.label,
-			mono: false,
-			items: [{ kind: "working", text: "Pinning the range and checking it can be reviewed" }],
+			sections: [{ kind: "text", busy: true, lines: [line("Pinning the range and checking it can be reviewed", false, SPINNER + SPINNER_GAP)] }],
 			announce: "Starting a Neuve review",
 		};
 	} else if (view.kind === "refused") {
 		plan = {
+			words: [{ text: view.title, tone: "destructive" }],
+			meta: "Neuve review didn’t start",
 			refused: true,
-			state: { label: view.title, tone: "destructive" },
-			meta: "Neuve review didn't start",
-			mono: false,
-			items: [text(view.detail), text(view.fix, true)],
+			sections: [{ kind: "text", lines: [line(view.detail), line(view.fix, true)] }],
 			footer: footer(inner, [], NO_SUBSTITUTE),
-			announce: `Neuve review didn't start: ${view.title}. ${view.fix}`,
+			announce: `Neuve review didn’t start: ${view.title}. ${view.fix}`,
 		};
 	} else {
 		let card = view;
-		let stage = card.stage;
+		let { stage, finished } = card;
 		let of = stage?.of || card.stages.length;
-		let meta = range(card);
+		let at = stage && `Stage ${stage.done + 1} of ${of}`;
 		let recovered = card.recovered
 			? "Recovered after a restart: the same request continues."
 			: undefined;
+		let review = { meta: range(card), mono: true };
 		switch (card.phase) {
 			case "queued":
 				plan = {
-					state: { label: "Queued", tone: "muted" },
-					...meta,
-					mono: true,
-					items: stagesItem(card, 0),
+					...review,
+					words: [{ text: "Queued" }],
+					sections: stages(card, 0),
 					footer: footer(inner, [], recovered ?? "Waiting for Neuve to start it."),
 					announce: "Neuve review queued",
 				};
 				break;
-			case "running": {
+			case "running":
 				plan = {
-					state: { label: "Running", tone: "muted" },
-					...meta,
-					mono: true,
-					items: stagesItem(card, stage?.done ?? 0, { live: stage?.done ?? 0 }),
+					...review,
+					words: [{ text: stage ? `${at}: ${stage.name}` : "Running" }],
+					sections: stages(card, stage?.done ?? 0, { live: stage?.done ?? 0 }),
 					footer: footer(inner, [], recovered),
 					announce: stage
 						? `Neuve review, stage ${stage.done + 1} of ${of}: ${stage.name}`
 						: "Neuve review running",
 				};
 				break;
-			}
 			case "finished": {
-				let finished = card.finished;
-				let actions: Action[] = card.links
-					? [
-						{ kind: "link", label: "Open review desk", path: card.links.desk },
-						{ kind: "link", label: "Open batch overview", path: card.links.batch },
-					]
-					: [];
 				// With newer commits, the new review is the primary. Only the chat that requested a review
 				// can ask its agent for the same one again.
-				if (card.newCommits && card.chat === undefined) {
-					actions.push({
-						kind: "again",
-						label: "Request a new review",
-						review: card.review,
-						source: card.label,
-						primary: true,
-					});
-				} else if (actions[1]) actions[1].primary = true;
-				let items: Item[] = [...stagesItem(card, card.stages.length)];
-				if (finished) {
-					items.push(
-						{ kind: "lanes", lanes: finished, columns: laneColumns(finished, inner) },
-						{
-							kind: "fact",
-							text: finished.complete
-								? `Complete · ${finished.gaps ? plural(finished.gaps, "gap") : "no gaps"}`
-								: [
-									"Incomplete",
-									plural(finished.gaps, "gap"),
-									...(finished.undecoded ? [`${finished.undecoded} undecoded`] : []),
-								].join(" · "),
-						},
-					);
-				}
-				if (card.newCommits) {
-					items.push(
-						text(
-							`This review covers ${short(card.range.head)}; the branch is now at ${
-								short(card.newCommits.head)
-							}.`,
-						),
-					);
-				}
-				let judgment = finished ? needPerson(finished.needJudgment) : "Finished";
-				let current = finished?.complete && !card.newCommits;
-				let tone = finished?.needJudgment ? "person" as const : current ? "success" as const : "muted" as const;
+				let again = !!card.newCommits && card.chat === undefined;
+				let actions: Action[] = [
+					...(card.links
+						? [
+							{ kind: "link" as const, label: "Open batch overview", path: card.links.batch, primary: !again },
+							{ kind: "link" as const, label: OPEN_DESK, path: card.links.desk },
+						]
+						: []),
+					...(again
+						? [{ kind: "again" as const, label: "Request a new review", review: card.review, source: card.label, primary: true }]
+						: []),
+				];
+				let said = !finished ? "Finished" : finished.needJudgment ? judgment(finished.needJudgment) : NOTHING_NEEDED;
 				plan = {
-					state: { label: judgment, tone },
-					...meta,
-					mono: true,
-					items,
+					...review,
+					pill: card.newCommits ? { label: "Newer commits", tone: "muted" } : undefined,
+					words: open
+						? undefined
+						: [finished?.needJudgment ? { text: said, tone: "person" } : { text: finished ? `Finished · ${said[0]!.toLowerCase()}${said.slice(1)}` : said }],
+					sections: [
+						...stages(card, card.stages.length),
+						...(finished ? [{ kind: "judgment" as const, finished, rows: laneRows(finished, inner) }] : []),
+						...(card.newCommits
+							? [{
+								kind: "text" as const,
+								lines: [line(`This review covers ${short(card.range.head)}; the branch is now at ${short(card.newCommits.head)}.`)],
+							}]
+							: []),
+					],
 					footer: footer(inner, actions, NO_APPROVAL),
 					pins: foldedPin(card, actions),
-					announce: `Neuve review finished. ${judgment}. ${NO_APPROVAL}`,
+					announce: `Neuve review finished. ${said}. ${NO_APPROVAL}`,
 				};
 				break;
 			}
 			case "stopped": {
-				let label = stage ? `Stopped during ${stage.name}` : "Stopped";
+				let label = stage ? `Stopped during ${stage.name.toLowerCase()}` : "Stopped";
 				plan = {
-					state: { label, tone: "destructive" },
-					...meta,
-					mono: true,
-					items: [
-						...stagesItem(card, stage?.done ?? 0, { halt: stage?.done }),
-						...(card.stopped ? [text(card.stopped.reason)] : []),
+					...review,
+					words: [{ text: label }],
+					sections: [
+						...stages(card, stage?.done ?? 0, { halt: stage?.done }),
+						...(card.stopped ? [{ kind: "text" as const, lines: [line(card.stopped.reason)] }] : []),
 					],
 					footer: footer(
 						inner,
@@ -350,83 +298,56 @@ export function reviewCardPlan(view: ReviewCardView, available: number, open: bo
 				};
 				break;
 			}
-			case "connection_lost": {
+			case "connection_lost":
 				plan = {
-					...meta,
-					mono: true,
-					items: stagesItem(card, stage?.done ?? 0),
+					...review,
+					words: [{ text: at ?? "Queued" }],
+					sections: stages(card, stage?.done ?? 0),
 					footer: footer(inner, [], "Reconnecting to Neuve; last known state shown", true),
 					announce: "Connection to Neuve lost; reconnecting",
 				};
 				break;
-			}
 		}
 	}
 
-	let { state, pins = [], ...rest } = plan;
-	let head: CardHead<Action> = {
-		title: TITLE,
-		pill: state,
-		words: open ? undefined : foldedWords(view),
-		pins: open ? [] : pins,
-	};
-	let height = CARD.border * 2 + cardHead(head, available, open ? CARD.metaLine : 0).height;
-	if (!open) return { ...rest, head, height };
-	if (plan.items.length) {
-		height += CARD.border + CARD.bodyPadY * 2
-			+ plan.items.reduce((sum, item) => sum + itemHeight(item), 0)
-			+ (plan.items.length - 1) * BODY_GAP;
+	let { pill, words, pins = [], ...rest } = plan;
+	let icon = view.kind === "review" ? reviewIcon(view.phase, !!view.finished?.needJudgment) : reviewIcon(view.kind);
+	let head: CardHead<Action> = { title: TITLE, pill, words, pins: open ? [] : pins };
+	let height = CARD.border * 2 + cardHead(head, width, open ? CARD.metaLine : 0).height;
+	if (open) {
+		height += plan.sections.reduce((sum, section) => sum + CARD.border + CARD.bodyPadY * 2 + sectionHeight(section), 0)
+			+ (plan.footer?.height ?? 0);
 	}
-	if (plan.footer) height += plan.footer.height;
-	return { ...rest, head, height };
+	return { ...rest, width, icon, head, height };
 }
 
 /** Neuve's review lane colours, for anything that draws a lane. */
 export const REVIEW_LANE_COLORS =
-	"[--review-req:var(--nv-req)] [--review-sug:var(--nv-sug)] [--review-agt:var(--nv-agt)] [--review-sta:var(--nv-sta)] [--review-live:var(--nv-sug)]";
+	"[--review-req:var(--nv-req)] [--review-sug:var(--nv-sug)] [--review-agt:var(--nv-agt)] [--review-sta:var(--nv-sta)] [--review-live:light-dark(#b8860b,var(--nv-sug))]";
 
 const LANES = [
-	{ key: "humanRequired", label: "Human-required", color: "var(--review-req)", shape: "required" },
-	{ key: "humanSuggested", label: "Human-suggested", color: "var(--review-sug)", shape: "suggested" },
-	{ key: "agentic", label: "Agentic", color: "var(--review-agt)", shape: "agentic" },
-	{ key: "static", label: "Static automation", color: "var(--review-sta)", shape: "static" },
+	{ key: "humanRequired", label: "Human-required", color: "var(--review-req)" },
+	{ key: "humanSuggested", label: "Human-suggested", color: "var(--review-sug)" },
+	{ key: "agentic", label: "Agentic", color: "var(--review-agt)" },
+	{ key: "static", label: "Static automation", color: "var(--review-sta)" },
 ] as const;
 
-/** Lane glyphs follow Neuve's: shape carries the review lane, so colour is never the only signal. */
-export function LaneGlyph({ shape }: { shape: (typeof LANES)[number]["shape"] }) {
+/** Whether units wait on a person, by shape as well as colour. */
+export function LaneGlyph({ shape }: { shape: "required" | "agentic" }) {
 	return (
 		<svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true" className="shrink-0">
-			{shape === "required" && <path d="M5 .8 9.2 5 5 9.2 .8 5z" fill="var(--review-req)" />}
-			{shape === "suggested" && (
-				<>
-					<path d="M5 .8 9.2 5 5 9.2 .8 5z" fill="none" stroke="var(--review-sug)" strokeWidth="1.4" />
-					<path d="M5 .8V9.2L.8 5z" fill="var(--review-sug)" />
-				</>
-			)}
-			{shape === "agentic" && (
-				<circle cx="5" cy="5" r="3.9" fill="none" stroke="var(--review-agt)" strokeWidth="1.6" />
-			)}
-			{shape === "static" && (
-				<rect
-					x="1.2"
-					y="1.2"
-					width="7.6"
-					height="7.6"
-					rx="1.5"
-					fill="none"
-					stroke="var(--review-sta)"
-					strokeWidth="1.5"
-				/>
-			)}
+			{shape === "required"
+				? <path d="M5 .8 9.2 5 5 9.2 .8 5z" fill="var(--review-req)" />
+				: <circle cx="5" cy="5" r="3.9" fill="none" stroke="var(--review-agt)" strokeWidth="1.6" />}
 		</svg>
 	);
 }
 
-function Stages({ item }: { item: Extract<Item, { kind: "stages" }> }) {
+function Stages({ item }: { item: Extract<Section, { kind: "stages" }> }) {
 	return (
 		<ol
 			aria-label="Review stages"
-			className="grid gap-2"
+			className="grid gap-1"
 			style={{
 				// The stage it is at, or stopped at, keeps its whole name; the others give way.
 				gridTemplateColumns: item.stages.map((_, index) =>
@@ -447,7 +368,7 @@ function Stages({ item }: { item: Extract<Item, { kind: "stages" }> }) {
 					>
 						<span
 							className={cn(
-								"rounded-full",
+								"rounded-xs",
 								done
 									? "bg-foreground"
 									: live
@@ -458,12 +379,7 @@ function Stages({ item }: { item: Extract<Item, { kind: "stages" }> }) {
 							)}
 							style={{ blockSize: STAGE_BAR }}
 						/>
-						<span
-							className={cn(
-								"truncate text-xs/4.5",
-								done || live || halt ? "font-medium" : "text-muted-foreground",
-							)}
-						>
+						<span className={cn("truncate text-xs/4", !done && !live && !halt && "text-muted-foreground")}>
 							{name}
 							<span className="sr-only">
 								{done ? ", done" : live ? ", in progress" : halt ? ", stopped here" : ""}
@@ -476,76 +392,74 @@ function Stages({ item }: { item: Extract<Item, { kind: "stages" }> }) {
 	);
 }
 
-function Lanes({ item }: { item: Extract<Item, { kind: "lanes" }> }) {
-	let { lanes, columns } = item;
-	let total = lanes.units || 1;
+function Judgment({ item: { finished, rows } }: { item: Extract<Section, { kind: "judgment" }> }) {
+	let { needJudgment, complete, gaps, undecoded, units, byReviewLane } = finished;
 	return (
-		<div className="flex flex-col" style={{ gap: LANE_GAP }}>
-			<div aria-hidden="true" className="flex overflow-hidden rounded-full" style={{ blockSize: LANE_BAR, gap: 2 }}>
+		<>
+			<p className={cn("flex items-center gap-2 text-sm/5.5 font-medium", needJudgment > 0 && "text-person")}>
+				{needJudgment > 0 && <span aria-hidden className="size-2 shrink-0 rotate-45 bg-(--review-req)" />}
+				{needJudgment ? judgment(needJudgment) : NOTHING_NEEDED}
+			</p>
+			<div aria-hidden="true" className="flex gap-0.5" style={{ blockSize: LANE_BAR, marginBlockStart: JUDGMENT_GAP }}>
 				{LANES.map((lane) =>
-					lanes.byReviewLane[lane.key] > 0 && (
-						<span
-							key={lane.key}
-							className="rounded-full"
-							style={{ flex: lanes.byReviewLane[lane.key] / total, background: lane.color }}
-						/>
+					byReviewLane[lane.key] > 0 && (
+						<span key={lane.key} className="rounded-full" style={{ flex: byReviewLane[lane.key], background: lane.color }} />
 					)
 				)}
 			</div>
 			<dl
-				aria-label={`${plural(lanes.units, "review unit")} by review lane`}
-				className="grid text-xs"
+				aria-label={`${plural(units, "review unit")} by review lane`}
+				className="grid grid-cols-2 text-xs/4"
 				style={{
+					gridTemplateRows: rows.map((row) => `${row}px`).join(" "),
 					rowGap: LANE_ROW_GAP,
-					columnGap: CELL_GAP,
-					gridTemplateColumns: columns === 4
-						? "repeat(4, max-content)"
-						: `repeat(${columns}, minmax(0, 1fr))`,
+					columnGap: LANE_COLUMN_GAP,
+					marginBlockStart: LANE_GAP,
 				}}
 			>
 				{LANES.map((lane) => (
-					<div key={lane.key} className="flex min-w-0 items-center gap-1.5 text-xs/4.5">
-						<LaneGlyph shape={lane.shape} />
-						<dt className="min-w-0 truncate text-muted-foreground">{lane.label}</dt>
-						<dd className="shrink-0 font-medium tabular-nums">
-							{lanes.byReviewLane[lane.key]}
-						</dd>
+					<div key={lane.key} className="flex min-w-0 items-center gap-1.5">
+						<span aria-hidden className="size-2 shrink-0 rounded-xs" style={{ background: lane.color }} />
+						<dt className="min-w-0 text-muted-foreground"><WrappedText>{lane.label}</WrappedText></dt>
+						<dd className="shrink-0 font-medium tabular-nums">{byReviewLane[lane.key]}</dd>
 					</div>
 				))}
 			</dl>
-		</div>
+			<p className="truncate text-xs/4 text-muted-foreground" style={{ marginBlockStart: JUDGMENT_GAP }}>
+				{[
+					complete ? "Complete" : "Incomplete",
+					gaps || !complete ? plural(gaps, "gap") : "no gaps",
+					...(!complete && undecoded ? [`${undecoded} undecoded`] : []),
+				].join(" · ")}
+			</p>
+		</>
 	);
 }
 
-function Body({ item }: { item: Item }) {
+function Body({ item }: { item: Section }) {
 	switch (item.kind) {
-		case "working":
-			return (
-				<p className="flex items-center gap-2 text-xs/4.5 text-muted-foreground">
-					<Spinner />
-					<span className="min-w-0 truncate">{item.text}</span>
-				</p>
-			);
 		case "stages":
 			return <Stages item={item} />;
-		case "lanes":
-			return <Lanes item={item} />;
-		case "fact":
-			return <p className="truncate text-xs/4.5 text-muted-foreground">{item.text}</p>;
+		case "judgment":
+			return <Judgment item={item} />;
 		case "text":
 			return (
-				<p
-					className={item.strong ? "font-medium" : undefined}
-					style={{ blockSize: item.height }}
-				>
-					<WrappedText>{item.text}</WrappedText>
-				</p>
+				<div className="flex text-xs/4" style={{ gap: SPINNER_GAP }}>
+					{item.busy && <Spinner className="mt-px text-muted-foreground" />}
+					<div className="flex min-w-0 flex-col" style={{ gap: TEXT_GAP }}>
+						{item.lines.map(({ text, strong, height }) => (
+							<p key={text} className={strong ? "font-semibold" : "text-muted-foreground"} style={{ blockSize: height }}>
+								<WrappedText>{text}</WrappedText>
+							</p>
+						))}
+					</div>
+				</div>
 			);
 	}
 }
 
 /** One of a review's links or its request for a new review, as a button. */
-export function ReviewAction({ action, actions }: { action: Action; actions: ReviewActions | null }) {
+export function ReviewAction({ action, actions, size }: { action: Action; actions: ReviewActions | null; size?: "sm" }) {
 	let [asking, setAsking] = useLocalAtom(() => false);
 	let variant = action.primary ? ("default" as const) : action.quiet ? ("ghost" as const) : ("outline" as const);
 	if (action.kind === "link") {
@@ -554,7 +468,7 @@ export function ReviewAction({ action, actions }: { action: Action; actions: Rev
 		if (path === null) {
 			return (
 				<span
-					className="inline-flex h-7 items-center px-2 text-xs text-muted-foreground touch:h-touch"
+					className={cn("inline-flex items-center px-2 text-xs text-muted-foreground touch:h-touch", size ? "h-6" : "h-7")}
 					title="This review link isn't a review route"
 				>
 					{action.label}
@@ -570,7 +484,7 @@ export function ReviewAction({ action, actions }: { action: Action; actions: Rev
 					event.preventDefault();
 					actions.open(path);
 				}}
-				className={buttonVariants({ variant })}
+				className={buttonVariants({ variant, size })}
 			>
 				{action.label}
 			</a>
@@ -579,6 +493,7 @@ export function ReviewAction({ action, actions }: { action: Action; actions: Rev
 	let allowed = !!actions?.mayAsk;
 	return (
 		<Button
+			size={size}
 			variant={variant}
 			unavailable={allowed ? null : NOT_ALLOWED}
 			disabled={asking}
@@ -597,38 +512,23 @@ export function ReviewAction({ action, actions }: { action: Action; actions: Rev
 
 function FooterView({ footer }: { footer: Footer }) {
 	let actions = useReviewActions();
-	let status = footer.status && (
-		<p
-			className={cn(
-				"flex min-w-0 items-start gap-1.5 text-xs/4.5 text-muted-foreground",
-				footer.inline && "flex-1 items-center",
-			)}
-			style={footer.inline ? undefined : { blockSize: footer.statusHeight }}
-		>
-			{footer.busy && (
-				<Spinner className="mt-0.75 size-3" />
-			)}
-			<span className={cn("min-w-0", footer.inline && "truncate")}>{footer.status}</span>
-		</p>
-	);
-	let buttons = footer.rows.length > 0 && (
-		<ButtonRows>
-			{footer.rows.map((row) => row.map((action) => <ReviewAction key={action.label} action={action} actions={actions} />))}
-		</ButtonRows>
-	);
 	return (
-		<RequestCardFooter
-			className={footer.inline ? "items-center" : "flex-col items-start"}
-			style={{ blockSize: footer.height, gap: FOOT_GAP }}
-		>
-			{status}
-			{buttons}
+		<RequestCardFooter className="items-center" style={{ blockSize: footer.height, gap: FOOT_GAP }}>
+			{footer.status && (
+				<p className="flex min-w-0 flex-1 text-xs/4 text-muted-foreground" style={{ gap: SPINNER_GAP }}>
+					{footer.busy && <Spinner className="mt-px" />}
+					<span className="min-w-0"><WrappedText>{footer.status}</WrappedText></span>
+				</p>
+			)}
+			{footer.rows.length > 0 && (
+				<div className="ml-auto flex shrink-0" style={{ inlineSize: footer.width }}>
+					<ButtonRows>
+						{footer.rows.map((row) => row.map((action) => <ReviewAction key={action.label} action={action} actions={actions} />))}
+					</ButtonRows>
+				</div>
+			)}
 		</RequestCardFooter>
 	);
-}
-
-function RefusedIcon({ className, ...props }: ComponentProps<typeof IconCircleX>) {
-	return <IconCircleX {...props} className={cn(className, "text-destructive")} />;
 }
 
 /**
@@ -643,38 +543,27 @@ export function ReviewCard({ view, width, fold }: { view: ReviewCardView; width:
 			label={view.kind === "refused" ? "Neuve review refusal" : "Neuve review"}
 			className={REVIEW_LANE_COLORS}
 			fold={fold}
-			width={width}
+			width={plan.width}
 			height={plan.height}
-			icon={plan.refused ? RefusedIcon : NeuveMark}
+			icon={plan.icon}
 			head={plan.head}
-			pin={(action) => <ReviewAction key={action.label} action={action} actions={actions} />}
+			pin={(action) => <ReviewAction key={action.label} size="sm" action={action} actions={actions} />}
 			announce={plan.announce}
 			meta={fold.open
 				? {
 					height: CARD.metaLine,
 					content: (
 						<p
-							className={cn(
-								"flex min-w-0 gap-[1ch] overflow-hidden text-xs/4.5 text-muted-foreground",
-								plan.mono && "font-mono",
-							)}
-							title={plan.metaTail ? `${plan.meta} ${plan.metaTail}` : undefined}
+							className={cn("truncate text-xs/4", plan.refused ? "text-destructive" : "text-muted-foreground", plan.mono && "font-mono")}
+							title={plan.mono ? plan.meta : undefined}
 						>
-							{/* The branch gives way first; a tail too wide for the card truncates last. */}
-							<span className="min-w-[4ch] shrink-[1000] truncate">{plan.meta}</span>
-							{/* Not laid out between flex items, but read: the gap alone is silent. */}
-							{plan.metaTail && " "}
-							{plan.metaTail && <span className="min-w-0 truncate">{plan.metaTail}</span>}
+							{plan.meta}
 						</p>
 					),
 				}
 				: undefined}
 		>
-			{plan.items.length > 0 && (
-				<RequestCardBody className="flex flex-col" style={{ gap: BODY_GAP }}>
-					{plan.items.map((item, index) => <Body key={index} item={item} />)}
-				</RequestCardBody>
-			)}
+			{plan.sections.map((section, index) => <RequestCardBody key={index}><Body item={section} /></RequestCardBody>)}
 			{plan.footer && <FooterView footer={plan.footer} />}
 		</FoldingCard>
 	);

@@ -36,7 +36,8 @@ const { DISCONNECTED } = await import("@ace/host/gateway-client");
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { renderToStaticMarkup } = await import("react-dom/server");
-const { answerOf, approvalView, HIDDEN_NOTE, visiblePath, withRequests } = await import("../src/approval-card");
+const { answerOf, approvalView, HIDDEN_NOTE, withRequests } = await import("../src/approval-card");
+const { visiblePath } = await import("@ace/ui/visible");
 const { toEvents } = await import("../src/timeline");
 const { fixture, KINDS, PROBES } = await import("../src/approval.fixtures");
 const { ApprovalAskedSchema } = await import("@ace/channel/frame");
@@ -77,7 +78,7 @@ test("a click changes nothing on the card until the channel's event does", async
 	await card.show(open);
 	await act(async () => card.button("Allow").click());
 	expect(sent.at(-1)).toEqual({ op: "approval-answer", chat: 1, author: "me", requestId: "r1", decision: "allow" });
-	expect(card.card().getAttribute("aria-label")).toBe("Asked to run a command");
+	expect(card.card().getAttribute("aria-label")).toBe("Command");
 	expect(card.button("Allowing").getAttribute("aria-disabled")).toBe("true");
 
 	// A second click while the answer is out sends nothing more.
@@ -96,7 +97,7 @@ test("an answer the channel refuses shows the refusal on the card and can be sen
 	await card.show(open);
 	await act(async () => card.button("Allow").click());
 	expect(card.card().querySelector('[role="alert"]')?.textContent).toBe("This request already has an answer. It was Allow.");
-	expect(card.card().getAttribute("aria-label")).toBe("Asked to run a command");
+	expect(card.card().getAttribute("aria-label")).toBe("Command");
 	expect(card.button("Allow").getAttribute("aria-disabled")).toBeNull();
 	await card.unmount();
 });
@@ -171,7 +172,7 @@ test("two requests for one call are two cards, each answered by its own id", asy
 	const shown = [command, access];
 	const cards = shown.map((value) => mount(value));
 	await Promise.all(cards.map((card, index) => card.show(shown[index]!)));
-	expect(cards.map((card) => card.card().getAttribute("aria-label"))).toEqual(["Asked to run a command", "Asked for more access"]);
+	expect(cards.map((card) => card.card().getAttribute("aria-label"))).toEqual(["Command", "More access"]);
 
 	const count = sent.length;
 	await act(async () => cards[1]!.button("Deny").click());
@@ -261,7 +262,7 @@ function expected(asked: ApprovalAsked): string[] {
 				...reason,
 			];
 		case "server-prompt":
-			return [`Asked by ${asked.server}`, asked.message, ...(asked.url === undefined ? [] : [`Link ${asked.url}`]), ...reason];
+			return [`Prompt from ${asked.server}`, asked.message, ...(asked.url === undefined ? [] : [`Link ${asked.url}`]), ...reason];
 		case "unrecognised":
 			return reason;
 	}
@@ -482,12 +483,12 @@ test("each request is drawn once, an open one only on the step it holds: on its 
 	const drawn = events.flatMap((event) => event.type === "message" ? event.content.flatMap((part) => part.type === "tool" ? [part] : []) : []);
 	expect(drawn.map(({ id, name, arguments: args, status, requests, unrun }) => [id, `${name} ${args.summary}`, status, requests?.map((value) => value.answer), unrun])).toEqual([
 		["work-a", "bash work-a", "success", ["Denied by me", "Not answered"], undefined],
-		["prompt", "Asked to run a command git push origin lane", "success", ["Denied by me"], true],
+		["prompt", "Command git push origin lane", "success", ["Denied by me"], true],
 		["work-b", "patch a.ts in /repo/src", "success", undefined, undefined],
 		["work-d", "bash work-d", "error", ["Denied by me"], true],
 		["work-e", "bash work-e", "start", ["Waiting for an answer"], true],
 		["work-f", "bash work-f", "error", ["Denied by me"], undefined],
-		["refused", "Asked to run a command git push origin lane", "success", ["Denied by me"], true],
+		["refused", "Command git push origin lane", "success", ["Denied by me"], true],
 	]);
 	// The answer the turn ends on stays its last words, or the turn would never fold.
 	expect(events.at(-1)?.uid).toBe("e2");

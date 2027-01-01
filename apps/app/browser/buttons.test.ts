@@ -14,8 +14,8 @@ import { describeAce } from "./setup";
 
 const HEIGHT = 800;
 const FINGER = 44;
-/** The space the chat leaves under each row. */
-const GAP = 4;
+/** The space the chat leaves over a card. */
+const GAP = 12;
 
 /** Every shown button that is taller than the row it is in: a bar, a form or a file's own header. */
 const outgrown = (page: Page) =>
@@ -92,9 +92,9 @@ const misfit = (page: Page) =>
 		const off = (each, taken) => Math.abs(taken - each.getBoundingClientRect().height) < 1 ? [] : [each.textContent.slice(0, 40) + " has " + each.getBoundingClientRect().height + " and needs " + taken];
 		if (rows.length !== 1 || cards.length !== 2) return [rows.length + " turns and " + cards.length + " cards"];
 		return [
-			...rows.flatMap((row) => off(row, natural(row, { contain: "none", contentVisibility: "visible" }) + ${GAP})),
+			...rows.flatMap((row) => off(row, natural(row, { contain: "none", contentVisibility: "visible" }))),
 			...cards.flatMap((card) => off(card, natural(card))),
-			...off(plan.closest("[style*='content-visibility']"), natural(plan)),
+			...off(plan.closest("[style*='content-visibility']"), natural(plan) + ${GAP}),
 		];
 	})()`);
 

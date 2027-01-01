@@ -2,10 +2,11 @@ import { type AgentName, PLAN_COMMENT_TOOL, PLAN_TOOL, type QueuedMessage, type 
 import type { Listing, People } from "@ace/host/protocol";
 import type { Event, Note } from "@ace/ui";
 import { recordTime } from "@ace/ui/time";
+import { visible } from "@ace/ui/visible";
 import type { WorkKind } from "@neuve/runtime/approval";
 
 import { AGENT_ALIAS, withAgentMention } from "./agent-mention";
-import { commandLine, filesLine, visible } from "./approval-card";
+import { commandLine, filesLine } from "./approval-card";
 import { agentAuthor, agentName, mentionName } from "./build-card";
 import { agentError, hosted, unnamed } from "./hosted";
 import { placement } from "./placement";
@@ -58,8 +59,8 @@ export function sources(channels: Listing[], host: string): Map<string, Listing>
 
 /**
  * Human authors are Tailscale logins; without a known GitHub login, the name before the domain
- * reads as a handle. A build's agent goes by its role; other agent authors name the chat or
- * channel after the `@`, so they stay whole.
+ * reads as a handle. A build's agent goes by its role, another channel's by that channel's name; one
+ * that names its chat after the `@` stays whole.
  */
 export function authorName(
 	author: string,
@@ -71,7 +72,7 @@ export function authorName(
 	if (agent) return agentName(agent, [...agents!.values()]);
 	const source = channels.get(author);
 	if (source) return `#${source.name}`;
-	if (author.startsWith("agent@")) return author;
+	if (author.startsWith("agent@")) return /^agent@\d+$/.test(author) ? author : `#${author.slice("agent@".length)}`;
 	return people[author] || unnamed(author).split("@")[0]!;
 }
 
@@ -102,7 +103,7 @@ export function chatNames(items: Item[], people: People): People {
  * People get withdrawn messages back as drafts. Another channel's agent has no composer, so its
  * message stays withdrawn, and naming that channel tells whoever stopped where to follow up.
  */
-function withdrawal(
+export function withdrawal(
 	messages: QueuedMessage[],
 	people: People,
 	channels: Map<string, Listing>,
@@ -447,7 +448,6 @@ export function toEvents(
 				),
 			);
 		}
-		if (item.withdrawn) content.push(noted("stopped", withdrawal(item.withdrawn, people, channels, agents), item.stoppedAt));
 		return {
 			...base,
 			sender: sender(item.model),

@@ -14,6 +14,7 @@ import {
 } from "react";
 import { createFileInputController } from "@ui-sdk/react/file-input";
 import { Toolbar, ToolbarButton, ToolbarGroup } from "@ui-sdk/react/toolbar";
+import { AnimatePresence, m as motion } from "motion/react";
 import type { MarkType, Node as ProseMirrorNode, NodeType } from "prosemirror-model";
 import { TextSelection } from "prosemirror-state";
 import type { EditorView } from "prosemirror-view";
@@ -76,7 +77,7 @@ import {
 	IconMessageMicro,
 	IconMicMicro,
 	IconSparkleMicro,
-	IconStopFilledMicro,
+	IconStop,
 	IconTextMicro,
 	IconXMicro,
 } from "../../icons";
@@ -194,8 +195,12 @@ type Props = {
 	onStop?: () => void;
 	/** Called when the user cancels message editing. */
 	onCancelEdit?: () => void;
+	/** Whether nothing can be sent from here, as in an archived channel: it shows no one a message would go to and takes no dictation. */
+	off?: boolean;
 	/** Whether the formatting toolbar starts open. Defaults to true. */
 	tools?: boolean;
+	/** Draws a line only before the last group of formatting tools. */
+	joinedTools?: boolean;
 	/** Called when the user submits. */
 	onSend: (payload: SendPayload) => void;
 	/** Shown just before the submit control, e.g. a context meter. */
@@ -219,8 +224,6 @@ type Active = {
 
 type LinkState = {
 	open: boolean;
-	/** Whether the text it opened on is a link already. */
-	linked: boolean;
 	name: string;
 	href: string;
 	anchor: HTMLElement | { getBoundingClientRect: () => DOMRect } | null;
@@ -254,7 +257,7 @@ const EMPTY_ACTIVE: Active = {
 	pre: false,
 };
 
-const EMPTY_LINK: LinkState = { open: false, linked: false, name: "", href: "", anchor: null };
+const EMPTY_LINK: LinkState = { open: false, name: "", href: "", anchor: null };
 const EMPTY_EMOJI: EmojiState = { open: false, anchor: null };
 const IDLE = 5000;
 const ESCAPE_WINDOW = 350;
@@ -478,7 +481,6 @@ function presentation({
 	let planning = id === "plan";
 	let sendable = canSendMessage({ text: value, attachments: curAttach, enabled: canSend });
 	let stop = (canStop ?? busy) && !!onStop;
-	let showMode = modes.length > 1;
 	let showModel = !editing && (ace || planning) && !!models?.length;
 	let showAgent = !editing && ace && !!agents?.length;
 	let selectedAgent = agents?.find(item => item.id === curAgent) ?? agents?.[0];
@@ -495,7 +497,6 @@ function presentation({
 		planning,
 		sendable,
 		stop,
-		showMode,
 		showModel,
 		showAgent,
 		selectedAgent,
@@ -538,6 +539,7 @@ function useComposer({
 	clearOnSend = true,
 	onStop,
 	onCancelEdit,
+	off = false,
 	tools = true,
 	onSend,
 	accessory,
@@ -580,7 +582,7 @@ function useComposer({
 	// The saved draft is the scope's and the mode the chat's, so a restored draft moves no mode.
 	let restoring = useRef(!!draft.defaultValue);
 	let history = useHistory(scope);
-	let mic = dictation && canDictate;
+	let mic = dictation && canDictate && !off;
 	let analyser = useMic(mic && recording);
 	let dictated = useRef({ from: 0, size: 0, before: "", after: "" });
 	useDictation(mic && recording, (text) => {
@@ -616,6 +618,7 @@ function useComposer({
 		agent,
 		attachments,
 		editing,
+		off,
 	};
 	let latest = useRef(inputs);
 
@@ -733,8 +736,8 @@ function useComposer({
 		},
 	}));
 
-	/** Drops other modes' markers: a leading one goes, a later one becomes plain text. */
-	function unmark(v: EditorView, mode: string) {
+	/** Drops the markers of every mode but `mode`: a leading one goes, a later one becomes plain text. */
+	function unmark(v: EditorView, mode?: string) {
 		draft.mark(v, () => {
 			for (let m of latest.current.modes) {
 				if (m.id === mode || !m.mention) continue;
@@ -759,9 +762,9 @@ function useComposer({
 		// A held mode sheds markers when it is entered, so a mention typed in it later stays put.
 		let entered = synced.current !== curMode;
 		synced.current = curMode;
-		if (entered || !held(curMode)) unmark(v, curMode);
+		if (entered || off || !held(curMode)) unmark(v, off ? undefined : curMode);
 		mark(v, curMode);
-	}, [curMode, mentions, modes]);
+	}, [curMode, mentions, modes, off]);
 
 	// A model first listed after the words were typed is the one shown for them.
 	useEffect(() => {
@@ -770,6 +773,7 @@ function useComposer({
 
 	/** Gives the draft the mode's own marker when it lacks one. */
 	function mark(v: EditorView, mode: string) {
+		if (latest.current.off) return;
 		let target = latest.current.modes.find(m => m.id === mode);
 		if (!target?.mention) return;
 		let entry = latest.current.mentions?.find(x => x.name === target.mention);
@@ -852,7 +856,10 @@ function useComposer({
 			else name = text;
 		}
 
-		setLinkState({ open: true, linked: !!current, name, href, anchor });
+		// The panel opens over the words the link is on.
+		let [start, end] = [v.coordsAtPos(current?.from ?? from), v.coordsAtPos(current?.to ?? to, -1)];
+		let words = new DOMRect(start.left, start.top, start.top === end.top ? end.right - start.left : 0, end.bottom - start.top);
+		setLinkState({ open: true, name, href, anchor: { getBoundingClientRect: () => words } });
 		selection.current = { from, to };
 	}
 
@@ -996,7 +1003,7 @@ function useComposer({
 
 		let restored = restoring.current;
 		restoring.current = false;
-		if (!latest.current.mentions?.length) return;
+		if (latest.current.off || !latest.current.mentions?.length) return;
 		updateMode(
 			restored
 				? { kind: "restore" }
@@ -1011,7 +1018,6 @@ function useComposer({
 		planning,
 		sendable,
 		stop,
-		showMode,
 		showModel,
 		showAgent,
 		selectedAgent,
@@ -1048,6 +1054,7 @@ function useComposer({
 		canSend,
 		busy,
 		submitBusy,
+		off,
 		submitLabel,
 		onStop,
 		accessory,
@@ -1075,7 +1082,6 @@ function useComposer({
 		addFiles,
 		removeAttach,
 		action,
-		showMode,
 		showAgent,
 		showModel,
 		updateMode,
@@ -1108,6 +1114,9 @@ function useComposer({
 
 type ComposerState = ReturnType<typeof useComposer>;
 
+/** The edge and light of the box while the microphone is on, which grow with the voice. */
+const RECORDING = "is-recording border-(--live) shadow-[0_0_0_1px_var(--live),0_0_calc(8px+20px*var(--level,0))_calc(3px*var(--level,0))_color-mix(in_srgb,var(--live)_calc(20%+30%*var(--level,0)),transparent)]!";
+
 function ChatComposer(props: Props) {
 	let state = useComposer(props);
 	let {
@@ -1136,17 +1145,18 @@ function ChatComposer(props: Props) {
 		placeholder,
 		current,
 		editing,
+		off,
 	} = state;
 	return (
 		<Composer className={className}>
+			<AttachmentList attachments={curAttach} onRemove={removeAttach} onDone={focusText} />
 			<Composer.Body
-				className={recording ? "border-destructive" : ace ? "border-accent" : planning ? "border-(--agent-plan)" : undefined}
+				className={recording ? RECORDING : editing || off ? undefined : ace ? "border-accent/55" : planning ? "border-(--agent-plan-line)/55" : undefined}
 				picker={picker}
 				onFiles={attachable ? addFiles : undefined}
 			>
-				<AttachmentList attachments={curAttach} onRemove={removeAttach} onDone={focusText} />
 				<Composer.Header open={toolbar}>
-					<ComposerToolbar disabled={{ attach: !attachable }} value={active} onAction={action} />
+					<ComposerToolbar joined={props.joinedTools} disabled={{ attach: !attachable }} value={active} open={{ link: state.link.open, emoji: state.emoji.open }} onAction={action} />
 				</Composer.Header>
 				<Composer.Input>
 					<RichText
@@ -1165,7 +1175,6 @@ function ChatComposer(props: Props) {
 					/>
 				</Composer.Input>
 				<Composer.Footer>
-					{editing && <span className="px-1.5 text-xs font-medium">Editing a message</span>}
 					<ComposerOptions state={state} />
 					<ComposerButtons state={state} />
 				</Composer.Footer>
@@ -1178,9 +1187,17 @@ function ChatComposer(props: Props) {
 
 function ComposerMode({ state }: { state: ComposerState }) {
 	let { editing, current, modes, updateMode, focusText } = state;
+	let Icon = glyph(current);
+	if (modes.length < 2 && !editing) {
+		return (
+			<span className="flex h-7 touch:h-touch shrink-0 items-center gap-1 px-2 text-xs/4 font-medium text-muted-foreground">
+				<Icon className="size-3.5" style={{ color: current?.color }} />
+				{current?.name}
+			</span>
+		);
+	}
 	return (
 		<ChoiceMenu
-			className="min-inline-52"
 			value={current?.id}
 			onChoose={(mode) => updateMode({ kind: "menu", mode })}
 			finalFocus={focusText}
@@ -1189,8 +1206,9 @@ function ComposerMode({ state }: { state: ComposerState }) {
 					aria-label={current && `Mode: ${current.name}`}
 					disabled={editing}
 					focusableWhenDisabled={false}
-					render={<Button variant="ghost" className="text-muted-foreground" />}
+					render={<Button variant="ghost" className="touch-inset-y text-muted-foreground" />}
 				>
+					<Icon style={{ color: current?.color }} />
 					{current?.name}
 					<IconChevronDownMicro className={CHEVRON} />
 				</ToolbarButton>
@@ -1200,8 +1218,8 @@ function ComposerMode({ state }: { state: ComposerState }) {
 				let Icon = glyph(m);
 				return (
 					<ChoiceItem key={m.id} value={m.id}>
-						<Icon className="text-muted-foreground" style={{ color: m.id === current?.id ? m.color : undefined }} />
-						<span className="min-w-0 flex-1 truncate">{m.name}</span>
+						<Icon className="text-muted-foreground" style={{ color: m.color }} />
+						<span className="min-w-0 flex-1 truncate font-medium">{m.name}</span>
 					</ChoiceItem>
 				);
 			})}
@@ -1219,7 +1237,7 @@ function ComposerAgent({ state }: { state: ComposerState }) {
 			onChoose={updateAgent}
 			finalFocus={focusText}
 			trigger={
-				<ToolbarButton render={<Button variant="ghost" className="text-muted-foreground" />}>
+				<ToolbarButton render={<Button variant="ghost" className="touch-inset-y text-muted-foreground" />}>
 					<AgentIcon className="size-3" style={{ color: selectedAgent.color }} />
 					<span className="max-w-32 truncate">{selectedAgent.name}</span>
 					<IconChevronDownMicro className={CHEVRON} />
@@ -1263,20 +1281,8 @@ function ComposerModel({ state }: { state: ComposerState }) {
 	);
 }
 
-/** How long the microphone has been on, in minutes and seconds. */
-function RecordingTime() {
-	let [seconds, setSeconds] = useLocalAtom(() => 0);
-	useEffect(() => {
-		let start = performance.now();
-		let timer = setInterval(() => setSeconds(Math.round((performance.now() - start) / 1000)), 1000);
-		return () => clearInterval(timer);
-	}, []);
-	return <span role="timer" className="text-xs tabular-nums">{`${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`}</span>;
-}
-
 function ComposerOptions({ state }: { state: ComposerState }) {
 	let {
-		showMode,
 		showAgent,
 		showModel,
 		selectedAgent,
@@ -1288,29 +1294,31 @@ function ComposerOptions({ state }: { state: ComposerState }) {
 		voice,
 		record,
 		submit,
+		submitBusy,
 	} = state;
+	let wave = useRef<HTMLSpanElement>(null);
 	return (
 		<Toolbar
 			aria-label="Composer options"
 			className="contents"
 		>
-			{(showMode || showAgent || showModel) && (
-				<ToolbarGroup className="flex min-w-0 items-center gap-0.5">
-					{showMode && <ComposerMode state={state} />}
-					{showAgent && selectedAgent && <ComposerAgent state={state} />}
-					{showModel && <ComposerModel state={state} />}
-				</ToolbarGroup>
-			)}
+			<ToolbarGroup className="flex min-w-0 items-center gap-0.5">
+				<ComposerMode state={state} />
+				{showAgent && selectedAgent && <ComposerAgent state={state} />}
+				{showModel && <ComposerModel state={state} />}
+			</ToolbarGroup>
 			{recording
 				? (
-					<div className="flex h-7 items-center gap-1.5 px-1.5">
-						<Waveform analyser={analyser} />
-						{analyser && <RecordingTime />}
-					</div>
+					<Waveform
+						ref={wave}
+						analyser={analyser}
+						className="w-7 justify-center text-muted-foreground touch:w-touch"
+						onLevel={(level) => wave.current?.closest<HTMLElement>("[class*='composer:body']")?.style.setProperty("--level", String(level))}
+					/>
 				)
 				: (
 					<ToolbarGroup className="flex items-center gap-0.5">
-						{mic && !voice && (
+						{mic && !voice && !submitBusy && (
 							<Tooltip>
 								<TooltipTrigger
 									render={
@@ -1322,7 +1330,7 @@ function ComposerOptions({ state }: { state: ComposerState }) {
 												<Button
 													variant="ghost"
 													size="icon"
-													className="text-muted-foreground"
+													className="touch-inset text-muted-foreground"
 												/>
 											}
 										/>
@@ -1344,7 +1352,7 @@ function ComposerOptions({ state }: { state: ComposerState }) {
 											<Button
 												variant="ghost"
 												size="icon"
-												className="text-muted-foreground aria-pressed:bg-(--nv-raised-2)"
+												className="touch-inset text-muted-foreground"
 											/>
 										}
 									/>
@@ -1360,11 +1368,21 @@ function ComposerOptions({ state }: { state: ComposerState }) {
 	);
 }
 
+/** Stops a reply or leaves an edit, from behind Send. */
+function Tucked({ label, className, ...props }: ComponentProps<"button"> & { label: string }) {
+	return (
+		<Tooltip>
+			<TooltipTrigger render={<button type="button" aria-label={label} className={cn("tucked", className)} {...props} />} />
+			<TooltipContent>{label}</TooltipContent>
+		</Tooltip>
+	);
+}
+
 /** One of the round buttons at the end of the footer, named by its tooltip's words. */
 function RoundButton({ label, className, ...props }: ComponentProps<typeof Button> & { label: string }) {
 	return (
 		<Tooltip>
-			<TooltipTrigger render={<Button size="icon" aria-label={label} className={cn("rounded-full", className)} {...props} />} />
+			<TooltipTrigger render={<Button size="icon" aria-label={label} className={cn("touch-inset rounded-full", className)} {...props} />} />
 			<TooltipContent>{label}</TooltipContent>
 		</Tooltip>
 	);
@@ -1374,28 +1392,49 @@ const SUBMIT_ICONS = {
 	mic: IconMicMicro,
 	send: IconArrowUpMicro,
 	plan: IconListTodoMicro,
-	stop: IconStopFilledMicro,
+	stop: IconStop,
 	edit: IconCheckMicro,
 	loading: Spinner,
 };
 
+const FLY = { duration: 0.2, ease: [0.2, 0, 0, 1] } as const;
+
+/** The light round Send, in the colour of who the message goes to. */
+const GLOW = {
+	agent: "[--glow:var(--accent)]",
+	plan: "[--glow:var(--agent-plan-line)]",
+};
+
 /** The button that sends, records or saves, drawn and marked busy by `mode`. */
-export function SubmitButton({ mode, ...props }: ComponentProps<typeof RoundButton> & { mode: keyof typeof SUBMIT_ICONS }) {
+export function SubmitButton({ mode, glow, ...props }: ComponentProps<typeof RoundButton> & { mode: keyof typeof SUBMIT_ICONS; glow?: keyof typeof GLOW }) {
 	let Icon = SUBMIT_ICONS[mode];
+	let busy = mode === "loading";
 	return (
 		<RoundButton
-			aria-busy={mode === "loading" || undefined}
+			aria-busy={busy || undefined}
 			onKeyDown={pressOnce}
-			className={mode === "stop" ? "bg-destructive text-destructive-foreground hover:bg-destructive" : undefined}
+			className={cn(
+				"overflow-hidden shadow-none active:scale-94! enabled:hover:bg-muted-foreground unavailable:bg-muted! unavailable:text-(--nv-ink-2)! unavailable:shadow-[inset_0_0_0_1px_var(--edge)]! touch:unavailable:shadow-none!",
+				mode === "stop" && "bg-(--live) text-white enabled:hover:bg-(--live-hover)",
+				glow && [GLOW[glow], "shadow-[0_0_12px_1px_color-mix(in_srgb,var(--glow)_45%,transparent)] touch:shadow-none touch:drop-shadow-[0_0_12px_color-mix(in_srgb,var(--glow)_45%,transparent)]"],
+			)}
 			{...props}
 		>
-			<Icon className={mode === "stop" ? "size-3.5" : "size-4"} />
+			{busy && <Spinner className="size-4" />}
+			{/* The arrow leaves upwards as the message goes, and comes back from below. */}
+			<AnimatePresence initial={false}>
+				{!busy && (
+					<motion.span key="icon" className="absolute" initial={{ y: 28, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: -28, opacity: 0 }} transition={FLY}>
+						<Icon className="size-4" />
+					</motion.span>
+				)}
+			</AnimatePresence>
 		</RoundButton>
 	);
 }
 
 function ComposerSubmit({ state }: { state: ComposerState }) {
-	let { mic, voice, busy, editing, recording, submitBusy, submitLabel, planning, record, setRecording, send, sendable, canSend, submit } = state;
+	let { mic, voice, busy, editing, off, recording, submitBusy, submitLabel, ace, planning, record, setRecording, send, sendable, canSend, submit } = state;
 	let { mode, label } = submitState({
 		busy: submitBusy,
 		busyLabel: submitLabel,
@@ -1409,6 +1448,7 @@ function ComposerSubmit({ state }: { state: ComposerState }) {
 			ref={submit}
 			mode={mode}
 			label={label}
+			glow={editing || off || voice || recording ? undefined : ace ? "agent" : planning ? "plan" : undefined}
 			disabled={mode !== "stop" && (mode === "loading" || (!sendable && (!mic || busy || !canSend)))}
 			onClick={mode === "mic" ? record : mode === "stop" ? () => setRecording(false) : send}
 		/>
@@ -1420,10 +1460,12 @@ function ComposerButtons({ state }: { state: ComposerState }) {
 	return (
 		<div className="ml-auto flex items-center gap-0.5">
 			{accessory}
-			{editing
-				? <RoundButton label="Cancel edit" variant="outline" onClick={cancel}><IconXMicro className="size-4" /></RoundButton>
-				: stop && <RoundButton ref={leaving(regain)} label="Stop response" variant="outline" onClick={onStop}><IconStopFilledMicro className="size-3.5" /></RoundButton>}
-			<ComposerSubmit state={state} />
+			<span className="relative ml-7 flex items-center touch:ml-0 not-pointer-coarse:has-[.tucked]:before:absolute before:-inset-2 before:-left-5.5">
+				{editing
+					? <Tucked label="Cancel edit" className="bg-(--nv-raised-2) text-foreground hover:bg-[light-dark(#ddd5c3,#38342f)]" onClick={cancel}><IconXMicro className="size-3" /></Tucked>
+					: stop && <Tucked ref={leaving(regain)} label="Stop response" className="bg-(--live) hover:bg-(--live-hover)" onClick={onStop}><span className="size-2 rounded-[2px] bg-white" /></Tucked>}
+				<ComposerSubmit state={state} />
+			</span>
 		</div>
 	);
 }
@@ -1439,10 +1481,10 @@ function ComposerLink({ state }: { state: ComposerState }) {
 		>
 			<PopoverContent
 				anchor={link.anchor || undefined}
-				side="bottom"
+				side="top"
 				align="start"
-				sideOffset={6}
-				className="w-78 max-w-[calc(100vw-2rem)] p-3"
+				sideOffset={4}
+				className="w-80 max-w-[calc(100vw-2rem)] p-3"
 				initialFocus="[name=href]"
 			>
 				<PopoverTitle className="sr-only">Link</PopoverTitle>
@@ -1454,17 +1496,9 @@ function ComposerLink({ state }: { state: ComposerState }) {
 					}}
 				>
 					<Field orientation="horizontal">
-						<FieldLabel htmlFor={`${id}-text`} className="w-9 flex-none!">Text</FieldLabel>
+						<FieldLabel htmlFor={`${id}-href`} className="w-11 flex-none! text-xs/4">Link</FieldLabel>
 						<Input
-							id={`${id}-text`}
-							name="text"
-							value={link.name}
-							onChange={(event) => setLinkState((prev) => ({ ...prev, name: event.target.value }))}
-						/>
-					</Field>
-					<Field orientation="horizontal">
-						<FieldLabel htmlFor={`${id}-href`} className="w-9 flex-none!">Link</FieldLabel>
-						<Input
+							className="h-8 px-2.5 text-xs -outline-offset-1"
 							id={`${id}-href`}
 							name="href"
 							value={link.href}
@@ -1472,9 +1506,20 @@ function ComposerLink({ state }: { state: ComposerState }) {
 							placeholder="https://example.com"
 						/>
 					</Field>
-					<div className="flex justify-end gap-2">
-						<Button variant="ghost" size="sm" type="button" onClick={closeLink}>Cancel</Button>
-						{link.linked && <Button variant="ghost" size="sm" type="button" onClick={removeLink}>Remove</Button>}
+					<Field orientation="horizontal">
+						<FieldLabel htmlFor={`${id}-text`} className="w-11 flex-none! text-xs/4">Name</FieldLabel>
+						<Input
+							className="h-8 px-2.5 text-xs -outline-offset-1"
+							id={`${id}-text`}
+							name="text"
+							value={link.name}
+							onChange={(event) => setLinkState((prev) => ({ ...prev, name: event.target.value }))}
+							placeholder="Link label"
+						/>
+					</Field>
+					<div className="flex justify-end gap-1.5">
+						<Button variant="secondary" size="sm" type="button" onClick={closeLink}>Cancel</Button>
+						<Button variant="ghost" size="sm" type="button" onClick={removeLink}>Remove</Button>
 						<Button size="sm" type="submit">Apply</Button>
 					</div>
 				</form>
@@ -1494,9 +1539,9 @@ function ComposerEmoji({ state }: { state: ComposerState }) {
 		>
 			<PopoverContent
 				anchor={emoji.anchor || undefined}
-				side="bottom"
+				side="top"
 				align="start"
-				sideOffset={6}
+				sideOffset={10}
 				className="flex max-h-(--available-height) flex-col overflow-hidden p-0"
 				initialFocus="none"
 			>

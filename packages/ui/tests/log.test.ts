@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 
 import "./canvas";
-import { groupHead } from "../src/components/timeline/layout";
+import { countsFit, groupHead } from "../src/components/timeline/layout";
 import { compile, type Log } from "../src/lib/timeline";
 import type { Event } from "../src/types";
 
@@ -71,9 +71,8 @@ test("a log's row counts its failed steps for its mark, and says how many only w
 	expect(group(undefined, ran, failed("a"))).toEqual([["Ran 1 command, 1 step failed", undefined]]);
 });
 
-// Why: the name says what a row's steps were for. The counts beside it go under it before they cut it short.
+// Why: the name says what a row's steps were for. The counts beside it go before they cut it short.
 test("the counts of a log's row stand beside its name only where the whole name fits", () => {
 	const group = { type: "tools", id: "g", uid: "g", caption: "Adding the export action to the batch overview", summary: "Edited 1 file, Ran 1 command", tools: [], log: { failed: 1 } } as Parameters<typeof groupHead>[0];
-	expect([groupHead(group, 440).below > 0, groupHead(group, 1200).below]).toEqual([true, 0]);
-	expect(groupHead({ ...group, log: undefined }, 440).below).toBe(0);
+	expect([countsFit(groupHead(group), 551, 1), countsFit(groupHead(group), 1200, 1)]).toEqual([false, true]);
 });

@@ -19,7 +19,7 @@ export function AgentModel({ channel, models, user, chat, plain }: Props) {
 	if (!value) return null;
 	const owner = !plain && info?.owner === user;
 	return (
-		<span className="flex min-w-0 items-center gap-1 text-xs">
+		<span className="flex min-w-0 items-center gap-0.5 text-xs">
 			{running && (
 				<>
 					<ModelPicker

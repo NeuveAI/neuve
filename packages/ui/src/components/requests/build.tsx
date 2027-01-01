@@ -1,20 +1,19 @@
-import { createContext, type MouseEvent, use } from "react";
+import { createContext, type MouseEvent, type ReactNode, use } from "react";
 
 import { useLocalAtom } from "../../hooks/use-local-atom";
-import { IconFork } from "../../icons";
+import { IconCircleDashed, IconCircleStop, IconCircleX, IconFork, IconHand, IconHourglass, IconMerge } from "../../icons";
 import { controlHeight } from "../../lib/control-height";
 import type { BuildCardView } from "../../types";
-import { Spinner } from "../../ui/spinner";
 import { cn } from "../../lib/utils";
 import { Button } from "../../ui/button";
-import { AgentLine } from "../agents/agents";
+import { AGENT_STATE_ICONS, AgentRow, agentRowHeight } from "../agents/agents";
 import { checkSummary } from "../checks/checks";
-import { PullIcon, pullName } from "../pull-state";
+import { PULL_ICONS, PullIcon, pullName } from "../pull-state";
 import { needPerson } from "../session-details/session-details";
 
 import { buttonRows, ButtonRows, CARD, cardFooterHeight, cardInner, RequestCardBody, RequestCardFooter, StatePill, textHeight, textWidth, WrappedText } from "./card";
-import { type CardHead, cardHead, type Fold, FoldingCard } from "./folding-card";
-import { LaneGlyph, REVIEW_LANE_COLORS, ReviewAction, useReviewActions } from "./review";
+import { type CardHead, cardHead, type CardIcon, type Fold, FoldingCard } from "./folding-card";
+import { ReviewAction, reviewIcon, useReviewActions } from "./review";
 
 /** What the build card's controls do; the app provides them around the timeline. */
 type BuildActions = {
@@ -34,16 +33,18 @@ export const BuildActionsProvider = BuildActionsContext.Provider;
 const NOT_ALLOWED_TO_STOP = "Only people who may ask this channel's agents can stop them";
 const NOT_ALLOWED_TO_MERGE = "Only people who may ask this channel's agents can merge its plans";
 
+const ROWS_PAD_X = 8;
 const ROWS_PAD_Y = 6;
-
-/** The height of one row: the pull request, the review or an agent. */
-function rowHeight() {
-	return controlHeight(36);
-}
+/** The pull request's and the review's rows: what is between their parts, and around them. */
+const ROW_GAP = 10;
+const ROW_PAD_X = 6;
+const ROW_PAD_Y = 4;
+const ROW_LINE = 20;
+const AGENTS_GAP = 2;
 
 type Review = NonNullable<BuildCardView["review"]>;
+type Pull = NonNullable<BuildCardView["pull"]>;
 
-const ROW_GAP = 8;
 const NEWER_COMMITS = "Newer commits";
 const OPEN_DESK = "Open review desk";
 const CONFLICTS = "Conflicts with its base";
@@ -52,21 +53,76 @@ function reviewWords({ phase, humanRequired = 0 }: Review) {
 	return phase === "finished" ? needPerson(humanRequired) : `Neuve review ${phase}`;
 }
 
-/** How many rows the review takes: what follows its words goes under them where it doesn't fit beside them, each part on its own where they don't fit beside each other. */
-function reviewRows(review: Review, width: number) {
-	const rest = [
-		...(review.stale ? [textWidth(NEWER_COMMITS, 12, 500) + CARD.pillPadX * 2] : []),
-		...(review.phase === "finished" && review.desk ? [textWidth(OPEN_DESK, 13)] : []),
+const pullWords = ({ number, title }: Pull) => `#${number} ${title}`;
+
+const live = ({ state }: Pull) => state === "open" || state === "draft";
+
+type Part = { name: "pill" | "checks" | "desk"; width: number; height: number };
+
+const pill = (label: string): Part => ({ name: "pill", width: textWidth(label, 12, 600) + CARD.pillPadX * 2, height: 16 });
+
+function pullParts(pull: Pull): Part[] {
+	const checks = live(pull) ? checkSummary(pull.checks) : undefined;
+	return [
+		...(pull.state === "draft" || pull.state === "closed" ? [pill(pull.state === "draft" ? "Draft" : "Closed")] : []),
+		...(live(pull) && pull.conflicts
+			? [{ name: "checks" as const, width: textWidth(CONFLICTS, 12), height: 16 }]
+			: checks
+			? [{ name: "checks" as const, width: CHECK + textWidth(checks[2], 12), height: 16 }]
+			: []),
 	];
-	const fits = (...parts: number[]) =>
-		parts.reduce((sum, part) => sum + ROW_GAP + part, CARD.icon) <= cardInner(width);
-	if (!rest.length || fits(textWidth(reviewWords(review), 13, 500), ...rest)) return 1;
-	return fits(...rest) ? 2 : 1 + rest.length;
 }
 
-/** The plan's rows over its agents: its pull request, then its newest Neuve review. */
-function planRows({ pull, review }: BuildCardView, width: number) {
-	return (pull ? 1 : 0) + (review ? reviewRows(review, width) : 0);
+function reviewParts(review: Review): Part[] {
+	return [
+		...(review.stale ? [pill(NEWER_COMMITS)] : []),
+		...(review.phase === "finished" && review.desk
+			? [{ name: "desk" as const, width: textWidth(OPEN_DESK, 12), height: controlHeight(24) }]
+			: []),
+	];
+}
+
+/** A check's icon and the gap after it. */
+const CHECK = 14 + 6;
+
+/**
+ * How a row of words and the parts after them wraps in a card of `width`: what fits beside the words
+ * on their last line stays there, and the rest goes on lines under them.
+ */
+function rowLayout(words: string, weight: number, parts: Part[], width: number) {
+	const inner = width - CARD.border * 2 - ROWS_PAD_X * 2 - ROW_PAD_X * 2;
+	const room = inner - CARD.icon - ROW_GAP;
+	const lines: Part[][] = [[]];
+	let used = Math.min(room, textWidth(words, 13, weight) + CARD.slack);
+	let left = room - used;
+	for (const part of parts) {
+		if (lines.length === 1 && left >= ROW_GAP + part.width) left -= ROW_GAP + part.width;
+		else if (lines.length > 1 && inner - used >= ROW_GAP + part.width) used += ROW_GAP + part.width;
+		else {
+			lines.push([]);
+			used = part.width;
+		}
+		lines.at(-1)!.push(part);
+	}
+	const [beside = [], ...under] = lines;
+	const tallest = (line: Part[]) => Math.max(...line.map((part) => part.height));
+	const text = textHeight(words, 13, ROW_LINE, room, weight);
+	const heights = [Math.max(text, ...beside.map((part) => part.height)), ...under.map(tallest)];
+	return {
+		beside,
+		under,
+		heights,
+		height: Math.max(controlHeight(36), ROW_PAD_Y * 2 + heights.reduce((sum, height) => sum + height, 0)),
+	};
+}
+
+const pullLayout = (pull: Pull, width: number) => rowLayout(pullWords(pull), 400, pullParts(pull), width);
+const reviewLayout = (review: Review, width: number) =>
+	rowLayout(reviewWords(review), review.phase === "finished" && review.humanRequired ? 500 : 400, reviewParts(review), width);
+
+/** The height of the plan's rows over its agents: its pull request, then its newest Neuve review. */
+function planHeight({ pull, review }: BuildCardView, width: number) {
+	return (pull ? pullLayout(pull, width).height : 0) + (review ? reviewLayout(review, width).height : 0);
 }
 
 type BuildButton = { name: "stop" | "open" | "merge" | "desk"; label: string };
@@ -93,14 +149,37 @@ export function buildNeedsPerson(view: BuildCardView) {
 	return !!waiting(view) || judging(view) || view.mergeable || (view.settled !== "merged" && !!view.review?.stale);
 }
 
+const MUTED = "text-muted-foreground";
+
 type Words = NonNullable<CardHead<never>["words"]>;
 
+/** The agent whose state says how a build that is under way goes. */
+function telling({ agents }: BuildCardView) {
+	return (["running", "failed", "stopped", "queued", "held"] as const).flatMap((state) => agents.find((each) => each.state === state) ?? [])[0];
+}
+
 /** What a folded card says of a build that is under way or done, as its first row or agent that has something to say does. */
-function progress({ agents, pull }: BuildCardView): Words {
-	const agent = (["running", "failed", "stopped", "queued", "held"] as const).flatMap((state) => agents.find((each) => each.state === state) ?? [])[0];
+function progress(view: BuildCardView): Words {
+	const { pull } = view;
+	const agent = telling(view);
 	if (agent) return [{ text: `${agent.name}: ${agent.caption ?? agent.state}` }];
-	if (pull) return [{ text: [`#${pull.number}`, pull.conflicts ? CONFLICTS : checkSummary(pull.checks)?.[2]].filter(Boolean).join(" · ") }];
+	if (pull) return [{ text: [pullWords(pull), pull.conflicts ? CONFLICTS : checkSummary(pull.checks)?.[2]].filter(Boolean).join(" · ") }];
 	return [{ text: "Finished" }];
+}
+
+/** The icon of what the build waits on, how it ended, or what it is doing. */
+function buildIcon(view: BuildCardView): CardIcon {
+	const { settled, state, tone, wrap, review, pull } = view;
+	if (settled === "merged") return [IconMerge, "text-merged"];
+	if (settled) return [IconCircleStop, MUTED];
+	if (tone === "error") return [IconCircleX, "text-destructive"];
+	if (tone === "person") return [IconHand, "text-(--nv-req)"];
+	// Only a build that has not started has a reason that wraps.
+	if (state !== undefined) return [wrap ? IconCircleDashed : IconHourglass, MUTED];
+	if (review && judging(view)) return reviewIcon(review.phase, true);
+	const agent = telling(view);
+	if (agent) return AGENT_STATE_ICONS[agent.state];
+	return pull ? PULL_ICONS[pull.state] : [IconFork, MUTED];
 }
 
 /** The card's head. Folded, it says what the build waits on and keeps the button for it. */
@@ -147,41 +226,63 @@ function metaHeight(view: BuildCardView, width: number, open: boolean) {
 export function buildCardHeight(view: BuildCardView, width: number, open: boolean) {
 	const head = CARD.border * 2 + cardHead(buildHead(view, open), width, metaHeight(view, width, open)).height;
 	if (!open) return head;
-	const plan = planRows(view, width);
+	const plan = planHeight(view, width);
+	const { agents } = view;
 	return head
-		+ (plan ? CARD.border + ROWS_PAD_Y * 2 + plan * rowHeight() : 0)
-		+ (view.agents.length
-			? CARD.border + ROWS_PAD_Y * 2 + view.agents.length * rowHeight() + cardFooterHeight(buildButtons(view, width).height)
+		+ (plan ? CARD.border + ROWS_PAD_Y * 2 + plan : 0)
+		+ (agents.length
+			? CARD.border + ROWS_PAD_Y * 2 + agents.reduce((sum, agent) => sum + agentRowHeight(agent, width), 0) + (agents.length - 1) * AGENTS_GAP + cardFooterHeight(buildButtons(view, width).height)
 			: 0);
 }
 
-/** The plan's pull request on one line: its state and number, then its checks or conflicts. */
-function PullRow({ pull }: { pull: NonNullable<BuildCardView["pull"]> }) {
-	const live = pull.state === "open" || pull.state === "draft";
-	const checks = live ? checkSummary(pull.checks) : undefined;
-	const [Check, tone, label] = checks ?? [];
+/** A row's icon and words, with what follows them where `rowLayout` put it. */
+function Row({ icon, words, layout, part }: { icon: ReactNode; words: string; layout: ReturnType<typeof rowLayout>; part: (name: Part["name"]) => ReactNode }) {
+	const draw = (parts: Part[]) => parts.map(({ name }) => <span key={name} className={cn("flex shrink-0", name !== "pill" && "ml-auto")}>{part(name)}</span>);
+	return (
+		<span className="flex min-w-0 flex-1 flex-col justify-center">
+			{[layout.beside, ...layout.under].map((parts, index) => (
+				<span key={index} className="flex min-w-0 items-center" style={{ blockSize: layout.heights[index], gap: ROW_GAP }}>
+					{index === 0 && (
+						<>
+							{icon}
+							<span className="min-w-0"><WrappedText>{words}</WrappedText></span>
+						</>
+					)}
+					{draw(parts)}
+				</span>
+			))}
+		</span>
+	);
+}
+
+/** The plan's pull request: its state, number and title, then its checks or conflicts. */
+function PullRow({ pull, width }: { pull: Pull; width: number }) {
+	const layout = pullLayout(pull, width);
+	const [Check, tone, label] = checkSummary(pull.checks) ?? [];
 	return (
 		<a
 			href={pull.url}
 			target="_blank"
 			rel="noopener noreferrer"
 			title={pull.url}
-			aria-label={pullName({ number: pull.number, state: pull.state })}
-			className="-mx-1 flex min-w-0 items-center gap-2 rounded-md px-1 -outline-offset-2 hover:bg-muted"
-			style={{ blockSize: rowHeight() }}
+			aria-label={pullName(pull)}
+			className="flex min-w-0 rounded-md -outline-offset-2 hover:bg-muted"
+			style={{ blockSize: layout.height, paddingInline: ROW_PAD_X }}
 		>
-			<PullIcon state={pull.state} />
-			<span className="shrink-0 tabular-nums">#{pull.number}</span>
-			<span className="ml-auto flex shrink-0 items-center gap-1.5 text-muted-foreground">
-				{live && pull.conflicts
-					? <span className="text-destructive">{CONFLICTS}</span>
-					: Check && (
-						<>
-							<Check className={cn("size-3.5 shrink-0", tone)} aria-hidden />
-							<span>{label}</span>
-						</>
-					)}
-			</span>
+			<Row
+				icon={<PullIcon state={pull.state} />}
+				words={pullWords(pull)}
+				layout={layout}
+				part={(name) =>
+					name === "pill"
+						? <StatePill tone="muted">{pull.state === "draft" ? "Draft" : "Closed"}</StatePill>
+						: (
+							<span className={cn("flex items-center gap-1.5 text-xs/4", pull.conflicts ? "text-destructive" : "text-muted-foreground")}>
+								{!pull.conflicts && Check && <Check className={cn("size-3.5 shrink-0", tone)} aria-hidden />}
+								{pull.conflicts ? CONFLICTS : label}
+							</span>
+						)}
+			/>
 		</a>
 	);
 }
@@ -189,46 +290,33 @@ function PullRow({ pull }: { pull: NonNullable<BuildCardView["pull"]> }) {
 /** The plan's newest Neuve review: how many units need a person, and its batch on the desk. */
 function ReviewRow({ review, width }: { review: Review; width: number }) {
 	const actions = useReviewActions();
-	const finished = review.phase === "finished";
-	const required = finished && !!review.humanRequired;
-	const desk = review.desk;
-	const rows = reviewRows(review, width);
-	const rest = [
-		review.stale && <StatePill key="newer" tone="muted">{NEWER_COMMITS}</StatePill>,
-		finished && desk && (
-			<a
-				key="desk"
-				href={desk}
-				onClick={(event: MouseEvent) => {
-					// Modified clicks keep the browser's own handling, such as a new window.
-					if (!actions || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-					event.preventDefault();
-					actions.open(desk);
-				}}
-				className="ml-auto flex shrink-0 items-center self-stretch rounded-sm text-muted-foreground underline-offset-2 -outline-offset-2 hover:text-foreground hover:underline"
-			>
-				{OPEN_DESK}
-			</a>
-		),
-	].filter(Boolean);
-	const row = { blockSize: rowHeight(), gap: ROW_GAP };
+	const { desk } = review;
+	const required = review.phase === "finished" && !!review.humanRequired;
+	const [Icon, tone] = reviewIcon(review.phase, required);
+	const layout = reviewLayout(review, width);
 	return (
-		<>
-			<div className="flex min-w-0 items-center" style={row}>
-				{finished
-					? (
-						<span className="grid size-4 shrink-0 place-items-center">
-							<LaneGlyph shape={required ? "required" : "agentic"} />
-						</span>
-					)
-					: <Spinner className="size-4 text-muted-foreground" />}
-				<span className={cn("min-w-0 truncate", required && "font-medium text-person")}>{reviewWords(review)}</span>
-				{rows === 1 && rest}
-			</div>
-			{(rows === 1 ? [] : rows === 2 ? [rest] : rest).map((line, index) => (
-				<div key={index} className="flex min-w-0 items-center" style={{ ...row, paddingInlineStart: CARD.icon + ROW_GAP }}>{line}</div>
-			))}
-		</>
+		<div className={cn("flex min-w-0", required && "font-medium text-person")} style={{ blockSize: layout.height, paddingInline: ROW_PAD_X }}>
+			<Row
+				icon={<Icon className={cn("size-4 shrink-0", tone)} aria-hidden />}
+				words={reviewWords(review)}
+				layout={layout}
+				part={(name) =>
+					name === "pill" ? <StatePill tone="muted">{NEWER_COMMITS}</StatePill> : desk && (
+						<a
+							href={desk}
+							onClick={(event: MouseEvent) => {
+								// Modified clicks keep the browser's own handling, such as a new window.
+								if (!actions || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+								event.preventDefault();
+								actions.open(desk);
+							}}
+							className="flex h-6 items-center rounded-sm text-xs font-normal text-foreground underline-offset-2 -outline-offset-2 hover:underline touch:h-touch"
+						>
+							{OPEN_DESK}
+						</a>
+					)}
+			/>
+		</div>
 	);
 }
 
@@ -240,6 +328,7 @@ export function BuildCard({ view, width, fold }: { view: BuildCardView; width: n
 	let [merging, setMerging] = useLocalAtom(() => false);
 	let allowed = !!actions?.mayStop;
 	let meta = metaHeight(view, width, fold.open);
+	let size = fold.open ? undefined : "sm" as const;
 	let controls = {
 		stop: (
 			<Button
@@ -260,16 +349,18 @@ export function BuildCard({ view, width, fold }: { view: BuildCardView; width: n
 		open: (
 			<Button
 				key="open"
+				size={size}
 				variant="outline"
 				onClick={() => actions?.open(waiting(view)?.chat)}
 			>
 				{OPEN_LOG.label}
 			</Button>
 		),
-		desk: <ReviewAction key="desk" action={{ kind: "link", label: OPEN_DESK, path: view.review?.desk ?? null, primary: true }} actions={review} />,
+		desk: <ReviewAction key="desk" size={size} action={{ kind: "link", label: OPEN_DESK, path: view.review?.desk ?? null, primary: true }} actions={review} />,
 		merge: (
 			<Button
 				key="merge"
+				size={size}
 				unavailable={allowed ? null : NOT_ALLOWED_TO_MERGE}
 				disabled={merging}
 				focusableWhenDisabled
@@ -287,11 +378,10 @@ export function BuildCard({ view, width, fold }: { view: BuildCardView; width: n
 	return (
 		<FoldingCard
 			label="Build"
-			className={REVIEW_LANE_COLORS}
 			fold={fold}
 			width={width}
 			height={buildCardHeight(view, width, fold.open)}
-			icon={IconFork}
+			icon={buildIcon(view)}
 			head={buildHead(view, fold.open)}
 			pin={({ name }) => controls[name]}
 			meta={meta
@@ -299,7 +389,7 @@ export function BuildCard({ view, width, fold }: { view: BuildCardView; width: n
 					height: meta,
 					content: (
 						<p
-							className={cn("text-xs/4.5", !wraps(view) && "truncate", view.tone === "error" ? "text-destructive" : "text-muted-foreground")}
+							className={cn("text-xs/4", !wraps(view) && "truncate", view.tone === "error" ? "text-destructive" : "text-muted-foreground")}
 							title={wraps(view) ? undefined : view.meta}
 						>
 							<bdi>{wraps(view) ? <WrappedText>{view.meta!}</WrappedText> : view.meta}</bdi>
@@ -309,23 +399,17 @@ export function BuildCard({ view, width, fold }: { view: BuildCardView; width: n
 				: undefined}
 		>
 			{(view.pull || view.review) && (
-				<RequestCardBody bare style={{ paddingInline: CARD.padX, paddingBlock: ROWS_PAD_Y }}>
-					{view.pull && <PullRow pull={view.pull} />}
+				<RequestCardBody bare style={{ paddingInline: ROWS_PAD_X, paddingBlock: ROWS_PAD_Y }}>
+					{view.pull && <PullRow pull={view.pull} width={width} />}
 					{view.review && <ReviewRow review={view.review} width={width} />}
 				</RequestCardBody>
 			)}
 			{view.agents.length > 0 && (
 				<>
-					<RequestCardBody bare style={{ paddingInline: CARD.padX, paddingBlock: ROWS_PAD_Y }}>
-						<ul>
+					<RequestCardBody bare style={{ paddingInline: ROWS_PAD_X, paddingBlock: ROWS_PAD_Y }}>
+						<ul className="flex flex-col" style={{ rowGap: AGENTS_GAP }}>
 							{view.agents.map((agent) => (
-								<li
-									key={agent.chat ?? agent.name}
-									className="flex min-w-0 items-center gap-2"
-									style={{ blockSize: rowHeight() }}
-								>
-									<AgentLine agent={agent} />
-								</li>
+								<AgentRow key={agent.chat ?? agent.name} agent={agent} width={width} onOpen={() => actions?.open(agent.chat)} />
 							))}
 						</ul>
 					</RequestCardBody>

@@ -41,6 +41,10 @@ type Props = {
 	className?: string;
 	disabled?: Partial<Record<Action, boolean>>;
 	value?: Partial<Record<Action, boolean>>;
+	/** The actions whose panel is open. */
+	open?: Partial<Record<Action, boolean>>;
+	/** Draws a line only before the last group of tools. */
+	joined?: boolean;
 	onAction?: (event: ActionEvent) => void;
 };
 
@@ -89,26 +93,28 @@ const GROUPS: Item[][] = [
 ];
 
 function ToolbarButton(
-	{ label, action, icon: Icon, keys, active, disabled, onAction }: Item & {
+	{ label, action, icon: Icon, keys, active, open, disabled, onAction }: Item & {
 		active?: boolean;
+		open?: boolean;
 		disabled?: boolean;
 		onAction?: (event: ActionEvent) => void;
 	},
 ) {
 	return (
-		<Tooltip>
+		<Tooltip disabled={open}>
 			<TooltipTrigger
 				render={
 					<ToolbarButtonPrimitive
 						aria-label={label}
 						aria-pressed={active}
+						aria-expanded={open}
 						aria-keyshortcuts={keys && `${MAC ? "Meta" : "Control"}+${keys.replaceAll("-", "+")}`}
 						render={
 							<Button
 								variant="ghost"
 								size="icon-sm"
 								disabled={disabled}
-								className="text-muted-foreground aria-pressed:bg-(--nv-raised-2)"
+								className="rounded-sm text-muted-foreground touch-inset"
 							/>
 						}
 						onMouseDown={(e) => {
@@ -125,18 +131,18 @@ function ToolbarButton(
 			</TooltipTrigger>
 			<TooltipContent>
 				{label}
-				{keys && <kbd data-slot="kbd" className="font-sans">{shortcut(keys)}</kbd>}
+				{keys && <kbd className="font-sans">{shortcut(keys)}</kbd>}
 			</TooltipContent>
 		</Tooltip>
 	);
 }
 
-function ComposerToolbar({ className, disabled, value, onAction }: Props) {
+function ComposerToolbar({ className, disabled, value, open, joined, onAction }: Props) {
 	return (
 		<div
 			data-axis="x"
 			className={cn(
-				"scroll-fade scrollbar-none w-full min-w-0 py-0.5 -my-0.5 [--focus-offset:-2px]",
+				"scroll-fade scrollbar-none w-full min-w-0 py-0.5 -my-0.5 [--focus-offset:-1px]",
 				className,
 			)}
 			onWheel={(event) => {
@@ -154,12 +160,13 @@ function ComposerToolbar({ className, disabled, value, onAction }: Props) {
 								key={item.action}
 								{...item}
 								active={value?.[item.action]}
+								open={open?.[item.action]}
 								disabled={disabled?.[item.action]}
 								onAction={onAction}
 							/>
 						))}
-						{i < GROUPS.length - 1 && (
-							<ToolbarSeparator className="mx-1 h-4 w-px shrink-0 bg-border" />
+						{(joined ? i === GROUPS.length - 2 : i < GROUPS.length - 1) && (
+							<ToolbarSeparator className="mx-1 h-3.5 w-px shrink-0 bg-edge max-sm:bg-transparent" />
 						)}
 					</ToolbarGroup>
 				))}

@@ -1,13 +1,11 @@
 import type { Block } from "../../lib/block";
 import { controlHeight } from "../../lib/control-height";
-import { SYSTEM_HEIGHT } from "./constants";
+import { textHeight, WrappedText } from "../requests/card";
+import { SYSTEM_HEIGHT, SYSTEM_LABEL_INSET } from "./constants";
 import { ReviewNewCommitsLine } from "./review-row";
-import { SystemLine, Text } from "./system-view";
 
-/** System rows are a single fixed-height line that always fills available width. */
-function systemMeasure(width: number) {
-	return { height: SYSTEM_HEIGHT, fit: width };
-}
+const NOTE_LINE = 16;
+const NOTE_PAD_Y = (SYSTEM_HEIGHT - NOTE_LINE) / 2;
 
 /** The reviewed branch moved after a Neuve review was admitted; offers a new review. */
 function reviewNewCommits(review: string, branch: string, head: string, label: string): Block {
@@ -17,16 +15,16 @@ function reviewNewCommits(review: string, branch: string, head: string, label: s
 	};
 }
 
-/** The host told the agent that a review it was asked to report on has finished or stopped. */
-function reviewTold(phase: "finished" | "stopped" | null): Block {
+/** What happened, in a sentence that wraps. */
+function note(text: string): Block {
 	return {
-		measure: systemMeasure,
+		measure: (width) => ({ height: textHeight(text, 12, NOTE_LINE, width - SYSTEM_LABEL_INSET) + NOTE_PAD_Y * 2, fit: width }),
 		render: () => (
-			<SystemLine className="text-muted-foreground">
-				<Text>Told the agent the review {phase ?? "ended"}</Text>
-			</SystemLine>
+			<p className="text-[12px]/[16px] text-muted-foreground" style={{ paddingBlock: NOTE_PAD_Y, paddingInlineStart: SYSTEM_LABEL_INSET }}>
+				<WrappedText>{text}</WrappedText>
+			</p>
 		),
 	};
 }
 
-export { reviewNewCommits, reviewTold };
+export { note, reviewNewCommits };

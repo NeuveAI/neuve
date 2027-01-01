@@ -5,13 +5,18 @@ const ARTIFACT_PREVIEW = 3;
 const FILE_PREVIEW = 5;
 const CARD_BORDER = 2;
 const CARD_GAP = 8;
-const ARTIFACT_ROW = 56;
+const ARTIFACT_ROW = 60;
 const FILE_HEADER_PAD_Y = 8;
 const LINE = 1;
 
-/** A row under the head of the card, and the line over it. */
+/** An edited file's row. */
 function rowHeight(): number {
-	return controlHeight(36) + LINE;
+	return controlHeight(36);
+}
+
+/** The row that shows the rest, and the line over it. */
+function moreHeight(): number {
+	return controlHeight(34) + LINE;
 }
 
 function turnSummaryHeight(
@@ -41,7 +46,7 @@ function artifactHeight(count: number, expanded: boolean): number {
 
 function filesHeight(count: number, expanded: boolean): number {
 	let rows = expanded ? count : Math.min(count, FILE_PREVIEW);
-	return CARD_BORDER + fileHeaderHeight() + rows * rowHeight()
+	return CARD_BORDER + fileHeaderHeight() + LINE + rows * rowHeight()
 		+ showMoreHeight(count, FILE_PREVIEW);
 }
 
@@ -51,7 +56,7 @@ function fileHeaderHeight(): number {
 }
 
 function showMoreHeight(count: number, preview: number): number {
-	return count > preview ? rowHeight() : 0;
+	return count > preview ? moreHeight() : 0;
 }
 
 export {
@@ -66,5 +71,6 @@ export {
 	FILE_HEADER_PAD_Y,
 	fileHeaderHeight,
 	FILE_PREVIEW,
+	moreHeight,
 	rowHeight,
 };

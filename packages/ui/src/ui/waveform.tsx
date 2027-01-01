@@ -1,4 +1,4 @@
-import { type ComponentPropsWithRef, useEffect, useRef } from "react";
+import { type ComponentPropsWithRef, useEffect, useEffectEvent, useRef } from "react";
 import { m as motion, useReducedMotion } from "motion/react";
 import { useLocalAtom } from "../hooks/use-local-atom";
 import { cn } from "../lib/utils";
@@ -14,11 +14,14 @@ type Props = ComponentPropsWithRef<"span"> & {
 	max?: number;
 	/** Sensitivity multiplier for mic levels (default 1.8). */
 	gain?: number;
+	/** Called with how loud it is, from 0 to 1, each time the bars are drawn. */
+	onLevel?: (level: number) => void;
 };
 
-function useLevels(analyser: AnalyserNode | null, bars: number, gain: number) {
+function useLevels(analyser: AnalyserNode | null, bars: number, gain: number, onLevel?: (level: number) => void) {
 	let [levels, setLevels] = useLocalAtom<number[]>(() => Array(bars).fill(0));
 	let raf = useRef(0);
+	let heard = useEffectEvent((level: number) => onLevel?.(level));
 
 	useEffect(() => {
 		if (!analyser) {
@@ -59,6 +62,7 @@ function useLevels(analyser: AnalyserNode | null, bars: number, gain: number) {
 			for (let i = 0; i < bars; i++) values[positions[i]] = raw[i];
 
 			setLevels(values);
+			heard(Math.max(...values));
 			raf.current = requestAnimationFrame(tick);
 		}
 
@@ -71,16 +75,16 @@ function useLevels(analyser: AnalyserNode | null, bars: number, gain: number) {
 
 /** Audio waveform bars driven by an AnalyserNode; under reduced motion they stand still. */
 function Waveform(
-	{ analyser = null, bars = 5, min = 4, max = 16, gain = 1.8, className, ref, ...props }: Props,
+	{ analyser = null, bars = 5, min = 4, max = 16, gain = 1.8, onLevel, className, ref, ...props }: Props,
 ) {
 	let still = useReducedMotion();
-	let levels = useLevels(still ? null : analyser, bars, gain);
+	let levels = useLevels(still ? null : analyser, bars, gain, onLevel);
 	let mid = (bars - 1) / 2;
 
 	return (
 		<span
 			ref={ref}
-			className={cn("flex items-center gap-px", className)}
+			className={cn("flex items-center gap-0.5", className)}
 			style={{ height: max }}
 			aria-hidden
 			{...props}
@@ -92,7 +96,7 @@ function Waveform(
 				return (
 					<motion.span
 						key={i}
-						className="inline-block w-[2.5px] rounded-full bg-current "
+						className="inline-block w-0.5 rounded-full bg-current"
 						style={{ height: max }}
 						initial={{ clipPath: `inset(${((max - min) / 2 / max) * 100}% 0 round 9999px)` }}
 						animate={{ clipPath: `inset(${inset}% 0 round 9999px)` }}

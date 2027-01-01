@@ -1,9 +1,10 @@
 import { type ComponentPropsWithRef, type ReactNode, useId } from "react";
 
+import { face, initials } from "../../lib/format";
 import { cn } from "../../lib/utils";
 
 type Avatar = {
-	/** Image URL; the label's initial stands in without one. */
+	/** Image URL; the label's initials stand in without one. */
 	src?: string;
 	/** Accessible label (usually the user's name or handle). */
 	alt?: string;
@@ -81,7 +82,7 @@ function Facepile({
 								cx={center}
 								cy={center}
 								r={radius}
-								style={{ fill: "var(--muted)" }}
+								style={{ fill: avatar.src ? "var(--muted)" : face(avatar.alt ?? "") }}
 							/>
 							{avatar.src
 								? (
@@ -103,10 +104,11 @@ function Facepile({
 										y="50%"
 										textAnchor="middle"
 										dominantBaseline="central"
-										fontSize={Math.round(size * 0.5)}
-										style={{ fill: "var(--muted-foreground)" }}
+										fontSize={Math.round(size * 0.4)}
+										fontWeight={600}
+										style={{ fill: "var(--foreground)" }}
 									>
-										{avatar.alt?.trim().charAt(0).toUpperCase()}
+										{initials(avatar.alt ?? "")}
 									</text>
 								)}
 							{avatar.away && (

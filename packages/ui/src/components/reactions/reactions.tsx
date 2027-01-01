@@ -99,13 +99,13 @@ function name(reaction: Event.Message.Reaction, me?: CurrentUser): string {
 
 /** Static class strings indexed by tier — Tailwind needs literal class names. */
 const SIZE = {
-	wide: "w-14 px-2",
-	mid: "w-12 px-2",
-	digit: "w-9 px-1.5",
+	wide: "w-14",
+	mid: "w-12",
+	digit: "w-9",
 } as const;
 const STACK = {
-	right: { wide: "-mr-10", mid: "-mr-8", digit: "-mr-5" },
-	left: { wide: "-ml-10", mid: "-ml-8", digit: "-ml-5" },
+	right: { wide: "-mr-9.5", mid: "-mr-7.5", digit: "-mr-4.5" },
+	left: { wide: "-ml-9.5", mid: "-ml-7.5", digit: "-ml-4.5" },
 } as const;
 const SLIDE = {
 	right: "group-hover/reactions:mr-0.5 group-data-open/reactions:mr-0.5",
@@ -158,7 +158,7 @@ function Reactions(
 		<div
 			data-open={more || undefined}
 			className={cn(
-				"group/reactions flex h-5.5 w-fit -translate-y-2 -mb-2 touch:mt-[4px] touch:mb-0 touch:h-auto touch:w-(--reactions-width) touch:translate-y-0 touch:flex-wrap touch:gap-[2px]",
+				"group/reactions flex h-5.5 w-fit -translate-y-2 -mb-2 ms-2.5 touch:ms-0 touch:mt-[4px] touch:mb-0 touch:h-auto touch:w-(--reactions-width) touch:translate-y-0 touch:flex-wrap touch:gap-[2px]",
 				right && "flex-row-reverse",
 				className,
 			)}
@@ -173,18 +173,18 @@ function Reactions(
 								aria-pressed={mine}
 								onClick={() => onReact?.(emoji)}
 								className={cn(
-									"relative h-5.5 shrink-0 touch:m-0! touch:h-[44px] touch:w-[56px] rounded-full text-xs leading-none flex items-center justify-center gap-1 transition-[margin-left,margin-right,background-color] duration-200 motion-reduce:transition-colors",
+									"relative h-5.5 shrink-0 touch:m-0! touch:h-[44px] touch:w-[56px] rounded-full ps-1.25 pe-1 text-xs/4 flex items-center gap-0.75 ring-1 ring-background touch:justify-center transition-[margin-left,margin-right,background-color] duration-200 motion-reduce:transition-colors",
 									i > 0 && stack(shown[i - 1]!.count, right),
 									size(count),
 									mine
-										? "border border-success bg-(--nv-own) hover:bg-(--nv-own)"
-										: "border border-border bg-muted hover:bg-secondary",
+										? "border border-(--nv-add-fg) bg-(--nv-own) hover:bg-[color-mix(in_srgb,var(--nv-own),var(--nv-add-fg)_8%)]"
+										: "border border-edge bg-(--nv-expand) hover:bg-muted",
 								)}
 							/>
 						}
 					>
 						<EmojiGlyph emoji={emoji} />
-						<span className="font-semibold tabular-nums">{count}</span>
+						<span className="tabular-nums">{count}</span>
 					</TooltipTrigger>
 					<TooltipContent>{reactors(users, currentUser)}</TooltipContent>
 				</Tooltip>
@@ -197,7 +197,7 @@ function Reactions(
 								type="button"
 								aria-label={`${total} more reactions`}
 								className={cn(
-									"relative h-5.5 min-w-5.5 px-1.5 touch:m-0! touch:h-[44px] touch:w-[56px] rounded-full bg-muted hover:bg-secondary text-xs font-semibold text-muted-foreground tabular-nums flex items-center justify-center transition-[margin-left,margin-right,background-color] duration-200 motion-reduce:transition-colors",
+									"relative h-5.5 min-w-10 px-1.5 touch:m-0! touch:h-[44px] touch:w-[56px] rounded-full border border-edge bg-(--nv-expand) ring-1 ring-background hover:bg-muted text-xs text-muted-foreground tabular-nums flex items-center justify-center transition-[margin-left,margin-right,background-color] duration-200 motion-reduce:transition-colors",
 									stack(shown.at(-1)?.count || 1, right),
 								)}
 							/>

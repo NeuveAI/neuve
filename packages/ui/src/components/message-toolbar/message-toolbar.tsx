@@ -85,7 +85,7 @@ function MessageToolbar(
 			aria-label="Message actions"
 			loop={false}
 			className={cn(
-				"inline-flex shrink-0 items-center gap-0.5 rounded-md bg-popover p-0.5 text-popover-foreground shadow-popover pointer-events-auto",
+				"inline-flex shrink-0 items-center gap-0.5 rounded-full border border-border bg-popover p-0.5 text-popover-foreground shadow-[0_1px_2px_rgb(0_0_0/.08),0_4px_10px_-6px_rgb(0_0_0/.28)] pointer-events-auto",
 				align === "left" && "flex-row-reverse",
 				className,
 			)}

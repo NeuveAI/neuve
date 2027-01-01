@@ -1,11 +1,12 @@
-import { useEffect, useRef } from "react";
+import { type ReactNode, type Ref, useEffect, useRef } from "react";
 
+import { buildPathScopes } from "@ace/channel/protocol";
 import type { Listing } from "@ace/host/protocol";
-import { AgentLine, ScrollStack, useScrollStack } from "@ace/ui";
+import { AgentLine, type AgentLineView, ScrollStack, useScrollStack } from "@ace/ui";
 import { useLocalAtom } from "@ace/ui/local-atom";
 
 import { useAgentAvatar } from "../agent-avatar";
-import { type ChatLineView, lineView, mainLines, otherLine } from "../build-card";
+import { type ChatLineView, mainLines, otherLine, scopeLines } from "../build-card";
 import { Conversation, StopAgent } from "../conversation";
 import { useDetail, useDetails } from "../details";
 
@@ -31,15 +32,30 @@ const NOTHING = () => {};
 /** How far outside the view a section's chat is already watched, so that it has mostly loaded by the time it shows. */
 const NEAR = "300px 0px";
 
+/** An agent's line, with `action` before its state, over its work. The line under it lies on its work's first row, or on the frame where there is none. In a narrow pane its second row holds what the agent is doing and its model. */
+function Frame({ line, ref, action, children }: { line: AgentLineView; ref?: Ref<HTMLElement>; action?: ReactNode; children?: ReactNode }) {
+	return (
+		<section ref={ref} aria-label={line.name} className="flex flex-col overflow-clip rounded-[12px] border border-edge bg-card">
+			<header
+				tabIndex={-1}
+				className="sticky top-0 z-30 -mb-px flex min-h-13 items-center gap-x-2 rounded-t-[11px] border-b border-edge bg-card px-3 py-2 text-ui focus-visible:-outline-offset-2 @max-[35rem]:flex-wrap @max-[35rem]:after:order-1 @max-[35rem]:after:w-full"
+			>
+				<AgentLine agent={line} heading>{action}</AgentLine>
+			</header>
+			{children}
+		</section>
+	);
+}
+
 /**
  * An agent's line over its own work, which is watched while it is near the view. The line stays in
  * view as the work scrolls by. The section asked for is followed at its end, where the newest work
  * and any request are. One whose step was asked for is left to its chat, which finds the step.
  */
 function Section(
-	{ line, sought, onShown, main, active, mayAsk, channel, channels, user, onOpen }:
+	{ line, stoppable, sought, onShown, main, active, mayAsk, channel, channels, user, onOpen }:
 		& Omit<Props, "chat">
-		& { line: ChatLineView; mayAsk: boolean },
+		& { line: ChatLineView; stoppable: boolean; mayAsk: boolean },
 ) {
 	const section = useRef<HTMLElement>(null);
 	const [near, setNear] = useLocalAtom(() => false);
@@ -65,18 +81,11 @@ function Section(
 		return () => cancelAnimationFrame(frame);
 	}, [sought, active]);
 	return (
-		<section ref={section} aria-label={line.name} className="flex flex-col rounded-lg border border-edge bg-card">
-			{/* In a narrow pane its second row holds what the agent is doing and its model. */}
-			<header
-				tabIndex={-1}
-				className="sticky top-0 z-30 flex min-h-13 items-center gap-x-2 rounded-t-lg border-b border-border bg-card px-3 py-2 text-ui focus-visible:-outline-offset-2 @max-[35rem]:flex-wrap @max-[35rem]:after:order-1 @max-[35rem]:after:w-full"
-			>
-				<AgentLine agent={line} heading>
-					{(line.state === "running" || line.state === "waiting") && (
-						<StopAgent channel={channel.id} chat={line.chat} user={user} mayAsk={mayAsk} />
-					)}
-				</AgentLine>
-			</header>
+		<Frame
+			ref={section}
+			line={line}
+			action={stoppable && <span className="mr-1 flex"><StopAgent channel={channel.id} chat={line.chat} user={user} mayAsk={mayAsk} /></span>}
+		>
 			<Conversation
 				channel={channel}
 				channels={channels}
@@ -87,31 +96,33 @@ function Section(
 				beside={line.chat === main ? "steps" : "log"}
 				watched={active && near}
 			/>
-		</section>
+		</Frame>
 	);
 }
 
 /**
  * The channel's work log: a section for the main agent of each chat that planned, then one for each
- * of its builds' agents. Any other chat has one while it is the last asked for.
+ * of its builds' agents, where a held one has only its line. Any other chat has one while it is the last asked for.
  */
 export function WorkLog({ chat, sought, ...props }: Props) {
 	const { channel, user } = props;
 	const { builds, info, shared } = useDetails(channel.id);
 	const avatar = useAgentAvatar();
 	const list = builds?.list ?? [];
-	const agents = list.flatMap((build) => build.agents);
-	const working = mainLines(list, info?.chats ?? [], avatar).concat(agents.map((agent) => lineView(agent, agents)));
+	const scopes = list.flatMap(buildPathScopes);
+	const running = new Set(list.flatMap((build) => build.agents).filter(({ state }) => state === "running" || state === "waiting").map((agent) => agent.chat));
+	const working = [...mainLines(list, info?.chats ?? [], avatar), ...list.flatMap((build) => scopeLines(build, scopes))];
 	const other = !builds || working.some((line) => line.chat === chat) ? undefined : info?.chats.find((value) => value.id === chat);
 	const lines = other ? [...working, otherLine(other, avatar)] : working;
 	return (
 		<ScrollStack role="region" aria-label="Agents" className="h-full overflow-y-auto bg-background">
 			<div className="utils:max-width flex flex-col gap-4 px-3 pt-4 pb-6">
-				{lines.map((line) => (
+				{lines.map((line, index) => line.chat === undefined ? <Frame key={`held-${index}`} line={line} /> : (
 					<Section
 						key={line.chat}
 						{...props}
-						line={line}
+						line={{ ...line, chat: line.chat }}
+						stoppable={line.role ? running.has(line.chat) : line.state === "running"}
 						sought={sought && line.chat === chat}
 						mayAsk={channel.owner === user || shared !== false}
 					/>

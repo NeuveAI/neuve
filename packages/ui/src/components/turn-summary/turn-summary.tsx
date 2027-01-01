@@ -5,6 +5,7 @@ import {
 	FILE_HEADER_PAD_Y,
 	fileHeaderHeight,
 	FILE_PREVIEW,
+	moreHeight,
 	rowHeight,
 } from "./layout";
 
@@ -15,6 +16,7 @@ import { buttonVariants } from "../../lib/button-variants";
 import {
 	IconChevronDownMicro,
 	IconExternal,
+	IconFileDiff,
 	IconFileText,
 	IconHash,
 	IconIssue,
@@ -142,13 +144,13 @@ function ArtifactRow({
 	let actionable = Boolean(artifact.url || artifact.path && onFileOpen);
 	let content = (
 		<>
-			<Icon className="size-4 shrink-0" aria-hidden />
+			<Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
 			<span className="flex min-w-0 flex-1 flex-col">
+				<span className="block truncate text-xs/4 text-muted-foreground">{artifact.meta}</span>
 				<span className="block truncate text-sm/5.5 font-medium">{artifact.title}</span>
-				<span className="block truncate text-xs/4.5 text-muted-foreground">{artifact.meta}</span>
 			</span>
 			{actionable && (
-				<span className={cn(buttonVariants({ variant: "outline" }), "pointer-events-none gap-1.5")}>
+				<span className={cn(buttonVariants({ variant: "outline" }), "pointer-events-none gap-1")}>
 					Open
 					{artifact.url && <IconExternal className="size-3" aria-hidden />}
 				</span>
@@ -156,7 +158,7 @@ function ArtifactRow({
 		</>
 	);
 	let classes = cn(
-		"flex w-full min-w-0 items-center gap-2.5 pl-3.5 pr-2 text-left transition-colors duration-150 motion-reduce:transition-none -outline-offset-2",
+		"flex w-full min-w-0 items-center gap-3 pl-3.5 pr-2.5 text-left transition-colors duration-150 motion-reduce:transition-none -outline-offset-2",
 		"hover:bg-muted",
 		separated && "border-t border-border",
 	);
@@ -243,7 +245,6 @@ function EditedFilesCard({
 	let extra = files.length - FILE_PREVIEW;
 	let adds = sum(files, "adds");
 	let dels = sum(files, "dels");
-	let hasStats = adds > 0 || dels > 0;
 
 	return (
 		<div className="flex min-w-0 flex-col items-center">
@@ -252,18 +253,19 @@ function EditedFilesCard({
 				className="w-full overflow-hidden rounded-lg border border-edge bg-card"
 			>
 				<div
-					className="flex min-w-0 items-center gap-2 pl-3.5 pr-2"
+					className="flex min-w-0 items-center gap-2.5 pl-3 pr-2.5"
 					style={{
 						blockSize: fileHeaderHeight(),
 						boxSizing: "border-box",
 						paddingBlock: FILE_HEADER_PAD_Y,
 					}}
 				>
-					<span className="flex min-w-0 flex-1 items-baseline gap-2">
-						<span className="truncate text-ui font-medium">
+					<IconFileDiff className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+					<span className="flex min-w-0 flex-1 items-center gap-2 text-sm/5.5">
+						<span className="truncate font-medium">
 							Edited {files.length} {files.length === 1 ? "file" : "files"}
 						</span>
-						{hasStats && <Stats adds={adds} dels={dels} className="font-medium" />}
+						<Stats adds={adds} dels={dels} className="gap-2" />
 					</span>
 					{onReviewChanges && (
 						<Button
@@ -271,11 +273,11 @@ function EditedFilesCard({
 							variant="outline"
 							onClick={onReviewChanges}
 						>
-							Open diff
+							Review
 						</Button>
 					)}
 				</div>
-				<div>
+				<div className="border-t border-border">
 					{visible.map(file => (
 						<FileRow
 							key={file.path}
@@ -308,16 +310,15 @@ function FileRow({
 	height: number;
 	onFileOpen?: (file: string) => void;
 }) {
-	let stats = file.adds != null || file.dels != null;
 	let label = displayPath(file.path);
 	let content = (
 		<>
-			<span className="min-w-0 truncate font-mono text-xs/5">{label}</span>
-			{stats && <Stats adds={file.adds ?? 0} dels={file.dels ?? 0} />}
+			<span className="min-w-0 flex-1 truncate">{label}</span>
+			<Stats adds={file.adds ?? 0} dels={file.dels ?? 0} className="gap-3" />
 		</>
 	);
 	let classes = cn(
-		"flex w-full min-w-0 items-center gap-2 border-t border-border px-3.5 text-left transition-colors duration-150 motion-reduce:transition-none -outline-offset-2",
+		"flex w-full min-w-0 items-center gap-3 px-3.5 text-left text-sm/5.5 transition-colors duration-150 motion-reduce:transition-none -outline-offset-2",
 		onFileOpen && "hover:bg-muted",
 	);
 	let style = { blockSize: height, boxSizing: "border-box" as const };
@@ -336,11 +337,13 @@ function FileRow({
 	);
 }
 
-/** The lines added and removed. */
+/** The lines added and removed, where there are any. */
 function Stats({ adds, dels, className }: { adds: number; dels: number; className?: string }) {
+	if (!adds && !dels) return null;
 	return (
-		<span className={cn("shrink-0 text-xs/4.5 tabular-nums", className)}>
-			<span className="text-success">+{adds}</span> <span className="text-destructive">−{dels}</span>
+		<span className={cn("flex shrink-0 tabular-nums", className)}>
+			{adds > 0 && <span className="text-success">+{adds}</span>}
+			{dels > 0 && <span className="text-destructive">−{dels}</span>}
 		</span>
 	);
 }
@@ -369,14 +372,14 @@ function ShowMore({
 			id={id}
 			type="button"
 			aria-expanded={expanded}
-			className="flex w-full items-center justify-center gap-1.5 border-t border-border text-xs font-medium transition-colors duration-150 hover:bg-muted motion-reduce:transition-none -outline-offset-2"
-			style={{ blockSize: rowHeight(), boxSizing: "border-box" }}
+			className="flex w-full items-center justify-center gap-1.5 border-t border-border text-[13px]/[22px] text-muted-foreground transition-colors duration-150 hover:bg-muted motion-reduce:transition-none -outline-offset-2"
+			style={{ blockSize: moreHeight(), boxSizing: "border-box" }}
 			onClick={onToggle}
 		>
 			{text}
 			<IconChevronDownMicro
 				className={cn(
-					"size-3.5 shrink-0 origin-center transition-transform duration-200 ease-out motion-reduce:transition-none",
+					"size-3 shrink-0 origin-center transition-transform duration-200 ease-out motion-reduce:transition-none",
 					expanded && "rotate-180",
 				)}
 				aria-hidden

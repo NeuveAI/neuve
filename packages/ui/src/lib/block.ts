@@ -27,6 +27,8 @@ type Measurement = {
 type Block = {
 	/** Optional stable React key for blocks that need preserved component state across rebuilds. */
 	key?: string;
+	/** The space it keeps above and below in a message, in place of the gap between blocks. */
+	pad?: readonly [above: number, below: number];
 	/** Exact pixel measurement at the given content width. Pure math — must not read the DOM. */
 	measure(width: number): Measurement;
 	/** React content for this block at the given width. */

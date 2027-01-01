@@ -30,14 +30,6 @@ type Props = Omit<ComponentPropsWithRef<"button">, "children"> & {
 	children?: ReactNode;
 };
 
-/** Two-letter avatar fallback derived from the display name. */
-function initials(name: string) {
-	let parts = name.trim().split(/\s+/);
-	let head = parts[0]?.[0] ?? "";
-	let tail = parts.length > 1 ? parts[parts.length - 1]![0] : "";
-	return (head + tail).toUpperCase() || "?";
-}
-
 /** Avatar that opens a dropdown with account actions, beside the name where the navigation is wide. */
 function UserMenu({
 	name,
@@ -72,7 +64,7 @@ function UserMenu({
 			>
 				<Avatar>
 					{avatar && <AvatarImage src={avatar} alt={name} />}
-					<AvatarFallback className="bg-(--nv-own)">{initials(name)}</AvatarFallback>
+					<AvatarFallback className="tracking-[0.02em]" style={{ backgroundColor: format.face(name) }}>{format.initials(name)}</AvatarFallback>
 				</Avatar>
 				<span className="hidden min-w-0 truncate pr-2 text-sm font-medium sm:@min-[5rem]/nav:block">{name}</span>
 			</DropdownMenuTrigger>

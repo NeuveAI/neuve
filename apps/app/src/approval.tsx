@@ -1,5 +1,5 @@
-import { Button, Code, Diff, patchFile, RequestAnswerFooter, RequestCard, RequestCardBody, RequestCardFooter, RequestCardHead, RequestDetails } from "@ace/ui";
-import { IconHand } from "@ace/ui/icons";
+import { Button, Code, RequestAnswerFooter, RequestCard, RequestCardBody, RequestCardFooter, RequestCardHead, RequestDetails } from "@ace/ui";
+import { IconCircleAlert } from "@ace/ui/icons";
 import { atom, createStore, type PrimitiveAtom } from "jotai";
 import { useAtomValueRawSync } from "jotai/react";
 import { type ComponentProps, type ReactNode, useMemo } from "react";
@@ -28,14 +28,25 @@ async function answerApproval(
 }
 
 export const CODE =
-	"rounded-md bg-code px-3 py-2 text-xs/4.5 [&_pre]:!whitespace-pre-wrap [&_pre]:[overflow-wrap:anywhere]";
+	"rounded-md border border-border bg-code px-2.5 py-2 text-xs/4.5 [&_pre]:!whitespace-pre-wrap [&_pre]:[overflow-wrap:anywhere]";
 
-/** A file's diff in the app's diff view, or as diff text when the view would drop any of it. */
+const HEADER = /^(?:---|\+\+\+|index|diff --git) /;
+const HUNK = /^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@/;
+
+/** A file's changed lines as the patch has them, with a line between its parts. What names the file is over them already. */
 function Change({ patch }: { patch: string }) {
-	const file = patchFile(patch);
-	return file
-		? <Diff patch={patch} file={file} hunkSeparators="metadata" overflow="wrap" />
-		: <Code className={CODE} source={patch} language="diff" />;
+	const lines = patch.replace(/\n$/, "").split("\n");
+	const first = lines.findIndex((line) => HUNK.test(line));
+	return (
+		<pre className="overflow-hidden rounded-md border border-border py-2 font-mono text-xs/4.5 whitespace-pre-wrap [overflow-wrap:anywhere]">
+			{lines.map((line, index) => {
+				if (index < first) return !HEADER.test(line) && <span key={index} className="block px-2.5">{line}</span>;
+				if (HUNK.test(line)) return index > first && first >= 0 && <span key={index} className="my-1 block border-t border-border" />;
+				const tone = line[0] === "-" ? "bg-(--nv-del-bg) text-destructive" : line[0] === "+" ? "bg-(--nv-add-bg) text-(--nv-add-fg)" : undefined;
+				return <span key={index} className={`mx-2.5 block min-h-lh ${tone ?? ""}`}>{line}</span>;
+			})}
+		</pre>
+	);
 }
 
 type Fact = { key: string; value: string };
@@ -48,16 +59,19 @@ export function ApprovalBody({ view, named, facts = [] }: { view: ApprovalCardVi
 	return (
 		<>
 			{view.notes.map((note) => (
-				<p key={note} className="text-xs font-medium text-warning-strong">{note}</p>
+				<p key={note} className="flex gap-1.5 text-xs/4.5 font-medium text-[light-dark(#7a4a0e,var(--nv-sug-ink))]">
+					<IconCircleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+					<span>{note}</span>
+				</p>
 			))}
-			{!named && view.code && <Code className={CODE} source={view.code.text} language={view.code.language} />}
+			{!named && view.code && <Code className={CODE} source={view.code.text} />}
 			{view.changes.map((change, index) => (
 				<div key={index} className="flex min-w-0 flex-col gap-1">
-					<p className="min-w-0 font-mono text-xs [overflow-wrap:anywhere]">
+					<p className="min-w-0 font-mono text-xs/4.5 [overflow-wrap:anywhere]">
 						<span className="text-muted-foreground">{change.kind}</span> {change.path}
 					</p>
 					{change.to !== undefined && (
-						<p className="min-w-0 font-mono text-xs [overflow-wrap:anywhere]">
+						<p className="min-w-0 font-mono text-xs/4.5 [overflow-wrap:anywhere]">
 							<span className="text-muted-foreground">Moved to</span> {change.to}
 						</p>
 					)}
@@ -65,7 +79,7 @@ export function ApprovalBody({ view, named, facts = [] }: { view: ApprovalCardVi
 				</div>
 			))}
 			{view.rows.length + facts.length > 0 && (
-				<dl className="grid grid-cols-[minmax(4.5rem,auto)_1fr] gap-x-3 gap-y-1 text-xs/4.5">
+				<dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs/4.5">
 					{view.rows.map((row, index) => (
 						<div key={index} className="contents">
 							<dt className="text-muted-foreground">{row.key}</dt>
@@ -80,13 +94,13 @@ export function ApprovalBody({ view, named, facts = [] }: { view: ApprovalCardVi
 					))}
 				</dl>
 			)}
-			{!named && view.text !== undefined && <p className="text-xs leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">{view.text}</p>}
+			{!named && view.text !== undefined && <p className="text-ui whitespace-pre-wrap [overflow-wrap:anywhere]">{view.text}</p>}
 			{view.reason !== undefined && (
-				<p className="text-xs leading-relaxed whitespace-pre-wrap text-muted-foreground [overflow-wrap:anywhere]">{view.reason}</p>
+				<p className="text-xs/4.5 whitespace-pre-wrap text-muted-foreground [overflow-wrap:anywhere]">{view.reason}</p>
 			)}
-			{view.note && <p className="text-xs text-muted-foreground">{view.note}</p>}
+			{view.note && <p className="text-xs/4.5 text-muted-foreground">{view.note}</p>}
 			<RequestDetails open={view.partial}>
-				<Code className={CODE} source={view.details} language="json" />
+				<Code className={CODE} source={view.details} />
 			</RequestDetails>
 		</>
 	);
@@ -113,7 +127,6 @@ export function ApprovalCard({ view, mayAnswer, owner, sending, error, answer, r
 	return (
 		<RequestCard aria-label={view.title} className={`overflow-hidden ${className}`}>
 			<RequestCardHead
-				icon={IconHand}
 				title={<span className="min-w-0 [overflow-wrap:anywhere]">{view.title}</span>}
 				meta={requester === undefined ? undefined : <>Requested by {requester}</>}
 				aside={aside}
@@ -129,7 +142,8 @@ export function ApprovalCard({ view, mayAnswer, owner, sending, error, answer, r
 			{mayAnswer && (
 				<RequestAnswerFooter words={error} error>
 					<Button
-						variant="outline"
+						size="sm"
+						variant="secondary"
 						unavailable={unavailable}
 						disabled={!!sending}
 						focusableWhenDisabled
@@ -139,6 +153,7 @@ export function ApprovalCard({ view, mayAnswer, owner, sending, error, answer, r
 					</Button>
 					{!view.unreadable && (
 						<Button
+							size="sm"
 							unavailable={unavailable}
 							disabled={!!sending}
 							focusableWhenDisabled

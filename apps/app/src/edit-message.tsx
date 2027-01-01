@@ -1,8 +1,11 @@
-import { useEffect, useRef } from "react";
+import { type ReactNode, useEffect, useMemo, useRef } from "react";
 
 import { ChatComposer, type ChatComposerHandle, type SendPayload, serialize, toast, useMedia } from "@ace/ui";
 import { useLocalAtom } from "@ace/ui/local-atom";
+import type { ChatMode } from "@ace/channel/protocol";
 
+import { MODES } from "./composer";
+import { useChatMode } from "./composer-mode";
 import { host } from "./host";
 import { ownScope } from "./hosted";
 
@@ -12,6 +15,10 @@ type Props = {
 	user: string;
 	entry: number;
 	text: string;
+	/** The chat's stored mode, as the message box has it. */
+	chatMode?: ChatMode;
+	/** Shown before Save, as the message box shows it before Send. */
+	accessory?: ReactNode;
 	onDone: () => void;
 };
 
@@ -19,10 +26,12 @@ type Props = {
  * The composer in edit mode, holding one of the user's messages. It closes once the channel stores
  * the edit, so a refused edit keeps the new text for another try; Escape or its X cancels.
  */
-export function EditMessage({ channel, chat, user, entry, text, onDone }: Props) {
+export function EditMessage({ channel, chat, user, entry, text, chatMode, accessory, onDone }: Props) {
 	const composer = useRef<ChatComposerHandle>(null);
 	const [pending, setPending] = useLocalAtom(() => false);
 	useEffect(() => composer.current?.set(text), [text]);
+	const [mode] = useChatMode(channel, chat, chatMode);
+	const modes = useMemo(() => MODES.filter((value) => value.id === mode), [mode]);
 	const phone = useMedia("(width < 40rem)");
 	const save = (doc: SendPayload["doc"]) => {
 		const body = serialize(doc).trim();
@@ -48,7 +57,9 @@ export function EditMessage({ channel, chat, user, entry, text, onDone }: Props)
 			scope={ownScope(`/channels/${channel}/${chat}/edit`)}
 			tools={!phone}
 			placeholder="Edit your message"
+			accessory={accessory}
 			editing
+			modes={modes}
 			submitBusy={pending}
 			submitLabel="Saving"
 			canSend={!pending}

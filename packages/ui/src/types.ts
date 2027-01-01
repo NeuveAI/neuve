@@ -53,6 +53,8 @@ export namespace Tool {
 		/** Such as `Denied by you`, or `Not answered`. */
 		answer: string;
 		allowed?: boolean;
+		/** Nobody has answered it yet. */
+		waiting?: boolean;
 		/** What ended a request nobody answered. */
 		why?: string;
 		/** When it was settled; absent when no time was stored. */
@@ -88,12 +90,16 @@ export type Event =
 	| Event.Neuve.Plan.Card
 	| Event.Neuve.Build.Card
 	| Event.Neuve.Canvas.Card
+	| Event.Noted
 	| Event.ReviewNewCommits;
 
 export namespace Event {
 	export type ReviewNewCommits = KIND<"neuve:review:new-commits"> & {
 		review: string; branch: string; reviewedHead: string; head: string; label: string;
 	};
+
+	/** Something that happened in the chat and that no one wrote, as a row of its own. */
+	export type Noted = KIND<"neuve:note"> & { note: Note; text: string };
 
 	type KIND<T extends string> = {
 		id: string;
@@ -216,7 +222,9 @@ export type PlanCardView = {
 	hash: string;
 	title: string;
 	state: "draft" | "approved" | "replaced";
-	/** Who approved it and when. */
+	/** Who approved it. */
+	approver?: string;
+	/** Who approved it and when, or who wrote a draft. */
 	meta?: string;
 	/** Why no agent was started for it once it was approved, then who can get it started, where that is known. */
 	notStarted?: string;
@@ -224,18 +232,19 @@ export type PlanCardView = {
 	startable?: boolean;
 };
 
-/** What a live canvas's card shows; `meta` says who made it and when. */
+/** What a live canvas's card shows; `meta` says who made it. */
 export type CanvasCardView = { canvas: string; title: string; meta: string };
 
 /** What happened to an agent's work, which a log marks with an icon. `info` is anything else. */
-export type Note = "started" | "landed" | "failed" | "stopped" | "info";
+export type Note = "started" | "landed" | "approved" | "failed" | "stopped" | "info";
 
 /** The role the host gave an agent it started for an approved plan. */
 export type AgentRole = "implementer" | "reviewer";
 
 /**
  * One agent as a line shows it: its role, or the main agent's avatar, the name it goes by, its
- * caption, and its state. A `held` start has no chat yet.
+ * caption, and its state. A `held` start has no chat yet. One `waiting` waits for a person's answer,
+ * and one `awaiting` for the agents it started.
  */
 export type AgentLineView = {
 	chat?: number;
@@ -244,7 +253,7 @@ export type AgentLineView = {
 	/** Its role, and its part where it has one. */
 	name: string;
 	caption?: string;
-	state: "held" | "queued" | "running" | "waiting" | "done" | "landed" | "failed" | "stopped";
+	state: "held" | "queued" | "running" | "waiting" | "awaiting" | "done" | "landed" | "failed" | "stopped";
 };
 
 /** What a build's card shows; the app words its state and second line. */
@@ -266,6 +275,7 @@ export type BuildCardView = {
 	/** The plan's pull request, as the host's reader last saw it. */
 	pull?: {
 		number: number;
+		title: string;
 		url: string;
 		state: "open" | "draft" | "closed" | "merged";
 		checks: { name: string; url?: string; state: "pending" | "passed" | "failed" | "skipped" }[];

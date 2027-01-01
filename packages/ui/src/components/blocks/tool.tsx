@@ -3,18 +3,21 @@ import { Fragment } from "react";
 
 import type { Block } from "../../lib/block";
 import { CARD, detailsLine } from "../requests/card";
-import { CODE_LINE_HEIGHT, SMALL_CODE_FONT, SMALL_FONT, SMALL_LINE_HEIGHT } from "./constants";
+import { SMALL_CODE_FONT, SMALL_LINE_HEIGHT } from "./constants";
 import { stepImage } from "./image";
 import { Wrap } from "./text";
-import { agentPreview, detailsId, mark, recordHeight, RESULT_INSET, RESULT_PAD_X, RESULT_PAD_Y, resultFrame, rowHeight, type ToolData } from "./tool-layout";
+import { agentPreview, detailsId, recordHeight, RESULT_BORDER, resultFrame, rowHeight, stepStyle, type ToolData } from "./tool-layout";
 import { ToolRequestDetails, ToolResult, ToolView } from "./tool-view";
+
+/** The widest a picture a step returned is drawn. */
+const IMAGE_MAX = 320;
 
 /** One step the agent took: its row, and under it when `expanded` the requests about it and what it gave back. */
 function tool(data: ToolData, expanded = false, resultExpanded = false): Block {
-	let parts = expanded ? [...requestText(data), resultBlock(data, resultExpanded), ...imageResult(data), storedAt(data)].filter(part => !!part) : [];
+	let parts = expanded ? [...requestText(data), resultBlock(data, resultExpanded), ...imageResult(data)].filter(part => !!part) : [];
 	let measure = (width: number) => {
-		let inner = width - RESULT_INSET * 2;
-		let open = parts.reduce((sum, part) => sum + part.measure(inner).height + RESULT_INSET, 0);
+		let inner = width - RESULT_BORDER * 2;
+		let open = parts.reduce((sum, part) => sum + part.measure(inner).height + RESULT_BORDER, 0);
 		return { height: rowHeight() + recordHeight(data, width) + open, fit: width };
 	};
 	return {
@@ -38,39 +41,24 @@ function resultBlock(data: ToolData, resultExpanded: boolean): Block | undefined
 	};
 }
 
-/** When the step ended, and how. A refused one says so on its row, with the time of the answer. */
-function storedAt(data: ToolData): Block | undefined {
-	if (!data.at || data.unrun) return;
-	return {
-		measure: (width) => ({ height: SMALL_LINE_HEIGHT, fit: width }),
-		render: () => (
-			<p
-				className="truncate text-muted-foreground"
-				style={{ font: SMALL_FONT, lineHeight: `${SMALL_LINE_HEIGHT}px`, paddingInline: RESULT_PAD_X }}
-			>
-				{mark(data) === "Failed" ? "Failed" : data.status === "stopped" ? "Stopped" : "Finished"}, {data.at}
-			</p>
-		),
-	};
-}
-
 /** Each permission request about the step, its raw input under "Details". */
 function requestText(data: ToolData): Block[] {
+	let { resultX, resultY } = stepStyle(data);
 	return (data.requests ?? []).map(({ text, details, open }, index) => {
-		let shown = wrapped(text);
-		let raw = open ? wrapped(details) : undefined;
+		let shown = wrapped(text, resultX);
+		let raw = open ? wrapped(details, resultX) : undefined;
 		let height = (width: number) =>
-			shown.measure(width).height + CODE_LINE_HEIGHT + detailsLine()
-			+ (raw ? CARD.detailsGap + raw.measure(width).height : 0) + RESULT_PAD_Y * 2;
+			shown.measure(width).height + SMALL_LINE_HEIGHT + detailsLine()
+			+ (raw ? CARD.detailsGap + raw.measure(width).height : 0) + resultY * 2;
 		return {
 			measure: (width) => ({ height: height(width), fit: width }),
 			render: (width) => (
 				<div
-					className="content box-border overflow-hidden rounded-md bg-card text-foreground"
-					style={{ blockSize: height(width), padding: `${RESULT_PAD_Y}px ${RESULT_PAD_X}px` }}
+					className="content box-border overflow-hidden text-foreground"
+					style={{ blockSize: height(width), padding: `${resultY}px ${resultX}px` }}
 				>
 					{shown.render(width)}
-					<div style={{ marginBlockStart: CODE_LINE_HEIGHT }}>
+					<div style={{ marginBlockStart: SMALL_LINE_HEIGHT }}>
 						<ToolRequestDetails id={detailsId(data.id, index)} open={!!raw}>
 							{raw?.render(width)}
 						</ToolRequestDetails>
@@ -81,16 +69,16 @@ function requestText(data: ToolData): Block[] {
 	});
 }
 
-/** Plain text broken where it was measured to break; copying it leaves those breaks out. */
-function wrapped(text: string): Block {
+/** Plain text inside `pad` at each side, broken where it was measured to break; copying it leaves those breaks out. */
+function wrapped(text: string, pad: number): Block {
 	let prepared = prepareWithSegments(text, SMALL_CODE_FONT, { whiteSpace: "pre-wrap" });
-	let wrap = (width: number) => layoutWithLines(prepared, width - RESULT_PAD_X * 2, CODE_LINE_HEIGHT);
+	let wrap = (width: number) => layoutWithLines(prepared, width - pad * 2, SMALL_LINE_HEIGHT);
 	return {
 		measure: (width) => ({ height: wrap(width).height, fit: width }),
 		render(width) {
 			let at = 0;
 			return (
-				<div style={{ font: SMALL_CODE_FONT, lineHeight: `${CODE_LINE_HEIGHT}px`, whiteSpace: "pre" }}>
+				<div style={{ font: SMALL_CODE_FONT, lineHeight: `${SMALL_LINE_HEIGHT}px`, whiteSpace: "pre" }}>
 					{wrap(width).lines.map((line, index) => {
 						let start = at;
 						at += line.text.length;
@@ -110,7 +98,15 @@ function wrapped(text: string): Block {
 }
 
 function imageResult(data: ToolData): Block[] {
-	return (data.images ?? []).map(src => stepImage(src, data.name));
+	let { resultX, resultY } = stepStyle(data);
+	let inner = (width: number) => Math.min(IMAGE_MAX, width - resultX * 2);
+	return (data.images ?? []).map(src => {
+		let image = stepImage(src, data.name);
+		return {
+			measure: (width) => ({ height: image.measure(inner(width)).height + resultY * 2, fit: width }),
+			render: (width) => <div style={{ padding: `${resultY}px ${resultX}px` }}>{image.render(inner(width))}</div>,
+		};
+	});
 }
 
 export { tool };

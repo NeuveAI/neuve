@@ -156,10 +156,10 @@ test("a folded card says what needs the person, in every state that does", () =>
 	expect(of({ kind: "refused", title: "Uncommitted changes", detail: "", fix: "" })).toContain("Uncommitted changes");
 	expect(folded(review({ phase: "queued" }))).toContain("Queued");
 	expect(folded(review({ phase: "running", stage }))).toContain("Stage 2 of 5: Investigate");
-	expect(folded(review({ phase: "connection_lost", stage }))).toContain("Stage 2 of 5: Investigate");
-	expect(folded(review({ phase: "connection_lost" }))).toContain("Reconnecting to Neuve");
-	expect(folded(review({ phase: "stopped", stage }))).toContain("Stopped during Investigate");
+	expect(folded(review({ phase: "connection_lost", stage }))).toContain("Stage 2 of 5");
+	expect(folded(review({ phase: "connection_lost" }))).toContain("Queued");
+	expect(folded(review({ phase: "stopped", stage }))).toContain("Stopped during investigate");
 	const both = folded(review({ finished: { ...FINISHED, needJudgment: 3 }, newCommits: { head: "b" } }));
-	for (const words of ["3 units need a person", "Newer commits", "Request a new review"]) expect(both).toContain(words);
+	for (const words of ["3 need your judgment", "Newer commits", "Request a new review"]) expect(both).toContain(words);
 	expect(folded(review({ newCommits: { head: "b" }, chat: 4 }))).toContain("Newer commits");
 });

@@ -72,7 +72,7 @@ const build = (patch: Partial<BuildCardView>): BuildCardView => ({
 	agents: [{ chat: 2, name: "Implementer", role: "implementer", caption: "Reading the plan", state: "running" }],
 	stoppable: true,
 	mergeable: false,
-	pull: { number: 128, url: "https://example.com/128", state: "open", checks: [{ name: "test", state: "passed" }], conflicts: false },
+	pull: { number: 128, title: "Export review units as JSON", url: "https://example.com/128", state: "open", checks: [{ name: "test", state: "passed" }], conflicts: false },
 	...patch,
 });
 const reviewed = { phase: "finished", humanRequired: 12, desk: LINKS.desk, stale: false } as const;

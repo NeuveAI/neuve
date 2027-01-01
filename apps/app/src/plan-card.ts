@@ -3,6 +3,7 @@ import type { Listing } from "@ace/host/protocol";
 import type { PlanCardView } from "@ace/ui";
 import { recordTime } from "@ace/ui/time";
 
+import { AGENT_ALIAS } from "./agent-mention";
 import type { Tool } from "./transcript";
 
 /** The builds of the chat whose plans are shown, who reads them, and whether Agent access is on, once known. */
@@ -39,7 +40,8 @@ export function planView(plan: Plan, name: (author: string) => string, starts?: 
 		hash: plan.hash,
 		title: plan.title,
 		state: plan.state,
-		...(plan.approved ? { meta: `${name(plan.approved.by)} · ${recordTime(plan.approved.at, shown)}` } : {}),
+		...(plan.state === "draft" ? { meta: `Written by ${AGENT_ALIAS.label}` } : {}),
+		...(plan.approved ? { approver: name(plan.approved.by), meta: `${name(plan.approved.by)} · ${recordTime(plan.approved.at, shown)}` } : {}),
 		...(blocked ? { notStarted: [unavailableBuildReason(blocked), held?.hint].filter(Boolean).join(" ") } : {}),
 		...(held?.startable ? { startable: true } : {}),
 	};

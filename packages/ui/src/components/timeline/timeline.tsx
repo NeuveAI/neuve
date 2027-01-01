@@ -1,7 +1,6 @@
 import {
 	type ComponentPropsWithRef,
 	type ComponentType,
-	type CSSProperties,
 	type FocusEvent,
 	Fragment,
 	type MouseEvent,
@@ -23,8 +22,6 @@ import { AGENT_STATE_ICONS, RoleAvatar } from "../agents/agents";
 
 import { AceAvatar } from "../ace-avatar/ace-avatar";
 import { type Mention, ToolProvider } from "../blocks";
-import { SMALL_FONT, SMALL_LINE_HEIGHT } from "../blocks/constants";
-import { ROW_GAP, ROW_PAD_X, rowHeight } from "../blocks/tool-layout";
 import {
 	MessageToolbar,
 	type MessageToolbarAction,
@@ -32,7 +29,7 @@ import {
 } from "../message-toolbar/message-toolbar";
 import { NeuveMark } from "../neuve-mark/neuve-mark";
 import { Reactions } from "../reactions/reactions";
-import { WrappedText } from "../requests/card";
+import { textHeight, WrappedText } from "../requests/card";
 import {
 	ScrollView,
 	type ScrollViewHandle,
@@ -42,6 +39,7 @@ import { TurnSummary } from "../turn-summary/turn-summary";
 import type { Block } from "../../lib/block";
 import { iconFor } from "../../lib/tool-icon";
 import { agentColor, agentLabel } from "../../lib/agent";
+import { face, initials } from "../../lib/format";
 import { reviewPath, useReviewOpen } from "../../lib/review-link";
 import { recordTime } from "../../lib/time";
 import { isStep } from "../../lib/tool-summary";
@@ -67,56 +65,68 @@ import {
 	BUBBLE_GAP,
 	BUBBLE_PAD_X,
 	BUBBLE_PAD_Y,
+	bubbleWords,
 	BYLINE_GAP,
 	BYLINE_HEIGHT,
 	BYLINE_PAD,
-	creditLines,
 	CONTENT_GAP,
+	countsFit,
 	DAY_HEIGHT,
-	GAP,
-	GROUP_INDENT,
+	GROUP,
 	groupHead,
-	HEADER_GAP,
+	groupRowHeight,
+	groupWidth,
 	isGroup,
 	itemHeight,
 	LANE,
 	LINE,
 	LOG_BORDER,
+	LOG_GROUP,
+	LOG_ICON,
+	LOG_ICON_GAP,
 	LOG_PAD_END,
+	LOG_PAD_X,
 	LOG_PAD_Y,
 	LOG_TIME_LINE,
 	logDay,
 	logHeight,
 	logInset,
+	logLine,
 	logTime,
 	logTimeWidth,
 	logWidth,
 	logWordsWidth,
-	measureRow,
+	measureWords,
+	spaces,
 	PAD,
-	REACTION_GAP,
-	STAMP,
-	STEP_GAP,
+	REACTION_PAD,
+	spaceAbove,
+	stamps,
 	summaryId,
 	TAIL,
 	toolGroupKey,
 	toolGroupOpen,
-	TURN_GAP,
+	turnGap,
 	useBlockMap,
-	WORK_BODY_PAD,
+	WORK_BODY_PAD_END,
+	WORK_BODY_PAD_TOP,
 	WORK_BORDER,
 	WORK_HEAD_GAP,
-	WORK_HEAD_PAD_X,
 	WORK_HEAD_PAD_Y,
+	WORK_PAD_X,
 	WORK_RECAP_GAP,
+	WORK_TEXT_PAD_Y,
+	workGap,
 	workHead,
 	workHeadHeight,
-	workHeadWidth,
+	workSummaryWidth,
 	workWidth,
 } from "./layout";
 import { foldsAtom } from "./card-fold";
 import { useChatKeys } from "./use-chat-keys";
 import {
+	IconCheck,
+	IconBot,
 	IconChevronRightMicro,
 	IconCircleX,
 	IconCommit,
@@ -143,26 +153,19 @@ const dateYearFmt = new Intl.DateTimeFormat(undefined, {
 });
 /** A day in a log, beside the times. */
 const logDayFmt = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
-const introDateFmt = new Intl.DateTimeFormat(undefined, {
-	month: "short",
-	day: "numeric",
-	year: "numeric",
-});
 let ids = new WeakMap<Block, string>();
 let seq = 0;
 /** How far the floating toolbar overlaps the top edge of the message bubble. */
 const OVERLAP = 10;
 /** The space a message's buttons have around them in their bar. */
-const TOOLBAR_FRAME = 4;
+const TOOLBAR_FRAME = 6;
 /** Sticky top offset for long Ace turns — matches the avatar's `sticky top-3`. */
 const STICKY_TOP = 12;
 const VIEWPORT_PAD = 8;
 /** Horizontal protrusion of the toolbar beyond the bubble's outer edge. */
-const OFFSET = 14;
+const OFFSET = 4;
 const WORKING_ROLLUP_MS = 180;
-const CODE_OUTSET = BUBBLE_PAD_X - BUBBLE_PAD_Y;
 
-type Style = CSSProperties & { "--code-outset"?: string };
 
 /** Format a day-divider label using Intl.RelativeTimeFormat, falling back to an absolute date past a week. */
 function dayLabel(ts: number): string {
@@ -190,13 +193,22 @@ type TimelineVisibility = {
 };
 
 type EventRow = Extract<TimelineItem, { kind: "event" }>["row"];
-type EventIcon = typeof IconCommit;
+type EventIcon = ComponentType<{ className?: string; "aria-hidden"?: boolean }>;
 
 function introLabel(intro: TimelineIntro): string {
 	let name = intro.name.trim();
 	let title = name ? name.startsWith("#") ? name : `#${name}` : "This";
-	let date = introDateFmt.format(new Date(intro.createdAt * 1000));
+	let at = new Date(intro.createdAt * 1000);
+	let year = at.getFullYear() === new Date().getFullYear() ? undefined : "numeric" as const;
+	let date = at.toLocaleDateString(undefined, { day: "numeric", month: "long", year });
 	return `${title} channel was created on ${date}${intro.owner ? ` by ${intro.owner}` : ""}`;
+}
+
+const INTRO_LINE = 16;
+
+/** The height of the line over the chat's start, which wraps. */
+function introHeight(label: string, width: number): number {
+	return textHeight(label, 12, INTRO_LINE, width - PAD * 2) + DAY_HEIGHT - INTRO_LINE;
 }
 
 // -- Rendering --
@@ -292,10 +304,11 @@ function FloatingToolbar(
 	let right = align === "right";
 	let height = TOOLBAR_FRAME + controlHeight(24);
 	// A finger's bar is too tall to fit above its message, where the row would cut it off, and would hide a
-	// short message it lay over. So it goes over the end of a reply, or in the space kept beside a message,
-	// raised where the message is lower than it so that it ends with the row.
+	// short message it lay over. So it goes beside the message, over its end only where the column has no
+	// room left, raised where the message is lower than it so that it ends with the row.
 	let finger = within || !!touchScreen()?.matches;
-	let rise = finger ? Math.min(0, tall + CONTENT_GAP - height) : 0;
+	let rise = finger ? Math.min(0, tall - height) : 0;
+	let beside = finger && !(sticky && within) ? height + 2 : 0;
 	let transform = [
 		shift ? `translateX(${shift}px)` : "",
 		sticky && !finger ? `translateY(calc(-100% + ${OVERLAP}px))` : "",
@@ -311,10 +324,11 @@ function FloatingToolbar(
 				right ? "right-0 justify-end" : "left-0 justify-start",
 			)}
 			style={{
-				inlineSize: width,
-				[right ? "insetInlineEnd" : "insetInlineStart"]: !finger ? -OFFSET : sticky ? 0 : -height - 2,
+				inlineSize: sticky ? width + beside : width,
+				[right ? "insetInlineEnd" : "insetInlineStart"]: !finger ? -OFFSET : sticky ? 0 : -beside,
 				...(sticky
 					? {
+						marginInlineEnd: -beside,
 						blockSize: height,
 						marginBlockStart: rise,
 						marginBlockEnd: -height - rise,
@@ -372,14 +386,15 @@ function AgentWorkingItemView(
 	let b = blocks.get(item.id) || [];
 	let className = cn("flex min-w-0 flex-col", live && "timeline-stream-in");
 	let animationDelay = live ? `${Math.min(index, 4) * 45}ms` : undefined;
+	let log = item.type === "tools" && !!item.log;
+	let { gap, padTop, padEnd, indent, outset } = log ? LOG_GROUP : GROUP;
 	if (!isGroup(item)) {
-		let text = item.type === "text";
 		return (
 			<div
 				className={className}
-				style={{ gap: text ? CONTENT_GAP : STEP_GAP, paddingInline: text ? ROW_PAD_X : 0, animationDelay }}
+				style={item.type === "text" ? { paddingBlock: WORK_TEXT_PAD_Y, animationDelay } : { gap, animationDelay }}
 			>
-				<BlockList blocks={b} width={text ? width - ROW_PAD_X * 2 : width} />
+				{item.type === "text" ? <Words blocks={b} width={width} /> : <BlockList blocks={b} width={width} />}
 			</div>
 		);
 	}
@@ -390,42 +405,43 @@ function AgentWorkingItemView(
 		: first?.name || "tool";
 	let Icon = iconFor(/^view(file)?$/i.test(icon) ? "read" : icon);
 	let panel = `${item.id}-tools`;
-	let { font, running, below } = groupHead(item, width);
+	let head = groupHead(item);
 	let failed = item.log?.failed;
+	let counts = head.counts && (!log || countsFit(head, width, failed ? 1 : 0)) && head.counts;
 	return (
-		<div className={className} style={{ gap: STEP_GAP, animationDelay }}>
+		<div className={className} style={{ animationDelay }}>
 			<button
 				type="button"
 				onClick={() => onToggle(item.id)}
 				aria-expanded={open}
 				aria-controls={panel}
-				className="flex min-w-0 flex-col rounded-md text-left text-foreground transition-colors duration-150 hover:bg-muted"
-				style={{ blockSize: rowHeight() + below, paddingInline: ROW_PAD_X, font }}
-			>
-				<span className="flex w-full items-center" style={{ blockSize: rowHeight(), gap: ROW_GAP }}>
-					<Icon className="size-3.5 shrink-0" />
-					<span className="min-w-0 truncate">{item.caption || item.summary}</span>
-					<span className="flex-1 whitespace-nowrap text-muted-foreground" style={{ font: SMALL_FONT }}>{!below && item.caption && item.summary}</span>
-					{running && <Spinner />}
-					{!!failed && <IconCircleX className="size-3.5 shrink-0 text-destructive" aria-hidden />}
-					{failed === 1 && <span className="sr-only">1 step failed</span>}
-					<Chevron open={open} />
-				</span>
-				{below > 0 && (
-					<span className="text-muted-foreground" style={{ font: SMALL_FONT, lineHeight: `${SMALL_LINE_HEIGHT}px`, marginInlineStart: GROUP_INDENT }}>
-						{item.summary}
-					</span>
+				className={cn(
+					"flex min-w-0 items-center text-left transition-colors duration-150 hover:bg-muted",
+					log
+						? "rounded-md text-[13.5px]/5 font-medium text-foreground"
+						: "-ml-1.5 w-fit max-w-[calc(100%+6px)] gap-1.5 rounded-md pr-2 pl-1.5 text-[14px]/[22px] text-muted-foreground hover:text-foreground",
 				)}
+				style={{ blockSize: groupRowHeight(log), ...(log ? { gap: LOG_ICON_GAP, paddingInline: LOG_PAD_X } : {}) }}
+			>
+				{log && head.running ? <Spinner className="size-4" /> : <Icon className="size-4 shrink-0" />}
+				<span className="min-w-0 truncate">{head.name}</span>
+				{counts && (
+					<span className={cn("min-w-0 truncate", log ? "text-[12.5px]/[18px] font-normal" : "shrink-[99] text-[12px]/[16px] text-muted-foreground")}>{counts}</span>
+				)}
+				{log && <span className="ml-auto" />}
+				{!!failed && <IconCircleX className="size-3.5 shrink-0 text-destructive" aria-hidden />}
+				{failed === 1 && <span className="sr-only">1 step failed</span>}
+				<Chevron open={open} />
 			</button>
 			{open && (
 				<div
 					id={panel}
 					role="region"
 					aria-label={item.caption || item.summary}
-					className="timeline-tools-expand-in flex min-w-0 flex-col"
-					style={{ gap: STEP_GAP, paddingInlineStart: GROUP_INDENT }}
+					className={cn("timeline-tools-expand-in relative flex min-w-0 flex-col", log && "before:absolute before:-z-10 before:rounded-md before:bg-muted before:inset-[2px_6px_6px_8px] isolate")}
+					style={{ gap, paddingBlock: `${padTop}px ${padEnd}px`, paddingInline: `${indent}px ${outset}px` }}
 				>
-					<BlockList blocks={b} width={width - GROUP_INDENT} />
+					<BlockList blocks={b} width={groupWidth(item, width)} />
 				</div>
 			)}
 		</div>
@@ -457,15 +473,14 @@ function AgentWorkingContextView(
 		onToggleGroup: (id: string) => void;
 	},
 ) {
-	let done = !!turn.final;
+	let done = !turn.live;
 	let panel = `${groupId}-working`;
 	let { recap, summary } = workHead(turn);
-	let words = workHeadWidth(content);
 
 	return (
 		<div
 			className={cn(
-				"flex min-w-0 flex-col rounded-xl border border-edge bg-card text-foreground",
+				"flex min-w-0 flex-col rounded-2xl border border-edge bg-card text-foreground",
 				done && open && (settling ? "timeline-working-context-closing" : "timeline-working-context-open"),
 			)}
 		>
@@ -476,21 +491,21 @@ function AgentWorkingContextView(
 					aria-expanded={expanded}
 					aria-controls={panel}
 					className={cn(
-						"flex min-w-0 items-center justify-between rounded-[inherit] text-left transition-colors duration-150 hover:bg-muted",
+						"flex min-w-0 flex-col justify-center rounded-[17px] text-left transition-colors duration-150 hover:bg-(--nv-expand)",
 						open && "rounded-b-none",
 					)}
 					style={{
 						blockSize: workHeadHeight(turn, content),
-						gap: WORK_HEAD_GAP,
-						paddingInline: WORK_HEAD_PAD_X,
+						gap: WORK_RECAP_GAP,
+						paddingInline: WORK_PAD_X,
 						paddingBlock: WORK_HEAD_PAD_Y,
 					}}
 				>
-					<span className="flex min-w-0 flex-col" style={{ gap: WORK_RECAP_GAP }}>
-						{recap?.render(words)}
-						<span className={cn(recap && "text-muted-foreground")}>{summary.render(words)}</span>
+					{recap?.render(workWidth(content))}
+					<span className="flex items-center text-muted-foreground" style={{ gap: WORK_HEAD_GAP }}>
+						{summary.render(workSummaryWidth(content))}
+						<Chevron open={expanded} />
 					</span>
-					<Chevron open={expanded} />
 				</button>
 			)}
 			{open && (
@@ -503,19 +518,23 @@ function AgentWorkingContextView(
 						done && "border-t border-border",
 						done && (settling ? "timeline-working-rollup-out" : "timeline-working-rollup-in"),
 					)}
-					style={{ gap: CONTENT_GAP, padding: WORK_BODY_PAD, borderBlockStartWidth: done ? WORK_BORDER : 0 }}
+					style={{
+						padding: `${WORK_BODY_PAD_TOP}px ${WORK_PAD_X}px ${WORK_BODY_PAD_END}px`,
+						borderBlockStartWidth: done ? WORK_BORDER : 0,
+					}}
 				>
 					{turn.working.map((item, index) => (
-						<AgentWorkingItemView
-							key={item.id}
-							item={item}
-							blocks={blocks}
-							width={workWidth(content)}
-							open={toolGroupOpen(item.id, openGroups, !done)}
-							onToggle={id => onToggleGroup(toolGroupKey(id, !done))}
-							live={!done}
-							index={index}
-						/>
+						<div key={item.id} style={{ marginBlockStart: workGap(turn.working, index) }}>
+							<AgentWorkingItemView
+								item={item}
+								blocks={blocks}
+								width={workWidth(content)}
+								open={toolGroupOpen(item.id, openGroups, turn.live)}
+								onToggle={id => onToggleGroup(toolGroupKey(id, turn.live))}
+								live={turn.live}
+								index={index}
+							/>
+						</div>
 					))}
 				</div>
 			)}
@@ -552,32 +571,32 @@ function CatchUp({ missed, summary, onShow, onDismiss }: CatchUpProps) {
 		>
 			<section
 				aria-label="While you were away"
-				className="utils:max-width pointer-events-auto flex max-h-[min(24rem,60vh)] flex-col gap-2 rounded-xl bg-popover p-3 text-ui shadow-popover"
+				className="utils:max-width pointer-events-auto flex max-h-[min(24rem,60vh)] flex-col gap-2 rounded-xl border border-edge bg-popover p-3 text-sm/5.5 shadow-[0_12px_32px_-12px_rgb(28_26_22/.35)]"
 			>
 				<header className="flex min-w-0 items-center gap-2">
 					<div className="min-w-0 flex-1">
-						<h2 className="text-sm/5.5 font-semibold">While you were away</h2>
+						<h2 className="text-sm/5 font-semibold">While you were away</h2>
 						{parts.length > 0 && (
-							<p className="text-xs/4.5 text-muted-foreground">{parts.join(", ")}</p>
+							<p className="text-xs/4 text-muted-foreground">{parts.join(" · ")}</p>
 						)}
 					</div>
-					<Button variant="outline" onClick={() => onShow(missed.index)}>Go to first unread</Button>
 					<Button variant="ghost" size="icon" aria-label="Dismiss" onClick={onDismiss}>
 						<IconX />
 					</Button>
 				</header>
-				{summary && <p className="line-clamp-2 text-xs text-muted-foreground">{summary}</p>}
+				{summary && <p className="line-clamp-2 text-xs/4 text-muted-foreground">{summary}</p>}
 				<ul className="-mx-1.5 flex min-h-0 flex-col overflow-y-auto">
 					{mentions.map((mention, i) => (
 						<li key={`m${i}`}>
 							<button
 								type="button"
 								onClick={() => onShow(mention.index)}
-								className="flex min-h-7 w-full min-w-0 items-center gap-2 rounded-md px-1.5 text-left hover:bg-muted touch:min-h-touch"
+								className="flex min-h-7 w-full min-w-0 items-start gap-2 rounded-md px-1.5 py-1 text-left hover:bg-muted touch:min-h-touch"
 							>
+								<span className="mt-0.5 rounded-full bg-muted px-1.5 text-xs/4.5 text-muted-foreground" aria-hidden>@</span>
 								<span className="min-w-0 truncate">
 									<span className="font-medium">{mention.who}</span> mentioned you
-									{mention.text && `: ${mention.text}`}
+									{mention.text && <span className="text-muted-foreground">: {mention.text}</span>}
 								</span>
 							</button>
 						</li>
@@ -592,6 +611,7 @@ function CatchUp({ missed, summary, onShow, onDismiss }: CatchUpProps) {
 									onClick={() => onShow(run.index)}
 									className="flex min-h-7 w-full min-w-0 items-start gap-2 rounded-md px-1.5 py-1 text-left hover:bg-muted touch:min-h-touch"
 								>
+									<IconBot className="mx-0.75 mt-1 size-3.5 shrink-0 text-muted-foreground" aria-hidden />
 									<span className="flex min-w-0 flex-col">
 										<span className="line-clamp-2">{codeSpans(run.text)}</span>
 										{(run.files.length > 0 || run.pulls.length > 0) && (
@@ -611,6 +631,7 @@ function CatchUp({ missed, summary, onShow, onDismiss }: CatchUpProps) {
 						);
 					})}
 				</ul>
+				<Button variant="secondary" className="self-start" onClick={() => onShow(missed.index)}>Jump to first unread</Button>
 			</section>
 		</div>
 	);
@@ -623,21 +644,29 @@ function codeSpans(text: string) {
 	);
 }
 
-/** The icon of what a log's row says of an agent's work. */
-const NOTE_ICONS: Record<Note, [ComponentType<{ className?: string }>, string?]> = {
+/** The icon of what happened, on a row of its own and in a log. */
+const NOTE_ICONS: Record<Note, [EventIcon, string?]> = {
 	started: [IconPlay],
-	landed: AGENT_STATE_ICONS.landed,
+	landed: [AGENT_STATE_ICONS.landed[0]],
+	approved: [IconCheck, "text-success"],
 	failed: AGENT_STATE_ICONS.failed,
 	stopped: [AGENT_STATE_ICONS.stopped[0]],
 	info: [IconInfo],
 };
 
 /** What is written in a log's row, under the steps' names, beside its icon. */
-function LogWords({ icon: Icon, tone, id, children }: { icon: ComponentType<{ className?: string }>; tone?: string; id?: string; children: ReactNode }) {
+function LogWords({ icon: Icon, tone, id, line = LINE, children }: {
+	icon: ComponentType<{ className?: string }>;
+	tone?: string;
+	id?: string;
+	/** The height of its first line. */
+	line?: number;
+	children: ReactNode;
+}) {
 	return (
-		<div className="flex items-start" style={{ gap: ROW_GAP, paddingInline: ROW_PAD_X, paddingBlock: logInset(LINE) }}>
-			<span className="grid shrink-0 place-items-center" style={{ blockSize: LINE }} aria-hidden>
-				<Icon className={cn("size-3.5", tone)} />
+		<div className="flex items-start" style={{ gap: LOG_ICON_GAP, paddingBlock: logInset(line), paddingInlineStart: LOG_PAD_X }}>
+			<span className="grid shrink-0 place-items-center" style={{ blockSize: line, inlineSize: LOG_ICON }} aria-hidden>
+				<Icon className={cn("size-4", tone)} />
 			</span>
 			<div id={id} data-message-lane className="flex min-w-0 flex-1 flex-col" style={{ gap: CONTENT_GAP }}>{children}</div>
 		</div>
@@ -693,7 +722,7 @@ function find(items: TimelineItem[], id: string): Place | undefined {
 		for (let part of turn?.working ?? []) {
 			let step = part.type === "tools" ? part.tools.find(tool => isStep(tool, id)) : undefined;
 			if (!step) continue;
-			let work = { turn: turnKey(group, turn), live: !turn!.final, step, group: isGroup(part) ? part.id : undefined };
+			let work = { turn: turnKey(group, turn), live: turn!.live, step, group: isGroup(part) ? part.id : undefined };
 			return { index, work };
 		}
 		if (group.rows.some(row => row.uid === id)) return { index };
@@ -705,52 +734,58 @@ function rowKey(item: TimelineItem): string | undefined {
 	return item.kind === "event" ? item.row.uid : item.kind === "step" ? item.step.id : item.kind === "group" ? item.group.rows.at(-1)?.uid : undefined;
 }
 
+/** The turns whose work is over and folds. */
 function finalWorkingIds(items: TimelineItem[]): string[] {
 	let ids: string[] = [];
 	for (let item of items) {
 		if (item.kind !== "group") continue;
-		if (item.turn?.final && item.turn.working.length) ids.push(turnKey(item.group, item.turn));
+		if (item.turn && !item.turn.live && item.turn.working.length) ids.push(turnKey(item.group, item.turn));
 	}
 	return ids;
 }
 
-function EventBlockList({ blocks, width }: { blocks: Block[]; width: number }) {
+/** Blocks of words with the space that `measureWords` counts around them; `tone` is the first one's. */
+function Words({ blocks, width, tone }: { blocks: Block[]; width: number; tone?: string }) {
+	let space = spaces(blocks);
 	return (
-		<div className="flex min-w-0 flex-col" style={{ gap: CONTENT_GAP }}>
-			<RenderedBlocks blocks={blocks} width={width} />
+		<div className="flex min-w-0 flex-col" style={{ paddingBlockEnd: space.at(-1) }}>
+			{blocks.map((b, i) => (
+				<div key={key(b)} className={cn("min-w-0", !i && tone)} style={{ marginBlockStart: space[i] }}>
+					{b.render(width)}
+				</div>
+			))}
 		</div>
 	);
-}
-
-function RenderedBlocks({ blocks, width }: { blocks: Block[]; width: number }) {
-	return <>{blocks.map(b => <Fragment key={key(b)}>{b.render(width)}</Fragment>)}</>;
 }
 
 function EventGlyph({ row }: { row: EventRow }) {
-	let Icon = eventIcon(row);
+	let [Icon, tone] = eventIcon(row);
 
 	return (
 		<div
-			className="grid shrink-0 place-items-center rounded-full border border-edge"
+			className={cn("grid shrink-0 place-items-center rounded-full border border-edge bg-card", tone)}
 			style={{ inlineSize: AVATAR, blockSize: AVATAR, marginBlockStart: AVATAR_NUDGE }}
 		>
-			<Icon className="size-3.5" aria-hidden />
+			<Icon className={Icon === NeuveMark ? "size-4" : "size-3.5"} aria-hidden />
 		</div>
 	);
 }
 
-function eventIcon(row: EventRow): EventIcon {
+function eventIcon(row: EventRow): [EventIcon, string?] {
 	let chunk = row.chunks[0];
 
 	switch (chunk?.kind) {
+		case "note": {
+			let [Icon, tone = "text-muted-foreground"] = NOTE_ICONS[chunk.note];
+			return [Icon, tone];
+		}
 		case "review-card":
-		case "review-told":
 		case "plan-card":
 		case "build-card":
 		case "canvas-card":
-			return NeuveMark;
+			return [NeuveMark];
 		default:
-			return IconCommit;
+			return [IconCommit, "text-muted-foreground"];
 	}
 }
 
@@ -809,15 +844,15 @@ function frame(
 ) {
 	let content = log ? logWordsWidth(width) : width - PAD * 2 - AVATAR - AVATAR_GAP;
 	let opened = turnKey(group, turn);
-	let workingExpanded = !!turn && (!turn.final || openWorking.has(opened));
+	let workingExpanded = !!turn && (turn.live || openWorking.has(opened));
 	let workingOpen = workingExpanded || settlingWorking.has(opened);
 	let workingSettling = settlingWorking.has(opened);
 	let label = group.role === "user"
 		? group.display || String(group.sender || "User")
 		: group.display || (group.run ? "Neuve" : "neuve");
 	let name = label;
-	let credit = group.credit;
-	let under = creditLines(group, content);
+	// A turn names its model and who asked once it has its answer.
+	let credit = turn && !turn.final ? undefined : group.credit;
 	let open = group.role === "user" && group.sender != null
 		? openSender?.(String(group.sender))
 		: undefined;
@@ -863,7 +898,6 @@ function frame(
 		label,
 		name,
 		credit,
-		under,
 		open,
 		hasByline,
 		own,
@@ -1014,8 +1048,8 @@ function GroupAvatar({ props, state }: GroupRender) {
 					<div
 						data-slot="timeline-avatar-initials"
 						aria-hidden
-						className="grid place-items-center rounded-full sticky top-3 bg-muted text-xs font-medium text-muted-foreground select-none"
-						style={{ inlineSize: AVATAR, blockSize: AVATAR, marginBlockStart: AVATAR_NUDGE }}
+						className="grid place-items-center rounded-full sticky top-3 text-[11px]/[11px] font-semibold tracking-[.02em] text-foreground select-none"
+						style={{ inlineSize: AVATAR, blockSize: AVATAR, marginBlockStart: AVATAR_NUDGE, backgroundColor: face(label) }}
 					>
 						{initials(label)}
 					</div>
@@ -1024,73 +1058,45 @@ function GroupAvatar({ props, state }: GroupRender) {
 	);
 }
 
-/** Up to two initials for a sender without a photo; the byline beside it names them in full. */
-function initials(name: string) {
-	let parts = name.replace(/@.*$/, "").trim().split(/[\s._-]+/).filter(Boolean);
-	let head = parts[0]?.[0] ?? "";
-	let tail = parts.length > 1 ? parts[parts.length - 1]![0] : "";
-	return (head + tail).toUpperCase() || "?";
-}
-
 function GroupByline({ state }: { state: GroupState }) {
-	let { hasByline, mine, name, credit, under, open, agent, tone, title, date, edit, editTitle } = state;
+	let { hasByline, mine, name, credit, open, agent, tone, title, date, edit, editTitle } = state;
+	if (!hasByline) return null;
 	return (
-		<>
-			{hasByline && (
-				<div
-					className={cn(
-						"flex min-w-0 items-baseline overflow-hidden text-xs/5 text-muted-foreground",
-						mine && "flex-row-reverse justify-start text-right",
-					)}
-					style={{
-						blockSize: BYLINE_HEIGHT,
-						columnGap: BYLINE_GAP,
-						marginBlockEnd: (under ? 0 : HEADER_GAP) - CONTENT_GAP,
-						paddingInlineStart: mine ? 0 : BYLINE_PAD,
-						paddingInlineEnd: mine ? BYLINE_PAD : 0,
-					}}
-				>
-					{open
-						? (
-							<button
-								type="button"
-								className="min-w-0 truncate text-ui font-semibold text-foreground hover:underline"
-								title={name}
-								onClick={open}
-							>
-								{name}
-							</button>
-						)
-						: (
-							<bdi className="min-w-0 truncate text-ui font-semibold text-foreground" title={name}>
-								{name}
-							</bdi>
-						)}
-					{credit && !under && <bdi className="shrink-0">{credit}</bdi>}
-					{agent && (
-						<span
-							className="min-w-0 truncate font-medium"
-							style={{ color: tone }}
-							title={agent}
-						>
-							{agent}
-						</span>
-					)}
-					<span className="shrink-0" title={title}>
-						{date}
-					</span>
-					{edit && <span className="shrink-0" title={editTitle}>{edit}</span>}
-				</div>
+		<div
+			className={cn(
+				"flex min-w-0 items-baseline overflow-hidden text-xs/4 text-muted-foreground",
+				mine && "flex-row-reverse justify-start text-right",
 			)}
-			{credit && under > 0 && (
-				<bdi
-					className={cn("text-[12px]/[20px] text-muted-foreground", mine && "text-right")}
-					style={{ blockSize: BYLINE_HEIGHT * under, marginBlockEnd: HEADER_GAP - CONTENT_GAP, paddingInline: BYLINE_PAD }}
-				>
-					<WrappedText>{credit}</WrappedText>
-				</bdi>
-			)}
-		</>
+			style={{
+				blockSize: BYLINE_HEIGHT,
+				columnGap: BYLINE_GAP,
+				paddingInlineStart: mine ? 0 : BYLINE_PAD,
+				paddingInlineEnd: mine ? BYLINE_PAD : 0,
+			}}
+		>
+			{open
+				? (
+					<button
+						type="button"
+						className={cn("shrink-0 truncate font-medium text-foreground hover:underline", credit ? "max-w-1/2" : "max-w-full")}
+						title={name}
+						onClick={open}
+					>
+						{name}
+					</button>
+				)
+				: (
+					<bdi className={cn("shrink-0 truncate font-medium text-foreground", credit ? "max-w-1/2" : "max-w-full")} title={name}>
+						{name}
+					</bdi>
+				)}
+			{agent && <span className="shrink-0 font-medium" style={{ color: tone }}>{agent}</span>}
+			{credit && <bdi className="min-w-0 truncate" title={credit}>{credit}</bdi>}
+			<span className="shrink-0" title={title}>
+				{date}
+			</span>
+			{edit && <span className="shrink-0" title={editTitle}>{edit}</span>}
+		</div>
 	);
 }
 
@@ -1114,9 +1120,14 @@ function GroupTurn({ props, state, toolbar }: GroupRender & { toolbar: RowToolba
 	let ids = useId();
 	let [padX, padY] = props.log ? [0, 0] : [BUBBLE_PAD_X, BUBBLE_PAD_Y];
 	if (!turn) return null;
+	let words = blocks.get(turn.final?.uid || "") || [];
+	let room = props.log ? content : bubbleWords(content);
+	let said = measureWords(words, room);
+	let fit = props.log ? content : Math.min(said.fit, room);
+	let reacted = !!turn.final?.reactions?.length;
 	return (
 		<div className="relative">
-			<div className="flex flex-col" style={{ gap: TURN_GAP }}>
+			<div className="flex flex-col" style={{ gap: turnGap() }}>
 				{turn.working.length > 0 && (
 					<AgentWorkingContextView
 						turn={turn}
@@ -1139,29 +1150,22 @@ function GroupTurn({ props, state, toolbar }: GroupRender & { toolbar: RowToolba
 						role="article"
 						aria-label={`${name}, ${recordTime(turn.final.ts * 1000, props.group.ts * 1000)}`}
 						aria-describedby={ids}
-						className="relative rounded-2xl"
+						className="relative w-fit rounded-2xl"
 					>
-						{toolbar(
-							turn.final.uid,
-							content,
-							measureRow(blocks.get(turn.final.uid) || [], content - padX * 2).height + padY * 2,
-							true,
-						)}
-						<div className="flex flex-col" style={{ gap: REACTION_GAP }}>
+						{toolbar(turn.final.uid, fit + padX * 2, said.height + padY * 2 + (reacted ? REACTION_PAD : 0), true)}
+						<div className="flex flex-col">
 							<div
 								id={ids}
 								className={cn(!props.log && "rounded-2xl bg-muted", target === turn.final.uid && "outline-2 outline-ring")}
 								style={{
-									"--code-outset": props.log ? undefined : `${CODE_OUTSET}px`,
 									padding: `${padY}px ${padX}px`,
-								} as Style}
+									paddingBlockEnd: padY + (reacted ? REACTION_PAD : 0),
+									inlineSize: fit + padX * 2,
+								}}
 							>
-								<BlockList
-									blocks={blocks.get(turn.final.uid) || []}
-									width={content - padX * 2}
-								/>
+								<Words blocks={words} width={fit} />
 							</div>
-							{turn.final.reactions && turn.final.reactions.length > 0 && (
+							{reacted && turn.final.reactions && (
 								<Reactions
 									reactions={turn.final.reactions}
 									width={content}
@@ -1211,49 +1215,28 @@ function GroupRows({ props, state, toolbar }: GroupRender & { toolbar: RowToolba
 
 	let isUser = group.role === "user";
 	let isBubble = isUser || group.role === "assistant";
-	let inner = isBubble ? content - STAMP - BUBBLE_PAD_X * 2 : content;
-	let minutes = group.rows.map(row => recordTime(row.ts * 1000, group.ts * 1000));
-	let entries = group.rows.map((row, i) => {
-		let b = blocks.get(row.uid) || [];
-		let time = minutes[i]!;
-		return {
-			b,
-			// The byline shows the last message's time, so earlier ones show theirs where it changes.
-			stamp: isBubble && time !== minutes[i - 1] && time !== minutes.at(-1)
-				? { time, title: recordTime(row.ts * 1000) }
-				: undefined,
-			agent: row.agent,
-			// An unbreakable token wider than the lane must not widen the bubble past it.
-			fit: isBubble ? Math.min(measureRow(b, inner).fit, inner) : inner,
-			reactions: row.reactions,
-			uid: row.uid,
-		};
-	});
-	let broke = (j: number) => {
-		let p = entries[j - 1];
-		let e = entries[j];
-		let n = entries[j + 1];
-		return !!(p && n && e && e.fit < p.fit && e.fit < n.fit);
-	};
+	let times = stamps(group);
 	return (
 		<div
 			className={cn("flex flex-col", mine && "items-end")}
 			style={{ gap: isUser ? BUBBLE_GAP : CONTENT_GAP }}
 		>
-			{entries.map(({ b, stamp, agent, fit, reactions, uid }, i) => {
-				let prev = entries[i - 1];
-				let next = entries[i + 1];
-				let last = i === entries.length - 1;
-				let self = broke(i);
-				let above = broke(i - 1);
-				let below = broke(i + 1);
-				let hasReact = !!reactions?.length;
-				let prevHasReact = !!prev?.reactions?.length;
+			{group.rows.map(({ agent, reactions, ts, uid }, i) => {
+				let b = blocks.get(uid) || [];
+				let time = isBubble ? times[i] : undefined;
 				let edit = editing === uid;
 				let state = unsent?.get(uid);
+				let inner = isBubble ? bubbleWords(content, !!time || !!state) : content;
+				let said = measureWords(b, inner);
+				// An unbreakable token wider than the lane must not widen the bubble past it.
+				let fit = isBubble ? Math.min(said.fit, inner) : inner;
+				let first = i === 0;
+				let last = i === group.rows.length - 1;
+				let hasReact = !!reactions?.length;
+				let padEnd = isBubble ? BUBBLE_PAD_Y + (hasReact ? REACTION_PAD : 0) : 0;
 				let wide = isBubble ? fit + BUBBLE_PAD_X * 2 : fit;
 				// Beside the message, in the space its time would have.
-				let word = edit ? "Editing" : state === "failed" ? "Not sent" : state && "Sending";
+				let word = state === "failed" ? "Not sent" : state && "Sending";
 				let label = agentLabel(agent);
 				return (
 					<div
@@ -1261,16 +1244,15 @@ function GroupRows({ props, state, toolbar }: GroupRender & { toolbar: RowToolba
 						data-message-id={uid}
 						data-row
 						role="article"
-						aria-label={`${name}, ${minutes[i]}`}
+						aria-label={`${name}, ${recordTime(ts * 1000, group.ts * 1000)}`}
 						aria-describedby={`${ids}-${uid}`}
 						className={cn("relative flex flex-col rounded-2xl", mine && "items-end")}
 						style={{
-							gap: REACTION_GAP,
 							inlineSize: isBubble ? wide : undefined,
 							maxInlineSize: isBubble ? "100%" : undefined,
 						}}
 					>
-						{toolbar(uid, wide, measureRow(b, inner).height + (isBubble ? BUBBLE_PAD_Y * 2 : 0))}
+						{toolbar(uid, wide, said.height + (isBubble ? BUBBLE_PAD_Y + padEnd : 0))}
 						<div
 							id={`${ids}-${uid}`}
 							className={cn(
@@ -1278,34 +1260,30 @@ function GroupRows({ props, state, toolbar }: GroupRender & { toolbar: RowToolba
 								edit && "outline-2 outline-foreground",
 								state === "failed" && "outline-1 outline-destructive",
 								target === uid && "outline-2 outline-ring",
-								prev && !prevHasReact && (mine ? "rounded-tr-none" : "rounded-tl-none"),
-								prev && !self && !above && fit <= prev.fit && !prevHasReact
-									&& (mine ? "rounded-tl-none" : "rounded-tr-none"),
-								next && !hasReact && (mine ? "rounded-br-none" : "rounded-bl-none"),
-								next && !self && !below && fit <= next.fit && !hasReact
-									&& (mine ? "rounded-bl-none" : "rounded-br-none"),
-								last && (mine ? "rounded-br-sm" : "rounded-bl-sm"),
+								!first && (mine ? "rounded-tr-none" : "rounded-tl-none"),
+								!hasReact && (mine
+									? last ? "rounded-br-sm" : "rounded-br-none"
+									: last ? "rounded-bl-sm" : "rounded-bl-none"),
 							)}
 							style={{
-								"--code-outset": isBubble ? `${CODE_OUTSET}px` : undefined,
 								background: isBubble ? mentioned?.has(uid) ? "var(--nv-own)" : "var(--muted)" : "transparent",
-								padding: isBubble ? `${BUBBLE_PAD_Y}px ${BUBBLE_PAD_X}px` : 0,
+								padding: isBubble ? `${BUBBLE_PAD_Y}px ${BUBBLE_PAD_X}px ${padEnd}px` : 0,
 								inlineSize: isBubble ? wide : undefined,
 								maxInlineSize: isBubble ? "100%" : undefined,
-							} as Style}
+							}}
 						>
 							{label && <span className="sr-only">Sent to {label}</span>}
-							<BlockList blocks={b} width={fit} />
-							{(word || stamp) && (
+							<Words blocks={b} width={fit} />
+							{(word || time) && (
 								<span
 									className={cn(
-										"absolute bottom-1 whitespace-nowrap text-xs",
-										mine ? "right-full mr-1.5" : "left-full ml-1.5",
+										"absolute bottom-2 whitespace-nowrap text-[11px]/[14px]",
+										mine ? "right-full mr-2.5" : "left-full ml-2.5",
 										state === "failed" ? "text-destructive" : "text-muted-foreground",
 									)}
-									title={stamp?.title}
+									title={time && recordTime(ts * 1000)}
 								>
-									{word || stamp?.time}
+									{word || time}
 								</span>
 							)}
 						</div>
@@ -1946,6 +1924,8 @@ function Timeline(input: TimelineProps) {
 		dismiss,
 	} = useTimeline(input);
 	let ids = useId();
+	let first = intro && timeline[0]?.kind === "day" ? introLabel(intro) : undefined;
+	let noted = new Set(unsent?.keys());
 	return (
 		<ToolProvider value={{ expandedResults, toggle, toggleResult, foldCard, target }}>
 			{input.events.length > 0 && <span {...keys.start} />}
@@ -1955,8 +1935,9 @@ function Timeline(input: TimelineProps) {
 				height={(i, w) =>
 					input.log
 						? logHeight(timeline, i, blocks, w, openGroups)
-						: itemHeight(timeline[i]!, blocks, Math.min(w, LANE), openGroups, visibleWorking)}
-				gap={input.log ? 0 : GAP}
+						: !i && first
+						? introHeight(first, w)
+						: spaceAbove(timeline, i) + itemHeight(timeline[i]!, blocks, Math.min(w, LANE), openGroups, visibleWorking, noted)}
 				end={input.log ? 0 : TAIL}
 				itemKey={(i) => rowKey(timeline[i]!)}
 				// A card that folds on its own gives its space back above what is read after it.
@@ -1980,6 +1961,7 @@ function Timeline(input: TimelineProps) {
 					let item = timeline[index]!;
 					let lane = input.log ? width : Math.min(width, LANE);
 					let row = { timeline, index, width };
+					let above = input.log ? 0 : spaceAbove(timeline, index);
 					if (item.kind === "step") {
 						let { step, live } = item;
 						if (step.type === "tools") {
@@ -1998,37 +1980,35 @@ function Timeline(input: TimelineProps) {
 							);
 						}
 						let words = `${ids}-${step.id}`;
+						let line = logLine(item);
 						let [Icon, tone] = step.note ? NOTE_ICONS[step.note] : [live ? Spinner : IconCommit];
-						let [first, ...rest] = blocks.get(step.id) || [];
 						return (
 							<LogRow {...row} words={words}>
-								<LogWords icon={Icon} tone={tone} id={words}>
-									{first && <div className={cn(step.note === "failed" && tone)}>{first.render(logWordsWidth(width))}</div>}
-									<BlockList blocks={rest} width={logWordsWidth(width)} />
+								<LogWords icon={Icon} tone={tone} id={words} line={line}>
+									<Words blocks={blocks.get(step.id) || []} width={logWordsWidth(width)} tone={step.note === "failed" ? tone : undefined} />
 								</LogWords>
 							</LogRow>
 						);
 					}
 					if (item.kind === "day") {
-						let start = index === 0 ? intro : undefined;
-						let first = !!start;
-						let label = start ? introLabel(start) : dayLabel(item.ts);
+						if (!index && first) {
+							return (
+								<p
+									className="utils:max-width text-[12px]/[16px] text-muted-foreground"
+									style={{ paddingInline: PAD, paddingBlock: (DAY_HEIGHT - INTRO_LINE) / 2 }}
+								>
+									<span className="mx-auto block w-fit"><WrappedText>{first}</WrappedText></span>
+								</p>
+							);
+						}
 						return (
 							<div
-								className={cn(
-									"utils:max-width flex min-w-0 items-center overflow-hidden text-xs font-medium text-muted-foreground",
-									first ? "justify-center" : "gap-3",
-								)}
-								style={{
-									paddingInline: PAD,
-									blockSize: DAY_HEIGHT,
-								}}
+								className="utils:max-width flex min-w-0 items-center gap-2 overflow-hidden text-xs text-muted-foreground"
+								style={{ paddingInline: PAD, blockSize: DAY_HEIGHT }}
 							>
-								{!first && <div className="h-px min-w-2 flex-1 bg-border" />}
-								<span className="block min-w-0 max-w-[76%] truncate text-center" title={label}>
-									{label}
-								</span>
-								{!first && <div className="h-px min-w-2 flex-1 bg-border" />}
+								<div className="h-px min-w-2 flex-1 bg-border" />
+								<span className="block min-w-0 truncate">{dayLabel(item.ts)}</span>
+								<div className="h-px min-w-2 flex-1 bg-border" />
 							</div>
 						);
 					}
@@ -2037,12 +2017,11 @@ function Timeline(input: TimelineProps) {
 							<div
 								role="separator"
 								aria-label="New messages"
-								className="utils:max-width flex items-center gap-3 text-xs font-medium text-person"
+								className="utils:max-width flex items-center"
 								style={{ paddingInline: PAD, blockSize: DAY_HEIGHT }}
 							>
-								<div className="h-px min-w-2 flex-1 bg-current" />
-								New messages
-								<div className="h-px min-w-2 flex-1 bg-current" />
+								<div className="h-px min-w-2 flex-1 bg-accent" />
+								<span className="rounded-full bg-accent px-[7px] text-xs/4 font-semibold text-accent-foreground">New</span>
 							</div>
 						);
 					}
@@ -2050,8 +2029,8 @@ function Timeline(input: TimelineProps) {
 						let words = `${ids}-${item.row.uid}`;
 						return (
 							<LogRow {...row} words={words}>
-								<LogWords icon={eventIcon(item.row)} id={words}>
-									<EventBlockList blocks={blocks.get(item.row.uid) || []} width={logWordsWidth(width)} />
+								<LogWords icon={eventIcon(item.row)[0]} id={words}>
+									<Words blocks={blocks.get(item.row.uid) || []} width={logWordsWidth(width)} />
 								</LogWords>
 							</LogRow>
 						);
@@ -2066,13 +2045,14 @@ function Timeline(input: TimelineProps) {
 								className="utils:max-width flex items-start rounded-lg"
 								style={{
 									paddingInline: PAD,
+									paddingBlockStart: above,
 									blockSize: "100%",
 									gap: AVATAR_GAP,
 								}}
 							>
 								<EventGlyph row={item.row} />
 								<div id={`${ids}-${item.row.uid}`} className="min-w-0 flex-1">
-									<EventBlockList
+									<Words
 										blocks={blocks.get(item.row.uid) || []}
 										width={content}
 									/>
@@ -2117,7 +2097,7 @@ function Timeline(input: TimelineProps) {
 							onOpenChange={onOpenChange}
 						/>
 					);
-					return input.log ? <LogRow {...row}>{view}</LogRow> : <div className="utils:max-width" style={{ blockSize: "100%" }}>{view}</div>;
+					return input.log ? <LogRow {...row}>{view}</LogRow> : <div className="utils:max-width" style={{ blockSize: "100%", paddingBlockStart: above }}>{view}</div>;
 				}}
 			</ScrollView>
 			{input.events.length > 0 && <span {...keys.end} />}

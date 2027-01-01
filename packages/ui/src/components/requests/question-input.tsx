@@ -6,6 +6,10 @@ import { cn } from "../../lib/utils";
 export const OPTION =
 	"flex cursor-pointer items-start gap-2 rounded-md px-2 py-1 hover:bg-muted has-disabled:cursor-not-allowed touch:min-h-touch touch:py-3";
 
+/** An answer's radio button or checkbox: a ring on the card's ground until it is chosen, then the browser's own mark in ink. */
+export const CHOICE =
+	"mt-1 size-3.5 shrink-0 accent-primary not-checked:appearance-none not-checked:border-[1.5px] not-checked:border-input not-checked:bg-card not-checked:[[type=checkbox]]:rounded-sm not-checked:[[type=radio]]:rounded-full";
+
 type Props = Omit<ComponentPropsWithRef<"textarea">, "onChange" | "value" | "name"> & {
 	label: string;
 	name: string;
@@ -29,18 +33,18 @@ export function QuestionInput({
 }: Props) {
 	return (
 		<div className="mt-0.5">
-			<label className={OPTION}>
+			<label className={cn(OPTION, "px-1.5")}>
 				<input
 					type="radio"
 					name={name}
 					checked={active}
 					disabled={disabled}
 					onChange={onActive}
-					className="mt-0.75 size-3.5 shrink-0 accent-primary"
+					className={CHOICE}
 				/>
-				<span>Write a custom answer</span>
+				<span className="text-sm/5.5 font-medium">Write a custom answer</span>
 			</label>
-			<div className="mt-1">
+			<div className="mt-0.5 ml-7">
 				<textarea
 					rows={2}
 					maxLength={4000}
@@ -52,7 +56,7 @@ export function QuestionInput({
 					onFocus={onActive}
 					onChange={event => onChange(event.currentTarget.value)}
 					className={cn(
-						"min-h-16 w-full resize-y rounded-md border border-input bg-card px-2.5 py-2 text-ui transition-colors placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:bg-transparent disabled:text-muted-foreground",
+						"block min-h-14 w-full resize-y rounded-md border border-input bg-card px-2.5 py-1.5 text-ui transition-colors placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:bg-transparent disabled:text-muted-foreground",
 						className,
 					)}
 				/>

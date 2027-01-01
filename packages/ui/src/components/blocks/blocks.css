@@ -4,12 +4,6 @@
 @reference "../../shadcn.css";
 
 .content {
-	--content-table-border: color-mix(
-		in oklch,
-		var(--border) 82%,
-		var(--nv-muted)
-	);
-
 	&,
 	& * {
 		user-select: text;
@@ -20,7 +14,7 @@
 	}
 
 	strong {
-		font-weight: 700;
+		font-weight: 600;
 	}
 
 	em {
@@ -33,7 +27,6 @@
 
 	s {
 		text-decoration: line-through;
-		opacity: 0.6;
 	}
 
 	a {
@@ -60,7 +53,7 @@
 	blockquote {
 		margin: 0;
 		padding-inline-start: 0.5rem; /* QUOTE_INDENT */
-		border-inline-start: 2px solid var(--border); /* QUOTE_BORDER */
+		border-inline-start: 2px solid var(--input); /* QUOTE_BORDER */
 		color: var(--muted-foreground);
 		font: inherit;
 		line-height: inherit;
@@ -69,15 +62,17 @@
 	.table-wrap {
 		@apply scrollbar-none;
 
+		inline-size: fit-content;
+		max-inline-size: 100%;
 		overflow-x: auto;
 		overflow-y: hidden;
-		border-radius: var(--radius-sm);
-		border: 1px solid var(--content-table-border);
+		border-radius: var(--radius-lg);
+		border: 1px solid var(--edge);
+		background: var(--card);
 	}
 
 	table {
 		inline-size: max-content;
-		min-inline-size: 100%;
 		border-collapse: separate;
 		border-spacing: 0;
 	}
@@ -86,28 +81,24 @@
 	td {
 		white-space: nowrap;
 		vertical-align: top;
-		box-shadow:
-			inset -1px 0 0 var(--content-table-border),
-			inset 0 -1px 0 var(--content-table-border);
+		text-align: start;
+		border: 0 solid var(--border);
+		border-width: 0 1px 1px 0;
 	}
 
 	th {
 		font-weight: 600;
 		color: var(--foreground);
-		background: color-mix(in oklch, var(--muted) 40%, transparent);
+		background: var(--nv-expand);
 	}
 
 	tr:last-child > th,
 	tr:last-child > td {
-		box-shadow: inset -1px 0 0 var(--content-table-border);
+		border-block-end-width: 0;
 	}
 
 	tr > :last-child {
-		box-shadow: inset 0 -1px 0 var(--content-table-border);
-	}
-
-	tr:last-child > :last-child {
-		box-shadow: none;
+		border-inline-end-width: 0;
 	}
 
 	hr {
@@ -126,9 +117,9 @@
 	}
 
 	code {
-		padding-inline: 2px;
-		border-radius: var(--radius-sm);
-		background: var(--code);
+		padding: 1px 4px;
+		border-radius: 5px;
+		background: color-mix(in srgb, var(--foreground) 8%, transparent);
 		font-family: var(--font-mono);
 	}
 
@@ -139,26 +130,16 @@
 	.mention {
 		display: inline-flex;
 		align-items: center;
-		gap: 0.1875rem;
 		border-radius: 9999px;
-		padding: 0.0625rem 0.375rem 0.0625rem 0.0625rem;
+		padding: 0 0.375rem;
 		font-size: 0.75rem;
-		line-height: 1;
+		line-height: 1.125rem;
 		font-weight: 600;
-		background: var(--nv-raised-2);
-		color: var(--primary);
+		background: color-mix(in srgb, var(--foreground) 13%, transparent);
+		color: var(--foreground);
 		vertical-align: middle;
 		translate: 0 -0.0625rem;
 		user-select: text;
-	}
-
-	.mention-copy {
-		position: absolute;
-		inline-size: 1px;
-		block-size: 1px;
-		overflow: hidden;
-		clip-path: inset(50%);
-		white-space: nowrap;
 	}
 
 	.document-reference {
@@ -166,15 +147,15 @@
 		align-items: center;
 		appearance: none;
 		margin: 0;
-		padding: 0.0625rem 0.375rem;
+		padding: 0 0.375rem;
 		border: 0;
-		border-radius: var(--radius-sm);
-		background: color-mix(in oklch, var(--primary) 12%, transparent);
-		color: var(--primary);
+		border-radius: 9999px;
+		background: color-mix(in srgb, var(--foreground) 13%, transparent);
+		color: var(--foreground);
 		font-family: inherit;
 		font-size: 0.75rem;
 		font-weight: 600;
-		line-height: 1;
+		line-height: 1.125rem;
 		white-space: nowrap;
 		vertical-align: middle;
 		translate: 0 -0.0625rem;
@@ -186,22 +167,23 @@
 		transition: background-color 150ms;
 
 		&:hover {
-			background: color-mix(in oklch, var(--primary) 20%, transparent);
+			background: color-mix(in srgb, var(--foreground) 22%, transparent);
 		}
 	}
 
-	.document-reference-copy {
-		position: absolute;
-		inline-size: 1px;
-		block-size: 1px;
-		overflow: hidden;
-		clip-path: inset(50%);
-		white-space: nowrap;
+	.mention[data-own] {
+		background: color-mix(in srgb, var(--nv-open-line) 55%, transparent);
 	}
 
 	.mention-avatar {
+		display: inline-grid;
+		place-items: center;
+		font-size: 7px;
+		font-weight: 700;
+		line-height: 7px;
 		inline-size: 0.875rem;
 		block-size: 0.875rem;
+		margin-inline: -0.1875rem 0.1875rem;
 		border-radius: 9999px;
 		background-size: cover;
 		background-position: center;
@@ -237,14 +219,54 @@ hr.stream-token {
 	}
 }
 
+@counter-style content-number {
+	system: extends decimal;
+	suffix: ".";
+}
+
 /* Text blocks are measured in fixed pixels (parse.ts, constants.ts), so their sizes that affect
    line width stay in px instead of following the root font size like the composer's. */
 .content.measured {
 	--focus-offset: -2px;
 
+	a {
+		color: inherit;
+		text-underline-offset: 3px;
+		text-decoration-thickness: 1px;
+
+		&:hover {
+			text-decoration-thickness: 2px;
+		}
+	}
+
+	/* LIST_INDENT: a mark's column, and the space from it to the words, which keeps the mark clear of them. */
 	ul,
 	ol {
-		padding-inline-start: 20px; /* LIST_INDENT */
+		display: flex;
+		flex-direction: column;
+		gap: 4px; /* LIST_GAP */
+		padding-inline-start: 14px;
+	}
+
+	ul {
+		list-style-type: "•";
+	}
+
+	ol {
+		list-style-type: content-number;
+	}
+
+	li {
+		padding-inline-start: 6px;
+	}
+
+	li > * + * {
+		margin-block-start: 4px; /* LIST_GAP */
+	}
+
+	/* A list is LIST_GAP under what is above it, in place of BLOCK_GAP. */
+	& > * + :is(ul, ol) {
+		margin-block-start: -4px;
 	}
 
 	blockquote {
@@ -252,20 +274,22 @@ hr.stream-token {
 	}
 
 	.mention {
-		gap: 3px; /* MENTION_GAP */
-		padding: 1px 6px 1px 1px; /* MENTION_PAD_START, MENTION_PAD_END */
+		padding: 0 6px; /* MENTION_PAD_X */
 		font-size: 12px; /* MENTION_FONT */
+		line-height: 18px;
 		translate: 0 -1px;
 	}
 
 	.mention-avatar {
 		inline-size: 14px; /* MENTION_AVATAR */
 		block-size: 14px;
+		margin-inline: -3px 3px;
 	}
 
 	.document-reference {
-		padding: 1px 6px; /* DOCUMENT_PAD_X */
+		padding: 0 6px; /* DOCUMENT_PAD_X */
 		font-size: 12px; /* DOCUMENT_FONT */
+		line-height: 18px;
 		translate: 0 -1px;
 	}
 }

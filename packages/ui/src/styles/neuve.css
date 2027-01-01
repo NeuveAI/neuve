@@ -40,9 +40,9 @@
 	--accent: light-dark(var(--nv-agt-fg), var(--nv-agt));
 	--accent-text: var(--nv-agt-fg);
 	--accent-foreground: light-dark(#ffffff, #0a1f14);
-	--destructive: var(--nv-del-fg);
+	--destructive: light-dark(#8a2a20, var(--nv-del-fg));
 	--destructive-foreground: var(--nv-on-del);
-	--success: var(--nv-add-fg);
+	--success: light-dark(#0c6944, var(--nv-add-fg));
 	--warning: var(--nv-warn);
 	--warning-strong: var(--nv-sug-fg);
 	--merged: var(--nv-merged);
@@ -62,9 +62,18 @@
 	--selection: var(--nv-lit);
 	--code: var(--nv-raised);
 
+	/* Behind the initials of someone without a picture. */
+	--face: light-dark(#cfe3cb, #2b3d30);
+	--face-2: light-dark(#efd3e4, #47293b);
+	--face-3: light-dark(#e6dfcf, #3b362c);
+
 	/* Who is speaking: hues Neuve has no meaning for. */
 	--agent-build: light-dark(oklch(0.57 0.14 145), oklch(0.72 0.14 145));
-	--agent-plan: light-dark(oklch(0.57 0.14 250), oklch(0.72 0.14 250));
+	--agent-plan: var(--nv-syn-fn);
+	--agent-plan-line: light-dark(#2f6fb5, #9dbdf2);
+	/* The microphone is on, and the button that stops what runs. */
+	--live: light-dark(#d92d20, #e5483c);
+	--live-hover: light-dark(#b42318, #d92d20);
 	--agent-autopilot: light-dark(oklch(0.57 0.14 305), oklch(0.72 0.14 305));
 	--agent-1: light-dark(oklch(0.58 0.15 25), oklch(0.72 0.15 25));
 	--agent-2: light-dark(oklch(0.62 0.14 65), oklch(0.76 0.14 65));
@@ -73,26 +82,29 @@
 	--agent-5: light-dark(oklch(0.57 0.14 285), oklch(0.72 0.14 285));
 	--agent-6: light-dark(oklch(0.59 0.15 335), oklch(0.73 0.15 335));
 
-	--shadow-popover: var(--nv-shadow-card);
+	--shadow-composer:
+		0 0 0 1px color-mix(in srgb, var(--nv-ink) 10%, transparent), 0 1px 2px rgb(28 26 22 / 0.06),
+		0 -4px 8px -2px rgb(28 26 22 / 0.05);
+	--shadow-composer-focus:
+		0 0 0 1px color-mix(in srgb, var(--nv-ink) 22%, transparent), 0 1px 2px rgb(28 26 22 / 0.06),
+		0 -4px 8px -2px rgb(28 26 22 / 0.05);
+	--shadow-popover: 0 0 0 1px rgb(28 26 22 / 0.1), 0 12px 32px -8px rgb(28 26 22 / 0.28);
+	--shadow-suggest: 0 16px 40px -12px rgb(28 26 22 / 0.35);
 	--shadow-modal: var(--nv-shadow-dock);
 	--shadow-surface: 0 0 0 1px rgb(28 26 22 / 0.07), 0 1px 2px rgb(28 26 22 / 0.06);
+	--shadow-request: 0 1px 2px rgb(28 26 22 / 0.06), 0 -4px 8px -2px rgb(28 26 22 / 0.05);
 	--shadow-button-primary: 0 0 0 0.5px rgb(28 26 22 / 0.7), 0 1px 2px rgb(28 26 22 / 0.2);
 	--shadow-button-neutral: 0 0 0 1px rgb(28 26 22 / 0.08), 0 1px 2px rgb(28 26 22 / 0.06);
+	--shadow-button-outline: 0 0 0 1px rgb(28 26 22 / 0.12), 0 1px 2px rgb(28 26 22 / 0.06);
 }
 
 /* A shadow's dark mode differs in size as well as colour, which light-dark() cannot carry. */
 .dark {
+	--shadow-popover: var(--nv-shadow-card);
 	--shadow-surface: 0 0 0 1px rgb(255 255 255 / 0.08);
 	--shadow-button-primary: 0 0 0 0.5px rgb(255 255 255 / 0.2), 0 1px 2px rgb(0 0 0 / 0.3);
 	--shadow-button-neutral: 0 0 0 0.5px rgb(255 255 255 / 0.14), 0 1px 2px rgb(0 0 0 / 0.24);
-}
-
-/* A sender without a photo: initials on the raised tone, never a solid primary disc. */
-:root [data-slot="timeline-avatar-initials"] {
-	background-color: var(--nv-raised);
-	box-shadow: inset 0 0 0 1px var(--nv-line);
-	color: var(--nv-ink-2);
-	font-weight: 500;
+	--shadow-button-outline: var(--shadow-button-neutral);
 }
 
 /* Menus highlight a row with the raised tone (Neuve's menu rule), not Ace's ink or accent: menu,
@@ -107,8 +119,8 @@
 	}
 }
 
-/* A chosen row (the composer's menus and model picker) takes Neuve's select tone. */
-:root :is([data-slot$="-item"][data-selected], [data-slot="menu-radio-item"][aria-checked="true"]) {
+/* A chosen row takes Neuve's select tone. */
+:root [data-slot$="-item"][data-selected] {
 	background-color: var(--nv-select);
 	color: var(--foreground);
 

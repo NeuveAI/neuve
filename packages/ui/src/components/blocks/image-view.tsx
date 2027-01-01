@@ -2,6 +2,7 @@ import { type CSSProperties, type ReactNode } from "react";
 
 import { useLocalAtom } from "../../hooks/use-local-atom";
 import { IconCopy, IconExpand } from "../../icons";
+import { cn } from "../../lib/utils";
 import {
 	ContextMenu,
 	ContextMenuContent,
@@ -9,7 +10,7 @@ import {
 	ContextMenuTrigger,
 } from "../../ui/context-menu";
 import { Dialog, DialogContent, DialogTitle } from "../../ui/dialog";
-import { cell, DEFAULT_H, DEFAULT_W, GRID_GAP, type Item, type Picture } from "./image-layout";
+import { cell, DEFAULT_H, DEFAULT_W, GRID_GAP, GRID_W, type Item, type Picture, RING } from "./image-layout";
 
 function ImageView(
 	{ src, w, h, alt, width, fit: objectFit = "cover", cors }: {
@@ -30,11 +31,12 @@ function ImageView(
 	if (!src) {
 		return (
 			<div
-				className="rounded-lg flex items-end p-3 contain-strict shadow-[inset_0_0_0_1px_rgb(0_0_0/0.14)] dark:shadow-[inset_0_0_0_1px_rgb(255_255_255/0.12)]"
+				className="rounded-lg flex items-end p-3 contain-strict"
 				style={{
 					inlineSize: fit,
 					maxInlineSize: "100%",
 					blockSize: height,
+					boxShadow: RING,
 					background: "linear-gradient(135deg, var(--muted) 0%, var(--border) 100%)",
 				}}
 			>
@@ -54,28 +56,27 @@ function ImageView(
 				src={src}
 				alt={alt}
 				crossOrigin={cors ? "anonymous" : undefined}
-				className="size-full rounded-lg shadow-[inset_0_0_0_1px_rgb(0_0_0/0.14)] dark:shadow-[inset_0_0_0_1px_rgb(255_255_255/0.12)]"
-				style={{ objectFit }}
+				className={cn("size-full rounded-lg", objectFit === "cover" ? "object-cover object-top" : "object-contain")}
 			/>
 		</ImageOpen>
 	);
 }
 
 function ImageGrid(
-	{ count, height, items, scale, width }: {
+	{ count, height, items, width }: {
 		count: number;
 		height: number;
 		items: Item[];
-		scale: number;
 		width: number;
 	},
 ) {
-	let size = cell(width, scale);
+	let size = cell(width);
 
 	return (
 		<div
-			className="grid overflow-hidden contain-content"
+			className="grid"
 			style={{
+				maxInlineSize: GRID_W,
 				blockSize: height,
 				gap: GRID_GAP,
 				gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
@@ -109,9 +110,10 @@ function GridImage(
 	if (!image.src) {
 		return (
 			<div
-				className="rounded-lg flex items-end p-3 bg-muted shadow-[inset_0_0_0_1px_rgb(0_0_0/0.14)] dark:shadow-[inset_0_0_0_1px_rgb(255_255_255/0.12)]"
+				className="rounded-lg flex items-end p-3 bg-muted"
 				data-index={index}
 				style={{
+					boxShadow: RING,
 					blockSize: height,
 					gridColumn: span ? "span 2" : undefined,
 				}}
@@ -131,7 +133,7 @@ function GridImage(
 				src={image.src}
 				alt={alt}
 				data-index={index}
-				className="rounded-lg size-full object-cover shadow-[inset_0_0_0_1px_rgb(0_0_0/0.14)] dark:shadow-[inset_0_0_0_1px_rgb(255_255_255/0.12)]"
+				className="rounded-lg size-full object-cover object-top"
 			/>
 		</ImageOpen>
 	);
@@ -165,7 +167,7 @@ function ImageOpen(
 				<ContextMenuTrigger
 					render={<button type="button" aria-label={`Open ${alt || "image"}`} />}
 					className="block w-full cursor-zoom-in rounded-lg"
-					style={style}
+					style={{ ...style, boxShadow: RING }}
 					onClick={show}
 				>
 					{children}

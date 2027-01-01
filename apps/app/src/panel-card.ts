@@ -1,6 +1,5 @@
 import { CANVAS_MOVED_ON, CANVAS_TOOL } from "@ace/channel/protocol";
 import type { CanvasCardView } from "@ace/ui";
-import { recordTime } from "@ace/ui/time";
 
 import type { PanelFacts } from "./panel-state";
 import type { Tool } from "./transcript";
@@ -10,7 +9,7 @@ export function panelCards(panels: PanelFacts[], chat: number, name: (author: st
 	return new Map(
 		panels.filter((panel) => panel.chat === chat).map(({ id, title, call, made }) => [
 			call,
-			{ canvas: id, title, meta: `Built by ${name(made.by)}, ${recordTime(made.at, made.at)}` },
+			{ canvas: id, title, meta: `Built by ${name(made.by)}` },
 		]),
 	);
 }

@@ -1,4 +1,5 @@
 import type { Tool } from "../types";
+import { visible } from "./visible";
 
 type Status = Tool["status"];
 
@@ -69,7 +70,7 @@ const CREATE_KEYS = new Set([
 const READ_KEYS = new Set(
 	["cat", "open", "read", "readFile", "view", "viewFile", "viewRange", "NotebookRead"].map(compact),
 );
-/** Tools whose one argument is a command, which names the step by itself. */
+/** Tools whose one argument is a command. */
 const COMMAND_KEYS = new Set(["bash", "powershell", "local_shell", "exec", "execute", "run", "shell", "terminal"].map(compact));
 const SEARCH_KEYS = new Set(["grep", "rg", "ripgrep", "search"].map(compact));
 const LIST_KEYS = new Set(["find", "findFiles", "glob", "list", "listFiles", "ls"].map(compact));
@@ -119,7 +120,7 @@ const SUMMARY_FIELDS = [
 function toToolNode(t: Tool): ToolNode {
 	let node: ToolNode = { id: t.id, name: t.name, status: t.status };
 	if (t.agent) node.agent = t.agent;
-	if (t.caption) node.caption = t.caption;
+	if (t.caption) node.caption = visible(t.caption);
 	if (t.recap) node.recap = t.recap;
 	node.input = t.arguments;
 	let args = summarizeArgs(t.arguments);
@@ -150,36 +151,36 @@ const OWN_VERBS: Record<string, Verb> = {
 	Start: ["Starting", "Started", "Start"],
 	Write: ["Writing", "Wrote", "Write"],
 };
-const VERBS: Partial<Record<ToolKind, Verb>> = {
-	explore: ["Reading", "Read", "Read"],
-	search: ["Searching", "Searched", "Search"],
-	list: ["Listing", "Listed", "List"],
-	edit: ["Editing", "Edited", "Edit"],
-};
-const CREATE_VERB: Verb = ["Creating", "Created", "Create"];
-const WEB_VERB: Verb = ["Searching the web for", "Searched the web for", "Search the web for"];
+function plainName(key: string, does: ToolKind, name: string): string | undefined {
+	if (CREATE_KEYS.has(key)) return "write";
+	if (COMMAND_KEYS.has(key)) return "bash";
+	if (key === "websearch") return "search the web for";
+	if (does === "explore") return "read";
+	if (does === "edit") return "edit";
+	return does === "search" || does === "list" ? name.toLowerCase() : undefined;
+}
 
 /**
- * What a step did to `args`, with the verb in the tense of its state: only work that succeeded is
- * told as done. A command stands for itself, and a tool with no verb here goes by its own name.
+ * A step as its tool is named, before what it was given: `read`, `edit`, `write` and `bash` whatever
+ * the runtime calls them. Neuve's own tools read as a sentence, with the verb in the tense of the
+ * step's state: only work that succeeded is told as done.
  */
 function stepTitle(
 	tool: Pick<ToolNode, "name" | "agent"> & { status: Status | "running"; unrun?: boolean },
 	args = "",
 ): string {
 	let name = compact(tool.name);
-	if (args && COMMAND_KEYS.has(name)) return args;
 	let tense = tool.unrun ? 2 : isLoading(tool.status) ? 0 : tool.status === "success" ? 1 : 2;
-	let verb = CREATE_KEYS.has(name) ? CREATE_VERB : name === "websearch" ? WEB_VERB : VERBS[kind(tool)];
-	if (!args || !verb) return `${tool.name.replace(/^[A-Z][a-z]+(?= )/, word => OWN_VERBS[word]?.[tense] ?? word)} ${args}`.trim();
-	return `${verb[tense]} ${args}`;
+	let own = tool.name.replace(/^[A-Z][a-z]+(?= )/, word => OWN_VERBS[word]?.[tense] ?? word);
+	if (!args) return own;
+	return `${plainName(name, kind(tool), tool.name) ?? own} ${args}`;
 }
 
 /**
  * What the tools did, then what is under way, then how many failed and were stopped. A command that failed still ran.
- * Beside a mark of failure, `marked`, it says how many failed only where that is more than one.
+ * The Work log marks a failure beside the words, so there, with `log`, it says how many failed only where that is more than one.
  */
-function summarizeTools(tools: readonly ToolNode[], marked = false): string {
+function summarizeTools(tools: readonly ToolNode[], log = false): string {
 	let steps = ran(tools);
 	let running = steps.filter(tool => isLoading(tool.status));
 	let failed = countFailed(tools);
@@ -187,9 +188,9 @@ function summarizeTools(tools: readonly ToolNode[], marked = false): string {
 	return [
 		...phrases(done, ["Edited", "Explored", "Ran", "Used"]),
 		...phrases(running, ["Editing", "Exploring", "Running", "Using"]),
-		...(failed > (marked ? 1 : 0) ? [`${plural(failed, "step")} failed`] : []),
+		...(failed > (log ? 1 : 0) ? [`${plural(failed, "step")} failed`] : []),
 		...stopped(tools),
-	].join(", ");
+	].map((part, index) => index && log ? part.charAt(0).toLowerCase() + part.slice(1) : part).join(", ");
 }
 
 function countFailed(tools: readonly ToolNode[]): number {
@@ -239,7 +240,7 @@ function stopped(tools: readonly ToolNode[]): string[] {
 	return count ? [`${plural(count, "step")} stopped`] : [];
 }
 
-/** How long the work took and how many steps ran and were stopped, or that it only asked for permission. */
+/** How long the work took and how many tool calls ran and were stopped, or that it only asked for permission. */
 function summarizeWorkingTools(tools: readonly ToolNode[], start: number, end: number): string {
 	let steps = ran(tools).length;
 	let cut = stopped(tools);
@@ -252,7 +253,7 @@ function summarizeWorkingTools(tools: readonly ToolNode[], start: number, end: n
 		: minutes === 0
 		? plural(seconds, "second")
 		: `${plural(minutes, "minute")}${remaining ? ` ${plural(remaining, "second")}` : ""}`;
-	return [`Worked for ${duration}`, ...(steps ? [`ran ${plural(steps, "step")}`] : []), ...cut].join(", ");
+	return [`Worked for ${duration}`, ...(steps ? [`ran ${plural(steps, "tool call")}`] : []), ...cut].join(", ");
 }
 
 function captionTools(tools: readonly ToolNode[]): string | undefined {

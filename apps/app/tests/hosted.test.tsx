@@ -1652,7 +1652,7 @@ test("an absent sender goes by the name saved with their message, and a current 
 	];
 	const people = { "oidc-77c1": "Ben" };
 	expect(senders(history, people)).toEqual([
-		["oidc-dead", "Carol Reyes"], ["oidc-77c1", "Ben"], ["oidc-old", "Teammate"], ["oidc-blank", "Teammate"], ["agent@exports", "agent@exports"],
+		["oidc-dead", "Carol Reyes"], ["oidc-77c1", "Ben"], ["oidc-old", "Teammate"], ["oidc-blank", "Teammate"], ["agent@exports", "#exports"],
 	]);
 	expect(people).toEqual({ "oidc-77c1": "Ben" });
 	// Once they are back, their current name takes over, and one person never goes by two names.

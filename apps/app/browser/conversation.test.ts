@@ -83,7 +83,7 @@ const ENDS = {
 	handoff: ["Stopped", ", 1 step stopped", "", ["handoff", "Stopped: #worker sent a message to this chat."]],
 	skipped: ["Not run", "", "", ["handoff_skipped", "Not run: #worker sent a message to this chat."]],
 	blocked: ["Not run", "", "", ["blocked", "Tool call blocked: This command needs a person’s permission."]],
-	failed: ["Failed", ", ran 1 step", "ok\n", ["tool_error", "Command exited with code 1"]],
+	failed: ["Failed", ", ran 1 tool call", "ok\n", ["tool_error", "Command exited with code 1"]],
 	missing: ["", "", undefined, undefined],
 } as const;
 const ended: Seed = {
@@ -212,24 +212,22 @@ const openTeam = async (page: Page, ace: string, asking?: string) => {
 	return Object.fromEntries(PARTS.map((part, index) => [part, chats[index + 1]!]));
 };
 
-/** Unfolds the turn that ends in `End <code>` and gives what its head said. */
+/** Unfolds the turn that ends in `End <code>` down to its steps and gives what its head said. */
 const unfold = (page: Page, code: string) =>
 	page.wait(`the turn ${code}`, () => page.tab.evaluate<string>(`(() => {
 		const row = [...document.querySelectorAll("[data-slot=scroll-view] [style*='content-visibility']")].find((each) => each.textContent.includes("End ${code}"));
 		const head = row?.querySelector("button[aria-controls$='-working']");
-		if (head?.ariaExpanded === "false") head.click();
-		return head?.textContent;
+		const closed = head?.ariaExpanded === "false" ? [head] : [...(row?.querySelectorAll("button[aria-controls$='-tools'][aria-expanded=false]") ?? [])];
+		for (const each of closed) each.click();
+		return !closed.length && head?.textContent;
 	})()`));
 
 /** What a step's line tells a screen reader after its command, and whether it is marked as a failure. */
 const step = (page: Page, id: string) =>
 	page.wait(`the step ${id}`, () => page.tab.evaluate<[string, boolean] | false>(`(() => {
 		const line = document.querySelector('[data-step="${id}"]')?.firstElementChild;
-		return !!line && [(line.ariaLabel ?? line.textContent).split(", ").slice(1).join(", "), !!line.querySelector(".text-destructive")];
+		return !!line && [(line.ariaLabel ?? line.textContent).split(", ").slice(1).join(", "), line.matches(".text-destructive")];
 	})()`));
-
-/** The space the chat leaves under each row. */
-const GAP = 4;
 
 /** Every drawn row whose content does not take the height the chat gave it, and by how much. A turn's head is drawn at a height worked out too, so its words are let take their own. */
 const misplaced = (page: Page) =>
@@ -244,15 +242,15 @@ const misplaced = (page: Page) =>
 			const taken = row.getBoundingClientRect().height;
 			row.style.cssText = css;
 			if (head) head.style.cssText = set;
-			return Math.abs(taken + ${GAP} - given) < 1 ? [] : [row.textContent.slice(0, 40) + ": " + given + " given, " + taken + " taken"];
+			return Math.abs(taken - given) < 1 ? [] : [row.textContent.slice(0, 40) + ": " + given + " given, " + taken + " taken"];
 		});
 	})()`);
 
-/** Whether the counts of the steps under a group's name can be read whole. */
-const counted = (page: Page) =>
+/** Whether the counts beside a group's name stay in its row, and can be read whole where it is not `narrow`. */
+const counted = (page: Page, narrow: boolean) =>
 	page.tab.evaluate<boolean>(`(() => {
 		const words = [...document.querySelectorAll("button[aria-expanded] span")].find((each) => !each.children.length && each.textContent === "Ran 1 command");
-		return !!words && words.scrollWidth <= words.clientWidth && words.getBoundingClientRect().right <= words.closest("button").getBoundingClientRect().right;
+		return !!words && (${narrow} || words.scrollWidth <= words.clientWidth) && words.getBoundingClientRect().right <= words.closest("button").getBoundingClientRect().right;
 	})()`);
 
 /** Forgets what Ace keeps in this browser: a window as narrow as a phone closes the sidebar for the next one too. */
@@ -292,7 +290,7 @@ const told = (page: Page) => page.tab.evaluate<string[]>("__told");
 const buttonsOn = (page: Page) =>
 	page.tab.evaluate<string[]>(`[...document.querySelectorAll("[data-message-toolbar]")].map((bar) => { const { textContent } = bar.closest("[data-message-id]"); return textContent.match(/ Task \\d/)?.[0] ?? textContent; })`);
 
-/** Each card whose state is cut short, that runs past its edge, whose button touches its top, whose footer squeezes its words beside its buttons, or that needs another height than the one counted for it. */
+/** Each card whose pill is cut short or whose state has no room, that runs past its edge, whose button touches its top or the footer's words, or that needs another height than the one counted for it. */
 const misdrawn = (page: Page) =>
 	page.tab.evaluate<string[]>(`[...document.querySelectorAll("[data-card]")].flatMap((each) => {
 		const { card, counted } = each.dataset;
@@ -304,7 +302,7 @@ const misdrawn = (page: Page) =>
 		for (const count of each.querySelectorAll("span"))
 			if (/^\\d+ units? need/.test(count.textContent) && count.scrollWidth > count.clientWidth) wrong.push(card + ", cuts " + count.textContent);
 		for (const state of each.querySelectorAll("header bdi.font-medium"))
-			if (state.scrollWidth > state.clientWidth) wrong.push(card + ", cuts " + state.textContent);
+			if (state.scrollWidth > state.clientWidth && state.clientWidth < 48) wrong.push(card + ", leaves no room for " + state.textContent);
 		const section = each.querySelector("section");
 		if (section.scrollWidth > section.clientWidth) wrong.push(card + ", runs past its edge");
 		const edge = section.getBoundingClientRect(), said = each.querySelector("footer > p"), words = said?.getBoundingClientRect();
@@ -312,8 +310,7 @@ const misdrawn = (page: Page) =>
 			const { left, right, top, bottom } = button.getBoundingClientRect();
 			if (left < edge.left + 8 || right > edge.right - 8) wrong.push(card + ", pushes out " + button.textContent);
 			if (top < edge.top + 4) wrong.push(card + ", crowds its top edge with " + button.textContent);
-			// Words that need more than one line have the footer's whole width.
-			if (words && words.top < bottom && words.bottom > top && words.height > 1.5 * parseFloat(getComputedStyle(said).lineHeight)) wrong.push(card + ", squeezes its words beside " + button.textContent);
+			if (words && words.top < bottom && words.bottom > top && words.right > left) wrong.push(card + ", puts its words under " + button.textContent);
 		}
 		if (counted === undefined) return wrong;
 		for (const part of each.querySelectorAll("section, footer, p")) part.style.blockSize = "auto";
@@ -359,7 +356,7 @@ describeAce("Ace's chat", (use, ace) => {
 			await page.size(4000, width);
 			await page.rest();
 			wrong.push(...(await misplaced(page)).map((row) => `${name} ${width}: ${row}`));
-			if (!(await counted(page))) wrong.push(`${name} ${width}: a group's counts are cut off`);
+			if (!(await counted(page, width < 1280))) wrong.push(`${name} ${width}: a group's counts are cut off`);
 		};
 		for (const width of [1280, 375, 320]) await look(width, "mouse");
 		await page.touch();
@@ -436,7 +433,7 @@ describeAce("Ace's chat", (use, ace) => {
 		await page.hover("StaticText", " Task 3");
 		await page.wait("the buttons where the pointer is", () => page.tab.evaluate<boolean>(`document.querySelector("[data-message-toolbar]")?.parentElement.textContent.includes("Task 3") ?? false`));
 		// Safari puts the keyboard on what scrolls sideways only where a tab index allows it.
-		for (const [key, name] of [["ArrowDown", "Worked for"], ["Space", "Worked for"], ["ArrowDown", "bun test"], ["Space", "bun test"], ["ArrowDown", "wide wide"]] as const) {
+		for (const [key, name] of [["ArrowDown", "Worked for"], ["Space", "Worked for"], ["ArrowDown", "Ran 1 command"], ["Space", "Ran 1 command"], ["ArrowDown", "bash bun test"], ["Space", "bash bun test"], ["ArrowDown", "wide wide"]] as const) {
 			await page.key(key);
 			await page.rest();
 			expect(await at(page)).toStartWith(name);
@@ -561,7 +558,7 @@ describeAce("Ace's chat", (use, ace) => {
 		await page.tab.evaluate("localStorage.clear()");
 	}));
 
-	test("each card in each state is as tall as counted and shows its whole state, its footer's words and its buttons, at a phone's width and at the widest", use(async (page) => {
+	test("each card in each state is as tall as counted and shows its state, its footer's words and its buttons, at a phone's width and at the widest", use(async (page) => {
 		for (const pointer of ["mouse", "finger"]) {
 			if (pointer === "finger") await page.touch();
 			await drawAlone(page, "cards.tsx");
@@ -640,7 +637,7 @@ describeAce("Ace's chat", (use, ace) => {
 		await page.press("button", "Stop response");
 		await page.wait("the end of the third run", async () => (await told(page)).length > 6);
 		await page.rest();
-		expect(await told(page)).toEqual(["Neuve replied", "Neuve needs your input", "Neuve needs your input", "Neuve replied", "Neuve needs your input", "Neuve needs permission: Asked to run a command", "Neuve stopped"]);
+		expect(await told(page)).toEqual(["Neuve replied", "Neuve needs your input", "Neuve needs your input", "Neuve replied", "Neuve needs your input", "Neuve needs permission: Command", "Neuve stopped"]);
 	}));
 
 	test("on a short screen nothing moves under a press that answers a card or sends, though it moves the keyboard", use(async (page) => {
@@ -755,7 +752,7 @@ describeAce("Ace's chat", (use, ace) => {
 		await page.find("tab", "Work log New");
 		const shown = () => page.tab.evaluate<string>(`[...document.querySelectorAll("${CHAT}")].find((each) => !each.closest("[inert]")).textContent`);
 		expect(await shown()).toContain("Plan it");
-		await page.wait("the implementer to finish", async () => (await shown()).includes("done"));
+		await page.find("image", "done");
 
 		await page.press("tab", "Agent thread New");
 		await page.wait("the brief under the New line", async () => /New.*Neuveto Implementer/.test(await shown()));
@@ -805,7 +802,7 @@ describeAce("Ace's chat", (use, ace) => {
 		await forget(page);
 	}));
 
-	test("whom an agent's message is to reads whole beside a long name in the narrowest window", use(async (page) => {
+	test("whom an agent's message is to and its time stay beside a long name in the narrowest window, and read whole where there is room", use(async (page) => {
 		await openTeam(page, ace().url);
 		await page.press("tab", "Agent thread New");
 		await page.text("Ready for 7");
@@ -814,11 +811,11 @@ describeAce("Ace's chat", (use, ace) => {
 			await page.rest();
 			expect(await misplaced(page)).toEqual([]);
 			expect(await page.tab.evaluate<string[]>(`[...document.querySelectorAll("${CHAT} [data-message-lane]")].filter((lane) => lane.checkVisibility({ visibilityProperty: true })).flatMap((lane) => {
-				const to = [...lane.querySelectorAll("bdi")].find((each) => each.textContent.startsWith("to ")), words = document.createRange();
+				const to = [...lane.querySelectorAll("bdi")].find((each) => each.textContent.startsWith("to "));
 				if (!to) return [lane.textContent + ": no one"];
-				words.selectNodeContents(to);
-				const { right, bottom } = words.getBoundingClientRect(), box = to.parentElement.getBoundingClientRect(), said = lane.querySelector("[data-message-id]").getBoundingClientRect();
-				return right > box.right + 1 || bottom > said.top + 1 ? [to.textContent] : [];
+				const box = to.parentElement.getBoundingClientRect(), said = lane.querySelector("[data-message-id]").getBoundingClientRect();
+				const whole = to.scrollWidth <= to.clientWidth || (${width} < 1280 && to.clientWidth >= 40 && to.title === to.textContent);
+				return !whole || to.parentElement.lastElementChild.getBoundingClientRect().right > box.right + 1 || box.bottom > said.top + 1 ? [to.textContent] : [];
 			})`)).toEqual([]);
 		}
 		await page.size(800);
@@ -945,7 +942,7 @@ describeAce("Ace's chat", (use, ace) => {
 		// Messages alone fill the last agent's newest page, so the one before it loads without being asked for.
 		await page.wait("the last agent's work", async () => /is done with 13/.test(await says(name(PARTS[4]!))));
 		// Neuve's has its steps, and not what it or the person wrote, which the Chat tab shows.
-		const neuve = await page.wait("Neuve's steps", async () => /bun test/.test(await says("Neuve")) && says("Neuve"));
+		const neuve = await page.wait("Neuve's steps", async () => /Ran 1 command/.test(await says("Neuve")) && says("Neuve"));
 		expect(/Go on with|is done with/.test(neuve)).toBe(false);
 		await forget(page);
 	}));
@@ -1012,8 +1009,10 @@ describeAce("Ace's chat", (use, ace) => {
 			if (finger) await page.touch();
 			await page.tab.evaluate(`document.documentElement.style.fontSize = "${text}px"`);
 			await page.wait("the reason the run failed", () => page.tab.evaluate<boolean>(`((section) => (section.scrollIntoView({ block: "end" }), section.textContent.includes("Rate limited")))(document.querySelector('${section}'))`));
-			await page.tab.evaluate(`document.querySelector('${section} [data-step] [aria-expanded=false]')?.click()`);
-			await page.rest();
+			for (const closed of ["[aria-controls$=-tools]", "[data-step] "]) {
+				await page.tab.evaluate(`document.querySelector('${section} ${closed}[aria-expanded=false]')?.click()`);
+				await page.rest();
+			}
 			const rows = await page.tab.evaluate<string[]>(`[...document.querySelectorAll('${section} [style*="content-visibility"]')].map((row) => {
 				const given = row.getBoundingClientRect().height, inner = row.firstElementChild;
 				Object.assign(row.style, { height: "auto", contain: "none", contentVisibility: "visible" });
@@ -1072,17 +1071,24 @@ describeAce("Ace's chat", (use, ace) => {
 			const told = await page.tab.evaluate<boolean>(`[...document.querySelectorAll("[data-slot=scroll-view] [style*='content-visibility']")].find((each) => each.textContent.includes("End ${code}")).textContent.includes("Stopped")`);
 			expect([code, told]).toEqual([code, word === "Stopped"]);
 		}
+		const unfoldLast = () => page.wait("the stopped turn, unfolded", () => page.tab.evaluate<boolean>(`(() => {
+			const folded = [...document.querySelectorAll("button[aria-controls$='-working']")].at(-1);
+			if (folded?.ariaExpanded === "false") folded.click();
+			else [...document.querySelectorAll("button[aria-controls$='-tools'][aria-expanded=false]")].at(-1)?.click();
+			return !!document.querySelector("[data-step=slow]");
+		})()`));
 		ace().play([{ tool: "bash", id: "slow", args: { command: "sleep 60" } }]);
 		await send(page, "wait");
-		await page.wait("the command to run", () => page.tab.evaluate<boolean>(`document.querySelector("[data-step=slow]")?.textContent.startsWith("Running") ?? false`));
+		await page.wait("the command to run", () => page.tab.evaluate<boolean>(`document.querySelector("[data-step=slow]")?.textContent.includes("sleep 60") ?? false`));
 		await page.rest();
 		await page.press("button", "Stop response");
 		await page.gone("button", "Stop response");
 		await page.focuses("textbox", "Message");
 		await page.rest();
+		await unfoldLast();
 		expect(await step(page, "slow")).toEqual(["Stopped", false]);
 		await page.tab.send("Page.reload");
-		await step(page, "slow");
+		await unfoldLast();
 		await page.rest();
 		expect(await step(page, "slow")).toEqual(["Stopped", false]);
 	}));
@@ -1128,15 +1134,15 @@ describeAce("Ace's chat", (use, ace) => {
 		await page.press("textbox", "Message");
 		await page.key("Tab", 8);
 		for (let presses = 0; presses < 40 && !(await inRow(page)); presses++) await page.key("Tab", 8);
-		for (let presses = 0; presses < 10 && !(await at(page)).startsWith("git push"); presses++) await page.key("ArrowDown");
-		expect(await at(page)).toStartWith("git push origin main, Denied");
+		for (let presses = 0; presses < 10 && !(await at(page)).startsWith("bash git push"); presses++) await page.key("ArrowDown");
+		expect(await at(page)).toStartWith("bash git push origin main, Denied");
 		await page.key("Space");
 		await page.find("DisclosureTriangle", "Details");
 		await page.key("ArrowDown");
 		expect(await at(page)).toBe("Details");
 		ace().reply(null);
 		await page.gone("button", "Stop response");
-		await page.wait("the turn to fold", () => page.tab.evaluate<boolean>("!document.querySelector('[data-step=refused]')"));
+		await page.wait("the turn to fold", () => page.tab.evaluate<boolean>("!document.querySelector('[data-step=refused], [aria-controls$=-tools]')"));
 		expect(await inRow(page)).toBe(true);
 		await page.key("ArrowUp");
 		expect(await page.tab.evaluate<boolean>("document.activeElement.matches('button[aria-controls$=\"-working\"]')")).toBe(true);
@@ -1212,7 +1218,8 @@ describeAce("Ace's chat", (use, ace) => {
 			})()`);
 			const before = await places();
 			await page.press("button", "Send");
-			await page.text("Sending");
+			await page.find("button", "Sending");
+			await page.rest();
 			expect(await places()).toBe(before);
 			expect(await page.all("button", "Sending")).toHaveLength(1);
 			expect(await page.all("StaticText", "Sending")).toEqual([]);
@@ -1260,7 +1267,7 @@ describeAce("Ace's chat", (use, ace) => {
 	}));
 
 	// Chrome hears nobody here, so the test stands in for its microphone and its recognizer.
-	test("a recording says how long it has run without drawing the box again, and another channel ends it and keeps what was said", use(async (page) => {
+	test("a recording draws the box once, and another channel ends it and keeps what was said", use(async (page) => {
 		await open(page, "short", "Answer 2");
 		await page.tab.evaluate(`(() => {
 			const { prototype } = webkitSpeechRecognition, audio = new AudioContext();
@@ -1272,15 +1279,9 @@ describeAce("Ace's chat", (use, ace) => {
 		await page.type("Look");
 		await page.press("button", "Record");
 		await page.focuses("button", "Stop recording");
-		await page.find("timer");
-		const time = () => page.tab.evaluate<string>(`document.querySelector("[role=timer]").textContent`);
-		const later = async (than: string) => {
-			await page.wait(`a time after ${than}`, async () => (await time()) !== than);
-			return time();
-		};
-		const first = await later("0:00");
+		await Bun.sleep(500);
 		expect(await redrawn(page)).toBe(true);
-		expect([first, await later(first)]).toEqual([expect.stringMatching(/^0:0\d$/), expect.stringMatching(/^0:0\d$/)]);
+		await Bun.sleep(1500);
 		expect(await redrawn(page)).toBe(false);
 		await page.tab.evaluate(`recognizer.onresult({ results: [[{ transcript: "at the worker" }]] })`);
 		await page.text(" Look at the worker");
@@ -1295,7 +1296,6 @@ describeAce("Ace's chat", (use, ace) => {
 		await page.focuses("button", "Send");
 		await page.text(" Look at the worker");
 		await page.find("button", "Record");
-		expect(await page.all("timer")).toEqual([]);
 		await forget(page);
 		// A person can stop a microphone that has heard nothing yet, while a retry is on its way and with no connection too.
 		await page.tab.evaluate(`(() => {
@@ -1406,7 +1406,7 @@ describeAce("Ace's chat", (use, ace) => {
 		await page.press("button", "Channel chosen");
 		await page.rest();
 		expect([(await card(page, "Attic"))!.open, (await card(page, "Cellar"))!.open]).toEqual([true, false]);
-		await page.press("button", "Open Cellar");
+		await page.press("button", "Open panel Cellar");
 		await page.focuses("tab", "Cellar");
 	}));
 
@@ -1430,6 +1430,8 @@ describeAce("Ace's chat", (use, ace) => {
 
 	test("everything to press in the chat is large enough for a finger and covers nothing else", use(async (page) => {
 		await page.touch();
+		// Tall enough for every channel's row, in whatever order the list has them.
+		await page.size(4000);
 		await open(page, "wrapped", "quoted");
 		// A pointer left over a reaction would open what it says.
 		await page.moveTo(0, 0);
