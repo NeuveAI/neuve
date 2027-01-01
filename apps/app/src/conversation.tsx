@@ -862,6 +862,11 @@ export const Conversation = memo(function Conversation(
 							text={edited.text}
 							chatMode={chat && (chat.mode ?? "ace")}
 							accessory={usage}
+							agents={channel.owner === user || transcript.shared === true}
+							members={members}
+							builds={transcript.builds}
+							thread={thread}
+							neuve={neuve}
 							onDone={() => setEditing(undefined)}
 						/>
 					)}

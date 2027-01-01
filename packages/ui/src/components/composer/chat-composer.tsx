@@ -1518,7 +1518,7 @@ function ComposerLink({ state }: { state: ComposerState }) {
 						/>
 					</Field>
 					<div className="flex justify-end gap-1.5">
-						<Button variant="secondary" size="sm" type="button" onClick={closeLink}>Cancel</Button>
+						<Button variant="ghost" size="sm" type="button" onClick={closeLink}>Cancel</Button>
 						<Button variant="ghost" size="sm" type="button" onClick={removeLink}>Remove</Button>
 						<Button size="sm" type="submit">Apply</Button>
 					</div>

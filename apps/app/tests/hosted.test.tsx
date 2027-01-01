@@ -1102,7 +1102,7 @@ test("an edit accepted after it was cancelled leaves the next edit open with its
 	root = createRoot(element);
 	const done = mock(() => {});
 	const edit = (entry: number, text: string) =>
-		act(async () => root!.render(<EditMessage key={entry} channel={LINKED} chat={1} user={ana.user} entry={entry} text={text} onDone={done} />));
+		act(async () => root!.render(<EditMessage key={entry} channel={LINKED} chat={1} user={ana.user} entry={entry} text={text} agents members={[]} builds={[]} onDone={done} />));
 	await edit(1, "first");
 	await paste("changed ");
 	withheld = "channel";

@@ -85,7 +85,7 @@ function AgentLabel({ agent, heading }: { agent: Pick<AgentLineView, "name" | "c
 	if (heading) {
 		return (
 			<span className="flex min-w-0 grow items-baseline gap-x-2 @max-[35rem]:contents">
-				<h2 className="text-[15px]/5.5 font-semibold wrap-anywhere @max-[35rem]:max-w-[calc(100%-1.75rem)] @max-[35rem]:grow @max-[35rem]:basis-0 @max-[35rem]:wrap-break-word"><bdi>{agent.name}</bdi></h2>
+				<h2 title={agent.name} className="text-[15px]/5.5 font-semibold wrap-anywhere @max-[35rem]:min-w-12 @max-[35rem]:max-w-[calc(100%-1.75rem)] @max-[35rem]:grow @max-[35rem]:basis-0 @max-[35rem]:overflow-hidden @max-[35rem]:text-ellipsis @max-[35rem]:wrap-normal"><bdi>{agent.name}</bdi></h2>
 				{agent.caption && (
 					<bdi className={cn("min-w-0 grow basis-16 truncate @max-[35rem]:order-2 @max-[35rem]:basis-0 @max-[35rem]:pl-7", agent.state === "failed" ? "text-destructive" : "text-muted-foreground")}>{agent.caption}</bdi>
 				)}
@@ -149,8 +149,8 @@ export function AgentRow({ agent, width, onOpen }: { agent: AgentLineView; width
 
 /**
  * An agent's line in the work log and the mention list. As the `heading` of its work it says its
- * whole name, on more lines where it must, with `children` before its state. In a heading narrower than 35rem, what it is doing and its model go
- * after what the heading orders first.
+ * whole name, on more lines where it must, with `children` before its state. In a heading narrower than 35rem a word too
+ * long for the room beside those is cut, and what it is doing and its model go after what the heading orders first.
  */
 export function AgentLine({ agent, plain, heading, children }: { agent: AgentLineView; plain?: boolean; heading?: boolean; children?: ReactNode }) {
 	let model = use(AgentModelContext);

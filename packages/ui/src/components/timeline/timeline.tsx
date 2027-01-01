@@ -415,6 +415,7 @@ function AgentWorkingItemView(
 				onClick={() => onToggle(item.id)}
 				aria-expanded={open}
 				aria-controls={panel}
+				title={!counts && head.counts || undefined}
 				className={cn(
 					"flex min-w-0 items-center text-left transition-colors duration-150 hover:bg-muted",
 					log
@@ -1257,7 +1258,7 @@ function GroupRows({ props, state, toolbar }: GroupRender & { toolbar: RowToolba
 							id={`${ids}-${uid}`}
 							className={cn(
 								"relative rounded-2xl",
-								edit && "outline-2 outline-foreground",
+								edit && "outline-2 -outline-offset-2 outline-foreground",
 								state === "failed" && "outline-1 outline-destructive",
 								target === uid && "outline-2 outline-ring",
 								!first && (mine ? "rounded-tr-none" : "rounded-tl-none"),
@@ -1997,7 +1998,7 @@ function Timeline(input: TimelineProps) {
 									className="utils:max-width text-[12px]/[16px] text-muted-foreground"
 									style={{ paddingInline: PAD, paddingBlock: (DAY_HEIGHT - INTRO_LINE) / 2 }}
 								>
-									<span className="mx-auto block w-fit"><WrappedText>{first}</WrappedText></span>
+									<span className="mx-auto block w-fit">{introHeight(first, width) > DAY_HEIGHT ? <WrappedText>{first}</WrappedText> : first}</span>
 								</p>
 							);
 						}

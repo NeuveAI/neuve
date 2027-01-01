@@ -75,8 +75,9 @@ type Footer = {
 	busy?: boolean;
 	/** The actions in order, split into rows that each fit beside the status. */
 	rows: Action[][];
-	/** The width its rows take. */
+	/** The width its rows take, and the space between them and the status. */
 	width: number;
+	gap: number;
 	height: number;
 };
 
@@ -145,9 +146,12 @@ function footer(inner: number, actions: Action[], status?: string, busy?: boolea
 	if (!actions.length && !status) return;
 	let widest = buttonRows(actions, 0).width;
 	let { rows, width, height } = buttonRows(actions, status ? Math.max(widest, inner - FOOT_GAP - NOTE_KEEP) : inner);
-	let beside = (actions.length ? width + FOOT_GAP : 0) + (busy ? SPINNER + SPINNER_GAP : 0);
+	let word = status ? Math.max(...status.split(" ").map((each) => textWidth(each, 12))) + CARD.slack : 0;
+	// The space gives way before the note's longest word breaks.
+	let gap = Math.max(0, Math.min(FOOT_GAP, inner - width - word));
+	let beside = (actions.length ? width + gap : 0) + (busy ? SPINNER + SPINNER_GAP : 0);
 	let note = status ? textHeight(status, 12, LINE, inner - beside) : 0;
-	return { status, busy, rows, width, height: cardFooterHeight(Math.max(note, height)) };
+	return { status, busy, rows, width, gap, height: cardFooterHeight(Math.max(note, height)) };
 }
 
 function stages(card: Review, done: number, { live, halt }: { live?: number; halt?: number } = {}): Section[] {
@@ -513,7 +517,7 @@ export function ReviewAction({ action, actions, size }: { action: Action; action
 function FooterView({ footer }: { footer: Footer }) {
 	let actions = useReviewActions();
 	return (
-		<RequestCardFooter className="items-center" style={{ blockSize: footer.height, gap: FOOT_GAP }}>
+		<RequestCardFooter className="items-center" style={{ blockSize: footer.height, gap: footer.gap }}>
 			{footer.status && (
 				<p className="flex min-w-0 flex-1 text-xs/4 text-muted-foreground" style={{ gap: SPINNER_GAP }}>
 					{footer.busy && <Spinner className="mt-px" />}

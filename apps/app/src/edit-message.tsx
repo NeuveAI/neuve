@@ -4,12 +4,12 @@ import { ChatComposer, type ChatComposerHandle, type SendPayload, serialize, toa
 import { useLocalAtom } from "@ace/ui/local-atom";
 import type { ChatMode } from "@ace/channel/protocol";
 
-import { MODES } from "./composer";
+import { type Mentionable, MODES, useMentions } from "./composer";
 import { useChatMode } from "./composer-mode";
 import { host } from "./host";
 import { ownScope } from "./hosted";
 
-type Props = {
+type Props = Mentionable & {
 	channel: string;
 	chat: number;
 	user: string;
@@ -19,6 +19,8 @@ type Props = {
 	chatMode?: ChatMode;
 	/** Shown before Save, as the message box shows it before Send. */
 	accessory?: ReactNode;
+	/** Whether the person may ask agents. */
+	agents: boolean;
 	onDone: () => void;
 };
 
@@ -26,12 +28,13 @@ type Props = {
  * The composer in edit mode, holding one of the user's messages. It closes once the channel stores
  * the edit, so a refused edit keeps the new text for another try; Escape or its X cancels.
  */
-export function EditMessage({ channel, chat, user, entry, text, chatMode, accessory, onDone }: Props) {
+export function EditMessage({ channel, chat, user, entry, text, chatMode, accessory, agents, members, builds, thread, neuve, onDone }: Props) {
 	const composer = useRef<ChatComposerHandle>(null);
 	const [pending, setPending] = useLocalAtom(() => false);
 	useEffect(() => composer.current?.set(text), [text]);
 	const [mode] = useChatMode(channel, chat, chatMode);
 	const modes = useMemo(() => MODES.filter((value) => value.id === mode), [mode]);
+	const mentions = useMentions({ agents, members, builds, thread, neuve });
 	const phone = useMedia("(width < 40rem)");
 	const save = (doc: SendPayload["doc"]) => {
 		const body = serialize(doc).trim();
@@ -58,6 +61,7 @@ export function EditMessage({ channel, chat, user, entry, text, chatMode, access
 			tools={!phone}
 			placeholder="Edit your message"
 			accessory={accessory}
+			mentions={mentions}
 			editing
 			modes={modes}
 			submitBusy={pending}

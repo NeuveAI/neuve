@@ -114,7 +114,9 @@ export function FoldingCard<T extends { label: string }>(
 				<bdi
 					key={text}
 					className={cn(
-						"flex-auto truncate text-ui",
+						// On a line of their own the words take the width counted for them and what is left of it.
+						at.stateBeside ? "flex-auto" : "flex-1",
+						"truncate text-ui",
 						tone ? "font-medium" : "text-muted-foreground",
 						tone === "person" && "text-person",
 						tone === "destructive" && "text-destructive",

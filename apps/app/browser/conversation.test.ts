@@ -165,11 +165,11 @@ const team: Seed = {
 };
 
 /**
- * Opens `team` as a plan's build, whose export agent waits for an answer, whose queue agent's last run its provider refused and whose last
+ * Opens `team` as a plan's build, whose export agent waits for an answer unless it is `exporting` something else, whose queue agent's last run its provider refused and whose last
  * two talk in the thread, and gives each agent's chat by its part. The page keeps what it asks the channel for.
  * With `asking`, the export agent asks to run that command, and the chats before its own answer late.
  */
-const openTeam = async (page: Page, ace: string, asking?: string) => {
+const openTeam = async (page: Page, ace: string, asking?: string, exporting = "waiting") => {
 	const [url, token] = ace.split("#token=");
 	const outside = new GatewayClient(`${url!.replace(/^http/, "ws")}ws`, token);
 	const id = await page.wait("the channel", async () => outside.channels.find((each) => each.name === "team")?.id);
@@ -180,7 +180,7 @@ const openTeam = async (page: Page, ace: string, asking?: string) => {
 	const thread = chats.at(-1)!;
 	const said = Array.from({ length: 8 }, (_, turn) => ({ kind: "message", chat: thread, entry: turn + 1, at: AT + turn * MINUTE, author: `agent@${chats[5 - turn % 2]}`, to: `agent@${chats[4 + turn % 2]}`, text: `Ready for ${turn}`, invoked: false }));
 	const failure = { role: "implementer", turn: "t", at: AT, reason: "retry-budget-exhausted", attempts: 3 };
-	const agents = PARTS.map((part, index) => ({ chat: chats[index + 1]!, role: "implementer", part, started: AT, ...(index ? { state: part === "export" ? "waiting" : "done" } : { state: "failed", failure }) }));
+	const agents = PARTS.map((part, index) => ({ chat: chats[index + 1]!, role: "implementer", part, started: AT, ...(index ? { state: part === "export" ? exporting : "done" } : { state: "failed", failure }) }));
 	const builds = [{ id: "b", chat: chats[0], plan: { id: "p", hash: "h", title: "Retry", call: "main-0" }, approved: { by: "owner", at: AT }, state: { kind: "started" }, agents }];
 	const messages = [{ build: "b", from: chats[1], to: chats[0], at: Date.now(), text: "Failed after 3 attempts.", kind: "agent-failure", failure, deliveries: [] }];
 	await page.tab.send("Page.addScriptToEvaluateOnNewDocument", { source: `(() => {
@@ -290,7 +290,7 @@ const told = (page: Page) => page.tab.evaluate<string[]>("__told");
 const buttonsOn = (page: Page) =>
 	page.tab.evaluate<string[]>(`[...document.querySelectorAll("[data-message-toolbar]")].map((bar) => { const { textContent } = bar.closest("[data-message-id]"); return textContent.match(/ Task \\d/)?.[0] ?? textContent; })`);
 
-/** Each card whose pill is cut short or whose state has no room, that runs past its edge, whose button touches its top or the footer's words, or that needs another height than the one counted for it. */
+/** Each card whose pill is cut short or whose state has no room, that runs past its edge, whose button touches its top or the head's or the footer's words, whose footer breaks a word, or that needs another height than the one counted for it. */
 const misdrawn = (page: Page) =>
 	page.tab.evaluate<string[]>(`[...document.querySelectorAll("[data-card]")].flatMap((each) => {
 		const { card, counted } = each.dataset;
@@ -305,12 +305,21 @@ const misdrawn = (page: Page) =>
 			if (state.scrollWidth > state.clientWidth && state.clientWidth < 48) wrong.push(card + ", leaves no room for " + state.textContent);
 		const section = each.querySelector("section");
 		if (section.scrollWidth > section.clientWidth) wrong.push(card + ", runs past its edge");
-		const edge = section.getBoundingClientRect(), said = each.querySelector("footer > p"), words = said?.getBoundingClientRect();
+		const edge = section.getBoundingClientRect(), said = [...each.querySelectorAll("footer > p, header bdi")];
+		for (const nodes = document.createNodeIterator(each.querySelector("footer > p") ?? new Text(), NodeFilter.SHOW_TEXT); nodes.nextNode();) {
+			const { data } = nodes.referenceNode, word = document.createRange();
+			for (const { 0: letters, index } of data.matchAll(/(?<!\\S)[\\p{L}’]+(?!\\S)/gu)) {
+				word.setStart(nodes.referenceNode, index);
+				word.setEnd(nodes.referenceNode, index + letters.length);
+				if (word.getClientRects().length > 1) wrong.push(card + ", breaks " + letters);
+			}
+		}
 		for (const button of each.querySelectorAll("footer :is(a, button), header :is(a, button):not([aria-expanded])")) {
 			const { left, right, top, bottom } = button.getBoundingClientRect();
 			if (left < edge.left + 8 || right > edge.right - 8) wrong.push(card + ", pushes out " + button.textContent);
 			if (top < edge.top + 4) wrong.push(card + ", crowds its top edge with " + button.textContent);
-			if (words && words.top < bottom && words.bottom > top && words.right > left) wrong.push(card + ", puts its words under " + button.textContent);
+			for (const words of said.map((part) => part.getBoundingClientRect()))
+				if (words.top < bottom && words.bottom > top && words.right > left && words.left < right) wrong.push(card + ", puts its words under " + button.textContent);
 		}
 		if (counted === undefined) return wrong;
 		for (const part of each.querySelectorAll("section, footer, p")) part.style.blockSize = "auto";
@@ -1001,7 +1010,7 @@ describeAce("Ace's chat", (use, ace) => {
 
 	// The log works out each row's height before it is drawn, and a row given too little would cut off what an agent wrote.
 	test("each row of the Work log has the height of what it says and takes a finger, wide and narrow, also with larger text", use(async (page) => {
-		await openTeam(page, ace().url);
+		await openTeam(page, ace().url, undefined, "running");
 		await page.press("tab", "Work log New");
 		const log = "[data-scroll-stack]", section = `${log} section[aria-label="Implementer · queue"]`;
 		for (const [width, text, finger] of [[1280, 16], [320, 16], [320, 20], [320, 20, true]] as const) {
@@ -1022,15 +1031,22 @@ describeAce("Ace's chat", (use, ace) => {
 				inner.style.height = "";
 				const counts = row.querySelector("button[aria-controls$=-tools] > :nth-child(2)");
 				if (counts && counts.getBoundingClientRect().bottom > counts.parentElement.getBoundingClientRect().bottom) return "cuts " + counts.textContent;
+				const group = row.querySelector("button[aria-controls$=-tools]");
+				if (group?.textContent.includes("Checking how the queue ends") && !(group.textContent + group.title).includes("ran 1 command")) return "keeps its counts from the reader";
 				return !inner.querySelector("time") ? "no time: " + row.textContent : Math.abs(taken - given) < 1 ? "" : row.textContent.slice(0, 40) + ": " + given + " given, " + taken + " taken";
 			})`);
 			expect([rows.length > 8, rows.filter(Boolean)]).toEqual([true, []]);
+			// Stop and the agent's state stand on the first line of its head, however little of the name fits beside them.
+			if (text === 16) expect(await page.tab.evaluate<string[]>(`((header) => {
+				const words = (name) => [...header.querySelectorAll("button, span")].findLast((each) => each.textContent.toLowerCase() === name).getBoundingClientRect(), { bottom } = header.firstElementChild.getBoundingClientRect();
+				return ["stop", "running"].filter((name) => words(name).top > bottom || words(name).right > header.getBoundingClientRect().right);
+			})(document.querySelector('${log} section[aria-label="Implementer · export"] header'))`)).toEqual([]);
 			// A name may take more lines, and no word of it breaks.
 			expect(await page.tab.evaluate(`[...document.querySelectorAll("${log} section h2 bdi")].filter((each) => {
 				const word = document.createRange();
 				word.setStart(each.firstChild, 0);
 				word.setEnd(each.firstChild, each.textContent.split(" ")[0].length);
-				return word.getClientRects().length > 1;
+				return new Set([...word.getClientRects()].map(({ top }) => top)).size > 1;
 			}).map((each) => each.textContent)`)).toEqual([]);
 			expect(await page.tab.evaluate(`document.querySelector('${section} [data-step] [aria-expanded=true]')?.textContent.includes("bun test")`)).toBe(true);
 		}
@@ -1279,7 +1295,7 @@ describeAce("Ace's chat", (use, ace) => {
 		await page.type("Look");
 		await page.press("button", "Record");
 		await page.focuses("button", "Stop recording");
-		await Bun.sleep(500);
+		await page.wait("the box to follow the microphone", () => page.tab.evaluate<boolean>(`!!document.querySelector("[class*='composer:body']").style.getPropertyValue("--level")`));
 		expect(await redrawn(page)).toBe(true);
 		await Bun.sleep(1500);
 		expect(await redrawn(page)).toBe(false);
@@ -1442,6 +1458,58 @@ describeAce("Ace's chat", (use, ace) => {
 			expect(await page.tab.evaluate<boolean>("(({ scrollHeight, clientHeight, scrollWidth, clientWidth }) => scrollHeight === clientHeight && scrollWidth === clientWidth)(document.querySelector('[data-slot=scroll-view]'))")).toBe(true);
 			expect(await page.missed("[data-slot=scroll-view]")).toEqual([]);
 		}
+		await forget(page);
+	}));
+
+	// Why: the outline says which message an edit changes, and the mention in the box that it still asks Neuve.
+	test("a message being edited has its whole outline, and the box marks whom it mentions", use(async (page) => {
+		await page.press("button", "Channel chosen");
+		await page.find("tab", "chosen");
+		await page.rest();
+		ace().play([{ text: "Done" }]);
+		await send(page, "Look here");
+		await page.text("Done");
+		await page.rest();
+		await page.hover("StaticText", " Look here");
+		await page.press("button", "More");
+		await page.press("menuitem", "Edit");
+		await page.find("button", "Save edit");
+		await page.rest();
+		expect(await page.tab.evaluate(`(() => {
+			const said = [...document.querySelectorAll("[data-message-id]")].find((each) => each.textContent.includes("Look here")).querySelector("[id]"), { outlineStyle, outlineWidth, outlineOffset } = getComputedStyle(said);
+			const reach = parseFloat(outlineWidth) + parseFloat(outlineOffset), { bottom } = said.getBoundingClientRect(), row = said.closest("[style*='content-visibility']").getBoundingClientRect();
+			const box = [...document.querySelectorAll("[aria-label=Message]")].find((each) => each.checkVisibility());
+			return { outline: outlineStyle, whole: bottom + reach <= row.bottom, mentions: [...box.querySelectorAll("[data-mention-name]")].map((each) => each.dataset.mentionName), text: box.textContent };
+		})()`)).toEqual({ outline: "solid", whole: true, mentions: ["neuve"], text: "neuve Look here" });
+		// Saved as it was, it stays the message it was.
+		await page.press("button", "Save edit");
+		await page.gone("button", "Save edit");
+		await page.rest();
+		expect(await page.count("edited")).toBe(0);
+		await forget(page);
+	}));
+
+	// Why: what a person wrote while Neuve answers is read back there, and a list that keeps its first height hides all but one.
+	test("the queue grows with its messages until it scrolls", use(async (page) => {
+		await page.press("button", "Channel chosen");
+		await page.find("tab", "chosen");
+		await page.rest();
+		ace().play([]);
+		await send(page, "Look at the worker");
+		await page.find("button", "Stop response");
+		/** Queues one more message, and gives how much of the list shows and how much it holds. */
+		const queue = async (count: number) => {
+			await send(page, `message ${count}`);
+			return page.wait(`${count} queued`, () => page.tab.evaluate<[shown: number, all: number] | false>(`((list) => list?.children.length === ${count} && [list.clientHeight, list.scrollHeight])(document.querySelector("[aria-label='Queued messages'] ol"))`));
+		};
+		const [one] = await queue(1);
+		const [two, all] = await queue(2);
+		expect([two > one, all]).toEqual([true, two]);
+		for (const count of [3, 4, 5]) await queue(count);
+		const [shown, held] = await queue(6);
+		expect([shown > two, held > shown]).toEqual([true, true]);
+		await page.press("button", "Stop response");
+		await page.gone("button", "Stop response");
 		await forget(page);
 	}));
 }, [wrapped, ended, refused, helped, team, ...["blank", "planned", "older", "chosen"].map((name) => ({ ...wrapped, name, chats: [{ ...wrapped.chats[0]!, items: [], captions: undefined }] }))]);

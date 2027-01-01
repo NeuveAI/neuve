@@ -41,7 +41,6 @@ const { visiblePath } = await import("@ace/ui/visible");
 const { toEvents } = await import("../src/timeline");
 const { fixture, KINDS, PROBES } = await import("../src/approval.fixtures");
 const { ApprovalAskedSchema } = await import("@ace/channel/frame");
-const { patchFile } = await import("@ace/ui");
 const { Approval, ApprovalCard } = await import("../src/approval");
 type Item = Parameters<typeof withRequests>[0][number];
 
@@ -268,19 +267,11 @@ function expected(asked: ApprovalAsked): string[] {
 	}
 }
 
-/** The lines the diff view draws for a patch, with + or - for an added or removed line. */
-function drawn(patch: string): string[] {
-	if (!patch) return [];
-	const file = patchFile(patch)!;
-	expect(file).not.toBeNull();
-	return file.hunks.flatMap((hunk) => hunk.hunkContent.flatMap((part) =>
-		part.type === "context"
-			? file.additionLines.slice(part.additionLineIndex, part.additionLineIndex + part.lines).map((line) => ` ${line.replace(/\n$/, "")}`)
-			: [
-				...file.deletionLines.slice(part.deletionLineIndex, part.deletionLineIndex + part.deletions).map((line) => `-${line.replace(/\n$/, "")}`),
-				...file.additionLines.slice(part.additionLineIndex, part.additionLineIndex + part.additions).map((line) => `+${line.replace(/\n$/, "")}`),
-			]
-	));
+/** The changed lines a request's card draws, with + or - for an added or removed line. */
+function drawn(value: ApprovalRequest): string[] {
+	const card = document.createElement("div");
+	card.innerHTML = html(value).replace(/<details[\s\S]*<\/details>/, "");
+	return [...card.querySelectorAll("pre > span")].map((line) => line.textContent!).filter((line) => /^[ +-]/.test(line));
 }
 
 /** The lines a change asks to write: an added or deleted file's every line, or an update's diff lines. */
@@ -347,13 +338,10 @@ test("every field of every kind of request is on the card", () => {
 			expect(forms.some((form) => card.includes(form))).toBe(true);
 			expect(forms.some((form) => step.includes(form))).toBe(true);
 		}
-		// The diff view draws a change in a custom element only after highlighting, which this test
-		// environment cannot run, so what it would draw is read with the view's own parser instead.
 		const changes = view(fixture(value)).changes;
-		for (const [index, change] of (value.asked.kind === "file-change" ? value.asked.changes ?? [] : []).entries()) {
-			expect(drawn(changes[index]!.patch)).toEqual(lines(change));
-			expect(opened).toContain(changes[index]!.patch);
-		}
+		const asked = value.asked.kind === "file-change" ? value.asked.changes ?? [] : [];
+		if (asked.length) expect(drawn(fixture(value))).toEqual(asked.flatMap(lines));
+		for (const index of asked.keys()) expect(opened).toContain(changes[index]!.patch);
 	}
 });
 
@@ -383,12 +371,12 @@ test("a file change shows each change it carries, and says when it carries none"
 });
 
 // Why: Codex sends an added file's whole content where a diff would be. Shown under made-up
-// headers it reads as a broken patch; it must reach the diff view as the hunk that adds each line.
-test("an added file sent as its content shows as added lines in the diff view", () => {
-	const shown = view(probe("Added file sent as its content"));
-	const patch = shown.changes[0]!.patch;
+// headers it reads as a broken patch; it must reach the card as the hunk that adds each line.
+test("an added file sent as its content shows as added lines on the card", () => {
+	const value = probe("Added file sent as its content");
+	const patch = view(value).changes[0]!.patch;
 	expect(patch).toBe("--- /dev/null\n+++ /Volumes/LaCie Blu/code/neuve-lanes/approvals/outside/notes.md\n@@ -0,0 +1,1 @@\n+hello");
-	expect(drawn(patch)).toEqual(["+hello"]);
+	expect(drawn(value)).toEqual(["+hello"]);
 });
 
 // Why: an added or deleted file's content is whole lines, whatever it looks like. A .patch file being
@@ -397,7 +385,7 @@ test("an added file sent as its content shows as added lines in the diff view", 
 test("an added file whose content looks like a diff shows every line as added", () => {
 	const value = probe("Added patch file");
 	const content = (value.asked as Extract<ApprovalAsked, { kind: "file-change" }>).changes![0]!.diff;
-	expect(drawn(view(value).changes[0]!.patch)).toEqual(content.replace(/\n$/, "").split("\n").map((line) => `+${line}`));
+	expect(drawn(value)).toEqual(content.replace(/\n$/, "").split("\n").map((line) => `+${line}`));
 });
 
 // Why: an answer given after midnight sits under the day its step began, so its clock alone would

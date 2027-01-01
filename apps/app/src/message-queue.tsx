@@ -7,21 +7,6 @@ import { commentWords, type Said } from "./plan-comments";
 import { reviewNotice } from "./review-card";
 import { authorName } from "./timeline";
 
-/** The most of the waiting messages that show at once, in px. */
-const SHOWN = 192;
-
-/** Ends the list at a whole message. */
-function whole(list: HTMLOListElement | null) {
-	if (!list) return;
-	let height = 0;
-	for (const row of list.children) {
-		const next = height + (row as HTMLElement).offsetHeight;
-		if (height && next > SHOWN) break;
-		height = next;
-	}
-	list.style.maxBlockSize = `${height}px`;
-}
-
 /** Authors are named as the timeline names them. */
 export function MessageQueue({ messages, said, people, channels, agents, locked }: {
 	messages: QueuedMessage[];
@@ -46,7 +31,7 @@ export function MessageQueue({ messages, said, people, channels, agents, locked 
 				</p>
 				<span>Waiting for the agent</span>
 			</div>
-			<ol ref={whole} className="overflow-y-auto overscroll-contain divide-y divide-border">
+			<ol className="max-h-48 overflow-y-auto overscroll-contain divide-y divide-border">
 				{messages.map((message) => {
 					// The host's review wake waits here too; it is Neuve's note to the agent, not a person's.
 					if (reviewNotice(message)) {

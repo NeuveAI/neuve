@@ -91,7 +91,7 @@ function MentionChip({ node: { name, avatar, person, own } }: { node: Extract<Li
 			{avatar
 				? <span className="mention-avatar" style={avatarStyle(avatar)} />
 				: person && <span className="mention-avatar" style={{ backgroundColor: face(name) }} aria-hidden>{initials(name)}</span>}
-			<span className="chip-name">@{name}</span>
+			<span className="chip-name">{`@${name}`}</span>
 		</span>
 	);
 }

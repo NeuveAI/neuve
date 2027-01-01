@@ -24,7 +24,7 @@ type Attachment = {
 const LEAN = [-2, 1.5, -1, 2, -1.5];
 
 /**
- * The files waiting to be sent, each a tile tucked behind the box that shows its picture, or its kind when there is none to show, its name as a hint, and a button that removes it.
+ * The files waiting to be sent, each a tile tucked behind the box that shows its picture, or its kind when there is none to show, its name as a hint that a press shows too, and a button that removes it.
  * The tiles rise while the pointer or the keyboard is on them, stand risen for a finger, and scroll sideways once they fill the row.
  * Removing one with a key moves focus to the next tile's button, or to the one before when it was the last in the row. `onDone` runs after a press, or when no tile is left, to take the focus back.
  */
@@ -44,7 +44,7 @@ function AttachmentList({ attachments, onRemove, onDone }: {
 				let Icon = iconFor(name);
 				let kind = /\.(\w{1,5})$/.exec(name)?.[1];
 				return (
-					<Tooltip key={id}>
+					<Tooltip key={id} toggleable>
 						<TooltipTrigger
 							render={
 								<li

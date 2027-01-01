@@ -115,11 +115,33 @@ const MODEL_FAULT =
 	/\b(401|403|404)\b|api key|unauthori[sz]ed|authenticat|permission|does not exist|not found|access to/i;
 const RETRY = "Try again.";
 
-type Props = {
-	channel: Listing;
-	chat: number;
+/** Who can be suggested after @. */
+export type Mentionable = {
 	/** Whether the chat is the agent thread, which keeps a draft of its own and asks only the agents a message mentions. */
 	thread?: boolean;
+	/** People to suggest after @, by GitHub login. */
+	members: { name: string; avatar?: string }[];
+	/** The channel's builds, whose agents are suggested after @ wherever @neuve is. */
+	builds: Build[];
+	/** Neuve as one of the agent thread's agents, suggested first there in place of @neuve. */
+	neuve?: Mention;
+};
+
+/** Who the message box and the edit box suggest after @ and mark in their text. `agents` is whether the person may ask agents. */
+export function useMentions({ agents, members, builds, thread, neuve }: Mentionable & { agents: boolean }): Mention[] {
+	const avatar = useAgentAvatar();
+	const working = useMemo(() => agents ? mentionable(builds) : [], [agents, builds]);
+	// A login spelled like an agent's name is left out, so that name always means the agent.
+	return useMemo(() => {
+		const people = members.filter((member) => !working.some((agent) => agent.name === member.name.toLowerCase()));
+		if (!agents) return people;
+		return [...(neuve ? [neuve] : thread ? [] : [{ name: AGENT_ALIAS.name, avatar }]), ...working, ...people];
+	}, [agents, working, members, avatar, thread, neuve]);
+}
+
+type Props = Mentionable & {
+	channel: Listing;
+	chat: number;
 	/** The chat's stored mode, which a chat this browser hasn't remembered opens in; absent while unknown. */
 	chatMode?: ChatMode;
 	user: string;
@@ -147,12 +169,6 @@ type Props = {
 	accessory?: ReactNode;
 	/** Whether the chat has a plan, so `plan.md` refers to it. */
 	plan?: boolean;
-	/** People to suggest after @, by GitHub login. */
-	members: { name: string; avatar?: string }[];
-	/** The channel's builds, whose agents are suggested after @ wherever @neuve is. */
-	builds: Build[];
-	/** Neuve as one of the agent thread's agents, suggested first there in place of @neuve. */
-	neuve?: Mention;
 	/** Whether files can be added. Defaults to `true`. */
 	canAttach?: boolean;
 };
@@ -226,14 +242,7 @@ export function Composer(
 	const agents = channel.owner === user || shared === true;
 	const mode = agents && !thread ? stored : "chat";
 	const agentic = !!agentMode(mode);
-	const avatar = useAgentAvatar();
-	const working = useMemo(() => agents ? mentionable(builds) : [], [agents, builds]);
-	// A login spelled like an agent's name is left out, so that name always means the agent.
-	const mentions = useMemo(() => {
-		const people = members.filter((member) => !working.some((agent) => agent.name === member.name.toLowerCase()));
-		if (!agents) return people;
-		return [...(neuve ? [neuve] : thread ? [] : [{ name: AGENT_ALIAS.name, avatar }]), ...working, ...people];
-	}, [agents, working, members, avatar, thread, neuve]);
+	const mentions = useMentions({ agents, members, builds, thread, neuve });
 	const status = useSyncExternalStore(host.subscribe, () => host.status);
 	// A chat that can't load can't answer either, so its models are asked for once it loads.
 	const { models, error: modelError } = useModels(channel, agentic && ready);

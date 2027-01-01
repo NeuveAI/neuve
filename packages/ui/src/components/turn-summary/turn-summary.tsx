@@ -263,7 +263,7 @@ function EditedFilesCard({
 					<IconFileDiff className="size-4 shrink-0 text-muted-foreground" aria-hidden />
 					<span className="flex min-w-0 flex-1 items-center gap-2 text-sm/5.5">
 						<span className="truncate font-medium">
-							Edited {files.length} {files.length === 1 ? "file" : "files"}
+							{`Edited ${files.length} ${files.length === 1 ? "file" : "files"}`}
 						</span>
 						<Stats adds={adds} dels={dels} className="gap-2" />
 					</span>

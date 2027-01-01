@@ -83,6 +83,16 @@ test("a group is under way only while a step of it runs", () => {
 	expect([running({}, { status: "start", unrun: true }), running({}, { status: "start" }), running({}), running({}, { name: "question", status: "start" })]).toEqual([false, true, false, false]);
 });
 
+// Why: with the step's own words gone from its row, the group's line is all that says a step waits to be let run.
+test("a group says that a step of it waits for a permission, whatever it is named", () => {
+	const head = (waiting: boolean) => {
+		const tools = [tool("s1"), tool("s2", { status: "start", unrun: true, requests: [{ answer: "Waiting for an answer", text: "Command", waiting }] })].map((each) => toToolNode(each as unknown as Tool));
+		const group = { type: "tools", caption: "Publishing the branch", summary: summarizeTools(tools), tools } as Parameters<typeof groupHead>[0];
+		return [isGroup(group), groupHead(group).name];
+	};
+	expect([head(true), head(false)]).toEqual([[true, "Waiting for an answer…"], [true, "Publishing the branch"]]);
+});
+
 // Why: a character that turns the text round makes one file's name read as another's, above the card that asks about it.
 test("a step's name and its group's spell a hidden character", () => {
 	const path = "src/permissions\u202E.ts";

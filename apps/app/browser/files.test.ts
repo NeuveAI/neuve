@@ -94,9 +94,15 @@ describeAce("Files in the message box", (use, ace) => {
 		await page.key("Space");
 		await page.focuses("textbox", "Message");
 		expect(await held(page, "body")).toEqual([0]);
-		// A phone's keyboard leaves about this much of the window.
-		await drop(page, x, y, Array.from({ length: 5 }, () => "note.txt"));
 		await page.touch();
+		await drop(page, x, y, [LONG, ...Array.from({ length: 5 }, () => "note.txt")]);
+		await page.rest();
+		const remove = await page.find("button", `Remove ${LONG}`);
+		await page.tap({ x: remove.x - 24, y: remove.y + 24 });
+		await page.wait("the whole name under a finger", () => page.tab.evaluate<boolean>(`[...document.querySelectorAll("[role=tooltip]")].some((hint) => hint.textContent === ${JSON.stringify(LONG)})`));
+		await page.tap(remove);
+		await page.gone("button", `Remove ${LONG}`);
+		// A phone's keyboard leaves about this much of the window.
 		await page.size(360, 320);
 		await page.type("some words that wrap ".repeat(24));
 		await page.rest();
