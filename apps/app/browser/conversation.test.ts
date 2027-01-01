@@ -1006,8 +1006,14 @@ describeAce("Ace's chat", (use, ace) => {
 		await page.tab.evaluate("window.__held = false");
 		expect(await painted("export", "the work above", async () => (await tall("timer")) !== empty)).toEqual([low]);
 
-		await bring("timer", high);
-		await page.wait("the work above that", async () => (await tall("worker")) !== empty);
+		// Scrolled on until an agent's empty place is all there is in view, what was read is right below it and stays there.
+		await page.tab.evaluate("window.__held = true");
+		const below = Math.round(height) + 20;
+		await bring("timer", below);
+		expect(await tall("worker")).toBe(empty);
+		await page.tab.evaluate("window.__held = false");
+		expect(await painted("timer", "the work above that", async () => (await tall("worker")) !== empty)).toEqual([below]);
+
 		await bring("timer", high);
 		// An agent that starts has a place as tall as the log until its chat has come, and then a line alone.
 		await page.tab.evaluate("__start()");
@@ -1503,6 +1509,9 @@ describeAce("Ace's chat", (use, ace) => {
 
 	test("everything to press in the chat is large enough for a finger and covers nothing else", use(async (page) => {
 		await page.touch();
+		// Tall enough for every channel's row, in whatever order the list has them.
+		await page.size(4000);
+		await page.rest();
 		await open(page, "wrapped", "quoted");
 		// A pointer left over a reaction would open what it says.
 		await page.moveTo(0, 0);

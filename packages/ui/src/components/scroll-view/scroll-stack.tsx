@@ -91,12 +91,13 @@ function keeper(area: () => HTMLElement | null) {
 	};
 }
 
-/** The block being read: the one that takes up most of the area, which `before` still is while it has over half of it. */
+/** The block being read: the one that takes up most of the area, or `before` while none has anything in it. */
 function reading(content: Element, top: number, bottom: number, before?: Element): Element | undefined {
 	let seen = (block: Element) => {
 		let box = block.getBoundingClientRect();
 		return Math.min(box.bottom, bottom) - Math.max(box.top, top);
 	};
+	// None can have more than one with over half. It spares the rest from being measured, which halves the boxes read in a scroll.
 	if (before && seen(before) > (bottom - top) / 2) return before;
 	let read = before;
 	let most = 0;
