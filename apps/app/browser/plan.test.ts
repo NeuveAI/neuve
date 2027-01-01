@@ -78,6 +78,12 @@ describeAce("The Plan tab", (ace) => {
 		}
 	}));
 
+	test("the channel's details say which plan nobody has approved yet", use(async (page) => {
+		await open(page);
+		await page.press("button", "Toggle details sidebar");
+		await page.text("Not approved yet");
+	}));
+
 	test("what the plan's comments close or remove leaves the keyboard with the plan or the comment", use(async (page) => {
 		await open(page);
 		const write = (text: string) => page.tab.send("Input.insertText", { text });

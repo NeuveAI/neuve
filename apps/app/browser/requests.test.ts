@@ -104,6 +104,13 @@ describeAce("Permission requests", (use, ace) => {
 		expect(await focused(page)).toBe("Details");
 		await page.key("ArrowDown");
 		expect([await on(page, "[data-row]"), await focused(page)]).toEqual([true, expect.stringContaining("Done")]);
+
+		await page.press("tab", "Permission requests");
+		await listed(page);
+		await page.tab.evaluate(`document.querySelector("${LIST} button[title='Show in chat']").focus()`);
+		await page.hold("Enter");
+		await page.wait("the keyboard on the message", () => on(page, "[data-message-id]"));
+		expect(await focused(page)).toContain("push");
 	}));
 
 	// This window hears of such a chat, as of a subagent's, only from the request it makes.

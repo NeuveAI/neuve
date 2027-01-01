@@ -97,7 +97,7 @@ function List(listing: Partial<Listing>) {
 	const value = { ...channel, ...listing };
 	useChannelRequests(value);
 	view.offered = useRequestsOffered("c");
-	return <Requests channel={value} channels={[]} user="me" />;
+	return <div role="tabpanel" tabIndex={0}><Requests channel={value} channels={[]} user="me" /></div>;
 }
 
 const sent = (op: string) => asked.filter((each) => each.op === op);
@@ -218,8 +218,8 @@ test("a list that comes back by itself takes the keyboard Try again had", async 
 	await act(async () => reconnect.forEach((listener) => listener()));
 	await says(live);
 	expect(document.querySelector("[role=alert]")).toBeNull();
-	// With nothing to filter there are no filters, and the tab itself takes it.
-	expect(document.activeElement!.getAttribute("aria-label")).toBe("Permission requests");
+	// With nothing to filter there are no filters, and the tab's panel takes it.
+	expect(document.activeElement!.role).toBe("tabpanel");
 });
 
 // Why: a channel's watch ends before its listing says the host is gone or the channel is moving. Dropping the list at

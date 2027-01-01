@@ -1,14 +1,14 @@
 import type { ComponentType } from "react";
 
-import { IconMerge, IconPullRequest, IconPullRequestClosed } from "../icons";
+import { IconMerge, IconPullRequest, IconPullRequestClosed, IconPullRequestDraft } from "../icons";
 import { cn } from "../lib/utils";
 
 export type PullState = "open" | "draft" | "closed" | "merged";
 
-/** How a pull request's state looks wherever one shows. A draft has the shape of an open one, in a quiet color. */
+/** How a pull request's state looks wherever one shows: a shape of its own, and its color. */
 export const PULL_ICONS: Record<PullState, [ComponentType<{ className?: string }>, string]> = {
 	open: [IconPullRequest, "text-success"],
-	draft: [IconPullRequest, "text-muted-foreground"],
+	draft: [IconPullRequestDraft, "text-muted-foreground"],
 	closed: [IconPullRequestClosed, "text-destructive"],
 	merged: [IconMerge, "text-merged"],
 };

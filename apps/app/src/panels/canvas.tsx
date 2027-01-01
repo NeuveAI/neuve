@@ -48,7 +48,8 @@ const RequestedOpsSchema = requestedOpsSchema();
  * hang it.
  */
 const FRAME_STYLES = `
-:root { --font-sans: system-ui, sans-serif; --font-mono: ui-monospace, monospace; accent-color: var(--foreground); }
+:root { --font-sans: system-ui, sans-serif; --font-mono: ui-monospace, monospace; }
+body { accent-color: var(--foreground); }
 [data-pointing] * { cursor: crosshair !important; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 [data-pointing] :disabled { pointer-events: auto !important; }
 :where([data-pointed]) { border-radius: 8px; }

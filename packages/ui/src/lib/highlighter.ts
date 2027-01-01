@@ -18,10 +18,10 @@ const theme = createCSSVariablesTheme({
 	fontStyle: false,
 });
 
-// Shiki's rules give these the keyword, constant and function colors.
+// Shiki's rules give these the keyword, constant, function and string colors.
 theme.tokenColors!.push(
 	{
-		scope: ["keyword.operator", "storage.type.function.arrow", "punctuation", "meta.brace", "punctuation.separator.key-value"],
+		scope: ["keyword.operator", "storage.type.function.arrow", "punctuation", "meta.brace", "punctuation.separator.key-value", "support.variable", "variable.other", "variable.other.object", "variable.object.property", "variable.parameter", "entity.other.attribute-name", "entity.name.tag"],
 		settings: { foreground: "var(--syntax-token-punctuation)" },
 	},
 	{
@@ -29,7 +29,7 @@ theme.tokenColors!.push(
 		settings: { foreground: "var(--syntax-token-keyword)" },
 	},
 	{
-		scope: ["entity.name.type", "entity.other.inherited-class", "support.type", "support.class", "support.variable", "variable.other", "variable.other.object", "variable.parameter"],
+		scope: ["entity.name.type", "entity.other.inherited-class", "support.type", "support.class", "variable.other.readwrite.alias"],
 		settings: { foreground: "var(--syntax-foreground)" },
 	},
 	// A name given by `const` is a name like any other. Written in capitals, it is a constant where it is used.
@@ -39,7 +39,7 @@ theme.tokenColors!.push(
 	},
 	{
 		scope: ["meta.definition.variable variable.other.constant", "meta.object-binding-pattern-variable variable.other.constant", "meta.array-binding-pattern-variable variable.other.constant"],
-		settings: { foreground: "var(--syntax-foreground)" },
+		settings: { foreground: "var(--syntax-token-punctuation)" },
 	},
 	{
 		scope: "punctuation.definition.string",

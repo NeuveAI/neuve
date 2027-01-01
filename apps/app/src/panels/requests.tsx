@@ -276,14 +276,14 @@ export function Requests({ channel, channels, user }: { channel: Listing; channe
 		const read = [...list.querySelectorAll("[aria-expanded=true]:not([data-default-open]), details[open]:not([data-default-open])")].some((each) => each.closest("li")!.getBoundingClientRect().bottom > top);
 		if (!read) list.scrollTop = list.scrollHeight;
 	}, [groups, listed]);
-	// Try again goes once the list is back, and the filters, or the tab where there are none, take the keyboard it had.
+	// Try again goes once the list is back, and the filters, or the tab's panel where there are none, take the keyboard it had.
 	const tab = useRef<HTMLElement>(null);
 	// Whether Try again has the keyboard, or had it when it went.
 	const held = useRef(false);
 	useLayoutEffect(() => {
 		if (lost !== undefined) return;
 		if (held.current && document.activeElement === document.body) {
-			(tab.current?.querySelector<HTMLElement>("[role=radio][aria-checked=true]") ?? tab.current)?.focus();
+			(tab.current?.querySelector<HTMLElement>("[role=radio][aria-checked=true]") ?? tab.current?.closest<HTMLElement>("[role=tabpanel]"))?.focus();
 		}
 		held.current = false;
 	}, [lost]);
@@ -308,7 +308,7 @@ export function Requests({ channel, channels, user }: { channel: Listing; channe
 		);
 	}
 	return (
-		<section ref={tab} aria-label="Permission requests" tabIndex={-1} className="@container/requests flex h-full min-h-0 flex-col bg-background outline-none">
+		<section ref={tab} aria-label="Permission requests" className="@container/requests flex h-full min-h-0 flex-col bg-background">
 			{options.length > 2 && <div
 				className="shrink-0 overflow-x-auto scroll-px-4 px-4 pt-3 pb-2 whitespace-nowrap [scrollbar-width:none]"
 				// WebKit leaves a filter that takes the keyboard where it is when only part of it is out of view.

@@ -5,6 +5,7 @@ import { toast } from "@ui-sdk/react/toast";
 
 import { cn } from "../../lib/utils";
 import { diffOptions, parseDiff } from "../../lib/highlighter";
+import { pressOnce } from "../../lib/press-once";
 import { Button } from "../../ui/button";
 import { Checkbox } from "../../ui/checkbox";
 import { CopyButton } from "../../ui/copy-field";
@@ -354,7 +355,7 @@ function Header({
 	let before = file.from ? `${basename(file.from)} → ` : file.file.slice(0, -basename(file.file).length);
 	return (
 		// Its buttons are a finger wide whatever the size of the text, which leaves larger names their room.
-		<div className="group/file flex h-full items-center gap-2 pr-2 pl-1.5 [--spacing-touch:44px] touch:gap-0 touch:pl-0">
+		<div className="group/file flex h-full items-center gap-2 pr-2 pl-1.5 [--spacing-touch:44px] touch:gap-0 touch:pl-0" onKeyDown={pressOnce}>
 			{kind
 				? (
 					<span className="grid size-7 shrink-0 place-items-center text-muted-foreground touch:w-touch">
@@ -588,8 +589,10 @@ function useDiffView({
 		onSelectedChange?.(file);
 	}
 
+	/** Goes to a file from the list, and takes the keyboard there with it. */
 	function choose(file: string) {
 		select(file);
+		sectionOf(file)?.querySelector("button")?.focus({ preventScroll: true });
 		scrollTo(file);
 	}
 
@@ -738,14 +741,15 @@ function DiffViewContent(props: DiffViewProps & { kept: Kept; keyboard: ReturnTy
 			)}
 		>
 			<header {...keyboard} tabIndex={files.length ? undefined : -1} className="touch:[--focus-offset:-2px] shrink-0 outline-none">
-				<div className="flex min-h-10 gap-x-3 border-b border-border pr-3 pl-4 @max-[400px]/diff:gap-x-1.5">
+				{/* Text so large that the buttons would cover the totals leaves each a row of its own. */}
+				<div className="flex min-h-10 gap-x-3 border-b border-border pr-3 pl-4 @max-[400px]/diff:gap-x-1.5 @max-[17rem]/diff:flex-wrap">
 					{/* The totals join the name on its line only where all of them fit. */}
-					<div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-1 py-2.5">
-						<span className="min-w-0 truncate font-mono text-diff/[22px] font-medium" title={title}>{title}</span>
+					<div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-1 py-2.5 touch:py-1 @max-[17rem]/diff:basis-full">
+						<span className="min-w-0 truncate font-mono text-diff/[22px] font-medium touch:leading-(--spacing-touch)" title={title}>{title}</span>
 						{files.length > 0 && (
 							<div className="flex flex-wrap items-center gap-x-4 gap-y-1">
 								{summary.map(sum => (
-									<div key={sum.group || ""} className="flex max-w-full flex-wrap gap-x-2 text-xs/4 font-medium whitespace-nowrap text-(--nv-ink-2) tabular-nums">
+									<div key={sum.group || ""} className="flex gap-x-2 text-xs/4 font-medium whitespace-nowrap text-(--nv-ink-2) tabular-nums">
 										{sum.group}
 										{sum.fixed && <span>{plural(sum.files, "file", "files")}</span>}
 										{(!sum.fixed || sum.adds > 0 || sum.dels > 0) && <span className="flex gap-2"><Counts adds={sum.adds} dels={sum.dels} all /></span>}
@@ -755,7 +759,7 @@ function DiffViewContent(props: DiffViewProps & { kept: Kept; keyboard: ReturnTy
 						)}
 					</div>
 					{(actions.length > 0 || pr) && (
-						<div className="flex max-w-[70%] shrink-0 flex-wrap justify-end gap-1.5 self-start py-1.5 touch:py-1">
+						<div className="ml-auto flex max-w-[70%] shrink-0 flex-wrap justify-end gap-1.5 self-start py-1.5 touch:py-1 @max-[17rem]/diff:max-w-full">
 							{pr && <PullChip pull={pr} />}
 							<DiffActions actions={actions} crowded={width < 640 || (width < 980 && actions.length > 2)} />
 						</div>

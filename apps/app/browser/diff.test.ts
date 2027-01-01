@@ -139,6 +139,46 @@ describeAce("Ace's Diff tab", (use, ace) => {
 		expect(below, "The focused code isn't below the pane").toBeGreaterThan(0);
 	})());
 
+	test("the list of files is one Tab stop, where the arrows, Home and End move from file to file", use(async (page) => {
+		await openDiff(page);
+		const at = () => page.tab.evaluate<string>("document.activeElement.ariaLabel");
+		const down = () => page.tab.evaluate<number>(inDiff("scroller.scrollTop"));
+		await page.focus("searchbox", "Search files");
+		await page.key("Tab");
+		const first = await at();
+		await page.key("Tab");
+		expect(await page.tab.evaluate<boolean>("!document.activeElement.closest('nav')")).toBe(true);
+		await page.key("Tab", 8);
+		expect(await at()).toBe(first);
+		await page.key("ArrowDown");
+		const second = await at();
+		await page.key("End");
+		const last = await at();
+		expect(new Set([first, second, last]).size).toBe(3);
+		await page.key("Home");
+		await page.rest();
+		expect([await at(), await down()]).toEqual([first, 0]);
+	}));
+
+	// Where there is less room the list is in a popover, which would give the keyboard back to its button.
+	test.each([1280, 800])("at %ipx, a file chosen with the keyboard has it on its header, and Tab goes on from there", (width) => use(async (page) => {
+		await page.size(800, width);
+		await openDiff(page);
+		const down = () => page.tab.evaluate<number>(inDiff("scroller.scrollTop"));
+		if (width === 800) await page.press("button", "Files");
+		await page.focus("button", `Uncommitted/${EDITED[19]}`);
+		// Held, as a slow press is: the header it goes to must not take the repeats for a press of its own.
+		await page.hold("Enter");
+		await page.focuses("button", `Collapse ${EDITED[19]}`);
+		await page.rest();
+		const there = await down();
+		expect(there).toBeGreaterThan(0);
+		await page.key("Tab");
+		await page.rest();
+		const beside = `!!document.activeElement.parentElement.querySelector("button[aria-label='Collapse ${EDITED[19]}']")`;
+		expect([await page.tab.evaluate<boolean>(beside), await down()]).toEqual([true, there]);
+	})());
+
 	test("drawing every file again lays the page out fewer times than there are files", use(async (page) => {
 		await openDiff(page);
 		const { layouts } = await page.cost(() => page.press("radio", "Split"));
