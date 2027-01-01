@@ -1304,7 +1304,7 @@ export class Channel {
 	/** Durably abort every chat's work, including background subagents, so reopening resumes none of it. */
 	/** The channel's chats as a seed another channel can import. */
 	export(): Promise<Seed> {
-		return exportSeed(this.#harness, this.#builds.agentThread);
+		return exportSeed(this.#harness);
 	}
 
 	/** Fills a new channel from a seed, `shift` milliseconds later than its own times. */

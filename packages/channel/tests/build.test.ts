@@ -3898,6 +3898,35 @@ test("a planner mentioned in the agent thread reports the run to its author", as
 	}
 });
 
+test("an export excludes the agent thread created while it is starting", async () => {
+	const worktree = Promise.withResolvers<void>();
+	const run = await setup({ beforeWorktree: () => worktree.promise });
+	const { fixture, watch, draft, approve, harness } = run;
+	const plan = await draft(planText);
+	const listing = Promise.withResolvers<void>();
+	const release = Promise.withResolvers<void>();
+	const commit = harness.commit.bind(harness);
+	const pause = spyOn(harness, "commit").mockImplementationOnce(async (read, scope) => {
+		pause.mockRestore();
+		listing.resolve();
+		await release.promise;
+		return commit(read, scope);
+	});
+
+	const exported = fixture.channel.export();
+	try {
+		await listing.promise;
+		fixture.script(fauxAssistantMessage("Ready."));
+		await approve(plan);
+		await watch.until("builds", event => event.agentThread !== undefined);
+		release.resolve();
+		expect((await exported).chats).toHaveLength(1);
+	} finally {
+		release.resolve();
+		worktree.resolve();
+	}
+});
+
 test("opening older builds imports their delivered messages once without replaying delivery", async () => {
 	const run = await setup({ hosted: true });
 	const { fixture } = run;
