@@ -44,7 +44,18 @@ function ScrollStack({ children, ...props }: Omit<ComponentPropsWithoutRef<"div"
 	return (
 		<StackContext value={place}>
 			{/* The browser keeps no place when a style of what it holds changes, as a view's rows do. */}
-			<div ref={area} data-scroll-stack style={{ overflowAnchor: "none" }} {...props}>{children}</div>
+			<div
+				ref={area}
+				data-scroll-stack
+				style={{ overflowAnchor: "none" }}
+				onClickCapture={event => place.press(event.target as Element)}
+				onKeyDown={event => {
+					if (event.key === "Tab" && event.target === area.current) place.enter();
+				}}
+				{...props}
+			>
+				{children}
+			</div>
 		</StackContext>
 	);
 }
@@ -98,6 +109,15 @@ function keeper(area: () => HTMLElement | null) {
 			if (!section) return;
 			opened = false;
 			settle();
+		},
+		/** Keeps what is pressed where it is as it opens, also in a block that takes up less of the area than another. */
+		press(target: Element) {
+			let block = target.closest("[data-scroll-stack] > * > * > :not(header)");
+			if (block) read = { block, top: block.getBoundingClientRect().top - area()!.getBoundingClientRect().top };
+		},
+		/** Puts the keyboard, while it is on the area itself, on the header over what is read, for Tab to go on from there. */
+		enter() {
+			read?.block.parentElement!.querySelector("header")?.focus({ preventScroll: true });
 		},
 		reads(view: Element) {
 			let at = followed ?? read?.block;

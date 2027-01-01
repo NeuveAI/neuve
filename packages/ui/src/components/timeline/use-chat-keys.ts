@@ -130,11 +130,14 @@ export function useChatKeys({ view, keep, onMove }: Options) {
 		/** Whether the person last used the keyboard here, and not the pointer. */
 		active,
 		go,
-		/** Puts the keyboard back on a row in view when what it was on has gone, scrolled away or folded. */
+		/** Puts the keyboard back on a row in view, or on what scrolls if there is none, when what it was on has gone, scrolled away or folded. */
 		recover() {
 			if (!active.current || !place.current || place.current.isConnected) return;
 			if (document.activeElement !== document.body) return;
-			let element = nearest();
+			let root = view();
+			let element = nearest() ?? (root && scroller(root));
+			// Handed on once: a row takes its place again, and what scrolls leaves Tab free to go out.
+			place.current = null;
 			if (element) focus(element);
 		},
 		view: { onKeyDown, onFocus },

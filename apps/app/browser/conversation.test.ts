@@ -1161,6 +1161,95 @@ describeAce("Ace's chat", (use, ace) => {
 		await forget(page);
 	}));
 
+	// Why: each section knows only its own rows. Where one ends the keyboard would fall to the page, and the next Tab would throw the log to its top.
+	test("the keyboard reads on from one section of the Work log into the next, and Tab goes on from there", use(async (page) => {
+		await openTeam(page, ace().url);
+		await page.press("tab", "Work log New");
+		await page.rest();
+		const log = `document.querySelector("[data-scroll-stack]")`;
+		const scrolled = () => page.tab.evaluate<number>(`${log}.scrollTop`);
+		await tabTo(page, `section[aria-label=Neuve] ${CHAT}`);
+		await page.key("PageDown");
+		await page.rest();
+		expect(await page.tab.evaluate<boolean>(`document.activeElement === ${log}`)).toBe(true);
+		let top = await scrolled();
+		await page.key("PageDown");
+		await page.rest();
+		expect(await scrolled()).toBeGreaterThan(top + 300);
+
+		top = await scrolled();
+		await tabTo(page, `${CHAT} [data-row]`);
+		await page.rest();
+		const row = await page.tab.evaluate<{ x: number; y: number; height: number }>(`(window.__row = document.activeElement, (({ x, y, height }) => ({ x: x + 40, y, height }))(__row.getBoundingClientRect()))`);
+		// Already in view, it was brought up by no more than what was cut off.
+		expect(Math.abs((await scrolled()) - top)).toBeLessThan(row.height);
+
+		const onRow = () => page.tab.evaluate<boolean>("document.activeElement === __row");
+		await page.tab.evaluate(`${log}.scrollBy(0, __row.getBoundingClientRect().bottom - ${log}.getBoundingClientRect().bottom - 30)`);
+		await page.rest();
+		await page.key("ArrowDown");
+		await page.rest();
+		expect(await onRow()).toBe(true);
+		await page.key("ArrowDown");
+		await page.rest();
+		expect(await onRow()).toBe(false);
+
+		// Once it is out of the log, no section takes it back.
+		await page.tab.evaluate(`(document.activeElement.blur(), ${log}.scrollBy(0, 30))`);
+		await page.rest();
+		expect(await page.tab.evaluate<boolean>(`document.activeElement === ${log}`)).toBe(false);
+		await forget(page);
+	}));
+
+	// Why: the log keeps what fills most of the view in place, and what a person opens in a shorter section went out from under the pointer.
+	test("what a person opens in the Work log stays where they pressed it, also in a section that fills less of the view than another", use(async (page) => {
+		await openTeam(page, ace().url, undefined, "short-plan");
+		await page.press("tab", "Work log New");
+		await page.rest();
+		const { x, y } = await page.tab.evaluate<{ x: number; y: number }>(`(({ left, top, width, height }) => ({ x: left + width / 2, y: top + height / 2 }))(document.querySelector("[data-scroll-stack]").getBoundingClientRect())`);
+		await page.wheel(x, y, 600);
+		await page.rest();
+		const group = () =>
+			page.tab.evaluate<[open: string, top: number, left: number]>(`((group) => [group.ariaExpanded, group.getBoundingClientRect().top, group.getBoundingClientRect().left])(document.querySelector("section[aria-label=Neuve] ${CHAT} button[aria-expanded]"))`);
+		await page.wait("the top of the log", async () => {
+			await page.wheel(x, y, -3000);
+			await page.rest();
+			return page.tab.evaluate<boolean>(`document.querySelector("[data-scroll-stack]").scrollTop === 0 && document.querySelector("section[aria-label=Neuve]").textContent.includes("part 0")`);
+		});
+		const [, top, left] = await group();
+		await page.pressAt(left + 40, top + 10);
+		await page.rest();
+		expect(await group()).toEqual(["true", top, left]);
+		for (const open of ["false", "true"]) {
+			await page.key("Space");
+			await page.rest();
+			expect(await group()).toEqual([open, top, left]);
+		}
+		await forget(page);
+	}));
+
+	// Why: a provider's error is often tried again, and an agent that only waits would read as one whose run failed.
+	test("an agent that waits to try again after its provider's error shows no failed run", use(async (page) => {
+		const of = await openTeam(page, ace().url);
+		await page.press("tab", "Work log New");
+		const section = `document.querySelector('section[aria-label="Implementer · worker"]')`;
+		await page.tab.evaluate(`${section}.scrollIntoView({ block: "end" })`);
+		await page.rest();
+		await page.tab.evaluate(`(() => {
+			window.__failed = 0;
+			new MutationObserver(() => { if (${section}.textContent.includes("Run failed")) __failed++; }).observe(${section}, { subtree: true, childList: true, characterData: true });
+		})()`);
+		const outside = await connect(ace().url);
+		const id = await page.wait("the channel", async () => outside.channels.find((each) => each.name === "team")?.id);
+		ace().play([{ error: "Overloaded." }, { text: "It went well." }]);
+		await outside.channel(id, { op: "ask", chat: of.worker!, author: "owner", text: "Go on", attended: true });
+		outside.close();
+		await page.wait("the answer", () => page.tab.evaluate<boolean>(`(${section}.scrollIntoView({ block: "end" }), ${section}.textContent.includes("It went well."))`));
+		await page.rest();
+		expect(await page.tab.evaluate<number>("__failed")).toBe(0);
+		await forget(page);
+	}));
+
 	// Why: a person watches agents work at the end of the log, and reads up it while they go on.
 	test("the Work log follows its end while an agent writes, until the person scrolls up and again once they are back", use(async (page) => {
 		const of = await openTeam(page, ace().url);
