@@ -1489,25 +1489,43 @@ describeAce("Ace's chat", (use, ace) => {
 		await forget(page);
 	}));
 
-	// Why: what a person wrote while Neuve answers is read back there, and a list that keeps its first height hides all but one.
-	test("the queue grows with its messages until it scrolls", use(async (page) => {
+	// Why: what a person wrote while Neuve answers is read back there. A list that keeps a height it once had hides messages or cuts one through its words.
+	test("the queue grows with its messages and ends on a whole one, as they come, go and wrap", use(async (page) => {
 		await page.press("button", "Channel chosen");
 		await page.find("tab", "chosen");
 		await page.rest();
 		ace().play([]);
 		await send(page, "Look at the worker");
 		await page.find("button", "Stop response");
-		/** Queues one more message, and gives how much of the list shows and how much it holds. */
+		/** How much of the list shows and how much it holds, once it has `count` messages, and whether it ends inside one. */
 		const queue = async (count: number) => {
-			await send(page, `message ${count}`);
-			return page.wait(`${count} queued`, () => page.tab.evaluate<[shown: number, all: number] | false>(`((list) => list?.children.length === ${count} && [list.clientHeight, list.scrollHeight])(document.querySelector("[aria-label='Queued messages'] ol"))`));
+			await page.wait(`${count} queued`, () => page.tab.evaluate<boolean>(`document.querySelector("[aria-label='Queued messages'] ol")?.children.length === ${count}`));
+			await page.rest();
+			return page.tab.evaluate<{ shown: number; held: number; cut: boolean }>(`((list) => {
+				const { top } = list.getBoundingClientRect(), end = top + list.clientHeight;
+				return { shown: list.clientHeight, held: list.scrollHeight, cut: [...list.children].some((row) => row.getBoundingClientRect().top < end - 1 && row.getBoundingClientRect().bottom > end + 1) };
+			})(document.querySelector("[aria-label='Queued messages'] ol"))`);
 		};
-		const [one] = await queue(1);
-		const [two, all] = await queue(2);
-		expect([two > one, all]).toEqual([true, two]);
-		for (const count of [3, 4, 5]) await queue(count);
-		const [shown, held] = await queue(6);
-		expect([shown > two, held > shown]).toEqual([true, true]);
+		const add = async (count: number) => {
+			await send(page, `message ${count}, in words enough for two lines of a narrow window`);
+			return queue(count);
+		};
+		// One message too tall for the list scrolls in it, until the agent takes it.
+		await send(page, "tall ".repeat(700));
+		const tall = await queue(1);
+		expect([tall.held > tall.shown, (await add(2)).shown]).toEqual([true, tall.shown]);
+		ace().play([{ tool: "bash", args: { command: "sleep 60" }, id: "held" }]);
+		ace().reply(null);
+		const one = await queue(1), two = await add(2);
+		expect([one.held, two.shown > one.shown, two.held]).toEqual([one.shown, true, two.shown]);
+		for (const count of [3, 4, 5]) await add(count);
+		const wide = await add(6);
+		expect([wide.shown > two.shown, wide.held > wide.shown, wide.cut]).toEqual([true, true, false]);
+		await page.size(800, 320);
+		const narrow = await queue(6);
+		expect([narrow.held > wide.held, narrow.shown === wide.shown, narrow.cut]).toEqual([true, false, false]);
+		await page.size(800);
+		expect(await queue(6)).toEqual(wide);
 		await page.press("button", "Stop response");
 		await page.gone("button", "Stop response");
 		await forget(page);

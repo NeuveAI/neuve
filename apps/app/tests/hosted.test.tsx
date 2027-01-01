@@ -1120,6 +1120,27 @@ test("an edit accepted after it was cancelled leaves the next edit open with its
 	expect(kept(`/channels/${LINKED}/1/edit`)).toBe(next);
 });
 
+// Why: the box turns names into mentions, which it writes apart from what is before them. Saving a message nobody changed must not rewrite it, and a real edit keeps a name's formatting.
+test.each([
+	["alpha (@ines) knows", "alpha ( @ines) knows now"],
+	["**@neuve beta @ines knows it**", "**@neuve beta @ines knows it now**"],
+])("an edit of %p is sent only once the person changes it, with its names as they were", async (text, kept) => {
+	await until(() => host.status === "open");
+	const element = document.createElement("div");
+	document.body.append(element);
+	root = createRoot(element);
+	const done = mock(() => {});
+	await act(async () => root!.render(<EditMessage channel={LINKED} chat={1} user={ana.user} entry={1} text={text} agents members={[{ name: "ines" }]} builds={[]} onDone={done} />));
+	expect(document.querySelector("[data-mention-name=ines]")).not.toBeNull();
+	await act(async () => button("Save edit")!.click());
+	expect(done).toHaveBeenCalledTimes(1);
+	expect(sent("edit")).toBeUndefined();
+	await paste(" now");
+	await act(async () => button("Save edit")!.click());
+	await until(() => sent("edit"));
+	expect(sent("edit")!.request.text).toBe(kept);
+});
+
 test("words that don't say whose they are, from any earlier version, are never taken up", async () => {
 	for (const scope of [`/channels/${LINKED}`, ...[shop().id, ...shop().checkouts].map((id) => `/projects/${id}/dashboard`)]) {
 		window.localStorage.setItem(`ace:draft:${scope}`, doc("someone's words"));

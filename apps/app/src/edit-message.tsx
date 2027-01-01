@@ -31,14 +31,20 @@ type Props = Mentionable & {
 export function EditMessage({ channel, chat, user, entry, text, chatMode, accessory, agents, members, builds, thread, neuve, onDone }: Props) {
 	const composer = useRef<ChatComposerHandle>(null);
 	const [pending, setPending] = useLocalAtom(() => false);
-	useEffect(() => composer.current?.set(text), [text]);
+	// What the box writes for the stored text, which can differ from it in form alone.
+	const given = useRef("");
+	useEffect(() => {
+		composer.current?.set(text);
+		const doc = composer.current?.get();
+		given.current = doc ? serialize(doc).trim() : text.trim();
+	}, [text]);
 	const [mode] = useChatMode(channel, chat, chatMode);
 	const modes = useMemo(() => MODES.filter((value) => value.id === mode), [mode]);
 	const mentions = useMentions({ agents, members, builds, thread, neuve });
 	const phone = useMedia("(width < 40rem)");
 	const save = (doc: SendPayload["doc"]) => {
 		const body = serialize(doc).trim();
-		if (body === text.trim()) return onDone();
+		if (body === given.current) return onDone();
 		const input = composer.current;
 		setPending(true);
 		host.channel(channel, { op: "edit", chat, author: user, entry, text: body }).then(

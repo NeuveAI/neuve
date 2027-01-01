@@ -7,6 +7,21 @@ import { commentWords, type Said } from "./plan-comments";
 import { reviewNotice } from "./review-card";
 import { authorName } from "./timeline";
 
+/** Ends the list at the last message that fits whole in its 192px, and again when a message changes height. A first message too tall for them scrolls. */
+function whole(list: HTMLOListElement | null) {
+	if (!list) return;
+	const rows = [...list.children];
+	const fit = () => {
+		const top = list.getBoundingClientRect().top - list.scrollTop;
+		const end = rows.map((row) => row.getBoundingClientRect().bottom - top).findLast((bottom) => bottom <= 192);
+		list.style.maxBlockSize = end ? `${end}px` : "";
+	};
+	fit();
+	const heights = new ResizeObserver(fit);
+	for (const row of rows) heights.observe(row);
+	return () => heights.disconnect();
+}
+
 /** Authors are named as the timeline names them. */
 export function MessageQueue({ messages, said, people, channels, agents, locked }: {
 	messages: QueuedMessage[];
@@ -31,7 +46,7 @@ export function MessageQueue({ messages, said, people, channels, agents, locked 
 				</p>
 				<span>Waiting for the agent</span>
 			</div>
-			<ol className="max-h-48 overflow-y-auto overscroll-contain divide-y divide-border">
+			<ol ref={(list) => whole(list)} className="max-h-48 overflow-y-auto overscroll-contain divide-y divide-border">
 				{messages.map((message) => {
 					// The host's review wake waits here too; it is Neuve's note to the agent, not a person's.
 					if (reviewNotice(message)) {

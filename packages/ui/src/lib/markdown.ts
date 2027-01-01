@@ -229,7 +229,7 @@ function inline(
 				id: entry.id ?? null,
 				name: entry.name,
 				avatar: entry.avatar ?? null,
-			}));
+			}, undefined, marks));
 			last = end;
 			continue;
 		}
