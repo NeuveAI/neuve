@@ -712,7 +712,7 @@ export const Conversation = memo(function Conversation(
 												: { name: channel.name, createdAt: Math.floor(channel.created / 1000) }}
 											onRangeChange={(range) => {
 												setPlaced(true);
-												// Older rows of a chat above or below the one read would change what is in view, and go on loading while its first is.
+												// Older rows of a chat below the one read would push what is in view away, and go on loading while its first row is there.
 												if (range.read && range.start === 0 && range.end > 0) transcript.more();
 											}}
 											// The Diff tab shows the channel's own chat, not an agent's beside it.

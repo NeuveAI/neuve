@@ -166,6 +166,22 @@ const planned = (name: string, main: number): Seed => ({
 const team = planned("team", 1);
 /** One whose planning chat has three pages before the turns it opens with. */
 const longPlan = planned("long-plan", 65);
+/** One whose planning chat took a step only in every fifth of its turns, the last of which wrote the plan, so that its section is short beside its agents'. */
+const shortPlan: Seed = (({ chats: [main, ...agents], ...rest }) => ({
+	...rest,
+	chats: [{
+		...main!,
+		items: Array.from({ length: 31 }).flatMap((_, turn): SeedItem[] => {
+			const at = AT + turn * 5 * MINUTE;
+			return [
+				{ author: "owner", text: `Go on ${turn}`, at: new Date(at).toISOString(), invoke: true },
+				...(turn % 5 ? [] : [say(at + 1000, [{ type: "toolCall", id: `main-${30 - turn}`, name: "bash", arguments: { command: "bun test" } }]), ran(at + 2000, `main-${30 - turn}`, "ok\n")]),
+				say(at + 3000, [{ type: "text", text: `Done with ${turn}.` }]),
+			];
+		}),
+		captions: { groups: Object.fromEntries([0, 5, 10, 15, 20, 25, 30].map((turn) => [`main-${30 - turn}`, { calls: [`main-${30 - turn}`], text: `Looking at part ${turn}.` }])), recaps: {} },
+	}, ...agents],
+}))(planned("short-plan", 1));
 
 /**
  * Opens `team`, or the channel `name`, as a plan's build, whose export agent waits for an answer, whose queue agent's last run its provider refused and whose last
@@ -1025,6 +1041,76 @@ describeAce("Ace's chat", (use, ace) => {
 		await forget(page);
 	}));
 
+	// Why: an agent can write one message for minutes, and a person goes elsewhere and comes back meanwhile. What it wrote before is stored only once it ends.
+	test("the Work log shows all an agent has written so far after its tab was behind or its section out of view", use(async (page) => {
+		const of = await openTeam(page, ace().url);
+		await page.press("tab", "Work log New");
+		const outside = await connect(ace().url);
+		const id = await page.wait("the channel", async () => outside.channels.find((each) => each.name === "team")?.id);
+		ace().play([{ tool: "bash", args: { command: "true" }, id: "again" }]);
+		await outside.channel(id, { op: "ask", chat: of.queue!, author: "owner", text: "Go on", attended: true });
+		outside.close();
+		const section = `document.querySelector('section[aria-label="Implementer · queue"]')`;
+		const go = (part: string) => page.tab.evaluate(`document.querySelector('section[aria-label="Implementer · ${part}"]').scrollIntoView({ block: "end" })`);
+		/** Waits for the newest part, and gives each part its section shows. */
+		const shown = (part: string) =>
+			page.wait(part, async () => {
+				await go("queue");
+				const parts = await page.tab.evaluate<string[]>(`${section}.textContent.match(/Part \\d/g) ?? []`);
+				return parts.includes(part) && parts;
+			});
+		await page.wait("the agent to write", async () => {
+			ace().reply("It starts. ");
+			await go("queue");
+			return page.tab.evaluate<boolean>(`${section}.textContent.includes("It starts.")`);
+		});
+		ace().reply("\n\nPart 1\n\n");
+		await shown("Part 1");
+		await page.press("tab", "team");
+		ace().reply("Part 2\n\n");
+		await page.rest();
+		await page.press("tab", "Work log");
+		ace().reply("Part 3\n\n");
+		expect(await shown("Part 3")).toEqual(["Part 1", "Part 2", "Part 3"]);
+		await go(PARTS[4]!);
+		await page.rest();
+		ace().reply("Part 4\n\n");
+		await page.rest();
+		ace().reply("Part 5\n\n");
+		await page.rest();
+		await go("queue");
+		await page.rest();
+		ace().reply("Part 6\n\n");
+		expect(await shown("Part 6")).toEqual(["Part 1", "Part 2", "Part 3", "Part 4", "Part 5", "Part 6"]);
+		ace().reply(null);
+		await page.rest();
+		expect(await shown("Part 6")).toHaveLength(6);
+		await forget(page);
+	}));
+
+	// Why: Ace once counted the agents' messages as work too, so a channel it kept from then has seen more than there is now.
+	test("a new agent marks the Work log's tab also in a channel that had seen more work than it holds", use(async (page) => {
+		await openTeam(page, ace().url);
+		await page.press("tab", "Work log New");
+		await page.press("tab", "team");
+		await page.find("tab", "Work log");
+		await page.rest();
+		expect(await page.tab.evaluate<number>(`Object.keys(localStorage).filter((key) => {
+			const kept = localStorage.getItem(key);
+			if (!/"work":6\\b/.test(kept)) return false;
+			localStorage.setItem(key, kept.replace(/"work":6\\b/, '"work":40'));
+			return true;
+		}).length`)).toBe(1);
+		// As in a window opened later, which has no copy of its own.
+		await page.tab.evaluate("sessionStorage.clear()");
+		await page.tab.send("Page.reload");
+		await page.find("tab", "Work log");
+		await page.rest();
+		await page.tab.evaluate("window.__start()");
+		await page.find("tab", "Work log New");
+		await forget(page);
+	}));
+
 	/** How often the page asked for older turns of a chat, and where the log is. */
 	const loaded = (page: Page, chat?: number) =>
 		page.tab.evaluate<[pages: number, top: number]>(`[window.__asked.filter((each) => each === "history ${chat}").length, document.querySelector("[data-scroll-stack]").scrollTop]`);
@@ -1056,6 +1142,22 @@ describeAce("Ace's chat", (use, ace) => {
 		await page.wait("the older turns", async () => (await loaded(page, of.queue))[1] > 100);
 		await page.rest();
 		expect([(await loaded(page, of.queue))[0], await top()]).toEqual([1, from - 40]);
+		await forget(page);
+	}));
+
+	// Why: a section that is short beside its neighbours never takes up most of the view, and its older steps are shown nowhere else in the log.
+	test("every step of a planning chat that is short beside its agents can be reached by scrolling up the Work log", use(async (page) => {
+		await openTeam(page, ace().url, undefined, "short-plan");
+		await page.press("button", "Open work log");
+		await page.rest();
+		const { x, y } = await page.tab.evaluate<{ x: number; y: number }>(`(({ left, top, width, height }) => ({ x: left + width / 2, y: top + height / 2 }))(document.querySelector("[data-scroll-stack]").getBoundingClientRect())`);
+		let parts: string[] = [];
+		for (let turns = 0; turns < 10 && parts.length < 7; turns++) {
+			await page.wheel(x, y, -3000);
+			await page.rest();
+			parts = await page.tab.evaluate<string[]>(`document.querySelector("[data-scroll-stack] section").textContent.match(/part \\d+/g) ?? []`);
+		}
+		expect(parts).toEqual([0, 5, 10, 15, 20, 25, 30].map((turn) => `part ${turn}`));
 		await forget(page);
 	}));
 
@@ -1562,4 +1664,4 @@ describeAce("Ace's chat", (use, ace) => {
 		}
 		await forget(page);
 	}));
-}, [wrapped, ended, refused, helped, team, longPlan, ...["blank", "planned", "older", "chosen"].map((name) => ({ ...wrapped, name, chats: [{ ...wrapped.chats[0]!, items: [], captions: undefined }] }))]);
+}, [wrapped, ended, refused, helped, team, longPlan, shortPlan, ...["blank", "planned", "older", "chosen"].map((name) => ({ ...wrapped, name, chats: [{ ...wrapped.chats[0]!, items: [], captions: undefined }] }))]);

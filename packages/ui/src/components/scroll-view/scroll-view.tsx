@@ -35,7 +35,7 @@ type ScrollViewRange = {
 	start: number;
 	end: number;
 	pinned: boolean;
-	/** Whether it is what the person reads, as a view that scrolls by itself always is. */
+	/** Whether it is what the person reads or comes before that in its stack. Always so for a view that scrolls by itself. */
 	read: boolean;
 };
 
@@ -65,7 +65,7 @@ type ScrollViewProps = Omit<ComponentPropsWithRef<"div">, "children" | "onScroll
 	 * range is reported again.
 	 */
 	head?: string;
-	/** Called with the actually visible item range, bottom-pinned state and whether it is read. */
+	/** Called with the actually visible item range, bottom-pinned state and whether what is read is in it or after it. */
 	onRangeChange?: (range: ScrollViewRange) => void;
 	/** Called when native scrolling starts changing the viewport. */
 	onScrollStart?: () => void;

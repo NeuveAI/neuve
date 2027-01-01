@@ -8,7 +8,10 @@ type Stack = {
 	 * One that fits is shown from its start. Given none, it follows nothing.
 	 */
 	follow: (section?: HTMLElement) => void;
-	/** Whether `view` holds what the person reads, which is the first section until they first scroll or ask for one. */
+	/**
+	 * Whether `view` holds what the person reads or comes before it, where older rows arrive above all they read.
+	 * They read the first section until they first scroll or ask for one.
+	 */
 	reads: (view: Element) => boolean;
 };
 
@@ -96,7 +99,10 @@ function keeper(area: () => HTMLElement | null) {
 			opened = false;
 			settle();
 		},
-		reads: (view: Element) => !!(followed ?? read?.block)?.contains(view),
+		reads(view: Element) {
+			let at = followed ?? read?.block;
+			return !!at && at.compareDocumentPosition(view) !== Node.DOCUMENT_POSITION_FOLLOWING;
+		},
 	};
 }
 

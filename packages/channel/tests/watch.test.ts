@@ -1,12 +1,43 @@
 import { expect, test } from "bun:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
-import { type Harness, ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
+import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
+import { type Harness, LiveDoc, ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import { MessagesDoc } from "../src/messages";
 import { draft } from "../src/room";
-import { Fixture, isolateClaudeConfig, OWNER } from "./helpers";
+import { Fixture, isolateClaudeConfig, OWNER, until } from "./helpers";
 
 isolateClaudeConfig();
+
+// A reopened watch needs the current draft and only the text added after it.
+test("a channel watch resumes a reply being written", async () => {
+	const attached = Promise.withResolvers<Harness>();
+	const fixture = await Fixture.create({ feed: async harness => {
+		attached.resolve(harness);
+		return { close: async () => {}, pending: () => false };
+	} });
+	const stream = createAssistantMessageEventStream();
+	const first = fauxAssistantMessage("First");
+	const reply = fauxAssistantMessage("First and second", { timestamp: first.timestamp });
+	try {
+		const harness = await attached.promise;
+		const chat = ROOT_CONVERSATION_ID;
+		fixture.scripted.models.setProvider({ ...fixture.faux.provider, streamSimple: () => stream });
+		await fixture.request({ op: "ask", chat, author: OWNER, text: "Write a reply" });
+		stream.push({ type: "text_delta", contentIndex: 0, delta: "First", partial: first });
+		await until(async () => (await harness.snapshot(LiveDoc, chat, BACKGROUND_CONTEXT)).generation?.message);
+
+		const watch = await fixture.watch({ op: "watch", chat });
+		expect(watch.of("delta").map(event => event.text)).toEqual(["First"]);
+		stream.push({ type: "text_delta", contentIndex: 0, delta: " and second", partial: reply });
+		await watch.until("delta", event => event.text === " and second");
+		expect(watch.of("delta").map(event => event.text)).toEqual(["First", " and second"]);
+		await watch.stop();
+	} finally {
+		stream.end(reply);
+		await fixture.dispose();
+	}
+});
 
 test("a channel watch reports the run end after overflowing to a snapshot", async () => {
 	const attached = Promise.withResolvers<Harness>();

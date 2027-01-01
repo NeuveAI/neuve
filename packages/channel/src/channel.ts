@@ -2657,7 +2657,7 @@ export class Channel {
 			send({ kind: "reactions", chat: conversation.id, reactions: messages!.reactions });
 		}
 		if (request.captions) await this.#replayCaptions(conversation.id, calls, send);
-		if (stream.snapshot.run) send({ kind: "run", chat: conversation.id, state: "start" });
+		if (stream.snapshot.run) for (const event of live(conversation.id, stream.snapshot, mapEntry)) send(event);
 		tools?.snapshot(stream.snapshot.tools);
 		if (view) {
 			await loadNotices([conversation.id]);
@@ -2847,7 +2847,12 @@ function live(chat: ChatId, event: AgentEvent, mapEntry: EntryEvents): Event[] {
 	}
 	if (event.type === "run_start") return [{ kind: "run", chat, state: "start" }];
 	if (event.type === "run_end") return [{ kind: "run", chat, state: "end" }];
-	if (event.type === "snapshot") return [{ kind: "run", chat, state: event.run ? "start" : "end" }];
+	if (event.type === "snapshot") {
+		const run: Event = { kind: "run", chat, state: event.run ? "start" : "end" };
+		const message = event.run && event.generation?.message;
+		const text = message && room.text(message);
+		return text ? [run, { kind: "delta", chat, text }] : [run];
+	}
 	return [];
 }
 

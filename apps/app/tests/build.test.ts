@@ -191,6 +191,15 @@ test("one failed run is one row on the work log, with the reason its provider ga
 	]);
 });
 
+// Why: a provider's error is often tried again. Each try would read as a run that failed, and one that then went well as failed too.
+test("a run that was tried again is one failed row if every try failed and none if one went well, and keeps what the tries wrote", () => {
+	const tries = [ran(1, { turn: 1, error: "Overloaded." }), ran(2, { turn: 1, text: "Half done.", error: "Overloaded." })];
+	const drawn = (last: Partial<Item>, failures: WorkMessage[]) =>
+		withNotes([...tries, ran(3, { turn: 1, ...last })], undefined, undefined, failures, false).map((item) => item.kind === "reply" && [item.text, item.error ?? item.detail]);
+	expect(drawn({ error: "Rate limited." }, failedAt(4))).toEqual([["Half done.", undefined], ["Failed without an answer", "Rate limited."]]);
+	expect(drawn({ text: "Done." }, [])).toEqual([["Half done.", undefined], ["Done.", undefined]]);
+});
+
 // Why: a person follows the agents' talk by who said what to whom. The chat that planned must read as
 // Neuve, an answer must name the person it is for, and a name an agent only wrote must not look like
 // the agent was asked.

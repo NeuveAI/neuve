@@ -645,6 +645,8 @@ export function useTranscript(
 		const start = (restart = false) => {
 			const version = ++generation;
 			started = Date.now();
+			// The watch before this one ended with a page on its way, whose answer it can no longer take.
+			const missed = loading.current;
 			loading.current = false;
 			setError(undefined);
 			setRestarting(restart);
@@ -717,6 +719,7 @@ export function useTranscript(
 						setState(apply(replay, event));
 						setRestarting(false);
 						replay = undefined;
+						if (missed && event.before !== undefined) page.current?.(event.before);
 					}
 					// Any chat's model change comes as its `agent` event; a mode change only info holds.
 					if (event.kind === "agent") {
