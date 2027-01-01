@@ -143,14 +143,14 @@ const helped: Seed = {
 
 /** What a plan's five agents work on. */
 const PARTS = ["queue", "worker", "timer", "export", "use-chat-keys-and-edges.ts"];
-/** The chat that planned, its agents' own, each with more turns than a chat loads when it opens and the last with a page of messages after them, and the thread they talk in. */
+/** The chat that planned, its agents' own, each with more turns than a chat loads when it opens and the last with a page of messages after them, the thread they talk in, and one without messages. */
 const team: Seed = {
 	format: "ace-seed",
 	version: 1,
 	name: "team",
-	chats: ["main", ...PARTS, "thread"].map((part) => ({
+	chats: ["main", ...PARTS, "thread", "idle"].map((part) => ({
 		model: { provider: "faux", modelId: "coder" },
-		items: Array.from({ length: { main: 1, thread: 0 }[part] ?? 14 }).flatMap((_, turn): SeedItem[] => {
+		items: Array.from({ length: { main: 1, thread: 0, idle: 0 }[part] ?? 14 }).flatMap((_, turn): SeedItem[] => {
 			const at = AT + turn * 5 * MINUTE;
 			return [
 				{ author: "owner", text: `Go on with ${part} ${turn}`, at: new Date(at).toISOString(), invoke: true },
@@ -167,7 +167,8 @@ const team: Seed = {
 /**
  * Opens `team` as a plan's build, whose export agent waits for an answer, whose queue agent's last run its provider refused and whose last
  * two talk in the thread, and gives each agent's chat by its part. The page keeps what it asks the channel for.
- * With `asking`, the export agent asks to run that command, and the chats before its own answer late.
+ * With `asking`, the export agent asks to run that command, and the chats before its own answer late, and not while `__held` is set.
+ * In the page, `__start` starts a reviewer, who has done nothing yet, right above the timer agent.
  */
 const openTeam = async (page: Page, ace: string, asking?: string) => {
 	const [url, token] = ace.split("#token=");
@@ -177,7 +178,7 @@ const openTeam = async (page: Page, ace: string, asking?: string) => {
 	if (asking) await outside.channel(id, { op: "ask", chat: chats[4]!, author: "owner", text: asking, attended: true });
 	outside.close();
 	const slow = asking ? chats.slice(1, 4) : [];
-	const thread = chats.at(-1)!;
+	const [thread, idle] = chats.slice(-2);
 	const said = Array.from({ length: 8 }, (_, turn) => ({ kind: "message", chat: thread, entry: turn + 1, at: AT + turn * MINUTE, author: `agent@${chats[5 - turn % 2]}`, to: `agent@${chats[4 + turn % 2]}`, text: `Ready for ${turn}`, invoked: false }));
 	const failure = { role: "implementer", turn: "t", at: AT, reason: "retry-budget-exhausted", attempts: 3 };
 	const agents = PARTS.map((part, index) => ({ chat: chats[index + 1]!, role: "implementer", part, started: AT, ...(index ? { state: part === "export" ? "waiting" : "done" } : { state: "failed", failure }) }));
@@ -197,10 +198,18 @@ const openTeam = async (page: Page, ace: string, asking?: string) => {
 			if (kind === "builds") return true;
 			if (${JSON.stringify(slow)}.includes(chat) && !late.has(event)) {
 				late.add(event);
-				return setTimeout(() => this.dispatchEvent(event), 1500);
+				const arrive = () => window.__held ? setTimeout(arrive, 50) : this.dispatchEvent(event);
+				return setTimeout(arrive, 1500);
 			}
 			const tell = (event) => dispatchEvent.call(this, new MessageEvent("message", { data: JSON.stringify({ id, event }) }));
-			if (kind === "live") tell({ kind: "builds", chat, builds: ${JSON.stringify(builds)}, messages: ${JSON.stringify(messages)}, agentThread: ${thread} });
+			if (kind === "live") {
+				const plan = ${JSON.stringify(builds)};
+				const plans = () => tell({ kind: "builds", chat, builds: structuredClone(plan), messages: ${JSON.stringify(messages)}, agentThread: ${thread} });
+				plans();
+				// Each watch of a chat hears of it, as from the host.
+				const start = window.__start;
+				window.__start = () => (start?.(), plan[0].agents.splice(2, 0, { chat: ${idle}, role: "reviewer", part: "worker", started: ${AT}, state: "running" }), plans());
+			}
 			if (kind === "live" && chat === ${thread}) ${JSON.stringify(said)}.forEach(tell);
 			return dispatchEvent.call(this, event);
 		};
@@ -600,6 +609,8 @@ describeAce("Ace's chat", (use, ace) => {
 		await page.tap(await page.find("textbox", "Custom answer for Scope"));
 		await page.focuses("textbox", "Custom answer for Scope");
 		await page.size(220, 844);
+		await page.wait("the window to be that short", () => page.tab.evaluate<boolean>("innerHeight === 220"));
+		await page.rest();
 		await page.type("Both");
 		await page.rest();
 		expect(await page.tab.evaluate<number>(`(({ x, top, bottom }) => Array.from({ length: bottom - top }, (_, y) => document.elementFromPoint(x + 20, top + y)).filter((each) => each?.matches("${field}")).length)(document.querySelector("${field}").getBoundingClientRect())`)).toBeGreaterThan(20);
@@ -950,6 +961,61 @@ describeAce("Ace's chat", (use, ace) => {
 		await forget(page);
 	}));
 
+	// Why: a person who scrolls up fast comes to an agent's work before it has loaded, still reading what is under it.
+	test("work that loads above what the person reads in the Work log moves none of it, though most of the view was still empty", use(async (page) => {
+		ace().play([{ tool: "bash", args: { command: "git push origin export" }, id: "push" }, { text: "Done" }]);
+		await openTeam(page, ace().url, "Push it");
+		await page.press("button", "Open work log");
+		await page.find("button", "Deny");
+		await page.rest();
+		await page.tab.evaluate(`window.__held = true; window.__section = (part) => document.querySelector('section[aria-label="Implementer · ' + part + '"]')`);
+		const [x, y, top, height] = await page.tab.evaluate<[number, number, number, number]>(`(({ left, top, width, height }) => [left + width / 2, top + height / 2, top, height])(document.querySelector("[data-scroll-stack]").getBoundingClientRect())`);
+		const tall = (part: string) => page.tab.evaluate<number>(`__section("${part}").offsetHeight`);
+		/** Scrolls up until an agent's line is this far below the log's top. Its own work loads back to its start on the way. */
+		const bring = async (part: string, to: number) => {
+			const at = () => page.tab.evaluate<number>(`Math.round(__section("${part}").getBoundingClientRect().top - ${top})`);
+			for (let turns = 0; turns < 2; turns++) {
+				await page.wheel(x, y, (await at()) - to);
+				await page.rest();
+			}
+			expect(await at()).toBe(to);
+		};
+		/** Where an agent's line is in each frame painted until what is waited for. An observer made in a frame gives where things are once that frame's layout is settled. */
+		const painted = async (part: string, what: string, until: () => Promise<boolean>) => {
+			await page.tab.evaluate(`(() => {
+				const seen = window.__painted = new Set();
+				const look = () => {
+					const observer = new IntersectionObserver(([{ boundingClientRect }]) => {
+						observer.disconnect();
+						seen.add(Math.round(boundingClientRect.top - ${top}));
+					});
+					observer.observe(__section("${part}"));
+					if (seen === window.__painted) requestAnimationFrame(look);
+				};
+				requestAnimationFrame(look);
+			})()`);
+			await page.wait(what, until);
+			await page.rest();
+			return page.tab.evaluate<number[]>("[...window.__painted]");
+		};
+
+		const low = Math.round(height * 0.7), high = Math.round(height * 0.3);
+		await bring("export", low);
+		const empty = await tall("timer");
+		expect(empty).toBeGreaterThan(height);
+		await page.tab.evaluate("window.__held = false");
+		expect(await painted("export", "the work above", async () => (await tall("timer")) !== empty)).toEqual([low]);
+
+		await bring("timer", high);
+		await page.wait("the work above that", async () => (await tall("worker")) !== empty);
+		await bring("timer", high);
+		// An agent that starts has a place as tall as the log until its chat has come, and then a line alone.
+		await page.tab.evaluate("__start()");
+		expect(await painted("timer", "the reviewer's line", () => page.tab.evaluate<boolean>(`document.querySelector('section[aria-label="Reviewer · worker"]')?.offsetHeight < 100`))).toEqual([high]);
+		await page.press("button", "Deny");
+		await forget(page);
+	}));
+
 	// Why: a person watches agents work at the end of the log, and reads up it while they go on.
 	test("the Work log follows its end while an agent writes, until the person scrolls up and again once they are back", use(async (page) => {
 		const of = await openTeam(page, ace().url);
@@ -987,6 +1053,13 @@ describeAce("Ace's chat", (use, ace) => {
 		await outside.channel(id, { op: "ask", chat: of[PARTS[4]!]!, author: "owner", text: "Go on", attended: true });
 		outside.close();
 		expect([await grow(), await grow()]).toEqual([0, 0]);
+		// A narrower window makes every agent's work taller and a wider one shorter.
+		for (const width of [640, 1280]) {
+			await page.size(800, width);
+			await page.rest();
+			expect([width, (await at())[0]]).toEqual([width, 0]);
+		}
+		expect(await grow()).toBe(0);
 
 		await page.wheel(x, y, -400);
 		await page.rest();

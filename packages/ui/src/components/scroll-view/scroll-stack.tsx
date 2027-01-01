@@ -78,7 +78,7 @@ function keeper(area: () => HTMLElement | null) {
 		last = at();
 		// An empty area has no end to be at.
 		if (!followed && max - last < 1 && content.childElementCount > 0) followed = content;
-		let block = reading(content, box.top, box.top + el.clientHeight) ?? read?.block;
+		let block = reading(content, box.top, box.top + el.clientHeight, read?.block);
 		read = block && { block, top: block.getBoundingClientRect().top - box.top };
 	};
 	return {
@@ -91,16 +91,20 @@ function keeper(area: () => HTMLElement | null) {
 	};
 }
 
-/** The block being read: the one that takes up most of the area. */
-function reading(content: Element, top: number, bottom: number): Element | undefined {
-	let read: Element | undefined;
+/** The block being read: the one that takes up most of the area, which `before` still is while it has over half of it. */
+function reading(content: Element, top: number, bottom: number, before?: Element): Element | undefined {
+	let seen = (block: Element) => {
+		let box = block.getBoundingClientRect();
+		return Math.min(box.bottom, bottom) - Math.max(box.top, top);
+	};
+	if (before && seen(before) > (bottom - top) / 2) return before;
+	let read = before;
 	let most = 0;
 	for (let block of content.querySelectorAll(":scope > * > :not(header, [data-placeholder])")) {
-		let box = block.getBoundingClientRect();
-		let seen = Math.min(box.bottom, bottom) - Math.max(box.top, top);
-		if (seen <= most) continue;
+		let size = seen(block);
+		if (size <= most) continue;
 		read = block;
-		most = seen;
+		most = size;
 	}
 	return read;
 }

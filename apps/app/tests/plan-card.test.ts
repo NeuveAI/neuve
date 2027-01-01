@@ -16,7 +16,7 @@ Object.assign(globalThis, { sessionStorage: store(), localStorage: store() });
 
 const { withCards } = await import("../src/review-card");
 const { planCards } = await import("../src/plan-card");
-const { read, write } = await import("../src/layout/storage");
+const { frontChat, read, write } = await import("../src/layout/storage");
 const Split = await import("@ace/split-tabs");
 import type { Item } from "../src/transcript";
 
@@ -74,10 +74,14 @@ test("a saved Plan tab and each chat's opened plan come back, and malformed valu
 	api.open({ tab: "tab-1" });
 	api.open({ tab: "tab-2" });
 	const state = api.get();
-	write("ch", state, {
-		"tab-1": { type: "plan", chat: 2, plan: "p7" },
-		"tab-2": { type: "plan", chat: 3, plan: 7 } as never,
-	}, false, { "2": "p7", "3": 7 as never });
+	write("ch", {
+		state,
+		meta: {
+			"tab-1": { type: "plan", chat: 2, plan: "p7" },
+			"tab-2": { type: "plan", chat: 3, plan: 7 } as never,
+		},
+		plans: { "2": "p7", "3": 7 as never },
+	});
 	const restored = read("ch");
 	expect(restored.meta["tab-1"]).toEqual({ type: "plan", chat: 2, plan: "p7" });
 	expect(restored.meta["tab-2"]).toEqual({ type: "plan", chat: 3 });
@@ -90,11 +94,14 @@ test("a saved tab of an unknown kind comes back blank in its place, and its neig
 	const api = Split.create(Split.initial("chat"));
 	for (const tab of ["tab-1", "tab-2", "tab-3"]) api.open({ tab });
 	const state = api.get();
-	write("newer", state, {
-		"tab-1": { type: "plan", chat: 1, plan: "p1", name: "Mine" },
-		"tab-2": { type: "work" },
-		"tab-3": { type: "diff", chat: 1 },
-	}, false);
+	write("newer", {
+		state,
+		meta: {
+			"tab-1": { type: "plan", chat: 1, plan: "p1", name: "Mine" },
+			"tab-2": { type: "work" },
+			"tab-3": { type: "diff", chat: 1 },
+		},
+	});
 	const key = "ace:channel-layout:newer";
 	const saved = JSON.parse(sessionStorage.getItem(key)!);
 	saved.tabs["tab-2"] = { type: "newer" };
@@ -108,4 +115,30 @@ test("a saved tab of an unknown kind comes back blank in its place, and its neig
 		"tab-3": { type: "diff", chat: 1 },
 	});
 	expect(restored.state.panes).toEqual(state.panes);
+});
+
+// Why: Continue on the Dashboard rewrites the saved layout of a channel that isn't shown. A tab that opens
+// by itself once would come back after the person closed it if what records that were left out.
+test("a channel opened at its chat keeps everything else about its layout", () => {
+	const api = Split.create(Split.initial("chat"));
+	api.open({ tab: "tab-1" });
+	const saved = {
+		state: api.get(),
+		meta: { chat: { type: "chat" }, "tab-1": { type: "agent-thread", chat: 7 } },
+		diff: true,
+		plans: { 1: "p1" },
+		work: 3,
+		reviews: { 1: "r1" },
+		raised: ["r1"],
+		canvases: { 1: "c1" },
+		thread: 5,
+	} satisfies Required<ReturnType<typeof read>>;
+	write("continued", saved);
+	const front = (state: typeof saved.state) => state.panes[0]!.active;
+	expect(front(read("continued").state)).toBe("tab-1");
+
+	frontChat("continued");
+	const { state, ...rest } = read("continued");
+	expect(front(state)).toBe("chat");
+	expect({ ...rest, state: null }).toEqual({ ...saved, state: null });
 });

@@ -154,7 +154,6 @@ function ScrollView(
 		if (!el || !item) return false;
 
 		pin.current = false;
-		stack?.settle(el, 0);
 		let { by, top, height } = scroll.shown(el);
 		by.scrollTop += Math.max(0, item.top - Math.max(0, (height - item.height) / 2)) - top;
 		project.current(flush);
