@@ -33,6 +33,7 @@ import {
 	FileSearch,
 	FileText,
 	Film,
+	Folder,
 	FolderSearch,
 	GitBranch,
 	GitCommitHorizontal,
@@ -40,7 +41,6 @@ import {
 	GitMerge,
 	GitPullRequest,
 	GitPullRequestClosed,
-	GitPullRequestDraft,
 	Globe,
 	Hand,
 	Hash,
@@ -67,6 +67,7 @@ import {
 	type LucideProps,
 	Maximize2,
 	MessageCircle,
+	MessageSquare,
 	MessageSquareDiff,
 	Mic,
 	Monitor,
@@ -155,6 +156,7 @@ export const IconFileDiff = outline(FileDiff);
 export const IconFileSearch = outline(FileSearch);
 export const IconFileText = outline(FileText);
 export const IconFilm = outline(Film);
+export const IconFolder = outline(Folder);
 export const IconFolderSearch = outline(FolderSearch);
 export const IconFork = outline(GitFork);
 export const IconGlobe = outline(Globe);
@@ -168,12 +170,14 @@ export const IconInfo = outline(Info);
 export const IconIssue = outline(CircleDot);
 export const IconKey = outline(KeyRound);
 export const IconLaptop = outline(Laptop);
+export const IconList = outline(List);
 export const IconListFilter = outline(ListFilter);
 export const IconListTree = outline(ListTree);
 export const IconLoader = outline(Loader);
 export const IconLock = outline(Lock);
 export const IconMerge = outline(GitMerge);
 export const IconMessage = outline(MessageCircle);
+export const IconMessageSquare = outline(MessageSquare);
 export const IconUsers = outline(Users);
 export const IconMonitor = outline(Monitor);
 export const IconMusic = outline(Music);
@@ -187,7 +191,6 @@ export const IconPoint = outline(MousePointerClick);
 export const IconPointer = outline(MousePointer2);
 export const IconPullRequest = outline(GitPullRequest);
 export const IconPullRequestClosed = outline(GitPullRequestClosed);
-export const IconPullRequestDraft = outline(GitPullRequestDraft);
 export const IconPush = outline(ArrowUpFromLine);
 export const IconRedo = outline(Redo2);
 export const IconReact = outline(FaceSlightlySmilingPlus);

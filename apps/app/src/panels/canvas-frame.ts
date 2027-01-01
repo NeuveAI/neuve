@@ -219,7 +219,7 @@ function connect(port: MessagePort) {
 	box.className = "min-h-full p-4 text-ui tabular-nums not-touch:[&_input]:text-xs/relaxed";
 	const tag = document.createElement("div");
 	tag.id = "pointed";
-	tag.className = "pointer-events-none z-50 max-w-64 truncate rounded-md bg-foreground px-2 text-xs leading-[1.5] font-medium text-background empty:hidden";
+	tag.className = "pointer-events-none z-50 max-w-64 truncate rounded-sm bg-foreground px-2 py-px text-xs leading-[1.5] font-medium text-background empty:hidden";
 	// After the canvas, for a name can only hang on a part laid out before it.
 	body.append(box, tag);
 	document.body.append(body);

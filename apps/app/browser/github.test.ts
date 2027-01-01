@@ -68,7 +68,7 @@ describeAce("Ace on GitHub", (use, ace) => {
 			await page.key("Tab", 8);
 			expect(await focused(page)).not.toBe("the page");
 
-			// The Diff draws its header again for each list of files, and has none once there are no files.
+			// The Diff draws its header again for each list of files, and keeps it once there are no files.
 			if (place === "the Diff") {
 				ace().play([]);
 				await tell(page, { pull: pull() });
@@ -79,8 +79,10 @@ describeAce("Ace on GitHub", (use, ace) => {
 				await page.text("other.ts");
 				await on("Merging");
 				await tell(page, { pull: pull({ state: "merged" }), changes: { files: [] } });
-				await on("No file changes");
+				await page.text("No file changes");
+				await on("Merging");
 				ace().reply(null);
+				await on("Pull request #407, merged: Stop the retries");
 			}
 		}
 	}));

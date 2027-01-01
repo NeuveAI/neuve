@@ -11,9 +11,11 @@ import {
 	IconBranch,
 	IconChecklist,
 	IconChevronDown,
+	IconCircleDashed,
 	IconExternal,
 	IconFileDiff,
 	IconGlobe,
+	IconHand,
 	IconIssue,
 	IconPullRequest,
 	IconX,
@@ -43,12 +45,16 @@ export type DetailsSubagent = {
 	/** Opens where the agent's work is read, such as a build's agent on the work log. */
 	open?: () => void;
 };
-/** One of the channel's approved plans: its branch, its pull request, and its newest Neuve review. */
+/** One of the channel's plans: its branch, its pull request, and its newest Neuve review. */
 export type DetailsPlan = {
 	id: string;
 	title: string;
+	/** What it waits for before it is built. */
+	note?: string;
 	branch?: string;
 	pull?: DetailsPull;
+	/** Shows the plan. */
+	open?: () => void;
 	/** Units needing a person in the plan's newest finished review, and its batch on the desk. */
 	review?: { humanRequired: number; desk: string | null };
 };
@@ -73,7 +79,7 @@ type SessionDetailsViewProps = {
 	/** `null` once looked up and none exists; absent while unknown or unavailable. */
 	pull?: DetailsPull | null;
 	subagents?: DetailsSubagent[];
-	/** The channel's approved plans, newest first. */
+	/** The channel's plans, newest first. */
 	plans?: DetailsPlan[];
 	/** The builds' agents, each opening its own work on the work log. */
 	workers?: DetailsSubagent[];
@@ -91,9 +97,16 @@ type SessionDetailsViewProps = {
 
 const LINKS = 5;
 const ROW =
-	"-mx-2 flex min-w-0 items-center gap-2 rounded-md px-2 py-1 text-left text-xs text-foreground -outline-offset-2 transition-colors";
-const ACTIVE = "touch:min-h-touch hover:bg-muted/60 focus-visible:bg-muted/60";
-const GLYPH = "size-4 shrink-0";
+	"-mx-2 flex min-h-7 min-w-0 items-center gap-2 rounded-md px-2 py-0.5 text-left text-ui text-foreground -outline-offset-2 transition-colors";
+const ACTIVE = "touch:min-h-touch hover:bg-(--nv-select)";
+const GLYPH = "size-3.5 shrink-0";
+
+/** An agent's state where only its icon says it. */
+const STATE_ICONS = {
+	...AGENT_STATE_ICONS,
+	waiting: [IconHand, "text-warning-strong"],
+	stopped: [IconCircleDashed, "text-muted-foreground"],
+} satisfies typeof AGENT_STATE_ICONS;
 
 const LINK_ICONS: Record<DetailsLink["kind"], Icon> = {
 	issue: IconIssue,
@@ -103,8 +116,8 @@ const LINK_ICONS: Record<DetailsLink["kind"], Icon> = {
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
 	return (
-		<section className="flex min-w-0 flex-col gap-1 border-t pt-3">
-			<h3 className="mb-1 text-xs font-semibold text-muted-foreground">{title}</h3>
+		<section className="flex min-w-0 flex-col gap-0.5 border-t pt-3">
+			<h3 className="mb-0.5 text-xs/[18px] font-semibold text-muted-foreground">{title}</h3>
 			{children}
 		</section>
 	);
@@ -169,7 +182,7 @@ function External(
 			{children}
 			{!review && (
 				<IconExternal
-					className="ml-auto size-3.5 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover/row:opacity-100 group-focus-visible/row:opacity-100"
+					className="ml-auto size-3 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover/row:opacity-100 group-focus-visible/row:opacity-100"
 					aria-hidden
 				/>
 			)}
@@ -187,12 +200,12 @@ function Changes({ changes, onDiff }: { changes: DetailsChanges; onDiff?: () => 
 		<>
 			<IconFileDiff className={cn(GLYPH, "text-muted-foreground")} aria-hidden />
 			<span className="min-w-0 truncate">{name}</span>
-			<span className="ml-auto flex shrink-0 gap-1.5 font-medium tabular-nums">
+			<span className="ml-auto flex shrink-0 gap-1.5 text-xs/5 font-medium tabular-nums">
 				{changes.group && <span className="font-normal text-muted-foreground">{files}</span>}
 				{changes.lines && (
 					<>
 						<span className="text-success">+{changes.adds.toLocaleString()}</span>
-						<span className="text-destructive">-{changes.dels.toLocaleString()}</span>
+						<span className="text-destructive">−{changes.dels.toLocaleString()}</span>
 					</>
 				)}
 			</span>
@@ -228,19 +241,19 @@ function Checks({ checks, summary: [Icon, color, label] }: {
 				<span className="min-w-0 truncate">{label}</span>
 				<IconChevronDown
 					className={cn(
-						"ml-auto size-3.5 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none",
+						"ml-auto size-3 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none",
 						open && "rotate-180",
 					)}
 					aria-hidden
 				/>
 			</button>
 			{open && (
-				<div id={id} className="flex min-w-0 flex-col gap-1 pl-6">
+				<div id={id} className="flex min-w-0 flex-col pl-5.5">
 					{sortChecks(checks).map((check) => {
 						const [State, tone] = CHECK_ICONS[check.state];
 						const content = (
 							<>
-								<State className={cn("size-3.5 shrink-0", tone)} aria-hidden />
+								<State className={cn(GLYPH, tone)} aria-hidden />
 								<span className="min-w-0 truncate">{check.name}</span>
 							</>
 						);
@@ -280,7 +293,7 @@ function Summary({ text }: { text: string }) {
 			<p
 				ref={ref}
 				className={cn(
-					"text-xs leading-snug whitespace-pre-wrap break-words text-foreground",
+					"text-ui text-pretty whitespace-pre-wrap break-words text-foreground",
 					!open && "line-clamp-4",
 				)}
 			>
@@ -290,7 +303,7 @@ function Summary({ text }: { text: string }) {
 				<button
 					type="button"
 					aria-expanded={open}
-					className="self-start touch:min-h-touch touch:min-w-touch rounded-sm text-xs text-muted-foreground hover:text-foreground"
+					className="-ml-1.5 min-h-6 self-start touch:min-h-touch touch:min-w-touch rounded-sm px-1.5 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
 					onClick={() => setOpen(!open)}
 				>
 					{open ? "Show less" : "Show more"}
@@ -312,7 +325,7 @@ function Pull({ pull, titled = true }: { pull: DetailsPull; titled?: boolean }) 
 			<External href={pull.url} label={pullName({ ...pull, title: titled ? pull.title : undefined })}>
 				<PullIcon state={pull.state} />
 				{titled && <span className="min-w-0 truncate">{pull.title}</span>}
-				<span className={cn("shrink-0 tabular-nums", titled && "text-muted-foreground")}>#{pull.number}</span>
+				<span className={"shrink-0 text-muted-foreground tabular-nums"}>#{pull.number}</span>
 			</External>
 			{summary && (
 				<Checks
@@ -336,16 +349,19 @@ function Plans({ plans }: { plans?: DetailsPlan[] }) {
 	if (!plans?.length) return null;
 	return (
 		<Section title="Plans">
-			{plans.map((plan, index) => (
-				<div key={plan.id} className={cn("flex min-w-0 flex-col gap-1", REVIEW_LANE_COLORS, index > 0 && "mt-2")}>
-					<div className={cn(ROW, "font-medium")} title={plan.title}>
-						<IconChecklist className={cn(GLYPH, "text-muted-foreground")} aria-hidden />
-						<bdi className="min-w-0 truncate">{plan.title}</bdi>
-					</div>
+			{plans.map((plan) => (
+				<div key={plan.id} className={cn("flex min-w-0 flex-col gap-0.5", REVIEW_LANE_COLORS)}>
+					<PlanTitle plan={plan} />
+					{plan.note && (
+						<div className={ROW}>
+							<IconCircleDashed className={cn(GLYPH, "text-muted-foreground")} aria-hidden />
+							<span>{plan.note}</span>
+						</div>
+					)}
 					{plan.branch && (
 						<div className={ROW} title={plan.branch}>
 							<IconBranch className={cn(GLYPH, "text-muted-foreground")} aria-hidden />
-							<span className="min-w-0 truncate font-mono text-xs">{plan.branch}</span>
+							<span className="min-w-0 truncate font-mono text-xs/5">{plan.branch}</span>
 						</div>
 					)}
 					{plan.pull && <Pull pull={plan.pull} titled={false} />}
@@ -356,11 +372,25 @@ function Plans({ plans }: { plans?: DetailsPlan[] }) {
 	);
 }
 
+function PlanTitle({ plan: { title, open } }: { plan: DetailsPlan }) {
+	const Row = open ? "button" : "div";
+	return (
+		<Row
+			{...(open ? { type: "button" as const, onClick: open } : {})}
+			className={cn(ROW, "font-medium", open && ACTIVE)}
+			title={title}
+		>
+			<IconChecklist className={cn(GLYPH, "text-muted-foreground")} aria-hidden />
+			<bdi className="min-w-0 truncate">{title}</bdi>
+		</Row>
+	);
+}
+
 function PlanReview({ review }: { review: NonNullable<DetailsPlan["review"]> }) {
 	const count = review.humanRequired;
 	const content = (
 		<>
-			<span className="grid size-4 shrink-0 place-items-center">
+			<span className="grid size-3.5 shrink-0 place-items-center">
 				<LaneGlyph shape={count > 0 ? "required" : "agentic"} />
 			</span>
 			<span className={cn("min-w-0 truncate", count > 0 && "font-medium text-person")}>
@@ -401,15 +431,16 @@ export function SessionDetailsView(
 	return (
 		<aside
 			aria-label="Channel details"
-			className="flex h-full w-full min-w-0 max-w-full flex-col gap-3 overflow-y-auto px-4 py-2.5"
+			className="flex h-full w-full min-w-0 max-w-full flex-col gap-3 overflow-y-auto px-4 pt-2 pb-6 [--merged:light-dark(#7a52b8,var(--nv-merged))]"
 		>
-			<section className="flex min-w-0 flex-col gap-1">
+			<section className="flex min-w-0 flex-col gap-0.5">
 				<div className="flex min-w-0 items-center justify-between gap-2">
-					<h2 className="text-xs font-semibold text-muted-foreground">Summary</h2>
+					<h2 className="text-xs/[18px] font-semibold text-muted-foreground">Summary</h2>
 					<Button
 						type="button"
 						variant="ghost"
 						size="icon-sm"
+						className="-mr-1.5 size-6.5 text-muted-foreground"
 						aria-label="Close details sidebar"
 						onClick={onClose}
 					>
@@ -420,20 +451,20 @@ export function SessionDetailsView(
 			</section>
 
 			{(changes || branch || pull !== undefined) && (
-				<section {...keyboard} className="flex min-w-0 flex-col gap-1 border-t pt-3">
+				<section {...keyboard} className="flex min-w-0 flex-col gap-0.5 border-t pt-3">
 					{changes?.map((value) => (
 						<Changes key={value.group || ""} changes={value} onDiff={onDiff} />
 					))}
 					{branch && (
 						<div className={ROW} title={branch}>
 							<IconBranch className={cn(GLYPH, "text-muted-foreground")} aria-hidden />
-							<span className="min-w-0 truncate font-mono text-xs">{branch}</span>
+							<span className="min-w-0 truncate font-mono text-xs/5">{branch}</span>
 						</div>
 					)}
 					{pull && <Pull pull={pull} />}
 					{pull === null && !create && (
-						<div className={cn(ROW, "text-muted-foreground")}>
-							<IconPullRequest className={GLYPH} aria-hidden />
+						<div className={ROW}>
+							<IconPullRequest className={cn(GLYPH, "text-muted-foreground")} aria-hidden />
 							<span className="min-w-0 truncate">No pull request</span>
 						</div>
 					)}
@@ -443,15 +474,16 @@ export function SessionDetailsView(
 							action={action}
 							variant="ghost"
 							className="-mx-2 w-[calc(100%+1rem)]"
-							primaryClassName="min-w-0 flex-1 justify-start gap-2 px-2 font-normal"
+							primaryClassName="h-7 min-w-0 flex-1 justify-start gap-2 px-2 text-ui font-normal hover:bg-(--nv-select)"
+							triggerClassName="h-7 w-7 px-0 hover:bg-(--nv-select)"
 						/>
 					))}
 				</section>
 			)}
 
-			<Agents title="Subagents" agents={subagents} icons={SUBAGENT_STATE_ICONS} />
+			<Agents title="Subagents" agents={subagents} icons={{ ...STATE_ICONS, done: SUBAGENT_STATE_ICONS.done }} />
 			<Plans plans={plans} />
-			<Agents title="Agents" agents={workers} icons={AGENT_STATE_ICONS} />
+			<Agents title="Agents" agents={workers} icons={STATE_ICONS} />
 
 			{shown && shown.length > 0 && (
 				<Section title="Links">
@@ -467,7 +499,7 @@ export function SessionDetailsView(
 					{links!.length > LINKS && (
 						<button
 							type="button"
-							className={cn(ROW, ACTIVE, "text-muted-foreground")}
+							className={cn(ROW, ACTIVE)}
 							aria-expanded={all}
 							onClick={() => setAll(!all)}
 						>
@@ -480,17 +512,21 @@ export function SessionDetailsView(
 
 			{facts && facts.length > 0 && (
 				<Section title="Channel">
-					<dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-xs">
+					<dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-xs/5">
 						{facts.map((fact) => (
 							<div key={fact.label} className="contents">
 								<dt className="text-muted-foreground">{fact.label}</dt>
-								<dd className="min-w-0 text-right break-words tabular-nums" title={fact.title}>
+								{/* A value its title repeats ends in an ellipsis; any other is only here, so it wraps. */}
+								<dd
+									className={cn("min-w-0 text-right tabular-nums", fact.title?.includes(fact.value) ? "truncate" : "break-words")}
+									title={fact.title}
+								>
 									{fact.value}
 								</dd>
 							</div>
 						))}
 					</dl>
-					{note && <p className="mt-1.5 text-xs leading-snug text-muted-foreground">{note}</p>}
+					{note && <p className="mt-2 text-xs/[18px] text-pretty text-muted-foreground">{note}</p>}
 				</Section>
 			)}
 		</aside>

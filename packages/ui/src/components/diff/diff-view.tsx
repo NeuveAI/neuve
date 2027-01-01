@@ -8,19 +8,25 @@ import { diffOptions, parseDiff } from "../../lib/highlighter";
 import { Button } from "../../ui/button";
 import { Checkbox } from "../../ui/checkbox";
 import { CopyButton } from "../../ui/copy-field";
+import { Popover, PopoverContent, PopoverTrigger } from "../../ui/popover";
 import { Segmented } from "../../ui/segmented";
 
-import { FileTree } from "../file-tree/file-tree";
-import { GitActionButton, useGitKeyboard } from "../git-action";
-import { PullChip, ToolButton } from "./diff-actions";
+import { useGitKeyboard } from "../git-action";
+import { Counts } from "./counts";
+import { DiffActions, PullChip } from "./diff-actions";
 import { DiffCode } from "./diff-code";
-import { FileTreeShell } from "./diff-file-tree";
+import { DiffFiles } from "./diff-files";
+import { basename, fileKey as id, kindOf, tooltip } from "./file";
 import type { DiffViewFile, DiffViewMode, DiffViewPr, DiffViewProps } from "./types";
 import { reachesEnd, wholeFiles } from "./whole-file";
 import {
-	IconChevronRight,
-	IconFileDiff,
-	IconListTree,
+	IconCheckMicro,
+	IconChevronDown,
+	IconFileText,
+	IconFolder,
+	IconList,
+	IconRows,
+	IconSplitView,
 	IconTextWrap,
 } from "../../icons";
 import { Spinner } from "../../ui/spinner";
@@ -41,10 +47,13 @@ type HeaderProps = {
 	onView: (file: DiffViewFile, viewed: boolean) => void;
 };
 
-const LAYOUTS: { value: DiffViewMode; label: string }[] = [
-	{ value: "unified", label: "Stacked" },
-	{ value: "split", label: "Split" },
+const LAYOUTS = [
+	{ value: "unified" as const, label: "Stacked", icon: IconRows },
+	{ value: "split" as const, label: "Split", icon: IconSplitView },
 ];
+
+/** A control of the toolbar that says what it does in quiet words. */
+const QUIET = "h-7 gap-1.5 px-2.5 text-xs/5 font-normal text-muted-foreground";
 
 /** Lines drawn above and below the view, in pixels, so that a fast scroll meets no blank ones. */
 const BUFFER = 1600;
@@ -65,18 +74,8 @@ function total(files: DiffViewFile[]): Totals[] {
 	return [...groups.values()];
 }
 
-/** Grouped files can repeat a path, so their identity, and tree path, includes the group. */
-function id(file: DiffViewFile) {
-	return file.group ? `${file.group}/${file.file}` : file.file;
-}
-
 function fixed(file: DiffViewFile) {
-	return file.binary || !!file.note;
-}
-
-function basename(path: string) {
-	let index = path.lastIndexOf("/");
-	return index === -1 ? path : path.slice(index + 1);
+	return kindOf(file) !== undefined;
 }
 
 function filesKey(files: DiffViewFile[]) {
@@ -94,11 +93,17 @@ function text(file: DiffViewFile) {
 	return "Invalid or empty patch.";
 }
 
+/** A 24px line drawing as a mask for a mark that takes its text's colour. */
+function glyph(path: string) {
+	return `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='${path}'/%3E%3C/svg%3E")`;
+}
+
 function option(view: DiffViewMode, wrap: boolean): FileDiffOptions<undefined, undefined> {
 	let base = diffOptions(view);
 	return {
 		...base,
 		overflow: wrap ? "wrap" : "scroll",
+		diffIndicators: "none",
 		unifiedLineNumbers: "both",
 		unsafeCSS: `
 			${base.unsafeCSS ?? ""}
@@ -109,7 +114,9 @@ function option(view: DiffViewMode, wrap: boolean): FileDiffOptions<undefined, u
 				--diffs-line-height: 24px;
 				--diffs-gap-fallback: 0px;
 				--diffs-bg: var(--card);
-				--diffs-bg-buffer-override: var(--nv-expand);
+				--diffs-content-buffer-image: none;
+				--diffs-content-buffer-color: var(--nv-expand);
+				--diffs-gutter-buffer-color: var(--nv-expand);
 				--diffs-bg-separator-override: var(--nv-expand);
 				--diffs-bg-context-override: var(--card);
 				--diffs-bg-context-gutter-override: var(--card);
@@ -119,16 +126,37 @@ function option(view: DiffViewMode, wrap: boolean): FileDiffOptions<undefined, u
 				--diffs-bg-deletion-override: var(--nv-del-bg);
 				--diffs-bg-deletion-number-override: var(--nv-del-num);
 				--diffs-bg-deletion-emphasis-override: var(--nv-del-num);
-				--diffs-addition-color-override: var(--nv-add-fg);
-				--diffs-deletion-color-override: var(--nv-del-fg);
-				--diffs-fg-number-addition-override: var(--nv-add-ln);
-				--diffs-fg-number-deletion-override: var(--nv-del-ln);
+				--diffs-addition-color-override: var(--success);
+				--diffs-deletion-color-override: var(--destructive);
+				--diffs-fg-number-addition-override: light-dark(#0f4a2e, var(--nv-add-ln));
+				--diffs-fg-number-deletion-override: light-dark(#7a2118, var(--nv-del-ln));
 			}
 
-			/* Files of any length start their code at one place, up to three digits. */
+			/* Files of any length start their code at one place, up to three digits. The signs stand after the numbers. */
+			[data-diff] {
+				--number: max(3ch, var(--diffs-min-number-column-width-default));
+				--diffs-min-number-column-width: var(--number);
+				--diffs-grid-number-column-width: calc(var(--number) + 4.2ch + 2px);
+			}
+
 			[data-diff-type='single'] {
-				--diffs-min-number-column-width: max(3ch, var(--diffs-min-number-column-width-default));
-				--diffs-grid-number-column-width: calc(2 * var(--diffs-min-number-column-width) + 1.5ch + 24px);
+				--diffs-grid-number-column-width: calc(2 * var(--number) + 5.7ch + 2px);
+			}
+
+			[data-gutter] [data-column-number] {
+				padding-inline: 2ch 2.2ch;
+			}
+
+			[data-column-number]:is([data-line-type='change-addition'], [data-line-type='change-deletion'])::after {
+				content: '+';
+				position: absolute;
+				inset: 0 0.6ch auto auto;
+				color: var(--success);
+			}
+
+			[data-column-number][data-line-type='change-deletion']::after {
+				content: '−';
+				color: var(--destructive);
 			}
 
 			/* The row colours are drawn as they are, not mixed into the ground. */
@@ -141,9 +169,20 @@ function option(view: DiffViewMode, wrap: boolean): FileDiffOptions<undefined, u
 				color: var(--nv-ink-2);
 			}
 
-			/* A changed line's code starts where the unchanged code does. */
-			[data-content] :is([data-line-type='change-addition'], [data-line-type='change-deletion']) {
-				padding-inline-start: 2ch;
+			[data-content] [data-line] {
+				padding-inline-start: 1ch;
+				font-size: 12.5px;
+			}
+
+			[data-diff-span] {
+				padding-block: 2px;
+			}
+
+			/* Side by side, the two halves touch. */
+			[data-diff-type='split'] > [data-code]:is([data-additions], [data-deletions]),
+			[data-diff-type='split'] [data-code] > :is([data-content], [data-gutter]) {
+				margin-inline: 0;
+				border: 0;
 			}
 
 			[data-code] {
@@ -152,11 +191,55 @@ function option(view: DiffViewMode, wrap: boolean): FileDiffOptions<undefined, u
 			}
 
 			[data-separator='line-info'] {
-				font-size: 12px;
+				font: 12px / 32px var(--font-mono);
 			}
 
-			[data-separator='line-info']:has([data-expand-button]) [data-separator-wrapper] {
+			[data-separator='line-info']:has([data-expand-button]) :is([data-separator-wrapper], [data-separator-content], [data-expand-button]) {
+				border: 0;
 				border-radius: 0;
+			}
+
+			[data-separator='line-info']:has([data-expand-button]) [data-unmodified-lines] {
+				padding-inline-start: 10px;
+			}
+
+			/* The buttons fill the gutter: one, or the lines before and the lines after in two halves. */
+			[data-separator-wrapper]:has([data-expand-button]) {
+				grid-template: 100% / var(--diffs-grid-number-column-width) auto;
+			}
+
+			[data-separator-wrapper][data-separator-multi-button]:has([data-expand-button]) {
+				grid-template: 100% / repeat(2, calc(var(--diffs-grid-number-column-width) / 2)) auto;
+			}
+
+			[data-separator-multi-button] {
+				[data-expand-down] { grid-area: 1 / 1; }
+				[data-expand-up] { grid-area: 1 / 2; }
+				[data-separator-content] { grid-area: 1 / 3; }
+			}
+
+			[data-expand-button]:not([data-expand-all-button]) {
+				min-width: 0;
+
+				svg {
+					display: none;
+				}
+
+				&::before {
+					content: '';
+					width: 14px;
+					height: 14px;
+					background: currentColor;
+					mask: ${glyph("m7 15 5 5 5-5M7 9l5-5 5 5")};
+				}
+			}
+
+			[data-separator-multi-button] [data-expand-button]:not([data-expand-all-button])::before {
+				mask: ${glyph("m5 12 7-7 7 7M12 19V5")};
+			}
+
+			[data-separator-multi-button] [data-expand-down]::before {
+				transform: scaleY(-1);
 			}
 
 			[data-unmodified-lines][data-hidden-range]::after {
@@ -166,23 +249,24 @@ function option(view: DiffViewMode, wrap: boolean): FileDiffOptions<undefined, u
 
 			/* Beside the count, over the row's whole height. */
 			[data-separator-wrapper]:has([data-expand-all-button]) {
-				grid-template-columns: 34px minmax(0, max-content) 1fr;
+				grid-template-columns: var(--diffs-grid-number-column-width) minmax(0, max-content) 1fr;
+			}
+
+			[data-separator-wrapper][data-separator-multi-button]:has([data-expand-all-button]) {
+				grid-template-columns: repeat(2, calc(var(--diffs-grid-number-column-width) / 2)) minmax(0, max-content) 1fr;
 			}
 
 			[data-separator-wrapper] [data-expand-button][data-expand-all-button] {
 				display: flex;
-				grid-column: 3;
-				grid-row: 1 / -1;
+				grid-area: 1 / -2;
 				justify-content: flex-start;
 				padding-inline: 16px;
 				min-width: max-content;
-				border: 0;
 			}
 
 			[data-separator-wrapper]:has([data-expand-all-button]) [data-separator-content] {
 				flex: 0 1 auto;
 				min-width: 4ch;
-				border-radius: 0;
 			}
 
 			@media (pointer: coarse) {
@@ -201,13 +285,10 @@ function option(view: DiffViewMode, wrap: boolean): FileDiffOptions<undefined, u
 				[data-separator-wrapper][data-separator-multi-button]:has([data-expand-all-button]) {
 					grid-template-columns: 44px 44px minmax(0, max-content) 1fr;
 				}
-
-				[data-separator-wrapper][data-separator-multi-button] [data-expand-button][data-expand-all-button] {
-					grid-column: 4;
-				}
 			}
 
 			/* Side by side, the buttons are in the gutter and the words beside it. */
+			[data-diff-type='split'] [data-gutter] [data-unmodified-lines],
 			[data-diff-type='split'] [data-gutter] [data-separator-wrapper] [data-expand-button][data-expand-all-button],
 			[data-diff-type='split'] [data-additions] [data-separator-wrapper] [data-expand-button][data-expand-all-button] {
 				display: none;
@@ -250,6 +331,7 @@ function option(view: DiffViewMode, wrap: boolean): FileDiffOptions<undefined, u
 
 					&[data-expand-all-button] {
 						display: flex;
+						padding-inline: 0;
 					}
 				}
 
@@ -268,28 +350,31 @@ function Header({
 	onToggle,
 	onView,
 }: HeaderProps) {
-	let path = file.from ? `${file.from} -> ${file.file}` : file.file;
-	let kind = fixed(file) ? file.note || "Binary" : undefined;
+	let kind = kindOf(file);
 	let before = file.from ? `${basename(file.from)} → ` : file.file.slice(0, -basename(file.file).length);
 	return (
 		// Its buttons are a finger wide whatever the size of the text, which leaves larger names their room.
-		<div className="group/file flex h-full items-center gap-1.5 pr-1.5 pl-1.5 [--spacing-touch:44px] touch:gap-0 touch:pl-0">
-			{fixed(file)
-				? <span className="w-7 shrink-0 touch:w-touch" />
+		<div className="group/file flex h-full items-center gap-2 pr-2 pl-1.5 [--spacing-touch:44px] touch:gap-0 touch:pl-0">
+			{kind
+				? (
+					<span className="grid size-7 shrink-0 place-items-center text-muted-foreground touch:w-touch">
+						{file.note ? <IconFolder className="size-3.5" aria-hidden /> : <IconFileText className="size-3.5" aria-hidden />}
+					</span>
+				)
 				: (
 					<Button
 						type="button"
 						variant="ghost"
 						size="icon-sm"
-						className="aria-expanded:bg-transparent aria-expanded:hover:bg-muted dark:aria-expanded:hover:bg-muted/50"
+						className="size-7 rounded-[7px] text-muted-foreground aria-expanded:not-hover:bg-transparent"
 						aria-label={open ? `Collapse ${file.file}` : `Expand ${file.file}`}
 						aria-expanded={open}
 						onClick={() => onToggle(file, open)}
 					>
-						<IconChevronRight
+						<IconChevronDown
 							className={cn(
-								"size-3.5 transition-transform duration-150 ease-in-out motion-reduce:transition-none",
-								open && "rotate-90",
+								"size-3.5 transition-transform duration-200 ease-in-out motion-reduce:transition-none",
+								!open && "-rotate-90",
 							)}
 							aria-hidden
 						/>
@@ -298,9 +383,9 @@ function Header({
 			<button
 				type="button"
 				// What comes after the name wraps out of sight where there isn't room for it.
-				className="flex h-5 min-w-0 flex-wrap overflow-hidden rounded-md text-left font-mono text-xs/5"
-				aria-expanded={fixed(file) ? undefined : open}
-				title={`${path} (${kind ?? `+${file.adds} -${file.dels}`})`}
+				className="flex h-5 min-w-0 flex-wrap overflow-hidden rounded-md text-left font-mono text-diff"
+				aria-expanded={kind ? undefined : open}
+				title={tooltip(file)}
 				onClick={() => onToggle(file, open)}
 			>
 				{before && (
@@ -309,36 +394,32 @@ function Header({
 						<span className="min-w-[2ch] flex-1 overflow-hidden text-ellipsis whitespace-pre text-(--nv-ink-2)">{before}</span>
 					</span>
 				)}
-				<span className="max-w-full shrink-0 truncate font-semibold">{basename(file.file)}</span>
-				<span className="flex shrink-0 items-center gap-2 pl-2 tabular-nums">
-					{kind
-						? <span className="text-(--nv-ink-2)">{kind}</span>
-						: (
-							<>
-								<span className="text-accent">+{file.adds}</span>
-								<span className="text-destructive">-{file.dels}</span>
-							</>
-						)}
+				<span className={cn("max-w-full shrink-0 truncate font-medium", file.viewed && "text-muted-foreground")}>{basename(file.file)}</span>
+				<span className="flex shrink-0 items-center gap-2 pl-2 text-xs">
+					{kind ?? <span className="flex gap-2 @max-[340px]:hidden"><Counts adds={file.adds} dels={file.dels} /></span>}
 					{file.pending && <Spinner className="text-muted-foreground" />}
 				</span>
 			</button>
 			<CopyButton
 				value={file.file}
 				name={`Copy path ${file.file}`}
-				className="size-5.5 opacity-0 transition-[background-color,opacity] group-focus-within/file:opacity-100 group-hover/file:opacity-100 data-copied:opacity-100 touch:opacity-100"
+				className="size-7 rounded-[7px] text-muted-foreground opacity-0 transition-[background-color,opacity] group-focus-within/file:opacity-100 group-hover/file:opacity-100 data-copied:opacity-100 touch:opacity-100"
 				onResult={(copied) => {
 					if (!copied) toast.error("Could not copy the path");
 				}}
 			/>
-			<label className="ml-auto flex h-full shrink-0 cursor-pointer items-center justify-center gap-1.5 px-1.5 text-xs touch:min-w-touch">
-				<Checkbox
-					className="accent-accent"
-					aria-label={`Viewed ${file.file}`}
-					checked={!!file.viewed}
-					disabled={file.pending}
-					onChange={(event) => onView(file, event.target.checked)}
-				/>
-				<span className="@max-[24rem]:hidden">Viewed</span>
+			<label className="ml-auto flex h-7 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-[7px] pr-2.5 pl-2 text-diff text-muted-foreground transition-colors duration-120 hover:bg-muted hover:text-foreground has-checked:text-accent-text touch:h-full touch:min-w-touch">
+				<span className="relative grid place-items-center">
+					<Checkbox
+						className="peer appearance-none rounded-[4px] inset-ring-[1.5px] inset-ring-input checked:bg-(--nv-agt) checked:inset-ring-0 forced-colors:appearance-auto"
+						aria-label={`Viewed ${file.file}`}
+						checked={!!file.viewed}
+						disabled={file.pending}
+						onChange={(event) => onView(file, event.target.checked)}
+					/>
+					<IconCheckMicro className="pointer-events-none absolute size-[11px] text-accent-foreground not-peer-checked:hidden forced-colors:hidden" aria-hidden />
+				</span>
+				<span className="@max-[16rem]:hidden">Viewed</span>
 			</label>
 		</div>
 	);
@@ -395,30 +476,46 @@ const FileSection = memo(function FileSection({
 		: null;
 	return (
 		<section className="isolate overflow-clip rounded-lg border border-border bg-card">
-			<div className={cn("touch:[--focus-offset:-2px] @container sticky top-0 z-1 h-11 overflow-hidden bg-card", lines && "shadow-[inset_0_-1px_var(--border)]")}>
-				<Header
-					file={file}
-					open={open}
-					onToggle={onToggle}
-					onView={onView}
-				/>
+			{/* Where the browser can tell, lines that run under the header give it a shadow in place of its line. */}
+			<div className="touch:[--focus-offset:-2px] @container supports-[container-type:scroll-state]:[container-type:inline-size_scroll-state] sticky top-0 z-1 h-11">
+				<div
+					className={cn(
+						"h-full overflow-hidden bg-card transition-shadow duration-160 motion-reduce:transition-none",
+						lines && "shadow-[inset_0_-1px_var(--nv-line-2)] [@container_scroll-state(stuck:top)]:shadow-[0_1px_var(--border),0_8px_18px_-10px_rgb(28_26_22/0.22)]",
+					)}
+				>
+					<Header
+						file={file}
+						open={open}
+						onToggle={onToggle}
+						onView={onView}
+					/>
+				</div>
 			</div>
 			{lines}
 		</section>
 	);
 });
 
+/** The widths at which the Diff is laid out another way: fewer actions below 640px and 980px, and the files in a popover below 900px. */
+const WIDTHS = [0, 640, 900, 980];
+
 type Kept = {
-	tree: PrimitiveAtom<boolean>;
+	/** The files' column, where there is room for one. */
+	column: PrimitiveAtom<boolean>;
+	/** The files' popover, where there isn't. */
+	popover: PrimitiveAtom<boolean>;
 	mode: PrimitiveAtom<DiffViewMode>;
 	wrap: PrimitiveAtom<boolean>;
+	/** The last of `WIDTHS` that the Diff reaches. */
+	width: PrimitiveAtom<number>;
 };
 
 /** The content remounts when the file list changes, so view choices live out here. */
 function DiffView(props: DiffViewProps) {
 	let key = useMemo(() => filesKey(props.files), [props.files]);
-	let kept = useMemo<Kept>(() => ({ tree: atom(false), mode: atom<DiffViewMode>("unified"), wrap: atom(true) }), []);
-	let keyboard = useGitKeyboard<HTMLDivElement>();
+	let kept = useMemo<Kept>(() => ({ column: atom(true), popover: atom(false), mode: atom<DiffViewMode>("unified"), wrap: atom(true), width: atom(0) }), []);
+	let keyboard = useGitKeyboard<HTMLElement>();
 	return <DiffViewContent key={key} {...props} kept={kept} keyboard={keyboard} />;
 }
 
@@ -433,12 +530,11 @@ function useDiffView({
 	loadWhole,
 	onOutdated,
 }: DiffViewProps & { kept: Kept }) {
-	let [current, setCurrent] = useAtom(useMemo(() => atom(files[0]?.file ?? ""), []));
+	let [current, setCurrent] = useAtom(useMemo(() => atom(""), []));
 	// What the reader folded or opened. A file they did neither to is folded while it is marked viewed.
 	let [folds, setFolds] = useAtom(useMemo(() => atom<ReadonlyMap<string, boolean>>(new Map<string, boolean>()), []));
 	let [view, setView] = useAtom(kept.mode);
 	let [wrap, setWrap] = useAtom(kept.wrap);
-	let [treeOpen, setTreeOpen] = useAtom(kept.tree);
 	let scroller = useRef<HTMLElement>(null);
 	// The file chosen here, until the parent passes it back as its selection.
 	let chosen = useRef<string>(undefined);
@@ -446,22 +542,8 @@ function useDiffView({
 	let paths = useMemo(() => files.map(id), [files]);
 	let index = useMemo(() => new Map(files.map(file => [id(file), file])), [files]);
 	let external = selected && index.has(selected) ? selected : undefined;
-	let active = external ?? (index.has(current) ? current : files[0]?.file ?? "");
+	let active = external ?? (index.has(current) || !files[0] ? current : id(files[0]));
 	let summary = useMemo(() => total(files), [files]);
-	let decorations = useMemo(
-		() =>
-			new Map(
-				files.map(file => [id(file), {
-					text: `${file.viewed ? "✓ " : ""}${fixed(file) ? file.note || "Binary" : `+${file.adds} -${file.dels}`}`,
-					title: `${file.viewed ? "Viewed, " : ""}${fixed(file)
-						? file.note || "Binary file"
-						: `${plural(file.adds, "addition", "additions")}, ${
-							plural(file.dels, "deletion", "deletions")
-						}`}`,
-				}]),
-			),
-		[files],
-	);
 	let options = useMemo(() => option(view, wrap), [view, wrap]);
 	let expandable = useMemo(() => files.filter(file => !fixed(file)), [files]);
 	let isOpen = (file: DiffViewFile) => !fixed(file) && !(folds.get(id(file)) ?? file.viewed);
@@ -569,12 +651,8 @@ function useDiffView({
 		anyOpen,
 		toggleAll,
 		expandable,
-		treeOpen,
-		setTreeOpen,
-		paths,
 		active,
 		choose,
-		decorations,
 		attach,
 		sections: files.map((file, index) => (
 			<Fragment key={id(file)}>
@@ -596,14 +674,15 @@ function useDiffView({
 	};
 }
 
-function DiffViewContent(props: DiffViewProps & { kept: Kept; keyboard: ReturnType<typeof useGitKeyboard<HTMLDivElement>> }) {
+function DiffViewContent(props: DiffViewProps & { kept: Kept; keyboard: ReturnType<typeof useGitKeyboard<HTMLElement>> }) {
 	let {
 		files,
 		base = "origin/main",
 		head = "Changes",
 		pr,
-		actions,
+		actions = [],
 		className,
+		kept,
 		keyboard,
 	} = props;
 	let {
@@ -615,147 +694,139 @@ function DiffViewContent(props: DiffViewProps & { kept: Kept; keyboard: ReturnTy
 		anyOpen,
 		toggleAll,
 		expandable,
-		treeOpen,
-		setTreeOpen,
-		paths,
 		active,
 		choose,
-		decorations,
 		attach,
 		sections,
 	} = useDiffView(props);
-	if (files.length === 0) {
-		return (
-			<div
-				{...keyboard}
-				tabIndex={-1}
-				className={cn(
-					"grid h-full min-h-0 place-items-center rounded-lg border border-border bg-background text-sm text-muted-foreground outline-none",
-					className,
-				)}
-			>
-				No file changes
-			</div>
-		);
-	}
+	let [column, setColumn] = useAtom(kept.column);
+	let [popover, setPopover] = useAtom(kept.popover);
+	let [width, setWidth] = useAtom(kept.width);
+	let measure = useCallback((element: HTMLElement | null) => {
+		if (!element) return;
+		let observer = new ResizeObserver(([entry]) => {
+			let { width } = entry!.contentRect;
+			// A tab that isn't shown has no width, and comes back as it was.
+			if (width) setWidth(WIDTHS.findLast(least => width >= least)!);
+		});
+		observer.observe(element);
+		return () => observer.disconnect();
+	}, [setWidth]);
+	let title = `${head} -> ${base}`;
+	let wide = width >= 900;
+	let list = (
+		<Button
+			type="button"
+			variant="ghost"
+			className={QUIET}
+			aria-label="Files"
+			aria-pressed={wide ? column : popover}
+			aria-expanded={wide ? column : popover}
+			onClick={wide ? () => setColumn(!column) : undefined}
+		>
+			<IconList aria-hidden />
+			<span className="@max-[560px]/diff:hidden">Files</span>
+		</Button>
+	);
 
 	return (
 		<section
+			ref={measure}
 			className={cn(
-				"@container/diff flex h-full min-h-0 flex-col overflow-hidden rounded-lg border border-border bg-background text-foreground",
+				"@container/diff flex h-full [--merged:light-dark(#7a52b8,var(--nv-merged))] min-h-0 flex-col overflow-hidden rounded-lg border border-border bg-background text-foreground",
 				className,
 			)}
 		>
-			<header {...keyboard} className="touch:[--focus-offset:-2px] shrink-0">
-				{/* The actions go below what is beside them where it doesn't fit, except in a window too short for that. */}
-				<div className="flex min-h-10 flex-wrap [@media(max-height:25rem)]:flex-nowrap gap-x-3 border-b border-border pr-1.5 pl-4">
-					<div className="flex max-w-full [@media(max-height:25rem)]:min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-1 py-2.5 text-xs font-medium">
-						<div className="grid min-w-0 grid-cols-[auto_minmax(0,max-content)_auto_minmax(0,max-content)] items-center gap-2">
-							<IconFileDiff className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-							<span className="min-w-0 truncate">{head}</span>
-							<span className="shrink-0 text-muted-foreground">-&gt;</span>
-							<span className="min-w-0 truncate text-muted-foreground">{base}</span>
-						</div>
-						{summary.map(sum => (
-							<div key={sum.group || ""} className="flex w-max max-w-full flex-wrap items-center gap-x-2 whitespace-nowrap tabular-nums">
-								{sum.group ? <span className="text-muted-foreground">{sum.group}</span> : null}
-								{sum.fixed
-									? (
-										<span className="font-normal text-muted-foreground">
-											{plural(sum.files, "file", "files")}
-										</span>
-									)
-									: null}
-								{sum.fixed && !sum.adds && !sum.dels ? null : (
-									<span className="flex gap-2">
-										<span className="text-accent">+{sum.adds}</span>
-										<span className="text-destructive">-{sum.dels}</span>
-									</span>
-								)}
+			<header {...keyboard} tabIndex={files.length ? undefined : -1} className="touch:[--focus-offset:-2px] shrink-0 outline-none">
+				<div className="flex min-h-10 gap-x-3 border-b border-border pr-3 pl-4 @max-[400px]/diff:gap-x-1.5">
+					{/* The totals join the name on its line only where all of them fit. */}
+					<div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-1 py-2.5">
+						<span className="min-w-0 truncate font-mono text-diff/[22px] font-medium" title={title}>{title}</span>
+						{files.length > 0 && (
+							<div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+								{summary.map(sum => (
+									<div key={sum.group || ""} className="flex max-w-full flex-wrap gap-x-2 text-xs/4 font-medium whitespace-nowrap text-(--nv-ink-2) tabular-nums">
+										{sum.group}
+										{sum.fixed && <span>{plural(sum.files, "file", "files")}</span>}
+										{(!sum.fixed || sum.adds > 0 || sum.dels > 0) && <span className="flex gap-2"><Counts adds={sum.adds} dels={sum.dels} all /></span>}
+									</div>
+								))}
 							</div>
-						))}
+						)}
 					</div>
-					{(actions?.length || pr) && (
-						<div className="ml-auto flex max-w-full [@media(max-height:25rem)]:max-w-[70%] shrink-0 flex-wrap items-center touch:py-1 justify-end gap-1.5 self-start py-2">
-							{actions?.map((action) => (
-								<GitActionButton key={action.id} action={action} variant="outline" />
-							))}
+					{(actions.length > 0 || pr) && (
+						<div className="flex max-w-[70%] shrink-0 flex-wrap justify-end gap-1.5 self-start py-1.5 touch:py-1">
 							{pr && <PullChip pull={pr} />}
+							<DiffActions actions={actions} crowded={width < 640 || (width < 980 && actions.length > 2)} />
 						</div>
 					)}
 				</div>
-				<div className="touch:gap-y-1 touch:py-1 flex flex-wrap items-center gap-2 px-4 py-2.5">
-					<Segmented aria-label="Diff layout" value={view} options={LAYOUTS} onValueChange={setView} />
-					<Button
-						type="button"
-						variant="ghost"
-						size="sm"
-						aria-label="Wrap long lines"
-						aria-pressed={wrap}
-						onClick={toggleWrap}
-					>
-						<IconTextWrap className="@max-[560px]/diff:hidden" aria-hidden />
-						Wrap
-					</Button>
-					<span className="text-xs text-muted-foreground tabular-nums">{files.filter(file => file.viewed).length}/{files.length} viewed</span>
-					<div className="ml-auto flex items-center gap-2">
-						{expandable.length
-							? (
+				{files.length > 0 && (
+					<div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5 touch:gap-y-1 touch:py-1 @max-[560px]/diff:gap-x-2 @min-[980px]/diff:gap-x-4 @min-[980px]/diff:px-8 @min-[980px]/diff:py-3">
+						<Segmented aria-label="Diff layout" value={view} options={LAYOUTS} onValueChange={setView} className="@max-[560px]/diff:[&_svg]:hidden" />
+						<Button
+							type="button"
+							variant="ghost"
+							className={cn(QUIET, "rounded-[7px]")}
+							aria-label="Wrap long lines"
+							aria-pressed={wrap}
+							onClick={toggleWrap}
+						>
+							<IconTextWrap className="@max-[560px]/diff:hidden" aria-hidden />
+							Wrap
+						</Button>
+						<span className="font-mono text-xs text-muted-foreground tabular-nums">{files.filter(file => file.viewed).length}/{files.length} viewed</span>
+						<div className="ml-auto flex items-center gap-x-[inherit]">
+							{expandable.length > 0 && (
 								<Button
 									type="button"
 									variant="ghost"
-									size="sm"
+									className={QUIET}
 									aria-label={anyOpen ? "Collapse all diffs" : "Expand all diffs"}
 									onClick={toggleAll}
 								>
 									{anyOpen ? "Collapse all" : "Expand all"}
 								</Button>
-							)
-							: null}
-						<ToolButton
-							label={treeOpen ? "Hide file tree" : "Show file tree"}
-							pressed={treeOpen}
-							onClick={() => setTreeOpen(open => !open)}
-						>
-							<IconListTree aria-hidden />
-						</ToolButton>
+							)}
+							{wide ? list : (
+								<Popover open={popover} onOpenChange={setPopover}>
+									<PopoverTrigger render={list} />
+									<PopoverContent align="end" aria-label="Files" className="max-block-(--available-height) inline-75 max-inline-(--available-width) overflow-y-auto">
+										<DiffFiles
+											files={files}
+											active={active}
+											onChoose={(file) => {
+												setPopover(false);
+												choose(file);
+											}}
+										/>
+									</PopoverContent>
+								</Popover>
+							)}
+						</div>
 					</div>
-				</div>
+				)}
 			</header>
 
-			<div
-				className={cn(
-					"grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_0rem] @max-[46rem]/diff:grid-cols-1 @max-[46rem]/diff:grid-rows-[minmax(0,1fr)_0rem]",
-					treeOpen
-						&& "grid-cols-[minmax(0,1fr)_16rem] @max-[46rem]/diff:grid-rows-[minmax(0,1fr)_16rem]",
-				)}
-			>
-				<main className="min-h-0 min-w-0 overflow-hidden scheme-light dark:scheme-dark">
-					<div
-						ref={attach}
-						// Focusable, so that a click in the code lets the keyboard scroll it.
-						tabIndex={-1}
-						className="h-full w-full overflow-x-hidden overflow-y-auto overscroll-contain outline-none"
-					>
-						<div className="flex flex-col gap-5 px-4 pb-24">{sections}</div>
-					</div>
-				</main>
-
-				<FileTreeShell open={treeOpen}>
-					{treeOpen
-						? (
-							<FileTree
-								paths={paths}
-								order={summary.flatMap(sum => sum.group ?? [])}
-								selected={active}
-								expand="all"
-								decorations={decorations}
-								onSelect={choose}
-							/>
-						)
-						: null}
-				</FileTreeShell>
-			</div>
+			{files.length === 0 ? <p className="grid flex-1 place-items-center text-ui text-muted-foreground">No file changes</p> : (
+				<div className="flex min-h-0 flex-1">
+					{wide && column && (
+						<nav aria-label="Files" className="w-58 shrink-0 overflow-y-auto overscroll-contain pr-2 pb-5 pl-4 @min-[980px]/diff:w-64 @min-[980px]/diff:pl-8">
+							<DiffFiles files={files} active={active} onChoose={choose} />
+						</nav>
+					)}
+					<main className="min-h-0 min-w-0 flex-1 overflow-hidden scheme-light dark:scheme-dark">
+						<div
+							ref={attach}
+							// Focusable, so that a click in the code lets the keyboard scroll it.
+							tabIndex={-1}
+							className="h-full w-full overflow-x-hidden overflow-y-auto overscroll-contain outline-none [scrollbar-gutter:stable]"
+						>
+							<div className="flex flex-col gap-5 px-4 pb-24 @min-[980px]/diff:px-8">{sections}</div>
+						</div>
+					</main>
+				</div>
+			)}
 		</section>
 	);
 }

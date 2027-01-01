@@ -15,10 +15,14 @@ const LATER = 14;
 const row = (page: Page, command: string) =>
 	page.tab.evaluate(`[...document.querySelectorAll("li > button[aria-expanded=false]")].find((each) => each.textContent.startsWith(${JSON.stringify(command)})).click()`);
 
+const LIST = "[role=tabpanel]:has(section[aria-label='Permission requests'])";
+
+const listed = (page: Page) => page.wait("the requests", () => page.tab.evaluate<boolean>(`!!document.querySelector("${LIST}")?.checkVisibility()`));
+
 const requests = async (page: Page, menu = "New tab") => {
 	await page.press("button", menu);
 	await page.press("menuitem", "Permission requests");
-	await page.find("radiogroup", "Permission requests");
+	await listed(page);
 };
 
 /** Forgets the tabs that earlier pages left open, so that a new one opens beside the chat. */
@@ -30,7 +34,7 @@ const fresh = async (page: Page) => {
 /** Whether the list is too long for its tab and at its end. */
 const atEnd = (page: Page) =>
 	page.tab.evaluate<boolean>(`(() => {
-		const { scrollHeight, scrollTop, clientHeight } = document.querySelector("[role=tabpanel]:has([role=radiogroup]) .overflow-y-auto");
+		const { scrollHeight, scrollTop, clientHeight } = document.querySelector("${LIST} .overflow-y-auto");
 		return scrollTop > 0 && scrollHeight - scrollTop - clientHeight < 1;
 	})()`);
 
@@ -75,10 +79,8 @@ describeAce("Permission requests", (use, ace) => {
 		await page.key("Enter");
 		await page.find("button", "Deny");
 		await requests(page);
-		await page.find("radio", "All 1");
-		await page.find("radio", "Denied 0");
 		await page.press("button", "Deny");
-		await page.find("radio", "Denied 1");
+		await page.gone("button", "Deny");
 		expect(await focused(page)).toStartWith("git push origin main");
 
 		await page.press("tab", "other");
@@ -91,7 +93,7 @@ describeAce("Permission requests", (use, ace) => {
 		}
 		await page.tab.send("Page.reload");
 		await page.press("tab", "Permission requests");
-		await page.find("radio", "Denied 1");
+		await listed(page);
 		await page.rest();
 		expect(await page.tab.evaluate("document.querySelector('[data-step=refused]')")).toBeNull();
 		await row(page, "git push origin main");
@@ -150,7 +152,7 @@ describeAce("Permission requests", (use, ace) => {
 			}
 			// Read again, so that the chat has only its newest turns.
 			await page.tab.send("Page.reload");
-			await page.find("radiogroup", "Permission requests");
+			await listed(page);
 			await page.rest();
 			for (const id of ["left-late", "left-early"]) {
 				await row(page, `git push origin ${id}`);
@@ -197,7 +199,7 @@ describeAce("Permission requests", (use, ace) => {
 			await page.gone("button", "Deny");
 			for (let turn = 1; turn < 5; turn++) await ask(`Then ${turn}`);
 			await page.tab.send("Page.reload");
-			await page.find("radiogroup", "Permission requests");
+			await listed(page);
 			await page.rest();
 			expect(await page.all("tab", "Work log")).toEqual([]);
 			await row(page, "git push origin late");
@@ -286,7 +288,7 @@ describeAce("Permission requests", (use, ace) => {
 		}
 		await requests(page);
 		await page.rest();
-		const list = "[role=tabpanel]:has([role=radiogroup])";
+		const list = LIST;
 		const opener = (last: number) => `[...document.querySelectorAll("${list} ul ul > li")].at(-${last}).querySelector(${JSON.stringify(what === "row" ? "button" : "summary")})`;
 		const top = (last: number) => page.tab.evaluate<number>(`Math.round(${opener(last)}.getBoundingClientRect().top)`);
 		const press = async (last: number) => {
@@ -326,7 +328,7 @@ describeAce("Permission requests", (use, ace) => {
 			if (what === "row") {
 				await arrives("then-row");
 				await deny();
-				await page.size(300, 1280);
+				await page.size(240, 1280);
 				await page.rest();
 				await page.tab.evaluate(`document.querySelector("${list} .overflow-y-auto").scrollTo(0, 1e6)`);
 				await page.rest();
@@ -362,7 +364,7 @@ describeAce("Permission requests", (use, ace) => {
 		await page.rest();
 		const push = (id: string) => ({ tool: "bash", args: { command: `git push origin ${id}` }, id });
 		ace().play([push("unreadable"), push("readable"), { text: "Done" }, push("last"), { text: "Done" }, { text: "Done" }]);
-		const list = "[role=tabpanel]:has([role=radiogroup])";
+		const list = LIST;
 		const first = await elsewhere(page, "long");
 		const next = await elsewhere(page, "long");
 		try {
@@ -484,7 +486,7 @@ describeAce("Permission requests", (use, ace) => {
 	}));
 
 	test("on a narrow touch screen a finger can press everything in the tab", use(async (page) => {
-		ace().play([{ tool: "bash", args: { command: "git push origin finger" }, id: "finger" }, { text: "Done" }]);
+		ace().play([...["finger", "thumb"].map((id) => ({ tool: "bash", args: { command: `git push origin ${id}` }, id })), { text: "Done" }]);
 		await page.press("textbox", "Message");
 		await page.type("push");
 		await page.key("Enter");
@@ -492,18 +494,15 @@ describeAce("Permission requests", (use, ace) => {
 		await page.touch();
 		await page.size(700, 320);
 		await requests(page, "Tabs");
-		// The filters keep to one line, which scrolls sideways.
-		expect(await page.tab.evaluate(`(() => {
-			const filters = document.querySelector("[role=radiogroup][aria-label='Permission requests']"), { scrollWidth, clientWidth } = filters.parentElement;
-			return { lines: new Set([...filters.querySelectorAll("[role=radio]")].map((each) => each.getBoundingClientRect().top)).size, scrolls: scrollWidth > clientWidth };
-		})()`)).toEqual({ lines: 1, scrolls: true });
-		expect(await page.missed("[role=tabpanel]:has([role=radiogroup])")).toEqual([]);
+		expect(await page.missed(LIST)).toEqual([]);
 		await page.press("button", "Deny");
-		await page.gone("button", "Deny");
+		await page.text("git push origin thumb");
+		await page.press("button", "Allow");
+		await page.find("radiogroup", "Permission requests");
 		await page.rest();
 		await row(page, "git push origin finger");
 		await page.find("button", "Show in chat");
-		expect(await page.missed("[role=tabpanel]:has([role=radiogroup])")).toEqual([]);
+		expect(await page.missed(LIST)).toEqual([]);
 		expect(await page.tab.evaluate("document.documentElement.scrollWidth <= innerWidth")).toBe(true);
 	}));
 }, [{ format: "ace-seed", version: 1, name: "empty", chats: [{ model: { provider: "faux", modelId: "coder" }, items: [{ author: "owner", text: "Start", at: "2026-01-01T00:00:00.000Z" }] }] }]);

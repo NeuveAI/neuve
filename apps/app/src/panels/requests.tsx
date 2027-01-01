@@ -1,15 +1,15 @@
-import { Fragment, memo, type ReactNode, type Ref, useCallback, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { Fragment, memo, type ReactNode, useCallback, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
 
 import { type ApprovalRequest, type Event, type HistoryPage, isAgent } from "@ace/channel/protocol";
 import type { Listing } from "@ace/host/protocol";
-import { Button, Code, Segmented, stepImage } from "@ace/ui";
-import { IconBolt, IconChevronRightMicro, IconLock, IconPencil, IconTerminal } from "@ace/ui/icons";
+import { Button, Segmented, stepImage } from "@ace/ui";
+import { IconBolt, IconChevronRight, IconLock, IconPencil, IconTerminal } from "@ace/ui/icons";
 import { useLocalAtom } from "@ace/ui/local-atom";
-import { recordTime } from "@ace/ui/time";
+import { recordTime, wholeTime } from "@ace/ui/time";
 
 import { origin } from "../address";
 import { AGENT_ALIAS } from "../agent-mention";
-import { Approval, ApprovalBody, CODE } from "../approval";
+import { AnswerButtons, ApprovalBody, useAnswer } from "../approval";
 import { answerOf, approvalView, type Name, subject, unstarted } from "../approval-card";
 import { agentAuthor, agentAuthors, agentName } from "../build-card";
 import { away as awayFrom, type RequestGroup, type RequestMessage, type RequestRow, type RequestStep, retryRequests, useRequestGroups, useRequestsLost } from "../channel-requests";
@@ -44,7 +44,7 @@ function line(request: ApprovalRequest): { text: string; named: boolean; code: b
 	const { asked } = request;
 	if (!text) return { text: approvalView(request).title, named: false, code: false };
 	if (asked.kind === "server-prompt") return { text: `${approvalView(request).title}: ${text}`, named: true, code: false };
-	return { text, named: asked.kind === "command", code: true };
+	return { text, named: asked.kind === "command", code: asked.kind === "command" };
 }
 
 type Result = Extract<Event, { kind: "result" }>;
@@ -81,11 +81,11 @@ function Output({ channel, chat, step, refused }: { channel: string; chat: numbe
 	const kept = refused && result?.error ? undefined : result;
 	if (!ended || (ended === "Output" && !kept?.text && !kept?.images?.length)) return null;
 	return (
-		<section className="flex min-w-0 flex-col gap-1 text-xs">
+		<section className="flex w-full min-w-0 flex-col gap-1 text-xs/4.5">
 			<h3 className={ended === "Failed" ? "font-medium text-destructive" : "font-medium"}>{ended}</h3>
 			{kept?.text && (
-				<div tabIndex={0} role="region" aria-label="Output" className="max-h-80 overflow-y-auto rounded-md">
-					<Code className={CODE} source={kept.text} />
+				<div tabIndex={0} role="region" aria-label="Output" className="max-h-80 overflow-y-auto rounded-md border border-border bg-card px-2.5 py-2">
+					<pre className="font-mono text-xs/4.5 whitespace-pre-wrap [overflow-wrap:anywhere]">{kept.text}</pre>
 				</div>
 			)}
 			{kept?.images?.map((_, index) => (
@@ -111,96 +111,90 @@ type RowProps = {
 	onShow?: (step: ShownStep) => void;
 };
 
-const Row = memo(function Row({ channel, chat, row, user, name, mayAnswer, owner, requester, away, shown, onShow }: RowProps) {
-	const { request, step } = row;
+/**
+ * A request: what was asked, who answered and when, opening to all of it, to what its step printed, and to
+ * Deny and Allow while it waits. One that waits starts open, and closes once it is answered.
+ */
+const Row = memo(function Row({ channel, chat, row: { request, step }, user, name, mayAnswer, owner, requester, away, shown, onShow }: RowProps) {
 	const waiting = request.state.kind === "open";
+	const [chosen, setChosen] = useLocalAtom<boolean | undefined>(() => undefined);
+	const open = chosen ?? waiting;
 	const pressed = useRef(false);
-	const settled = useRef<HTMLButtonElement>(null);
-	// An answered card is replaced by its row, which takes the keyboard the card had.
+	const head = useRef<HTMLButtonElement>(null);
+	// Deny and Allow go once one is pressed, and their row takes the keyboard.
 	useLayoutEffect(() => {
-		if (!waiting && pressed.current && document.activeElement === document.body) settled.current?.focus();
+		if (!waiting && pressed.current && document.activeElement === document.body) head.current?.focus();
 		pressed.current = false;
 	}, [waiting]);
+	const { text, named, code } = line(request);
+	const { answer, why, at } = answerOf(request, name, shown);
+	const Icon = ICONS[request.asked.kind];
 	const show = step && onShow && (
-		<Button variant="outline" onClick={() => onShow({ chat, entry: step.entry, call: step.call })}>Show in chat</Button>
+		<Button variant="secondary" size="sm" onClick={() => onShow({ chat, entry: step.entry, call: step.call })}>Show in chat</Button>
 	);
 	return (
 		<li onClickCapture={() => (pressed.current = true)}>
-			{waiting
-				? (
-					<Approval
-						className="mb-0 rounded-none border-0"
-						channel={channel}
-						chat={chat}
-						user={user}
-						view={approvalView(request)}
-						mayAnswer={mayAnswer}
-						owner={owner}
-						requester={requester}
-						unavailable={away ?? null}
-						aside={show}
-					/>
-				)
-				: <Settled ref={settled} channel={channel} chat={chat} row={row} name={name} shown={shown}>{show}</Settled>}
+			<button
+				ref={head}
+				type="button"
+				aria-expanded={open}
+				data-default-open={(open && chosen === undefined) || undefined}
+				onClick={() => setChosen(!open)}
+				className="grid min-h-10 w-full grid-cols-[14px_minmax(0,1fr)_12px] items-start gap-x-2.5 gap-y-0.5 px-3 py-2.5 text-left text-ui [--focus-offset:-3px] hover:bg-(--nv-expand) touch:min-h-touch @min-[680px]/requests:grid-cols-[14px_minmax(0,1fr)_auto_12px]"
+			>
+				<Icon aria-hidden className="mt-[3px] size-3.5" />
+				<span className={`[overflow-wrap:anywhere] ${code ? "font-mono text-diff" : ""} ${open ? "whitespace-pre-wrap" : "line-clamp-3"}`}>{text}</span>
+				<span className="col-start-2 row-start-2 flex flex-wrap gap-x-2 text-xs/5 @min-[680px]/requests:col-start-3 @min-[680px]/requests:row-start-1">
+					<span className={`font-medium ${waiting ? "text-person" : request.state.decision === "deny" ? "text-destructive" : ""}`}>
+						{why ? `${answer}: ${why}` : answer}
+					</span>
+					<span className="tabular-nums">{at ?? `Asked ${recordTime(request.openedAt, shown)}`}</span>
+				</span>
+				<IconChevronRight aria-hidden className={`col-start-3 row-start-1 mt-1 size-3 transition-transform duration-200 motion-reduce:transition-none @min-[680px]/requests:col-start-4 ${open ? "rotate-90" : ""}`} />
+			</button>
+			{open && (
+				<div className="flex flex-col items-start gap-2.5 pr-3 pb-3 pl-9 *:max-w-full">
+					<div className="flex w-full flex-col gap-2">
+						<ApprovalBody view={approvalView(request)} named={named} facts={facts(request, name, waiting ? requester : undefined)} />
+					</div>
+					{step?.result !== undefined && <Output key={step.result} channel={channel} chat={chat} step={step} refused={unstarted(request)} />}
+					{waiting
+						? <Answer channel={channel} chat={chat} request={request} user={user} mayAnswer={mayAnswer} owner={owner} away={away}>{show}</Answer>
+						: show}
+				</div>
+			)}
 		</li>
 	);
 });
 
-/** A settled request: what was asked, who answered and when, opening to all of it and what its step printed. */
-function Settled({ channel, chat, row: { request, step }, name, shown, children, ref }: Pick<RowProps, "channel" | "chat" | "row" | "name" | "shown"> & {
+/** The foot of a request that waits: the way to its step, and Deny and Allow, or whom it waits for. */
+function Answer({ channel, chat, request, user, mayAnswer, owner, away, children }: Pick<RowProps, "channel" | "chat" | "user" | "mayAnswer" | "owner" | "away"> & {
+	request: ApprovalRequest;
 	children: ReactNode;
-	ref: Ref<HTMLButtonElement>;
 }) {
-	const [open, setOpen] = useLocalAtom(() => false);
-	const { text, named, code } = line(request);
-	const { answer, why, at } = answerOf(request, name, shown);
-	const Icon = ICONS[request.asked.kind];
+	const { error, ...answer } = useAnswer(channel, chat, user, request.requestId);
 	return (
-		<>
-			<button
-				ref={ref}
-				type="button"
-				aria-expanded={open}
-				onClick={() => setOpen(!open)}
-				className="flex w-full items-center gap-2.5 px-3 py-2.5 text-left text-xs [--focus-offset:-2px] hover:bg-muted aria-expanded:bg-muted"
-			>
-				<Icon aria-hidden className="size-3.5 shrink-0" />
-				<span className="min-w-0 flex-1">
-					<span className={`block leading-5 ${code ? "font-mono" : ""} ${open ? "whitespace-pre-wrap [overflow-wrap:anywhere]" : "truncate"}`}>{text}</span>
-					<span className="flex flex-wrap gap-x-1.5 leading-4.5 text-muted-foreground">
-						<span className={`font-medium ${request.state.decision === "deny" ? "text-destructive" : "text-foreground"}`}>
-							{why ? `${answer}: ${why}` : answer}
-						</span>
-						<span>{at ?? `Asked ${recordTime(request.openedAt, shown)}`}</span>
-					</span>
-				</span>
-				<IconChevronRightMicro aria-hidden className={`size-3 shrink-0 ${open ? "rotate-90" : ""}`} />
-			</button>
-			{open && <Opened request={request} named={named} name={name} />}
-			{open && (step?.result !== undefined || children) && (
-				<div className="flex flex-col items-start gap-2.5 pr-3 pb-3 pl-9 *:max-w-full">
-					{step?.result !== undefined && <Output key={step.result} channel={channel} chat={chat} step={step} refused={unstarted(request)} />}
-					{children}
-				</div>
-			)}
-		</>
+		<div className="flex w-full flex-wrap items-center gap-2">
+			{children}
+			{mayAnswer
+				? <div className="ml-auto flex gap-2"><AnswerButtons {...answer} view={approvalView(request)} unavailable={away ?? null} size="sm" /></div>
+				: <p className="text-xs">Waiting for {owner} to answer</p>}
+			{error && <p role="alert" className="w-full text-xs text-destructive [overflow-wrap:anywhere]">{error}</p>}
+		</div>
 	);
 }
 
-function Opened({ request, named, name }: { request: ApprovalRequest; named: boolean; name: Name }) {
-	const { answer, why, at } = answerOf(request, name);
+/** Who asked for a request and when, and what became of it. */
+function facts(request: ApprovalRequest, name: Name, requester?: string) {
+	const { answer, why } = answerOf(request, name);
 	const { state } = request;
-	const facts = [
-		{ key: "Asked", value: recordTime(request.openedAt) },
+	const at = state.kind === "open" || state.at === undefined ? undefined : wholeTime(state.at);
+	return [
+		{ key: "Asked", value: `${wholeTime(request.openedAt)}${requester === undefined ? "" : ` by ${requester}`}` },
 		state.kind === "answered"
-			? { key: state.decision === "allow" ? "Allowed" : "Denied", value: `${at}, by ${name(state.by, state.label)}` }
+			? { key: state.decision === "allow" ? "Allowed" : "Denied", value: `${at} by ${name(state.by, state.label)}` }
 			: { key: answer, value: [at, why].filter(Boolean).join(", ") },
 	].filter(({ value }) => value);
-	return (
-		<div className="flex flex-col gap-2.5 pt-2.5 pr-3 pb-2.5 pl-9">
-			<ApprovalBody view={approvalView(request)} named={named} facts={facts} />
-		</div>
-	);
 }
 
 type GroupProps = Omit<RowProps, "row" | "chat" | "shown"> & {
@@ -214,15 +208,20 @@ const Group = memo(function Group({ group: { chat, message, rows }, filter, auth
 	const listed = rows.filter(({ request }) => holds(request.state));
 	if (!listed.length) return null;
 	return (
-		<li className="flex flex-col gap-2">
+		<li className="flex flex-col gap-1">
 			{message && (
-				<p className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-ui">
-					<bdi className="max-w-2/5 shrink-0 truncate font-semibold">{author(message)}</bdi>
+				<button
+					type="button"
+					title="Show in chat"
+					className="-mx-2 flex min-h-8 min-w-0 flex-wrap items-baseline gap-x-2 rounded-md px-2 py-1.5 text-left text-ui transition-colors hover:bg-muted touch:min-h-touch"
+					onClick={() => row.onShow?.({ chat, entry: message.entry, call: `e${message.entry}` })}
+				>
+					<bdi className="max-w-full shrink-0 truncate font-semibold">{author(message)}</bdi>
 					<span className="min-w-24 flex-1 truncate">{message.deleted ? "Message deleted" : message.text}</span>
-					<span className="shrink-0 text-xs text-muted-foreground">{recordTime(message.at, Date.now())}</span>
-				</p>
+					<span className="shrink-0 text-xs/5 tabular-nums">{recordTime(message.at, Date.now())}</span>
+				</button>
 			)}
-			<ul className="divide-y divide-border overflow-hidden rounded-lg border border-edge bg-card">
+			<ul className="divide-y divide-border overflow-hidden rounded-[12px] border border-edge bg-card">
 				{listed.map((value) => <Row key={value.key} {...row} chat={chat} row={value} shown={message?.at} />)}
 			</ul>
 		</li>
@@ -261,8 +260,11 @@ export function Requests({ channel, channels, user }: { channel: Listing; channe
 	};
 	const options = useMemo(() => {
 		const states = (groups ?? []).flatMap(({ rows }) => rows.map(({ request }) => request.state));
-		return FILTERS.map(({ value, label, holds }) => ({ value, label: `${label} ${states.filter(holds).length}` }));
+		return FILTERS.map(({ value, label, holds }) => ({ value, label, count: states.filter(holds).length }))
+			.filter(({ value, count }) => value === "all" || count);
 	}, [groups]);
+	// A filter goes with the last request it lists.
+	const listed = options.some(({ value }) => value === filter) ? filter : "all";
 	// The newest request is at the end, as in the chat, so the list opens there and stays there as more arrive, unless
 	// a person opened a row or a card's Details and hasn't scrolled past it.
 	const view = useRef<HTMLDivElement>(null);
@@ -271,17 +273,17 @@ export function Requests({ channel, channels, user }: { channel: Listing; channe
 		const list = view.current;
 		if (!list || !atEnd.current) return;
 		const { top } = list.getBoundingClientRect();
-		const read = [...list.querySelectorAll("[aria-expanded=true], details[open]:not([data-default-open])")].some((each) => each.closest("li")!.getBoundingClientRect().bottom > top);
+		const read = [...list.querySelectorAll("[aria-expanded=true]:not([data-default-open]), details[open]:not([data-default-open])")].some((each) => each.closest("li")!.getBoundingClientRect().bottom > top);
 		if (!read) list.scrollTop = list.scrollHeight;
-	}, [groups, filter]);
-	// Try again goes once the list is back, and the filters take the keyboard it had.
+	}, [groups, listed]);
+	// Try again goes once the list is back, and the filters, or the tab where there are none, take the keyboard it had.
 	const tab = useRef<HTMLElement>(null);
 	// Whether Try again has the keyboard, or had it when it went.
 	const held = useRef(false);
 	useLayoutEffect(() => {
 		if (lost !== undefined) return;
 		if (held.current && document.activeElement === document.body) {
-			tab.current?.querySelector<HTMLElement>("[role=radio][aria-checked=true]")?.focus();
+			(tab.current?.querySelector<HTMLElement>("[role=radio][aria-checked=true]") ?? tab.current)?.focus();
 		}
 		held.current = false;
 	}, [lost]);
@@ -306,30 +308,30 @@ export function Requests({ channel, channels, user }: { channel: Listing; channe
 		);
 	}
 	return (
-		<section ref={tab} className="flex h-full min-h-0 flex-col bg-background">
-			<div
-				className="shrink-0 overflow-x-auto scroll-px-4 border-b border-border px-4 py-2 whitespace-nowrap"
+		<section ref={tab} aria-label="Permission requests" tabIndex={-1} className="@container/requests flex h-full min-h-0 flex-col bg-background outline-none">
+			{options.length > 2 && <div
+				className="shrink-0 overflow-x-auto scroll-px-4 px-4 pt-3 pb-2 whitespace-nowrap [scrollbar-width:none]"
 				// WebKit leaves a filter that takes the keyboard where it is when only part of it is out of view.
 				onFocus={({ target }) => target.scrollIntoView({ block: "nearest", inline: "nearest" })}
 			>
 				<Segmented
 					aria-label="Permission requests"
-					className="flex-nowrap tabular-nums"
-					value={filter}
+					className="flex-nowrap"
+					value={listed}
 					options={options}
 					onValueChange={(value) => {
 						atEnd.current = true;
 						setFilter(value);
 					}}
 				/>
-			</div>
+			</div>}
 			{retry && (
 				<div role="alert" className="flex shrink-0 items-center justify-between gap-3 border-b border-border px-4 py-2 text-xs">
 					<p className="min-w-0 [overflow-wrap:anywhere]">{lost}</p>
 					{retry}
 				</div>
 			)}
-			{groups.length === 0 ? <Note>No permission requests yet</Note> : (
+			{groups.length === 0 ? <p className="px-4 pt-7 text-center text-sm">No permission requests yet</p> : (
 				<div
 					ref={view}
 					className="min-h-0 flex-1 overflow-y-auto"
@@ -337,12 +339,12 @@ export function Requests({ channel, channels, user }: { channel: Listing; channe
 						atEnd.current = scrollHeight - scrollTop - clientHeight < 1;
 					}}
 				>
-					<ul className="flex flex-col gap-5 p-4">
+					<ul className="flex flex-col gap-5 px-4 pt-1 pb-6">
 						{groups.map((group) => (
 							<Group
 								key={group.key}
 								group={group}
-								filter={filter}
+								filter={listed}
 								author={author}
 								channel={channel.id}
 								user={user}

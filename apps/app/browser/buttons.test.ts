@@ -308,7 +308,7 @@ describeAce("Ace's buttons", (use, ace) => {
 		};
 		await page.press("button", "New tab");
 		await page.press("menuitem", "Diff");
-		await look("diff", "Show file tree");
+		await look("diff", "Files");
 		await page.press("tab", "short");
 		await makeCanvas(page, ace());
 		await look("canvas", "Undo");

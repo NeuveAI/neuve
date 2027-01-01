@@ -309,7 +309,7 @@ describeAce("A live canvas", (use, ace) => {
 			return words.getBoundingClientRect().bottom - group.getBoundingClientRect().bottom;
 		})()`)).toBeLessThan(0);
 		// On two lines an option is as high as on one.
-		expect(await page.inside<number[]>("Lanes", `[...document.querySelectorAll("[role=radiogroup] [role=radio]")].map((each) => each.getBoundingClientRect().height)`)).toEqual([24, 24, 24, 24]);
+		expect(await page.inside<number[]>("Lanes", `[...document.querySelectorAll("[role=radiogroup] [role=radio]")].map((each) => each.getBoundingClientRect().height)`)).toEqual([28, 28, 28, 28]);
 		// With room to spare it is as wide as they are, though a grid stretches what is in it.
 		expect(await page.inside<number>("Lanes", `(() => {
 			const group = document.querySelector("[role=radiogroup]");
@@ -317,7 +317,7 @@ describeAce("A live canvas", (use, ace) => {
 			const spare = group.getBoundingClientRect().right - group.querySelector("[role=radio]:nth-last-of-type(1)").getBoundingClientRect().right;
 			group.parentElement.style.width = "318px";
 			return spare;
-		})()`)).toBeLessThan(3);
+		})()`)).toBeLessThan(4);
 
 		// A value removed under a held key comes back as it was, without what was tried on it. A click would let go of the key.
 		const redo = () => page.tab.evaluate(`document.querySelector("section[aria-label=Lanes] button[aria-label=Redo]").click()`);

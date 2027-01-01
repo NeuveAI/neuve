@@ -55,7 +55,7 @@ function reviewWords({ phase, humanRequired = 0 }: Review) {
 /** How many rows the review takes: what follows its words goes under them where it doesn't fit beside them, each part on its own where they don't fit beside each other. */
 function reviewRows(review: Review, width: number) {
 	const rest = [
-		...(review.stale ? [textWidth(NEWER_COMMITS, 12, 500) + CARD.pillPadX * 2] : []),
+		...(review.stale ? [textWidth(NEWER_COMMITS, 12, 600) + CARD.pillPadX * 2] : []),
 		...(review.phase === "finished" && review.desk ? [textWidth(OPEN_DESK, 13)] : []),
 	];
 	const fits = (...parts: number[]) =>

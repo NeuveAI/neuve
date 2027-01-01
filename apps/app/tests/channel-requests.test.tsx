@@ -200,10 +200,10 @@ test.each([
 	await press("Trying again…");
 	expect(asks() - before).toBe(2);
 	await act(async () => taken.resolve());
-	await says(list(1, [request("a", open)]));
+	await says(list(1, [request("a", open), request("b", allowed), request("d", denied)]));
 	await says(live);
 	expect(document.querySelector("[role=alert]")).toBeNull();
-	expect(document.activeElement!.textContent).toBe("All 1");
+	expect(document.activeElement!.textContent).toBe("All 3");
 	await choose("Allow");
 	expect(sent("approval-answer")).toHaveLength(1);
 });
@@ -218,7 +218,8 @@ test("a list that comes back by itself takes the keyboard Try again had", async 
 	await act(async () => reconnect.forEach((listener) => listener()));
 	await says(live);
 	expect(document.querySelector("[role=alert]")).toBeNull();
-	expect(document.activeElement!.textContent).toBe("All 0");
+	// With nothing to filter there are no filters, and the tab itself takes it.
+	expect(document.activeElement!.getAttribute("aria-label")).toBe("Permission requests");
 });
 
 // Why: a channel's watch ends before its listing says the host is gone or the channel is moving. Dropping the list at
@@ -237,7 +238,7 @@ test.each([
 	await act(async () => lists().at(-1)!.watcher.closed!("The channel closed"));
 	await until(() => choices("Allow")[0]!.getAttribute("aria-disabled"));
 	await show(listing);
-	expect(document.body.textContent).toContain("All 2Allowed 1");
+	expect(document.body.textContent).toContain("run aAllowed by you");
 	expect(document.body.textContent).toContain("run b");
 	await choose("Allow");
 	await until(() => document.body.textContent!.includes(why));
@@ -264,7 +265,7 @@ test("an answer goes to its request's own chat, once, whatever the filter shows 
 	const reply = Promise.withResolvers<void>();
 	answer = ({ op }) => op === "info" ? { chats: [{ id: 1 }, { id: 2 }] } : op === "approval-answer" ? reply.promise : undefined;
 	await show();
-	await says(list(1, [request("same", open, 1)]));
+	await says(list(1, [request("same", open, 1), request("b", allowed, 3), request("d", denied, 4)]));
 	await says(list(2, [request("same", open, 2)]));
 	await says(live);
 	await choose("Allow", 1);
@@ -301,7 +302,7 @@ test("the tab is offered once the whole list has arrived, a channel with no requ
 	expect(document.body.textContent).toBe("");
 	await says(live);
 	expect(view.offered).toBe(true);
-	expect(document.body.textContent).toContain("All 1Allowed 1Denied 0Not answered 0");
+	expect(document.body.textContent).toContain("run aAllowed by you");
 });
 
 // Why: the host's release ends every watch this window has on the channel, so whichever view closes
@@ -346,15 +347,29 @@ test("each filter lists what it counts", async () => {
 	}
 });
 
+// Why: a request that waits is read before it is answered, so it opens by itself. Once answered it closes like any
+// other, and Allow goes with it, which must not leave the keyboard nowhere.
+test("a request that waits is open until it is answered, and its row then has the keyboard", async () => {
+	await show();
+	await says(list(1, [request("a", open), request("b", allowed)]));
+	await says(live);
+	const expanded = () => [button("run a"), button("run b")].map((row) => row.getAttribute("aria-expanded"));
+	expect(expanded()).toEqual(["true", "false"]);
+	choices("Allow")[0]!.focus();
+	await choose("Allow");
+	await says(list(1, [request("a", allowed), request("b", allowed)]));
+	expect([expanded(), document.activeElement]).toEqual([["false", "false"], button("run a")]);
+});
+
 // Why: in a narrow tab the filters reach past its edge, and WebKit leaves the one that takes the
 // keyboard cut off there.
 test("the filter that takes the keyboard is brought into view", async () => {
 	await show();
-	await says(list(1, [request("a", denied)]));
+	await says(list(1, [request("a", denied), request("b", allowed)]));
 	await says(live);
 	revealed.length = 0;
-	await act(async () => document.querySelectorAll<HTMLElement>("[role=radio]")[3]!.focus());
-	expect(revealed).toEqual(["Not answered 0"]);
+	await act(async () => document.querySelectorAll<HTMLElement>("[role=radio]")[2]!.focus());
+	expect(revealed).toEqual(["Denied 1"]);
 });
 
 // Why: every change sends a chat's whole list as new objects. Drawing each row again would cost a

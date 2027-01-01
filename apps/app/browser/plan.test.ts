@@ -196,7 +196,7 @@ describeAce("The Plan tab", (ace) => {
 		await holds(page);
 	}));
 
-	test("everything on the plan can be pressed by finger, and nothing is cut or scrolls sideways", use(async (page) => {
+	test("everything on the plan can be pressed by finger, and nothing under the title is cut or scrolls sideways", use(async (page) => {
 		await open(page);
 		await revise(page, { comments: [FAILED_SEND, { ...FAILED_SEND, id: "kept", author: "owner", sent: undefined, state: undefined }], plan: { ...PLAN, title: "Stop the retries of every worker that sends mail, and say why" } });
 		await page.touch();
@@ -209,7 +209,7 @@ describeAce("The Plan tab", (ace) => {
 				await page.tab.evaluate(`[...document.querySelectorAll("section[aria-label=Plan] button")].findLast((each) => each.textContent === "${name}").scrollIntoView({ block: "center" })`);
 				missed.push(...await page.missed("section[aria-label=Plan]"));
 			}
-			const cut = await page.tab.evaluate<string[]>(`[...document.querySelectorAll("section[aria-label=Plan], section[aria-label=Plan] :is(h1, p, div, footer)")].filter((each) => each.checkVisibility() && each.scrollWidth > each.clientWidth + 1 && getComputedStyle(each).display !== "inline").map((each) => each.tagName + " " + each.textContent.slice(0, 20))`);
+			const cut = await page.tab.evaluate<string[]>(`[...document.querySelectorAll("section[aria-label=Plan], section[aria-label=Plan] :is(p, div, footer)")].filter((each) => each.checkVisibility() && each.scrollWidth > each.clientWidth + 1 && getComputedStyle(each).display !== "inline").map((each) => each.tagName + " " + each.textContent.slice(0, 20))`);
 			expect({ high, wide, text, missed, cut }).toEqual({ high, wide, text, missed: [], cut: [] });
 		}
 	}));

@@ -27,7 +27,7 @@ import {
 const md = new MarkdownIt({ html: false, linkify: false });
 
 /** The Comment chip's height and its gap from the selection. */
-const chipHeight = () => controlHeight(24) + 4;
+const chipHeight = () => controlHeight(28) + 4;
 
 type Node = { token: Token; children: Node[] };
 
@@ -57,7 +57,7 @@ function inline(nodes: Node[]): ReactNode[] {
 			case "text":
 				return token.content;
 			case "code_inline":
-				return <code key={index} className="rounded-sm bg-muted px-1 font-mono text-ui">{token.content}</code>;
+				return <code key={index} className="rounded-[4px] bg-muted box-decoration-clone px-1 py-px font-mono text-[.9em]">{token.content}</code>;
 			case "strong_open":
 				return <strong key={index} className="font-semibold">{inline(children)}</strong>;
 			case "em_open":
@@ -143,7 +143,7 @@ function block(node: Node, index: number, after: After, start?: number): ReactNo
 				? <h2 key={index} data-lines={line} className="pt-4.5 pb-1 text-base leading-[22px] font-semibold">{inline(children[0]?.children ?? [])}</h2>
 				: <h3 key={index} data-lines={line} className="pt-4.5 pb-1 font-semibold">{inline(children[0]?.children ?? [])}</h3>;
 		case "paragraph_open":
-			return <p key={index} data-lines={line} className="py-1 in-[li]:py-0 in-[li]:not-first:pt-2">{inline(children[0]?.children ?? [])}</p>;
+			return <p key={index} data-lines={line} className="py-1 in-[blockquote]:not-last:pb-2 in-[blockquote]:py-0 in-[li]:py-0 in-[li]:not-first:pt-2">{inline(children[0]?.children ?? [])}</p>;
 		case "inline":
 			return <span key={index}>{inline(children)}</span>;
 		case "bullet_list_open":
@@ -164,15 +164,15 @@ function block(node: Node, index: number, after: After, start?: number): ReactNo
 			);
 		case "fence":
 		case "code_block":
-			return <pre key={index} data-lines={line} className="my-1.5 overflow-x-auto rounded-lg bg-muted px-3 py-2.5 font-mono text-ui">{token.content}</pre>;
+			return <pre key={index} data-lines={line} className="my-1.5 overflow-x-auto rounded-md bg-muted px-3 py-2.5 font-mono text-xs/5">{token.content}</pre>;
 		case "blockquote_open":
-			return <blockquote key={index} data-lines={line} className="my-1.5 border-l-2 border-border pl-3 text-(--nv-ink-2)">{blocks(children, after)}</blockquote>;
+			return <blockquote key={index} data-lines={line} className="my-1.5 border-l-2 border-edge py-0.5 pl-3 text-(--nv-ink-2)">{blocks(children, after)}</blockquote>;
 		case "hr":
-			return <hr key={index} className="my-3 border-border" />;
+			return <hr key={index} className="my-3 border-edge" />;
 		case "table_open":
 			return (
 				<div key={index} data-lines={line} className="my-1.5 overflow-x-auto wrap-normal">
-					<table>{blocks(children, after)}</table>
+					<table className="text-ui">{blocks(children, after)}</table>
 				</div>
 			);
 		case "thead_open":
@@ -184,7 +184,7 @@ function block(node: Node, index: number, after: After, start?: number): ReactNo
 		case "th_open":
 		case "td_open": {
 			let Cell: "th" | "td" = token.type === "th_open" ? "th" : "td";
-			return <Cell key={index} className="px-2 py-1 text-left align-top">{inline(children[0]?.children ?? [])}</Cell>;
+			return <Cell key={index} className="py-[5px] pr-5 text-left align-top [th]:font-semibold">{inline(children[0]?.children ?? [])}</Cell>;
 		}
 		default:
 			// Anything else still shows: its children, else its own text, so no part of the plan is hidden.
@@ -208,7 +208,7 @@ export function PlanDocument({ text, title, slots = [] }: { text: string; title:
 	}, [text, title]);
 	let { after, top } = place(nodes, slots);
 	return (
-		<div className="flex flex-col text-sm leading-[22px] wrap-anywhere text-pretty text-foreground">
+		<div className="flex flex-col text-sm leading-[22px] wrap-anywhere text-pretty text-foreground [&>:first-child:not(h2,h3)]:mt-3">
 			{top.length > 0 && <AfterBlock>{top}</AfterBlock>}
 			{blocks(nodes, after)}
 		</div>
@@ -350,9 +350,9 @@ export function PlanView({ plan, text, error, approve, comments, send, className
 	let refused = send?.error ?? approve?.error;
 	return (
 		<section aria-label="Plan" className={cn("flex h-full min-h-0 flex-col overflow-y-auto bg-background text-foreground", className)}>
-			<header className={cn("flex shrink-0 flex-col gap-1 border-b border-border px-5 pt-3.5", plan.meta ? "pb-2.5" : "pb-3.5")}>
-				<div className="flex min-w-0 items-start gap-2">
-					<h1 id={title} className="min-w-0 text-base leading-[22px] font-semibold wrap-anywhere">{plan.title || "Plan"}</h1>
+			<header className="flex shrink-0 flex-col gap-0.5 border-b border-border px-5 pt-3.5 pb-2.5">
+				<div className="flex min-w-0 items-center gap-2">
+					<h1 id={title} title={plan.title} className="min-w-0 truncate text-base leading-[22px] font-semibold">{plan.title || "Plan"}</h1>
 					<PlanBadge state={plan.state} />
 				</div>
 				{plan.meta && <p className="text-xs leading-4 wrap-anywhere text-(--nv-ink-2)">{plan.meta}</p>}
@@ -363,7 +363,7 @@ export function PlanView({ plan, text, error, approve, comments, send, className
 				role="group"
 				aria-labelledby={title}
 				tabIndex={0}
-				className="min-h-36 flex-1 overflow-y-auto px-5 pt-2 pb-5 select-text [container-type:size] focus-visible:-outline-offset-2 [&_*]:select-text [&_[aria-hidden]]:select-none"
+				className="min-h-36 flex-1 overflow-y-auto px-5 pb-5 select-text [container-type:size] focus-visible:-outline-offset-2 [&_*]:select-text [&_[aria-hidden]]:select-none"
 			>
 				<div ref={paper} className="relative max-w-170">
 					{text !== undefined
@@ -374,7 +374,7 @@ export function PlanView({ plan, text, error, approve, comments, send, className
 								slots={comments ? commentSlots(comments, composing, () => setComposing(undefined), toWords) : []}
 							/>
 						)
-						: <p role={error ? "alert" : "status"} className={cn("pt-1.5 text-sm leading-[22px] wrap-anywhere", error ? "text-destructive" : "text-(--nv-ink-2)")}>{error ?? "Loading the plan…"}</p>}
+						: <p role={error ? "alert" : "status"} className={cn("pt-3.5 text-sm leading-[22px] wrap-anywhere", error ? "text-destructive" : "text-(--nv-ink-2)")}>{error ?? "Loading the plan…"}</p>}
 					{chip && (
 						<CommentChip
 							top={chip.top}
@@ -405,6 +405,8 @@ export function PlanView({ plan, text, error, approve, comments, send, className
 							<Button
 								ref={leaving(toWords)}
 								variant="outline"
+								size="lg"
+								className="bg-card px-3 text-ui shadow-[0_0_0_1px_rgb(28_26_22/0.14),0_1px_2px_rgb(28_26_22/0.06)] dark:shadow-button-outline"
 								disabled={send.sending}
 								focusableWhenDisabled
 								onKeyDown={pressOnce}
@@ -419,6 +421,8 @@ export function PlanView({ plan, text, error, approve, comments, send, className
 						{approve && (
 							<Button
 								ref={leaving(toWords)}
+								size="lg"
+								className="px-3 text-ui"
 								unavailable={approve.blocked ?? null}
 								disabled={approve.approving || text === undefined}
 								focusableWhenDisabled

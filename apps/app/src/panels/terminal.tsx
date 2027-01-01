@@ -161,9 +161,9 @@ export function Terminal({ channel, chat, active, terminal, onTerminal }: Props)
 		if (!node) return;
 		const term = new Xterm({
 			cursorBlink: true,
-			fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
 			fontSize: 13,
-			lineHeight: 4 / 3,
+			// Lines of 20 px: Geist Mono is 17 px high at this size.
+			lineHeight: 20 / 17,
 			theme: tone(schemeRef.current),
 		});
 		const addon = new FitAddon();
@@ -173,6 +173,13 @@ export function Terminal({ channel, chat, active, terminal, onTerminal }: Props)
 		shell.current = term;
 		fit.current = addon;
 		replaying.current = 0;
+		// xterm measures its cells once per font, so it gets the page's only when that can be measured.
+		const { fontFamily } = getComputedStyle(node);
+		void document.fonts.load(`13px ${fontFamily}`).then(() => {
+			if (shell.current !== term) return;
+			term.options.fontFamily = fontFamily;
+			addon.fit();
+		});
 
 		const held = new Set<string>();
 		term.attachCustomKeyEventHandler((event) => {
@@ -321,7 +328,7 @@ export function Terminal({ channel, chat, active, terminal, onTerminal }: Props)
 			{/* There before its words are, so that a screen reader says them as they change. */}
 			<div role="status" className="pointer-events-none absolute top-2 right-3 z-10 max-w-[calc(100%-1.5rem)]">
 				{notice && (
-					<p className={`rounded-md border bg-popover px-2.5 py-1 text-xs leading-4 wrap-anywhere ${failed ? "border-destructive/30 text-destructive" : "border-border text-foreground"}`}>
+					<p className={`rounded-md border bg-background px-2.5 py-1 text-xs leading-4 wrap-anywhere shadow-[0_1px_2px_rgb(28_26_22/0.06)] ${failed ? "border-[light-dark(#e9c4bd,var(--nv-del-num))] text-destructive" : "border-edge text-foreground"}`}>
 						{notice}
 					</p>
 				)}
@@ -338,10 +345,10 @@ export function Terminal({ channel, chat, active, terminal, onTerminal }: Props)
 					onCancel={() => setPasting(undefined)}
 				/>
 			)}
-			<div className="min-h-0 flex-1 p-3">
+			<div className="min-h-0 flex-1 px-4 py-3">
 				<div
 					ref={setNode}
-					className="h-full min-h-0 overflow-hidden"
+					className="h-full min-h-0 overflow-hidden font-mono"
 					onPointerDown={() => shell.current?.focus()}
 				/>
 			</div>
