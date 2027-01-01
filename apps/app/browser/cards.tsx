@@ -78,18 +78,25 @@ const build = (patch: Partial<BuildCardView>): BuildCardView => ({
 const reviewed = { phase: "finished", humanRequired: 12, desk: LINKS.desk, stale: false } as const;
 const BUILDS: Record<string, BuildCardView> = {
 	running: build({}),
-	paused: build({ title: "Paused", meta: "Can resume with Agent access off", review: reviewed, mergeable: true }),
+	paused: build({ state: "Paused", meta: "Can resume with Agent access off", review: reviewed, mergeable: true }),
 	"newer commits": build({ review: { ...reviewed, stale: true } }),
+	"newer commits, stopped": build({ settled: "stopped", meta: "you", review: { ...reviewed, desk: null, stale: true } }),
+	"newer commits alone": build({ agents: [], review: { ...reviewed, humanRequired: 0, stale: true } }),
+	waiting: build({ state: "Waiting for an answer", tone: "person", agents: [{ chat: 2, name: "Implementer", role: "implementer", state: "waiting" }] }),
+	"paused, waiting": build({ state: "Paused, waiting for an answer", meta: "Can resume with Agent access off", agents: [{ chat: 2, name: "Implementer", role: "implementer", state: "waiting" }] }),
+	merged: build({ settled: "merged", meta: "#128 · Thu 2:16 PM", stoppable: false }),
 	"review running": build({ review: { phase: "running", desk: null, stale: true } }),
-	failed: build({ title: "Could not start", meta: `fatal: could not create work tree dir ${PATH}: No space left on device`, tone: "error", agents: [], pull: undefined }),
+	failed: build({ state: "Could not start", meta: `fatal: could not create work tree dir ${PATH}: No space left on device`, tone: "error", agents: [], pull: undefined }),
 };
 
-const CARDS = Object.entries({
-	review: Object.entries(REVIEWS).map(([name, view]) => [name, reviewCard(name, view)] as const),
-	plan: Object.entries(PLANS).map(([name, view]) => [name, planCard(view)] as const),
-	build: Object.entries(BUILDS).map(([name, view]) => [name, buildCard(view)] as const),
-	canvas: [["made", canvasCard({ canvas: "c", title: TITLE, meta: "Neuve · Thu 2:16 PM" })] as const],
-}).flatMap(([kind, cards]) => cards.map(([name, block]) => ({ name: `${kind}, ${name}`, block })));
+const CARDS = [true, false].flatMap((open) =>
+	Object.entries({
+		review: Object.entries(REVIEWS).map(([name, view]) => [name, reviewCard(view, { key: name, open })] as const),
+		plan: Object.entries(PLANS).map(([name, view]) => [name, planCard(view, { key: name, open })] as const),
+		build: Object.entries(BUILDS).map(([name, view]) => [name, buildCard(view, { key: name, open })] as const),
+		canvas: [["made", canvasCard({ canvas: "c", title: TITLE, meta: "Neuve · Thu 2:16 PM" }, { key: "c", open })] as const],
+	}).flatMap(([kind, cards]) => cards.map(([name, block]) => ({ name: `${kind}, ${name}${open ? "" : ", folded"}`, block })))
+);
 
 const NOT_STORED = "The channel could not store the answer";
 const AGENT = "Implementer · timeline/use-chat-keys.ts";

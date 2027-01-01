@@ -8,7 +8,7 @@ import {
   Rows2Icon,
   WrapTextIcon,
 } from "lucide-react"
-import { Virtualizer } from "@workspace/diffs"
+import { holdEdges, isTyping, Virtualizer } from "@workspace/diffs"
 
 import { Toggle } from "@workspace/ui/components/toggle"
 import { cn } from "@workspace/ui/lib/utils"
@@ -180,17 +180,6 @@ export interface ReviewDeskScreenProps {
    * controls show once the feedback setting is on.
    */
   feedbackSink?: FeedbackSink
-}
-
-/** True while typing, so single-key shortcuts ("[") stay out of the way. */
-function isTyping(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false
-  return (
-    target.isContentEditable ||
-    target.tagName === "INPUT" ||
-    target.tagName === "TEXTAREA" ||
-    target.tagName === "SELECT"
-  )
 }
 
 /**
@@ -552,64 +541,18 @@ function ResolvedToggle({ count }: { count: number }) {
   )
 }
 
-/**
- * Keeps the desk at its end or top once End or Home has scrolled it there,
- * while wrapped lines are drawn and lengthen the page. The keyboard goes from a
- * file or its code to the file at that edge. The browser decides whether the key
- * scrolls the desk; any input on the page lets go. Returns a stop.
- */
-function holdEdges(root: HTMLElement, virtualizer: Virtualizer) {
-  /** How far below the content's top the key takes the desk, until its first scroll. */
-  let edge: number | undefined
-  const note = (event: Event) => {
-    edge = undefined
-    virtualizer.release()
-    if (!(event instanceof KeyboardEvent)) return
-    // Only a plain key pressed in the desk or on the page itself scrolls the desk.
-    const { key, altKey, ctrlKey, metaKey, shiftKey } = event
-    const target = event.target as Node
-    if (
-      altKey ||
-      ctrlKey ||
-      metaKey ||
-      shiftKey ||
-      isTyping(target) ||
-      !(target === document.body || root.contains(target))
-    )
-      return
-    // At the edge already, the key scrolls nothing, so the next scroll isn't its own.
-    const { scrollTop, scrollHeight, clientHeight } = root
-    if (key === "End" && scrollHeight - clientHeight - scrollTop >= 1)
-      edge = Infinity
-    if (key === "Home" && scrollTop > 0) edge = 0
-  }
-  const hold = () => {
-    const content = root.firstElementChild
-    const offset = edge
-    edge = undefined
-    if (offset === undefined || !(content instanceof HTMLElement)) return
-    virtualizer.scrollToElement(content, "instant", () => offset)
-    const { activeElement } = document
-    if (
-      !root.contains(activeElement) ||
-      !activeElement?.matches("diffs-container, [data-file-card]")
-    )
-      return
-    const card = Array.from(
-      root.querySelectorAll<HTMLElement>("[data-file-card]")
-    ).at(offset === 0 ? 0 : -1)
-    if (!card?.contains(activeElement)) card?.focus({ preventScroll: true })
-  }
-  const listening = new AbortController()
-  const { signal } = listening
-  for (const type of ["wheel", "touchstart", "pointerdown", "keydown", "click"])
-    window.addEventListener(type, note, {
-      capture: true,
-      passive: true,
-      signal,
-    })
-  root.addEventListener("scroll", hold, { signal })
-  return () => listening.abort()
+/** Moves the keyboard from a file or its code to the file at the edge the desk went to. */
+function focusEdge(root: HTMLElement, edge: "start" | "end") {
+  const { activeElement } = document
+  if (
+    !root.contains(activeElement) ||
+    !activeElement?.matches("diffs-container, [data-file-card]")
+  )
+    return
+  const card = Array.from(
+    root.querySelectorAll<HTMLElement>("[data-file-card]")
+  ).at(edge === "start" ? 0 : -1)
+  if (!card?.contains(activeElement)) card?.focus({ preventScroll: true })
 }
 
 /**
@@ -627,7 +570,7 @@ export function useVirtualizerRoot() {
     const virtualizer = new Virtualizer()
     virtualizer.setup(root)
     setVirtualizer(virtualizer)
-    const letGo = holdEdges(root, virtualizer)
+    const letGo = holdEdges(root, virtualizer, (edge) => focusEdge(root, edge))
     return () => {
       letGo()
       setVirtualizer("pending")

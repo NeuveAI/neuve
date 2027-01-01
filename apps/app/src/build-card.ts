@@ -162,8 +162,8 @@ function reviewView(review: BuildReview, pull: GithubPull | null | undefined): B
 
 /**
  * A build's card: the plan's pull request and newest Neuve review, its path scopes as
- * `buildPathScopes` lists them, each held one with what it needs, and a head only
- * where the person must act or is blocked, or once the plan is merged. A build still starting, or
+ * `buildPathScopes` lists them, each held one with what it needs, and its state only
+ * where the person must act or is blocked, or once it is settled. A build still starting, or
  * a plan delivered to agents already building, has no card: the plan's card turning Approved
  * answers the press, and the card comes with the first agent.
  */
@@ -186,11 +186,9 @@ function buildView(
 			}
 			: { ...lineView(agents.find((agent) => agent.chat === scope.chat)!, scopes), state: scope.state }
 	);
-	const card =(title?: string, meta?: string, tone?: "error"): BuildCardView => ({
+	const card = (head: Pick<BuildCardView, "settled" | "state" | "meta" | "wrap" | "tone"> = {}): BuildCardView => ({
 		build: build.id,
-		...(title === undefined ? {} : { title }),
-		...(meta === undefined ? {} : { meta }),
-		...(tone ? { tone } : {}),
+		...head,
 		agents: rows,
 		stoppable: !merged && state.kind !== "stopped" && agents.some(alive),
 		...(pull
@@ -210,24 +208,24 @@ function buildView(
 			&& build.review?.phase === "finished" && build.review.head === pull.sha,
 	});
 	const waiting = agents.some((agent) => agent.state === "waiting");
-	if (merged) return card("Merged", `#${merged.number} · ${recordTime(merged.at, build.approved.at)}`);
+	if (merged) return card({ settled: "merged", meta: `#${merged.number} · ${recordTime(merged.at, build.approved.at)}` });
 	switch (state.kind) {
 		case "starting":
 		case "delivered":
 			return;
 		case "started":
-			return card(waiting ? "Waiting for an answer" : undefined);
+			return card(waiting ? { state: "Waiting for an answer", tone: "person" } : {});
 		case "unavailable":
-			return { ...card("Not started", plan?.notStarted ?? unavailableBuildReason(state)), wrap: true };
+			return card({ state: "Not started", meta: plan?.notStarted ?? unavailableBuildReason(state), wrap: true });
 		case "paused":
-			return card(
-				waiting ? "Paused, waiting for an answer" : "Paused",
-				"Can resume with Agent access off",
-			);
+			return card({
+				state: waiting ? "Paused, waiting for an answer" : "Paused",
+				meta: "Can resume with Agent access off",
+			});
 		case "stopped":
-			return card("Stopped", `${name(state.by)} · ${recordTime(state.at, build.approved.at)}`);
+			return card({ settled: "stopped", meta: `${name(state.by)} · ${recordTime(state.at, build.approved.at)}` });
 		case "failed":
-			return card("Could not start", state.detail, "error");
+			return card({ state: "Could not start", meta: state.detail, tone: "error" });
 	}
 }
 

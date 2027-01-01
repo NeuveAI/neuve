@@ -132,6 +132,60 @@ async function waitForHydrated(
   throw new Error('Timed out waiting for virtualized partial diff hydration');
 }
 
+// NEUVE FORK: the review desk opens lines as upstream does, and Ace in place.
+test.each([
+  ['the reader keeps their line and the count opens both ends', false],
+  ['in place, the row stays and its count opens one end', true],
+])('opening unchanged lines: %s', async (_, expandInPlace) => {
+  const { cleanup } = installDom();
+  let instance: TestVirtualizedFileDiff | undefined;
+  try {
+    const lines = Array.from({ length: 100 }, (_, line) => `line ${line}\n`);
+    const { virtualizer } = createVirtualizer();
+    const kept: HTMLElement[] = [];
+    virtualizer.keepAbove = (_, row) => void kept.push(row);
+    const fileContainer = document.createElement('div');
+    instance = new TestVirtualizedFileDiff(
+      {
+        disableFileHeader: true,
+        hunkSeparators: 'line-info',
+        expansionLineCount: 20,
+        expandInPlace,
+      },
+      virtualizer
+    );
+    const edited = lines.with(9, 'first\n').with(89, 'last\n');
+    instance.render({
+      fileContainer,
+      fileDiff: parseDiffFromFile(
+        { name: 'a.txt', contents: lines.join('') },
+        { name: 'a.txt', contents: edited.join('') }
+      ),
+    });
+    const gap = '[data-content] [data-expand-index="1"]';
+    const count = () =>
+      fileContainer.shadowRoot?.querySelector<HTMLElement>(
+        `${gap} [data-unmodified-lines]`
+      );
+    instance.setVisibility(true);
+    // The first draw waits for the highlighter.
+    for (let turn = 0; count() == null && turn < 50; turn++) {
+      instance.rerender();
+      instance.onRender();
+      await wait(10);
+    }
+    count()!.click();
+    expect(instance.getExpandedHunkForTest(1)).toEqual({
+      fromStart: 20,
+      fromEnd: expandInPlace ? 0 : 20,
+    });
+    expect(kept).toHaveLength(expandInPlace ? 1 : 0);
+  } finally {
+    instance?.cleanUp();
+    cleanup();
+  }
+});
+
 describe('VirtualizedFileDiff partial hydration', () => {
   test('expandHunk hydrates once, preserves expansion state, and marks layout dirty', async () => {
     const { cleanup } = installDom();

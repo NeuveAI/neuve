@@ -277,7 +277,7 @@ export async function fetchBase(
 	await git(env, ["fetch", "-q", remote, `+refs/heads/${branch}:${base}`], context, { cwd });
 }
 
-/** `file` must be one `changes` listed. */
+/** `file` must be one `changes` listed. A whole patch is refused if it exceeds the size limit. */
 export async function patch(
 	env: ExecutionEnv,
 	cwd: string,
@@ -287,10 +287,13 @@ export async function patch(
 	state: Change["state"],
 	context: Context,
 	tip?: Tip,
+	whole?: true,
 ): Promise<string> {
 	if (!file || file.startsWith("/") || file.split("/").includes("..") || file.includes("\0")) {
 		throw new Error(`Invalid path ${file}`);
 	}
+	// Each context line takes at least one character, so a patch that fits needs no more lines.
+	const contextArgs = whole ? [`--unified=${PATCH}`] : [];
 	const untracked = () =>
 		read(env, cwd, ["diff", "--no-index", "--", "/dev/null", file], context, [0, 1]);
 	const dir = tip ? project : cwd;
@@ -306,7 +309,7 @@ export async function patch(
 			const after = fields[i++]!;
 			if (after === file) paths.unshift(before);
 		}
-		return read(env, dir, ["diff", "-M", ...revisions, "--", ...paths], context);
+		return read(env, dir, ["diff", "-M", ...contextArgs, ...revisions, "--", ...paths], context);
 	};
 	const from = async () => (await base(env, cwd, project, target, context)).base;
 	let text: string;
@@ -331,5 +334,7 @@ export async function patch(
 		);
 		text = known.trim() || historic ? await tracked(range) : await untracked();
 	}
-	return text.length > PATCH ? `${text.slice(0, PATCH)}\n… (diff truncated)` : text;
+	if (text.length <= PATCH) return text;
+	if (whole) throw new Error("The whole patch is too large to display.");
+	return `${text.slice(0, PATCH)}\n… (diff truncated)`;
 }

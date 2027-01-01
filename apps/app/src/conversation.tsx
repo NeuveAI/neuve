@@ -662,6 +662,7 @@ export const Conversation = memo(function Conversation(
 												: "h-full min-h-0 contain-paint scroll-pt-12 focus-visible:-outline-offset-2"}
 											events={events}
 											working={transcript.busy || undefined}
+											agent={own ? undefined : AGENT}
 											currentUser={{ login: user, own: [user] }}
 											unread={first}
 											target={left ? undefined : target?.call}

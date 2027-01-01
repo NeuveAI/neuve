@@ -1,6 +1,7 @@
 import { layout, measureNaturalWidth, prepare, prepareWithSegments } from "@chenglou/pretext";
 import { type ComponentPropsWithRef, type ComponentType, type CSSProperties, Fragment, type ReactNode } from "react";
 
+import { IconChevronRight } from "../../icons";
 import { controlHeight } from "../../lib/control-height";
 import { cn } from "../../lib/utils";
 import { SANS } from "../blocks/constants";
@@ -15,10 +16,7 @@ export const CARD = {
 	icon: 16,
 	iconGap: 10,
 	headPadY: 10,
-	titleLine: 22,
 	metaLine: 18,
-	pill: 20,
-	pillGap: 8,
 	pillPadX: 8,
 	bodyPadY: 14,
 	footPadY: 10,
@@ -30,9 +28,6 @@ export const CARD = {
 	detailsLine: 18,
 	detailsGap: 4,
 } as const;
-
-/** A card's head with its border, the height of a card that has nothing under its head. */
-export const CARD_HEAD = CARD.border * 2 + CARD.headPadY * 2 + CARD.titleLine + CARD.metaLine;
 
 const MAX_WIDTH = 600;
 
@@ -129,18 +124,13 @@ export function RequestCard(
 	);
 }
 
-/**
- * The card's icon, its title, the line under it, and anything kept at its end. `state` is a pill that
- * did not fit beside the title and has a line of its own.
- */
+/** The card's icon, its title, the line under it, and anything kept at its end. */
 export function RequestCardHead(
-	{ icon: Icon, title, state, meta, aside, metaProps }: {
+	{ icon: Icon, title, meta, aside }: {
 		icon?: ComponentType<{ className?: string; "aria-hidden"?: boolean }>;
 		title: ReactNode;
-		state?: ReactNode;
 		meta?: ReactNode;
 		aside?: ReactNode;
-		metaProps?: ComponentPropsWithRef<"p">;
 	},
 ) {
 	return (
@@ -151,15 +141,7 @@ export function RequestCardHead(
 			{Icon && <Icon className="size-4 shrink-0" aria-hidden />}
 			<div className="min-w-0 flex-1">
 				<p className="flex min-w-0 items-center gap-2 text-sm/5.5 font-medium">{title}</p>
-				{state && <p className="flex min-w-0">{state}</p>}
-				{meta !== undefined && (
-					<p
-						{...metaProps}
-						className={cn("text-xs/4.5 text-muted-foreground", metaProps?.className)}
-					>
-						{meta}
-					</p>
-				)}
+				{meta !== undefined && <p className="text-xs/4.5 text-muted-foreground">{meta}</p>}
 			</div>
 			{aside}
 		</header>
@@ -200,9 +182,9 @@ export function RequestDetails(
 ) {
 	return (
 		// Without `onToggle` only a person's press changes it, so `open` then means that it opened by itself, until the first press.
-		<details className="text-xs" open={open || undefined} data-default-open={(open && !onToggle) || undefined}>
+		<details className="group/details text-xs" open={open || undefined} data-default-open={(open && !onToggle) || undefined}>
 			<summary
-				className="cursor-pointer text-muted-foreground select-none"
+				className="-ml-1 flex w-max cursor-pointer list-none items-center gap-1 rounded-sm px-1 font-medium text-(--nv-ink-2) select-none hover:bg-muted hover:text-foreground [&::-webkit-details-marker]:hidden"
 				style={{ lineHeight: `${detailsLine()}px` }}
 				onClick={(event) => {
 					if (!onToggle) return event.currentTarget.parentElement!.removeAttribute("data-default-open");
@@ -210,6 +192,7 @@ export function RequestDetails(
 					onToggle();
 				}}
 			>
+				<IconChevronRight className="size-3 transition-transform duration-200 ease-out group-open/details:rotate-90 motion-reduce:transition-none" aria-hidden />
 				Details
 			</summary>
 			<div style={{ marginBlockStart: CARD.detailsGap }}>{children}</div>

@@ -260,7 +260,7 @@ test("the card offers Merge only for a reviewed head GitHub would merge, until i
 	expect(planned(reviewed, pull({ merge: "blocked" })).mergeable).toBe(false);
 	expect(planned(reviewed, pull({ sha: undefined })).mergeable).toBe(false);
 	const merged = planned({ ...reviewed, merged: { number: 12, at: 0 } }, pull({ state: "merged" }));
-	expect([merged.mergeable, merged.title, merged.stoppable]).toEqual([false, "Merged", false]);
+	expect([merged.mergeable, merged.settled, merged.stoppable]).toEqual([false, "merged", false]);
 });
 
 // Why: a review covers one head; once the branch moves past it, its count no longer speaks for the
@@ -287,10 +287,10 @@ const card = (value: Build) => buildCards([value], 1, (name) => name).get("c1")!
 test("a plan that cannot start says why on its card", () => {
 	const blocked = (reason: "shared" | "hosted") => card(build({ state: { kind: "unavailable", reason }, agents: [] }));
 	expect(blocked("shared")).toMatchObject({
-		title: "Not started",
+		state: "Not started",
 		meta: "Agent access was on when this plan was approved.",
 	});
-	expect(blocked("hosted")).toMatchObject({ title: "Not started", meta: "This host cannot start plan agents." });
+	expect(blocked("hosted")).toMatchObject({ state: "Not started", meta: "This host cannot start plan agents." });
 });
 
 // Why: on a narrow card one truncated line hid the end of the reason. The timeline reserves a card's
@@ -298,7 +298,7 @@ test("a plan that cannot start says why on its card", () => {
 test("only the reason a plan has not started wraps on a narrow card", () => {
 	const reason = card(build({ state: { kind: "unavailable", reason: "shared" }, agents: [] }));
 	// Too narrow for the words, and wide enough for the card's buttons beside each other.
-	const grown = (view: typeof reason) => buildCardHeight(view, 300) - buildCardHeight(view, 560);
+	const grown = (view: typeof reason) => buildCardHeight(view, 340, true) - buildCardHeight(view, 560, true);
 	expect(grown(reason)).toBeGreaterThan(0);
 	expect(grown({ ...reason, wrap: false })).toBe(0);
 	expect(grown(card(build({ state: { kind: "paused", reason: "shared" } })))).toBe(0);
@@ -331,5 +331,5 @@ test("a held start is not mentionable", () => {
 // Why: the timeline reserves the card's height before drawing it, so a row it left out would overlap.
 test("the card's height counts a held start's row as an agent's", () => {
 	const third = scoped({ agents: [...scoped().agents, agent(4, { part: "apps/web" })], held: [] });
-	expect(buildCardHeight(card(scoped()), 440)).toBe(buildCardHeight(card(third), 440));
+	expect(buildCardHeight(card(scoped()), 440, true)).toBe(buildCardHeight(card(third), 440, true));
 });

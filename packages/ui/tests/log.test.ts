@@ -18,7 +18,7 @@ const events = [
 	says("a3", 180, [text("It is ready."), text("Stopped by Ines.", { note: "stopped", at: T + 200 })]),
 ] as unknown as Event[];
 const rows = (log: Log, working = false) =>
-	compile(events, working, undefined, log).map((item) => {
+	compile(events, working, undefined, undefined, log).map((item) => {
 		if (item.kind === "step") return [item.ts - T, item.step.type === "tools" ? item.step.tools.map((tool) => tool.id) : item.step.note ?? "words"];
 		return item.kind === "group" ? [item.group.ts - T, item.turn?.final?.uid] : [item.kind];
 	});
@@ -39,7 +39,7 @@ test("a log has a row for each group of steps, each thing the agent wrote and ea
 
 // Why: only the step at the end of a run that goes on is the one it is at.
 test("only the newest row of a log is live, and only while its agent works", () => {
-	const live = (working: boolean) => compile(events.slice(0, 2), working, undefined, "all").map((item) => item.kind === "step" && item.live);
+	const live = (working: boolean) => compile(events.slice(0, 2), working, undefined, undefined, "all").map((item) => item.kind === "step" && item.live);
 	expect(live(true)).toEqual([false, true]);
 	expect(live(false)).toEqual([false, false]);
 });
@@ -52,7 +52,7 @@ test("a caption whose calls have a note between them names the first of the two 
 		says("a2", 61, [text("Landed 3f2a91c", { note: "landed", at: T + 61 })]),
 		says("a3", 62, [named("tell"), text("It is in."), { ...step("last"), caption: "Told the reviewer" }]),
 	] as unknown as Event[];
-	expect(compile(split, true, undefined, "all").map((item) => item.kind === "step" && (item.step.type === "tools" ? item.step.caption ?? "no caption" : item.step.note ?? "words")))
+	expect(compile(split, true, undefined, undefined, "all").map((item) => item.kind === "step" && (item.step.type === "tools" ? item.step.caption ?? "no caption" : item.step.note ?? "words")))
 		.toEqual(["Landed the change", "landed", "no caption", "words", "Told the reviewer"]);
 });
 
@@ -62,7 +62,7 @@ test("a log's row counts its failed steps for its mark, and says how many only w
 	const ran = { ...step("one"), status: "success" };
 	const failed = (id: string) => ({ ...step(id), name: "read", arguments: { path: id }, caption: "Checking the queue", status: "error" });
 	const group = (log: Log | undefined, ...tools: unknown[]) =>
-		compile([says("a1", 60, tools), says("a2", 61, [text("It is ready.")])] as unknown as Event[], false, undefined, log)
+		compile([says("a1", 60, tools), says("a2", 61, [text("It is ready.")])] as unknown as Event[], false, undefined, undefined, log)
 			.flatMap((item) => item.kind === "step" ? [item.step] : item.kind === "group" ? item.turn?.working ?? [] : [])
 			.flatMap((item) => item.type === "tools" ? [[item.summary, item.log?.failed]] : []);
 	expect(group("all", ran, failed("a"))).toEqual([["Ran 1 command", 1]]);

@@ -118,6 +118,8 @@ interface PushSeparatorProps {
   // NEUVE FORK: the new-side lines still hidden behind the separator, e.g.
   // "L12–30" (shown after the count). Absent when the count is unknown.
   hiddenRange?: string;
+  // NEUVE FORK: the lines were asked for and could not be loaded.
+  refused: boolean;
   rangeSize: number;
   hunkSpecs: string | undefined;
   isFirstHunk: boolean;
@@ -239,6 +241,8 @@ export class DiffHunksRenderer<LAnnotation = undefined> {
   private diff: FileDiffMetadata | undefined;
 
   private expandedHunks = new Map<number, HunkExpansionRegion>();
+  // NEUVE FORK: gaps whose lines were asked for and could not be loaded.
+  private refusedHunks = new Set<number>();
 
   private deletionAnnotations: AnnotationLineMap<LAnnotation> = {};
   private additionAnnotations: AnnotationLineMap<LAnnotation> = {};
@@ -267,6 +271,7 @@ export class DiffHunksRenderer<LAnnotation = undefined> {
   public cleanUp(): void {
     this.recycle();
     this.expandedHunks.clear();
+    this.refusedHunks.clear();
     this.workerManager = undefined;
     this.onRenderUpdate = undefined;
   }
@@ -317,6 +322,16 @@ export class DiffHunksRenderer<LAnnotation = undefined> {
       this.clearRenderCache();
     }
     this.expandedHunks.set(index, region);
+    this.refusedHunks.delete(index);
+  }
+
+  /**
+   * NEUVE FORK: closes the gaps opened while a partial diff's files were
+   * loading, once they can't be. Each says so until it is pressed again.
+   */
+  public refuseExpansion(): void {
+    this.refusedHunks = new Set(this.expandedHunks.keys());
+    this.expandedHunks.clear();
   }
 
   public getExpandedHunk(hunkIndex: number): HunkExpansionRegion {
@@ -949,6 +964,7 @@ export class DiffHunksRenderer<LAnnotation = undefined> {
       this.options.loadDiffFiles != null
     );
     const isExpandableDiff = !fileDiff.isPartial || canHydrateContext;
+    const mayHideTrailing = canHydrateContext && fileDiff.reachesEnd !== true;
 
     let additionsContentAST: ElementContent[] | undefined = [];
     let deletionsContentAST: ElementContent[] | undefined = [];
@@ -1139,6 +1155,7 @@ export class DiffHunksRenderer<LAnnotation = undefined> {
               hunk != null
                 ? leadingHiddenRange(hunk, hunkIndex, collapsedBefore)
                 : undefined,
+            refused: this.refusedHunks.has(hunkIndex),
             rangeSize: Math.max(hunk?.collapsedBefore ?? 0, 0),
             hunkSpecs: hunk?.hunkSpecs,
             isFirstHunk: hunkIndex === 0,
@@ -1216,18 +1233,19 @@ export class DiffHunksRenderer<LAnnotation = undefined> {
               hunkSeparators !== 'simple' &&
               hunkSeparators !== 'metadata' &&
               !hiddenGaps.has(hunkIndex + 1) &&
-              (collapsedAfter > 0 || (isFinalFoldedRow && canHydrateContext))
+              (collapsedAfter > 0 || (isFinalFoldedRow && mayHideTrailing))
             ) {
               pushSeparators({
                 hunkIndex: hunkIndex + 1,
                 collapsedLines:
-                  isFinalFoldedRow && canHydrateContext
+                  isFinalFoldedRow && mayHideTrailing
                     ? 'unknown'
                     : collapsedAfter,
                 hiddenRange:
-                  isFinalFoldedRow && canHydrateContext
+                  isFinalFoldedRow && mayHideTrailing
                     ? undefined
                     : trailingHiddenRange(collapsedAfter),
+                refused: this.refusedHunks.has(hunkIndex + 1),
                 rangeSize: trailingRangeSize,
                 hunkSpecs: undefined,
                 isFirstHunk: false,
@@ -1556,16 +1574,17 @@ export class DiffHunksRenderer<LAnnotation = undefined> {
           !hiddenGaps.has(
             type === 'context-expanded' ? hunkIndex : hunkIndex + 1
           ) &&
-          (collapsedAfter > 0 || (isFinalHunkRow && canHydrateContext))
+          (collapsedAfter > 0 || (isFinalHunkRow && mayHideTrailing))
         ) {
           pushSeparators({
             hunkIndex: type === 'context-expanded' ? hunkIndex : hunkIndex + 1,
             collapsedLines:
-              isFinalHunkRow && canHydrateContext ? 'unknown' : collapsedAfter,
+              isFinalHunkRow && mayHideTrailing ? 'unknown' : collapsedAfter,
             hiddenRange:
-              isFinalHunkRow && canHydrateContext
+              isFinalHunkRow && mayHideTrailing
                 ? undefined
                 : trailingHiddenRange(collapsedAfter),
+            refused: this.refusedHunks.has(hunkIndex + 1),
             rangeSize: trailingRangeSize,
             hunkSpecs: undefined,
             isFirstHunk: false,
@@ -2057,6 +2076,7 @@ function pushSeparator(
     hunkIndex,
     collapsedLines,
     hiddenRange,
+    refused,
     rangeSize,
     hunkSpecs,
     isFirstHunk,
@@ -2118,16 +2138,22 @@ function pushSeparator(
   const slotName = getHunkSeparatorSlotName(type, hunkIndex);
   const chunked = rangeSize > context.expansionLineCount;
   const expandIndex = isExpandable ? hunkIndex : undefined;
-  const content =
+  const lines =
     typeof collapsedLines === 'number'
       ? getModifiedLinesString(collapsedLines)
-      : 'More unchanged context may be available';
+      : 'More unchanged context';
+  const content = refused
+    ? `${lines} couldn’t be shown`
+    : typeof collapsedLines === 'number'
+      ? lines
+      : `${lines} may be available`;
   context.pushToGutter(
     type,
     createSeparator({
       type: context.hunkSeparators,
       content,
       hiddenRange,
+      refused,
       expandIndex,
       chunked,
       slotName,
@@ -2140,6 +2166,7 @@ function pushSeparator(
       type: context.hunkSeparators,
       content,
       hiddenRange,
+      refused,
       expandIndex,
       chunked,
       slotName,

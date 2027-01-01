@@ -26,6 +26,7 @@ import { EMOJI_SIZE, MEDIUM, SMALL_CODE_FONT, SMALL_FONT, SMALL_LINE_HEIGHT, UI_
 import { recordTime } from "../../lib/time";
 import { measureReactions } from "../reactions/measure";
 import { textHeight, textWidth } from "../requests/card";
+import { cardFold, type Folds, newestCard } from "./card-fold";
 import { TURN_SUMMARY_CARD_GAP, turnSummaryHeight } from "../turn-summary/layout";
 import type { Block, Measurement } from "../../lib/block";
 import { turnKey } from "../../lib/timeline";
@@ -165,6 +166,8 @@ function key(
 	expanded: Set<string>,
 	expandedResults: Set<string>,
 	streaming: boolean,
+	folds: Folds,
+	newest: string | undefined,
 ): string {
 	let mode = streaming ? "stream" : "settled";
 	switch (chunk.kind) {
@@ -198,13 +201,12 @@ function key(
 				]),
 			);
 		case "review-card":
-			return joinKey("review", mode, chunk.call, JSON.stringify(chunk.card));
 		case "plan-card":
-			return joinKey("plan", mode, JSON.stringify(chunk.card));
 		case "build-card":
-			return joinKey("build", mode, JSON.stringify(chunk.card));
-		case "canvas-card":
-			return joinKey("canvas", mode, JSON.stringify(chunk.card));
+		case "canvas-card": {
+			let { key, open } = cardFold(chunk, folds, newest);
+			return joinKey(chunk.kind, mode, key, open, JSON.stringify(chunk.card));
+		}
 		case "review-new-commits":
 			return joinKey("reviewnc", mode, chunk.review, chunk.branch, chunk.head, chunk.label);
 		case "review-told":
@@ -249,7 +251,9 @@ function build(
 	chunk: Payload,
 	expanded: Set<string>,
 	expandedResults: Set<string>,
-	streaming = false,
+	streaming: boolean,
+	folds: Folds,
+	newest: string | undefined,
 ): Block[] {
 	switch (chunk.kind) {
 		case "code":
@@ -265,13 +269,13 @@ function build(
 		case "tool-group":
 			return tools(chunk.tools, expanded, expandedResults);
 		case "review-card":
-			return [reviewCardBlock(chunk.call, chunk.card)];
+			return [reviewCardBlock(chunk.card, cardFold(chunk, folds, newest))];
 		case "plan-card":
-			return [planCardBlock(chunk.card)];
+			return [planCardBlock(chunk.card, cardFold(chunk, folds, newest))];
 		case "build-card":
-			return [buildCardBlock(chunk.card)];
+			return [buildCardBlock(chunk.card, cardFold(chunk, folds, newest))];
 		case "canvas-card":
-			return [canvasCardBlock(chunk.card)];
+			return [canvasCardBlock(chunk.card, cardFold(chunk, folds, newest))];
 		case "review-new-commits":
 			return [reviewNewCommitsBlock(chunk.review, chunk.branch, chunk.head, chunk.label)];
 		case "review-told":
@@ -464,21 +468,25 @@ function textBlocks(
 	return blocks;
 }
 
+const NO_FOLDS: Folds = new Map();
+
 /** Convert a timeline content chunk into Block instances, memoized by content (LRU). */
 function toBlocks(
 	chunk: Payload,
 	expanded: Set<string>,
 	expandedResults: Set<string>,
 	streaming = false,
+	folds: Folds = NO_FOLDS,
+	newest?: string,
 ): Block[] {
-	let k = key(chunk, expanded, expandedResults, streaming);
+	let k = key(chunk, expanded, expandedResults, streaming, folds, newest);
 	let hit = cache.get(k);
 	if (hit) {
 		sync(hit, streaming);
 		bump(cache, k, hit, CACHE_MAX);
 		return hit;
 	}
-	let blocks = build(chunk, expanded, expandedResults, streaming);
+	let blocks = build(chunk, expanded, expandedResults, streaming, folds, newest);
 	bump(cache, k, blocks, CACHE_MAX);
 	return blocks;
 }
@@ -529,6 +537,7 @@ function useBlockMap(
 	expanded: Set<string> = new Set(),
 	expandedResults: Set<string> = new Set(),
 	plan = false,
+	folds: Folds = NO_FOLDS,
 ): Map<string, Block[]> {
 	let [tick, setTick] = useLocalAtom(() => 0);
 	let epoch = useSyncExternalStore(onRemeasure, () => fontEpoch);
@@ -540,6 +549,7 @@ function useBlockMap(
 		let next = new Map<string, Slot>();
 		let jobs: Request[] = [];
 		let seen = new Set<string>();
+		let newest = newestCard(timeline);
 
 		let convert = (
 			chunks: Chunk[],
@@ -565,7 +575,7 @@ function useBlockMap(
 						label && !i,
 					));
 				} else {
-					out.push(...toBlocks(chunk, expanded, expandedResults, streaming));
+					out.push(...toBlocks(chunk, expanded, expandedResults, streaming, folds, newest));
 				}
 			}
 			return out;
@@ -599,7 +609,7 @@ function useBlockMap(
 		}
 
 		return { jobs, map, next };
-	}, [expanded, expandedResults, sig, tick, timeline, mentions, plan, prev]);
+	}, [expanded, expandedResults, folds, sig, tick, timeline, mentions, plan, prev]);
 
 	// Publish the parse cache after commit so interrupted renders do not become the next baseline.
 	useEffect(() => {

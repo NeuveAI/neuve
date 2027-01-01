@@ -201,6 +201,7 @@ export const RequestSchema = z.discriminatedUnion("op", [
 		chat,
 		file: z.string(),
 		state: z.enum(["committed", "uncommitted", "untracked"]).optional(),
+		whole: z.literal(true).optional(),
 	}),
 	z.strictObject({ op: z.literal("history"), chat, before: id.optional(), through: id.optional(), turns, ...replayFlags })
 		.refine((value): value is Extract<Request, { op: "history" }> => (value.before === undefined) !== (value.through === undefined), {

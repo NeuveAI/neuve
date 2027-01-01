@@ -78,6 +78,7 @@ export * from './utils/getOrCreateCodeNode';
 export * from './utils/getThemes';
 export * from './utils/getTotalLineCountFromHunks';
 export * from './utils/hast_utils';
+export * from './utils/holdEdges';
 export * from './utils/hydratePartialDiff';
 export * from './utils/isDefaultRenderRange';
 export * from './utils/isWorkerContext';

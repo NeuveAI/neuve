@@ -7,6 +7,7 @@ import { GatewayClient } from "@ace/host/gateway-client";
 
 import type { Seed, SeedItem } from "../../../packages/channel/src/seed";
 import { connect } from "./ace";
+import { makeCanvas } from "./canvas";
 import { drawAlone } from "./composers";
 import type { Page } from "./page";
 import { describeAce } from "./setup";
@@ -291,7 +292,7 @@ const told = (page: Page) => page.tab.evaluate<string[]>("__told");
 const buttonsOn = (page: Page) =>
 	page.tab.evaluate<string[]>(`[...document.querySelectorAll("[data-message-toolbar]")].map((bar) => { const { textContent } = bar.closest("[data-message-id]"); return textContent.match(/ Task \\d/)?.[0] ?? textContent; })`);
 
-/** Each card whose state is cut short, that runs past its edge, whose footer squeezes its words beside its buttons, or that needs another height than the one counted for it. */
+/** Each card whose state is cut short, that runs past its edge, whose button touches its top, whose footer squeezes its words beside its buttons, or that needs another height than the one counted for it. */
 const misdrawn = (page: Page) =>
 	page.tab.evaluate<string[]>(`[...document.querySelectorAll("[data-card]")].flatMap((each) => {
 		const { card, counted } = each.dataset;
@@ -302,12 +303,15 @@ const misdrawn = (page: Page) =>
 		}).map((state) => card + ", cuts " + state.textContent);
 		for (const count of each.querySelectorAll("span"))
 			if (/^\\d+ units? need/.test(count.textContent) && count.scrollWidth > count.clientWidth) wrong.push(card + ", cuts " + count.textContent);
+		for (const state of each.querySelectorAll("header bdi.font-medium"))
+			if (state.scrollWidth > state.clientWidth) wrong.push(card + ", cuts " + state.textContent);
 		const section = each.querySelector("section");
 		if (section.scrollWidth > section.clientWidth) wrong.push(card + ", runs past its edge");
 		const edge = section.getBoundingClientRect(), said = each.querySelector("footer > p"), words = said?.getBoundingClientRect();
-		for (const button of each.querySelectorAll("footer :is(a, button)")) {
+		for (const button of each.querySelectorAll("footer :is(a, button), header :is(a, button):not([aria-expanded])")) {
 			const { left, right, top, bottom } = button.getBoundingClientRect();
 			if (left < edge.left + 8 || right > edge.right - 8) wrong.push(card + ", pushes out " + button.textContent);
+			if (top < edge.top + 4) wrong.push(card + ", crowds its top edge with " + button.textContent);
 			// Words that need more than one line have the footer's whole width.
 			if (words && words.top < bottom && words.bottom > top && words.height > 1.5 * parseFloat(getComputedStyle(said).lineHeight)) wrong.push(card + ", squeezes its words beside " + button.textContent);
 		}
@@ -530,6 +534,32 @@ describeAce("Ace's chat", (use, ace) => {
 		}
 		await forget(page);
 	})());
+
+	test("the ring round Neuve's picture while it works is drawn whole", use(async (page) => {
+		ace().play([]);
+		await page.press("textbox", "Message");
+		await page.type("Go");
+		await page.press("button", "Send");
+		const cut = () => page.tab.evaluate<string[] | undefined>(`(() => {
+			const picture = document.querySelector("[data-ring]"), out = [];
+			if (!picture) return;
+			const ring = picture.getBoundingClientRect(), reach = -parseFloat(getComputedStyle(picture, "::after").top);
+			for (let each = picture.parentElement; each; each = each.parentElement) {
+				const { contain, contentVisibility, overflow } = getComputedStyle(each), { top, right, bottom, left } = each.getBoundingClientRect();
+				if (contentVisibility === "visible" && overflow === "visible" && !/paint|content|strict/.test(contain)) continue;
+				if (ring.top - reach < top || ring.left - reach < left || ring.right + reach > right || ring.bottom + reach > bottom) out.push(each.className || each.style.cssText);
+			}
+			return out;
+		})()`);
+		for (const width of [1280, 320]) {
+			await page.size(800, width);
+			await page.rest();
+			expect(await page.wait("the ring", cut)).toEqual([]);
+		}
+		ace().reply(null);
+		// A window as narrow as a phone closes the sidebar for the next page too.
+		await page.tab.evaluate("localStorage.clear()");
+	}));
 
 	test("each card in each state is as tall as counted and shows its whole state, its footer's words and its buttons, at a phone's width and at the widest", use(async (page) => {
 		for (const pointer of ["mouse", "finger"]) {
@@ -1132,6 +1162,32 @@ describeAce("Ace's chat", (use, ace) => {
 		expect(await inRow(page)).toBe(true);
 	}));
 
+	// Only what the browser draws shows whether the picture fades or turns.
+	test("while Neuve works its picture stays solid in a ring that turns, or stands whole and still under reduced motion", use(async (page) => {
+		await page.press("button", "Channel blank");
+		await page.find("tab", "blank");
+		await page.rest();
+		ace().play([]);
+		await send(page, "work");
+		await page.find("button", "Stop response");
+		const drawn = () =>
+			page.tab.evaluate<{ solid: boolean; moves: string; sides: number }[]>(`[...document.querySelectorAll("div:has(> [data-message-lane]) img[alt='']:not([data-message-lane] *)")].map((picture) => {
+				const ring = getComputedStyle(picture.parentElement, "::after"), { opacity, animationName } = getComputedStyle(picture);
+				const sides = ["Top", "Right", "Bottom", "Left"].filter((side) => ring["border" + side + "Style"] === "solid" && parseFloat(ring["border" + side + "Width"]) > 0 && !/, 0\\)$|\\/ 0\\)$|transparent/.test(ring["border" + side + "Color"]));
+				return { solid: opacity === "1" && animationName === "none", moves: ring.content === "none" ? "no ring" : ring.animationName, sides: ring.content === "none" ? 0 : sides.length };
+			}).filter(({ moves }, index, all) => moves !== "no ring" || index === all.length - 1)`);
+		// Before its first words, and with them.
+		expect(await drawn()).toEqual([{ solid: true, moves: "spin", sides: 2 }]);
+		await stream(page, "going");
+		expect(await drawn()).toEqual([{ solid: true, moves: "spin", sides: 2 }]);
+		await page.motion("reduce");
+		expect(await drawn()).toEqual([{ solid: true, moves: "none", sides: 4 }]);
+		ace().reply(null);
+		await page.gone("button", "Stop response");
+		await page.rest();
+		expect(await drawn()).toEqual([{ solid: true, moves: "no ring", sides: 0 }]);
+	}));
+
 	test("a message on its way says Sending and moves nothing, and one the host refuses stays in the box", use(async (page) => {
 		await open(page, "short", "Answer 2");
 		ace().play([]);
@@ -1279,6 +1335,81 @@ describeAce("Ace's chat", (use, ace) => {
 		expect(await rows()).toBeGreaterThan(1);
 	}));
 
+	/** Whether a card in the chat is open, and where its top is. */
+	const card = (page: Page, title: string) =>
+		page.tab.evaluate<{ open: boolean; top: number } | undefined>(`(() => {
+			const card = document.querySelector("section[aria-label='${title}']:has(> header > div > [aria-expanded])");
+			return card ? { open: card.querySelector("[aria-expanded]").ariaExpanded === "true", top: card.getBoundingClientRect().top } : undefined;
+		})()`);
+	const folded = (page: Page, title: string) => page.wait(`${title}, folded`, async () => (await card(page, title))?.open === false);
+	/** The chat's scrolled element. */
+	const SHOWN = `[...document.querySelectorAll("${CHAT}")].find((each) => each.clientHeight)`;
+
+	test("a new card folds the one before it, and moves nothing that is being read further up", use(async (reader) => {
+		await reader.press("button", "Channel older");
+		await reader.rest();
+		await makeCanvas(reader, ace(), undefined, "Shelf");
+		expect((await card(reader, "Shelf"))!.open).toBe(true);
+		ace().play([{ text: Array.from({ length: 80 }, (_, line) => `- read ${line}`).join("\n") }]);
+		await send(reader, "list");
+		await reader.text("read 79");
+		await reader.rest();
+		// Puts the card's first line above the view, and its last one in it.
+		await reader.wait("the card, cut off", async () => {
+			const shelf = await card(reader, "Shelf"), edge = await reader.tab.evaluate<number>(`${SHOWN}.getBoundingClientRect().top`);
+			if (shelf && Math.round(edge - shelf.top) === 20) return true;
+			await reader.wheel(300, 300, shelf ? shelf.top - edge + 20 : -400);
+			await reader.rest();
+		});
+		const line = () => reader.tab.evaluate<number>(`[...document.querySelectorAll("li")].find((line) => line.textContent === "read 3").getBoundingClientRect().top`);
+		const before = await line();
+		await use(async (writer) => {
+			await writer.press("button", "Channel older");
+			await writer.rest();
+			await makeCanvas(writer, ace(), undefined, "Vault");
+			expect((await card(writer, "Vault"))!.open).toBe(true);
+			expect(await writer.tab.evaluate<number>(`${SHOWN}.scrollHeight - ${SHOWN}.clientHeight - ${SHOWN}.scrollTop`)).toBeLessThan(1);
+		})();
+		await folded(reader, "Shelf");
+		await reader.rest();
+		expect(await line()).toBeCloseTo(before, 0);
+	}));
+
+	test("a card stays as the person left it, keeps the keyboard, and opens what it is about while folded", use(async (page) => {
+		await page.press("button", "Channel chosen");
+		await page.rest();
+		await makeCanvas(page, ace(), undefined, "Attic");
+		await makeCanvas(page, ace(), undefined, "Cellar");
+		await folded(page, "Attic");
+		const head = () => page.tab.evaluate<string>(`document.activeElement.closest("section")?.ariaLabel + " " + document.activeElement.ariaExpanded`);
+		await page.tab.evaluate(`document.querySelector("section[aria-label=Attic] [aria-expanded]").focus()`);
+		const { top } = (await card(page, "Attic"))!;
+		for (const open of [true, false, true]) {
+			await page.key("Space");
+			await page.wait("the card to turn", async () => (await head()) === `Attic ${open}`);
+			await page.rest();
+			if (open) expect((await card(page, "Attic"))!.top).toBe(top);
+		}
+		// A press on the arrow, or anywhere beside the title, folds it too.
+		const { x, y } = await page.tab.evaluate<{ x: number; y: number }>(`(() => {
+			const cellar = document.querySelector("section[aria-label=Cellar]");
+			cellar.scrollIntoView({ block: "nearest" });
+			const { right, top } = cellar.getBoundingClientRect();
+			return { x: right - 20, y: top + 20 };
+		})()`);
+		await page.pressAt(x, y);
+		await folded(page, "Cellar");
+		await makeCanvas(page, ace(), undefined, "Loft");
+		expect([(await card(page, "Attic"))!.open, (await card(page, "Cellar"))!.open, (await card(page, "Loft"))!.open]).toEqual([true, false, true]);
+		await page.press("button", "Channel other");
+		await page.rest();
+		await page.press("button", "Channel chosen");
+		await page.rest();
+		expect([(await card(page, "Attic"))!.open, (await card(page, "Cellar"))!.open]).toEqual([true, false]);
+		await page.press("button", "Open Cellar");
+		await page.focuses("tab", "Cellar");
+	}));
+
 	test("a message's reactions fit under it for a finger when the browser's text is twice as large", use(async (page) => {
 		await page.touch();
 		await page.tab.send("Page.setFontSizes", { fontSizes: { standard: 32, fixed: 26 } });
@@ -1311,4 +1442,4 @@ describeAce("Ace's chat", (use, ace) => {
 		}
 		await forget(page);
 	}));
-}, [wrapped, ended, refused, helped, team, ...["blank", "planned"].map((name) => ({ ...wrapped, name, chats: [{ ...wrapped.chats[0]!, items: [], captions: undefined }] }))]);
+}, [wrapped, ended, refused, helped, team, ...["blank", "planned", "older", "chosen"].map((name) => ({ ...wrapped, name, chats: [{ ...wrapped.chats[0]!, items: [], captions: undefined }] }))]);

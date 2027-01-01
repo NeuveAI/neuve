@@ -890,6 +890,7 @@ function compile(
 	events: Event[],
 	working = false,
 	unread?: string,
+	agent?: string,
 	log?: Log,
 ): TimelineItem[] {
 	let items: TimelineItem[] = [];
@@ -966,7 +967,7 @@ function compile(
 		let last = items[items.length - 1];
 		let lastIsAgent = last?.kind === "group" && last.group.role === "assistant";
 		if (!lastIsAgent) {
-			let group: Group = { id: "__thinking", role: "assistant", rows: [], ts };
+			let group: Group = { id: "__thinking", role: "assistant", sender: agent, rows: [], ts };
 			items.push({
 				kind: "group",
 				group,

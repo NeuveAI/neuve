@@ -5,9 +5,9 @@ type Stack = {
 	settle: (view: Element, moved: number) => void;
 	/**
 	 * Goes to the end of a section and stays at it as the content changes, until the person scrolls.
-	 * One that fits is shown from its start.
+	 * One that fits is shown from its start. Given none, it follows nothing.
 	 */
-	follow: (section: HTMLElement) => void;
+	follow: (section?: HTMLElement) => void;
 };
 
 const StackContext = createContext<Stack | null>(null);
@@ -83,10 +83,10 @@ function keeper(area: () => HTMLElement | null) {
 	};
 	return {
 		settle,
-		follow(section: HTMLElement) {
+		follow(section?: HTMLElement) {
 			last = area()!.scrollTop;
 			followed = section;
-			settle();
+			if (section) settle();
 		},
 	};
 }

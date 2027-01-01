@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 
-import { DiffView, type DiffViewFile } from "@ace/ui";
+import { DiffView, type DiffViewFile, useLocalStorage } from "@ace/ui";
 import type { Change, Changes } from "@ace/channel/protocol";
 import type { Listing } from "@ace/host/protocol";
 import { useLocalAtom } from "@ace/ui/local-atom";
@@ -20,11 +20,18 @@ const POLL = 2000;
 // Fetching the lane's base is a network round trip, so it runs far less often than the poll.
 const FETCH = 60_000;
 const LIMIT = 4;
+/** No file marked viewed. */
+const UNSEEN: string[] = [];
+/** What a file's change is part of, in the order the Diff lists them. */
 export const GROUPS = {
-	committed: "Committed",
 	uncommitted: "Uncommitted",
 	untracked: "Untracked",
+	committed: "Committed",
 };
+
+function order(group: string | undefined) {
+	return Object.values(GROUPS).indexOf(group!);
+}
 
 function group(change: Change) {
 	return change.state && GROUPS[change.state];
@@ -39,6 +46,18 @@ function stamp(change: Change, changes: Changes) {
 	return `${changes.cwd}\0${changes.base}\0${changes.head}\0${
 		change.from || ""
 	}\0${change.version}\0${change.adds},${change.dels},${change.binary}`;
+}
+
+/** What a file holds, as its patch names it, so that it is the same however much of the file is committed. */
+function contents(change: Change, patch: string | undefined) {
+	const header = patch?.split("\n@@", 1)[0];
+	const blob = header?.match(/^index \w+\.\.(\w+)/m)?.[1];
+	const mode = header?.match(/^(?:new mode|new file mode|index \S+) (\d+)$/m)?.[1] ?? "deleted";
+	return blob ? `${mode} ${blob}` : header || change.version;
+}
+
+function request(change: Change) {
+	return { file: change.file, ...(change.state ? { state: change.state } : {}) };
 }
 
 function same(a: Changes | undefined, b: Changes) {
@@ -82,6 +101,7 @@ export function Diff({ channel: listing, chat, user, active }: Props) {
 	const [loaded, setLoaded] = useLocalAtom(() => new Map<string, Loaded>());
 	const [first, setFirst] = useLocalAtom<string | undefined>(() => undefined);
 	const [selected, setSelected] = useLocalAtom<{ file?: string; key?: number }>(() => ({}));
+	const [seen, setSeen] = useLocalStorage(`ace:viewed:/channels/${channel}/${chat}`, UNSEEN);
 	const inflight = useRef(new Set<string>());
 
 	useEffect(() => {
@@ -132,10 +152,8 @@ export function Diff({ channel: listing, chat, user, active }: Props) {
 
 	useEffect(() => {
 		if (!changes || status !== "open") return;
-		const wanted = changes.files.filter((change) =>
-			!change.binary
-			&& loaded.get(key(change.file, group(change)))?.stamp !== stamp(change, changes)
-		);
+		const wanted = changes.files.filter((change) => loaded.get(key(change.file, group(change)))?.stamp !== stamp(change, changes))
+			.sort((a, b) => order(group(a)) - order(group(b)));
 		const index = wanted.findIndex((change) => key(change.file, group(change)) === first);
 		if (index > 0) wanted.unshift(...wanted.splice(index, 1));
 
@@ -143,17 +161,16 @@ export function Diff({ channel: listing, chat, user, active }: Props) {
 			if (inflight.current.size >= LIMIT) return;
 			const id = key(change.file, group(change));
 			const version = stamp(change, changes);
-			const request = `${id}\0${version}`;
-			if (inflight.current.has(request)) continue;
-			inflight.current.add(request);
-			const { file, state } = change;
-			host.channel<string>(channel, { op: "patch", chat, file, ...(state ? { state } : {}) }).then(
+			const read = `${id}\0${version}`;
+			if (inflight.current.has(read)) continue;
+			inflight.current.add(read);
+			host.channel<string>(channel, { op: "patch", chat, ...request(change) }).then(
 				(patch) => ({ stamp: version, patch }),
 				(error: Error) =>
 					// A dropped connection isn't the file's failure; it reloads once reconnected.
 					host.status === "open" ? { stamp: version, error: error.message } : undefined,
 			).then((value) => {
-				inflight.current.delete(request);
+				inflight.current.delete(read);
 				setLoaded((current) => {
 					const next = new Map(current);
 					if (value) next.set(id, value);
@@ -163,12 +180,22 @@ export function Diff({ channel: listing, chat, user, active }: Props) {
 		}
 	}, [channel, chat, changes, loaded, first, status]);
 
-	const files = useMemo(
+	const { files, marks } = useMemo(
 		() => {
-			if (!changes) return [];
+			/** The mark each listed file takes when it is viewed, which names what it holds. */
+			const marks = new Map<string, string | undefined>();
+			if (!changes) return { files: [], marks };
+			/** Whether a file is viewed, given what it holds. One not read yet is, while any of its marks is kept. */
+			const viewed = (file: string, group: string | undefined, contents: string | undefined) => {
+				const mark = contents && `${file}\0${contents}`;
+				marks.set(key(file, group), mark);
+				return mark ? seen.includes(mark) : seen.some((mark) => mark.startsWith(`${file}\0`));
+			};
 			const files = changes.files.map((change): DiffViewFile => {
-				const value = loaded.get(key(change.file, group(change)));
+				const id = key(change.file, group(change));
+				const value = loaded.get(id);
 				const current = value?.stamp === stamp(change, changes) ? value : undefined;
+				const pending = !current;
 				return {
 					group: group(change),
 					file: change.file,
@@ -178,7 +205,9 @@ export function Diff({ channel: listing, chat, user, active }: Props) {
 					dels: change.dels,
 					patch: current?.patch,
 					error: current?.error,
-					pending: !change.binary && !current,
+					pending,
+					// While it is read again, it is what it was.
+					viewed: viewed(change.file, group(change), value && contents(change, value.patch)),
 				};
 			});
 			for (const { dir, files: count } of changes.dirs || []) {
@@ -189,23 +218,45 @@ export function Diff({ channel: listing, chat, user, active }: Props) {
 					dels: 0,
 					note: `${count.toLocaleString()} files`,
 					count,
+					viewed: viewed(dir, GROUPS.untracked, `${count}`),
 				});
 			}
-			return files;
+			return { files: files.sort((a, b) => order(a.group) - order(b.group)), marks };
 		},
-		[changes, loaded],
+		[changes, loaded, seen],
 	);
 
 	function open(file: DiffViewFile) {
 		const id = key(file.file, file.group);
 		setFirst(id);
 		// Reopening a file that failed retries it.
-		if (!loaded.get(id)?.error) return;
+		if (loaded.get(id)?.error) reload(file);
+	}
+
+	/** Reads a file's patch again. */
+	function reload(file: DiffViewFile) {
 		setLoaded((current) => {
 			const next = new Map(current);
-			next.delete(id);
+			next.delete(key(file.file, file.group));
 			return next;
 		});
+	}
+
+	/** Marks a file viewed, or not, and forgets the marks of files that changed or are no longer listed, once all are read. */
+	function view({ file, group }: DiffViewFile, viewed: boolean) {
+		const own = marks.get(key(file, group))!;
+		const kept = new Set(marks.values());
+		setSeen((seen) => [
+			...seen.filter((mark) => mark !== own && (kept.has(mark) || kept.has(undefined))),
+			...(viewed ? [own] : []),
+		]);
+	}
+
+	function whole(file: DiffViewFile) {
+		const change = changes!.files.find((change) => key(change.file, group(change)) === key(file.file, file.group));
+		return change
+			? host.channel<string>(channel, { op: "patch", chat, ...request(change), whole: true })
+			: Promise.reject(new Error(`${file.file} is no longer changed`));
 	}
 
 	if (!changes) return <Note>{error || "Loading changes…"}</Note>;
@@ -218,6 +269,9 @@ export function Diff({ channel: listing, chat, user, active }: Props) {
 			pr={git.create ? undefined : pull ?? undefined}
 			actions={git.create ? [...git.actions, git.create] : git.actions}
 			onFileOpen={open}
+			onViewed={view}
+			loadWhole={whole}
+			onOutdated={reload}
 			selected={selected.file}
 			selectedKey={selected.key}
 			onSelectedChange={(file) => setSelected({ file })}

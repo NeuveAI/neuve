@@ -11,7 +11,8 @@ import { Button } from "../../ui/button";
 import { NeuveMark } from "../neuve-mark/neuve-mark";
 import { needPerson } from "../session-details/session-details";
 
-import { buttonRows, ButtonRows, CARD, CARD_HEAD, cardFooterHeight, cardInner, cardWidth, RequestCard, RequestCardBody, RequestCardFooter, RequestCardHead, StatePill, textHeight, textWidth, WrappedText } from "./card";
+import { buttonRows, ButtonRows, CARD, cardFooterHeight, cardInner, RequestCardBody, RequestCardFooter, textHeight, textWidth, WrappedText } from "./card";
+import { type CardHead, cardHead, type Fold, FoldingCard } from "./folding-card";
 
 type Review = Extract<ReviewCardView, { kind: "review" }>;
 
@@ -56,8 +57,8 @@ const NO_SUBSTITUTE = "No chat review replaces a Neuve review.";
 export const NOT_ALLOWED = "Only people who may ask this channel's agent can request a review";
 
 type Action =
-	| { kind: "link"; label: string; path: string | null; primary?: boolean }
-	| { kind: "again"; label: string; review: string; source: string; primary?: boolean };
+	& { label: string; primary?: boolean; quiet?: boolean }
+	& ({ kind: "link"; path: string | null } | { kind: "again"; review: string; source: string });
 
 type Item =
 	| { kind: "working"; text: string }
@@ -78,11 +79,8 @@ type Footer = {
 };
 
 type Plan = {
-	width: number;
 	refused?: boolean;
-	state?: { label: string; tone: ComponentProps<typeof StatePill>["tone"] };
-	/** The state has a line of its own, as it doesn't fit beside the title. */
-	stateBelow: boolean;
+	head: CardHead<Action>;
 	meta: string;
 	/** The end of the meta line, kept whole while `meta` truncates. */
 	metaTail?: string;
@@ -189,9 +187,33 @@ function stagesItem(
 	return [{ kind: "stages", stages: card.stages, done, live, halt }];
 }
 
-/** The card's content and exact height at a given content width. */
-export function reviewCardPlan(view: ReviewCardView, available: number): Plan {
-	let width = cardWidth(available);
+/** Whether the review waits on a person, or they on it: anything but one that finished with nothing left to decide and no newer commits. */
+export function reviewNeedsPerson(view: ReviewCardView) {
+	return view.kind !== "review" || view.phase !== "finished" || !!view.finished?.needJudgment || !!view.newCommits;
+}
+
+/** What a folded card says beside its state. */
+function foldedWords(view: ReviewCardView): CardHead<Action>["words"] {
+	if (view.kind === "asked") return [{ text: "Starting" }];
+	if (view.kind === "refused") return;
+	if (view.newCommits) return [{ text: "Newer commits", tone: "strong" }];
+	let { stage } = view;
+	if (stage && (view.phase === "running" || view.phase === "connection_lost")) {
+		return [{ text: `Stage ${stage.done + 1} of ${stage.of || view.stages.length}: ${stage.name}` }];
+	}
+	if (view.phase === "connection_lost") return [{ text: "Reconnecting to Neuve", tone: "strong" }];
+}
+
+/** The one button a folded card of a finished review keeps: what it waits on, else the way into it. */
+function foldedPin(view: Review, actions: Action[]): Action[] {
+	let again = actions.find((action) => action.kind === "again");
+	let desk = actions[0];
+	if (again) return [again];
+	return desk ? [{ ...desk, primary: false, quiet: !view.finished?.needJudgment }] : [];
+}
+
+/** The card's content and exact height at a given content width, open or folded to its head. */
+export function reviewCardPlan(view: ReviewCardView, available: number, open: boolean): Plan {
 	let inner = cardInner(available);
 	let text = (value: string, strong = false): Item => ({
 		kind: "text",
@@ -199,7 +221,7 @@ export function reviewCardPlan(view: ReviewCardView, available: number): Plan {
 		strong,
 		height: textHeight(value, 13, TEXT_LINE, inner, strong ? 500 : 400),
 	});
-	let plan: Omit<Plan, "height" | "width" | "stateBelow">;
+	let plan: Omit<Plan, "height" | "head"> & { state?: CardHead<Action>["pill"]; pins?: Action[] };
 
 	if (view.kind === "asked") {
 		plan = {
@@ -303,6 +325,7 @@ export function reviewCardPlan(view: ReviewCardView, available: number): Plan {
 					mono: true,
 					items,
 					footer: footer(inner, actions, NO_APPROVAL),
+					pins: foldedPin(card, actions),
 					announce: `Neuve review finished. ${judgment}. ${NO_APPROVAL}`,
 				};
 				break;
@@ -340,16 +363,22 @@ export function reviewCardPlan(view: ReviewCardView, available: number): Plan {
 		}
 	}
 
-	let beside = textWidth(TITLE, 14, 500) + CARD.pillGap + textWidth(plan.state?.label ?? "", 12, 500) + CARD.pillPadX * 2 + CARD.slack;
-	let stateBelow = !!plan.state && beside > inner - CARD.icon - CARD.iconGap;
-	let height = CARD_HEAD + (stateBelow ? CARD.pill : 0);
+	let { state, pins = [], ...rest } = plan;
+	let head: CardHead<Action> = {
+		title: TITLE,
+		pill: state,
+		words: open ? undefined : foldedWords(view),
+		pins: open ? [] : pins,
+	};
+	let height = CARD.border * 2 + cardHead(head, available, open ? CARD.metaLine : 0).height;
+	if (!open) return { ...rest, head, height };
 	if (plan.items.length) {
 		height += CARD.border + CARD.bodyPadY * 2
 			+ plan.items.reduce((sum, item) => sum + itemHeight(item), 0)
 			+ (plan.items.length - 1) * BODY_GAP;
 	}
 	if (plan.footer) height += plan.footer.height;
-	return { ...plan, stateBelow, width, height };
+	return { ...rest, head, height };
 }
 
 /** Neuve's review lane colours, for anything that draws a lane. */
@@ -515,9 +544,10 @@ function Body({ item }: { item: Item }) {
 	}
 }
 
-function ActionControl({ action, actions }: { action: Action; actions: ReviewActions | null }) {
+/** One of a review's links or its request for a new review, as a button. */
+export function ReviewAction({ action, actions }: { action: Action; actions: ReviewActions | null }) {
 	let [asking, setAsking] = useLocalAtom(() => false);
-	let variant = action.primary ? ("default" as const) : ("outline" as const);
+	let variant = action.primary ? ("default" as const) : action.quiet ? ("ghost" as const) : ("outline" as const);
 	if (action.kind === "link") {
 		let path = action.path;
 		// Only a Review tab entry route becomes a link; anything else stays plain text.
@@ -583,7 +613,7 @@ function FooterView({ footer }: { footer: Footer }) {
 	);
 	let buttons = footer.rows.length > 0 && (
 		<ButtonRows>
-			{footer.rows.map((row) => row.map((action) => <ActionControl key={action.label} action={action} actions={actions} />))}
+			{footer.rows.map((row) => row.map((action) => <ReviewAction key={action.label} action={action} actions={actions} />))}
 		</ButtonRows>
 	);
 	return (
@@ -605,50 +635,47 @@ function RefusedIcon({ className, ...props }: ComponentProps<typeof IconCircleX>
  * A Neuve review's request card or refusal card, in the shared request card shell. It draws at
  * exactly the height `reviewCardPlan` reports for the same width.
  */
-export function ReviewCard({ view, width }: { view: ReviewCardView; width: number }) {
-	let plan = reviewCardPlan(view, width);
-	let state = plan.state && <StatePill tone={plan.state.tone}>{plan.state.label}</StatePill>;
+export function ReviewCard({ view, width, fold }: { view: ReviewCardView; width: number; fold: Fold }) {
+	let actions = useReviewActions();
+	let plan = reviewCardPlan(view, width, fold.open);
 	return (
-		<RequestCard
-			aria-label={view.kind === "refused" ? "Neuve review refusal" : "Neuve review"}
+		<FoldingCard
+			label={view.kind === "refused" ? "Neuve review refusal" : "Neuve review"}
 			className={REVIEW_LANE_COLORS}
-			counted={plan}
-		>
-			<p role="status" className="sr-only">{plan.announce}</p>
-			<RequestCardHead
-				icon={plan.refused ? RefusedIcon : NeuveMark}
-				title={
-					<>
-						<span className="shrink-0">{TITLE}</span>
-						{!plan.stateBelow && state}
-					</>
-				}
-				state={plan.stateBelow && state}
-				meta={
-					<>
-						{/* The branch gives way first; a tail too wide for the card truncates last. */}
-						<span className="min-w-[4ch] shrink-[1000] truncate">{plan.meta}</span>
-						{/* Not laid out between flex items, but read: the gap alone is silent. */}
-						{plan.metaTail && " "}
-						{plan.metaTail && <span className="min-w-0 truncate">{plan.metaTail}</span>}
-					</>
-				}
-				metaProps={{
-					className: cn(
-						"flex min-w-0 gap-[1ch] overflow-hidden",
-						plan.mono && "font-mono",
+			fold={fold}
+			width={width}
+			height={plan.height}
+			icon={plan.refused ? RefusedIcon : NeuveMark}
+			head={plan.head}
+			pin={(action) => <ReviewAction key={action.label} action={action} actions={actions} />}
+			announce={plan.announce}
+			meta={fold.open
+				? {
+					height: CARD.metaLine,
+					content: (
+						<p
+							className={cn(
+								"flex min-w-0 gap-[1ch] overflow-hidden text-xs/4.5 text-muted-foreground",
+								plan.mono && "font-mono",
+							)}
+							title={plan.metaTail ? `${plan.meta} ${plan.metaTail}` : undefined}
+						>
+							{/* The branch gives way first; a tail too wide for the card truncates last. */}
+							<span className="min-w-[4ch] shrink-[1000] truncate">{plan.meta}</span>
+							{/* Not laid out between flex items, but read: the gap alone is silent. */}
+							{plan.metaTail && " "}
+							{plan.metaTail && <span className="min-w-0 truncate">{plan.metaTail}</span>}
+						</p>
 					),
-					style: { blockSize: CARD.metaLine },
-					title: plan.metaTail ? `${plan.meta} ${plan.metaTail}` : undefined,
-				}}
-			/>
+				}
+				: undefined}
+		>
 			{plan.items.length > 0 && (
 				<RequestCardBody className="flex flex-col" style={{ gap: BODY_GAP }}>
 					{plan.items.map((item, index) => <Body key={index} item={item} />)}
 				</RequestCardBody>
 			)}
 			{plan.footer && <FooterView footer={plan.footer} />}
-		</RequestCard>
+		</FoldingCard>
 	);
 }
-

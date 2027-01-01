@@ -23,7 +23,7 @@ describeAce("Ace on GitHub", (use, ace) => {
 		await page.press("button", "New tab");
 		await page.press("menuitem", "Diff");
 		await page.find("link", "Pull request #407, open: Stop the retries");
-		for (const [place, rest] of [["the Diff", "Switch to split diff"], ["the details", "Committed: 1 file, 1 addition, 0 deletions"]] as const) {
+		for (const [place, rest] of [["the Diff", "Stacked"], ["the details", "Committed: 1 file, 1 addition, 0 deletions"]] as const) {
 			if (place === "the details") {
 				await page.press("button", "Toggle details sidebar");
 				await page.find("button", "Close details sidebar");
