@@ -143,14 +143,14 @@ const helped: Seed = {
 
 /** What a plan's five agents work on. */
 const PARTS = ["queue", "worker", "timer", "export", "use-chat-keys-and-edges.ts"];
-/** The chat that planned, its agents' own, each with more turns than a chat loads when it opens and the last with a page of messages after them, the thread they talk in, and one without messages. */
-const team: Seed = {
+/** The chat that planned, with `main` turns, its agents' own, each with more turns than a chat loads when it opens and the last with a page of messages after them, the thread they talk in, and one without messages. */
+const planned = (name: string, main: number): Seed => ({
 	format: "ace-seed",
 	version: 1,
-	name: "team",
+	name,
 	chats: ["main", ...PARTS, "thread", "idle"].map((part) => ({
 		model: { provider: "faux", modelId: "coder" },
-		items: Array.from({ length: { main: 1, thread: 0, idle: 0 }[part] ?? 14 }).flatMap((_, turn): SeedItem[] => {
+		items: Array.from({ length: { main, thread: 0, idle: 0 }[part] ?? 14 }).flatMap((_, turn): SeedItem[] => {
 			const at = AT + turn * 5 * MINUTE;
 			return [
 				{ author: "owner", text: `Go on with ${part} ${turn}`, at: new Date(at).toISOString(), invoke: true },
@@ -162,18 +162,21 @@ const team: Seed = {
 		}).concat(part === PARTS[4] ? Array.from({ length: 14 }, (_, turn) => ({ author: "owner", text: `Keep going ${turn}`, at: new Date(AT + (80 + turn) * MINUTE).toISOString(), invoke: false })) : []),
 		captions: { groups: { [`${part}-12`]: { calls: [`${part}-12`, `${part}-look`, `${part}-miss`], text: "Checking how the queue ends" } }, recaps: {} },
 	})),
-};
+});
+const team = planned("team", 1);
+/** One whose planning chat has three pages before the turns it opens with. */
+const longPlan = planned("long-plan", 65);
 
 /**
- * Opens `team` as a plan's build, whose export agent waits for an answer, whose queue agent's last run its provider refused and whose last
+ * Opens `team`, or the channel `name`, as a plan's build, whose export agent waits for an answer, whose queue agent's last run its provider refused and whose last
  * two talk in the thread, and gives each agent's chat by its part. The page keeps what it asks the channel for.
  * With `asking`, the export agent asks to run that command, and the chats before its own answer late, and not while `__held` is set.
  * In the page, `__start` starts a reviewer, who has done nothing yet, right above the timer agent.
  */
-const openTeam = async (page: Page, ace: string, asking?: string) => {
+const openTeam = async (page: Page, ace: string, asking?: string, name = "team") => {
 	const [url, token] = ace.split("#token=");
 	const outside = new GatewayClient(`${url!.replace(/^http/, "ws")}ws`, token);
-	const id = await page.wait("the channel", async () => outside.channels.find((each) => each.name === "team")?.id);
+	const id = await page.wait("the channel", async () => outside.channels.find((each) => each.name === name)?.id);
 	const chats = (await outside.channel<{ chats: { id: number }[] }>(id, { op: "info" })).chats.map((chat) => chat.id);
 	if (asking) await outside.channel(id, { op: "ask", chat: chats[4]!, author: "owner", text: asking, attended: true });
 	outside.close();
@@ -215,10 +218,10 @@ const openTeam = async (page: Page, ace: string, asking?: string) => {
 		};
 	})()` });
 	await page.tab.send("Page.reload");
-	await page.press("button", "Channel team");
+	await page.press("button", `Channel ${name}`);
 	await page.find("tab", "Work log New");
 	await page.rest();
-	return Object.fromEntries(PARTS.map((part, index) => [part, chats[index + 1]!]));
+	return Object.fromEntries(["main", ...PARTS].map((part, index) => [part, chats[index]!]));
 };
 
 /** Unfolds the turn that ends in `End <code>` and gives what its head said. */
@@ -1022,6 +1025,40 @@ describeAce("Ace's chat", (use, ace) => {
 		await forget(page);
 	}));
 
+	/** How often the page asked for older turns of a chat, and where the log is. */
+	const loaded = (page: Page, chat?: number) =>
+		page.tab.evaluate<[pages: number, top: number]>(`[window.__asked.filter((each) => each === "history ${chat}").length, document.querySelector("[data-scroll-stack]").scrollTop]`);
+
+	// Why: the first row of a long chat asks for the page before it. Were it still in view then, the log would load all of them and replace what is read each time.
+	test("the Work log opens in a long planning chat at the steps it has, and loads one page before them", use(async (page) => {
+		const of = await openTeam(page, ace().url, undefined, "long-plan");
+		await page.press("tab", "Work log New");
+		await page.wait("the page before", async () => (await loaded(page, of.main))[1] > 0);
+		await page.rest();
+		expect((await loaded(page, of.main))[0]).toBe(1);
+		expect(await page.tab.evaluate<boolean>(`((log, first) => first.getBoundingClientRect().bottom > log.getBoundingClientRect().top + 100)(document.querySelector("[data-scroll-stack]"), document.querySelector("[data-scroll-stack] section"))`)).toBe(true);
+		await forget(page);
+	}));
+
+	// Why: below a short first section a long chat's first row is in view from the start, and its older turns would push that section away or replace the rows in view.
+	test("the Work log loads older turns of an agent below its first section only once the person scrolls to it", use(async (page) => {
+		const of = await openTeam(page, ace().url);
+		await page.press("tab", "Work log New");
+		await page.find("heading", "Implementer · queue");
+		await page.rest();
+		expect(await loaded(page, of.queue)).toEqual([0, 0]);
+		const row = `[...document.querySelectorAll('section[aria-label="Implementer · queue"] [style*="content-visibility"]')].find((each) => each.getBoundingClientRect().top > 250)`;
+		const { x, y } = await page.tab.evaluate<{ x: number; y: number }>(`(({ left, top, width, height }) => ({ x: left + width / 2, y: top + height / 2 }))(document.querySelector("[data-scroll-stack]").getBoundingClientRect())`);
+		await page.tab.evaluate(`window.__row = ${row}`);
+		const top = () => page.tab.evaluate<number>("window.__row.isConnected && window.__row.getBoundingClientRect().top");
+		const from = await top();
+		await page.wheel(x, y, 40);
+		await page.wait("the older turns", async () => (await loaded(page, of.queue))[1] > 100);
+		await page.rest();
+		expect([(await loaded(page, of.queue))[0], await top()]).toEqual([1, from - 40]);
+		await forget(page);
+	}));
+
 	// Why: a person watches agents work at the end of the log, and reads up it while they go on.
 	test("the Work log follows its end while an agent writes, until the person scrolls up and again once they are back", use(async (page) => {
 		const of = await openTeam(page, ace().url);
@@ -1050,8 +1087,7 @@ describeAce("Ace's chat", (use, ace) => {
 			await page.rest();
 			return (await at())[0];
 		};
-		// Opening it shows its first section, not its end, also once older turns have come above those an agent in view loaded first.
-		expect(await page.tab.evaluate<string[]>("window.__asked")).toContain(`history ${of.queue}`);
+		// Opening it shows its first section, not its end.
 		expect(await page.tab.evaluate<number>("document.querySelector('[data-scroll-stack]').scrollTop")).toBe(0);
 		expect((await at())[0]).toBeGreaterThan(1000);
 		await toEnd();
@@ -1526,4 +1562,4 @@ describeAce("Ace's chat", (use, ace) => {
 		}
 		await forget(page);
 	}));
-}, [wrapped, ended, refused, helped, team, ...["blank", "planned", "older", "chosen"].map((name) => ({ ...wrapped, name, chats: [{ ...wrapped.chats[0]!, items: [], captions: undefined }] }))]);
+}, [wrapped, ended, refused, helped, team, longPlan, ...["blank", "planned", "older", "chosen"].map((name) => ({ ...wrapped, name, chats: [{ ...wrapped.chats[0]!, items: [], captions: undefined }] }))]);

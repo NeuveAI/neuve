@@ -8,6 +8,8 @@ type Stack = {
 	 * One that fits is shown from its start. Given none, it follows nothing.
 	 */
 	follow: (section?: HTMLElement) => void;
+	/** Whether `view` holds what the person reads, which is the first section until they first scroll or ask for one. */
+	reads: (view: Element) => boolean;
 };
 
 const StackContext = createContext<Stack | null>(null);
@@ -49,6 +51,7 @@ function keeper(area: () => HTMLElement | null) {
 	let followed: Element | undefined;
 	let read: { block: Element; top: number } | undefined;
 	let last = 0;
+	let opened = true;
 
 	let settle = (view?: Element, moved = 0) => {
 		let el = area();
@@ -62,14 +65,16 @@ function keeper(area: () => HTMLElement | null) {
 		// Content that got shorter took the area back to its new end.
 		last = Math.min(last, max);
 		let scrolled = now - last;
-		if (Math.abs(scrolled) >= 1) followed = undefined;
+		if (Math.abs(scrolled) >= 1) {
+			followed = undefined;
+			opened = false;
+		}
 		let box = el.getBoundingClientRect();
 		let off = 0;
 		if (followed) {
 			let { top, bottom, height } = followed.getBoundingClientRect();
 			off = height > el.clientHeight ? bottom - box.top - el.clientHeight : top - box.top;
-		} else if (now >= 1 && read?.block.isConnected) {
-			// At its start the area stays there, as a browser's own scroll anchoring does.
+		} else if (read?.block.isConnected) {
 			off = read.block.getBoundingClientRect().top - box.top - (read.top - scrolled);
 			if (view && read.block.contains(view)) off += moved;
 		}
@@ -79,16 +84,19 @@ function keeper(area: () => HTMLElement | null) {
 		last = at();
 		// An empty area has no end to be at.
 		if (!followed && max - last < 1 && content.childElementCount > 0) followed = content;
-		let block = reading(content, box.top, box.top + el.clientHeight, read?.block);
-		read = block && { block, top: block.getBoundingClientRect().top - box.top };
+		let block = opened ? content.firstElementChild : reading(content, box.top, box.top + el.clientHeight, read?.block);
+		read = block ? { block, top: block.getBoundingClientRect().top - box.top } : undefined;
 	};
 	return {
 		settle,
 		follow(section?: HTMLElement) {
 			last = area()!.scrollTop;
 			followed = section;
-			if (section) settle();
+			if (!section) return;
+			opened = false;
+			settle();
 		},
+		reads: (view: Element) => !!(followed ?? read?.block)?.contains(view),
 	};
 }
 

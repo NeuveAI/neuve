@@ -35,6 +35,8 @@ type ScrollViewRange = {
 	start: number;
 	end: number;
 	pinned: boolean;
+	/** Whether it is what the person reads, as a view that scrolls by itself always is. */
+	read: boolean;
 };
 
 type ScrollViewHeight = (index: number, width: number) => number;
@@ -63,7 +65,7 @@ type ScrollViewProps = Omit<ComponentPropsWithRef<"div">, "children" | "onScroll
 	 * range is reported again.
 	 */
 	head?: string;
-	/** Called with the actually visible item range and bottom-pinned state. */
+	/** Called with the actually visible item range, bottom-pinned state and whether it is read. */
 	onRangeChange?: (range: ScrollViewRange) => void;
 	/** Called when native scrolling starts changing the viewport. */
 	onScrollStart?: () => void;
@@ -115,7 +117,7 @@ function ScrollView(
 	let report = useRef(onRangeChange);
 	let started = useRef(onScrollStart);
 	let settled = useRef(onScrollEnd);
-	let reported = useRef<ScrollViewRange>({ start: -1, end: -1, pinned: false });
+	let reported = useRef<ScrollViewRange>({ start: -1, end: -1, pinned: false, read: false });
 	let [visible, setVisible] = useLocalAtom(() => ({ start: 0, end: 0 }));
 	let [width, setWidth] = useLocalAtom(() => 0);
 	// Wait for a measured viewport width before building the frame, otherwise width=0 can
@@ -135,7 +137,7 @@ function ScrollView(
 
 	function notify(range: ScrollViewRange) {
 		let prev = reported.current;
-		if (prev.start === range.start && prev.end === range.end && prev.pinned === range.pinned) {
+		if (prev.start === range.start && prev.end === range.end && prev.pinned === range.pinned && prev.read === range.read) {
 			return;
 		}
 		reported.current = range;
@@ -291,7 +293,7 @@ function ScrollView(
 					break;
 				}
 			}
-			notify({ ...exact, pinned: bottom });
+			notify({ ...exact, pinned: bottom, read: !stack || stack.reads(el) });
 		};
 	});
 
@@ -409,7 +411,7 @@ function ScrollView(
 			move(el, moved);
 			// Older content can join the item at the top and leave the range as it was; reporting it
 			// again lets a reader still at the top ask for the page before.
-			reported.current = { start: -1, end: -1, pinned: false };
+			reported.current = { start: -1, end: -1, pinned: false, read: false };
 		} else if (prev !== frame && prev.items.length > 0) {
 			let { top, height } = scroll.shown(el);
 			let { start } = scroll.visible(prev, top, height);
