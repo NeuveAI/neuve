@@ -3920,7 +3920,9 @@ test("an export excludes the agent thread created while it is starting", async (
 		await approve(plan);
 		await watch.until("builds", event => event.agentThread !== undefined);
 		release.resolve();
-		expect((await exported).chats).toHaveLength(1);
+		const { chats } = await exported;
+		expect(chats).toHaveLength(1);
+		expect(chats[0]?.items).toContainEqual(expect.objectContaining({ text: "Write the plan." }));
 	} finally {
 		release.resolve();
 		worktree.resolve();

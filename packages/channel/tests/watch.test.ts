@@ -9,32 +9,64 @@ import { Fixture, isolateClaudeConfig, OWNER, until } from "./helpers";
 
 isolateClaudeConfig();
 
-// A reopened watch needs the current draft and only the text added after it.
+// Each snapshot must reset the draft before sending the text written so far.
 test("a channel watch resumes a reply being written", async () => {
 	const attached = Promise.withResolvers<Harness>();
 	const fixture = await Fixture.create({ feed: async harness => {
 		attached.resolve(harness);
 		return { close: async () => {}, pending: () => false };
 	} });
+	const harness = await attached.promise;
+	const chat = ROOT_CONVERSATION_ID;
 	const stream = createAssistantMessageEventStream();
-	const first = fauxAssistantMessage("First");
-	const reply = fauxAssistantMessage("First and second", { timestamp: first.timestamp });
+	const timestamp = Date.now();
+	const write = (text: string, delta: string) => stream.push({
+		type: "text_delta", contentIndex: 0, delta, partial: fauxAssistantMessage(text, { timestamp }),
+	});
+	const paused = Promise.withResolvers<void>();
+	const resume = Promise.withResolvers<void>();
+	const snapshot = harness.snapshot;
+	const committed = (text: string) => until(async () =>
+		(await harness.snapshot(LiveDoc, chat, BACKGROUND_CONTEXT)).generation?.message?.content
+			.some(block => block.type === "text" && block.text === text));
 	try {
-		const harness = await attached.promise;
-		const chat = ROOT_CONVERSATION_ID;
 		fixture.scripted.models.setProvider({ ...fixture.faux.provider, streamSimple: () => stream });
 		await fixture.request({ op: "ask", chat, author: OWNER, text: "Write a reply" });
-		stream.push({ type: "text_delta", contentIndex: 0, delta: "First", partial: first });
-		await until(async () => (await harness.snapshot(LiveDoc, chat, BACKGROUND_CONTEXT)).generation?.message);
+		write("First", "First");
+		await committed("First");
 
-		const watch = await fixture.watch({ op: "watch", chat });
-		expect(watch.of("delta").map(event => event.text)).toEqual(["First"]);
-		stream.push({ type: "text_delta", contentIndex: 0, delta: " and second", partial: reply });
-		await watch.until("delta", event => event.text === " and second");
-		expect(watch.of("delta").map(event => event.text)).toEqual(["First", " and second"]);
+		harness.snapshot = new Proxy(snapshot, { async apply(read, receiver, args) {
+			if (args[0] === MessagesDoc) {
+				paused.resolve();
+				await resume.promise;
+			}
+			return Reflect.apply(read, receiver, args);
+		} });
+		const watching = fixture.watch({ op: "watch", chat, queue: false, captions: false, progress: false });
+		await Promise.race([paused.promise, watching]);
+		write("First and second", " and second");
+		await committed("First and second");
+		for (let index = 0; index < 105; index++) {
+			await harness.commit(tx => tx.appendEntry(chat, draft(OWNER, `Message ${index}`, Date.now())), BACKGROUND_CONTEXT);
+		}
+		resume.resolve();
+		const watch = await watching;
+		await watch.until("message", event => event.text === "Message 104");
+		write("First and second and third", " and third");
+		await watch.until("delta", event => event.text === " and third");
+		expect(watch.events.filter(event => event.kind === "run" || event.kind === "delta" || event.kind === "live")).toEqual([
+			{ kind: "run", chat, state: "start" },
+			{ kind: "delta", chat, text: "First" },
+			{ kind: "live", chat },
+			{ kind: "run", chat, state: "start" },
+			{ kind: "delta", chat, text: "First and second" },
+			{ kind: "delta", chat, text: " and third" },
+		]);
 		await watch.stop();
 	} finally {
-		stream.end(reply);
+		harness.snapshot = snapshot;
+		resume.resolve();
+		stream.end(fauxAssistantMessage("First and second and third", { timestamp }));
 		await fixture.dispose();
 	}
 });
