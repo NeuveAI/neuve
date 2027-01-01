@@ -342,12 +342,13 @@ function Choices({ choices, onAdd }: AddProps) {
 	});
 }
 
-function Add(props: AddProps) {
+function Add({ ref, ...props }: AddProps & { ref?: Ref<HTMLButtonElement> }) {
 	return (
 		<DropdownMenu>
 			<DropdownMenuTrigger
 				render={
 					<Button
+						ref={ref}
 						type="button"
 						variant="ghost"
 						size="icon-sm"
@@ -612,7 +613,7 @@ function Tab({
 					}`}
 				/>
 			</span>
-			<span className="min-w-0 flex-1 truncate">{item.name}</span>
+			<span data-tab-name className="min-w-0 flex-1 truncate">{item.name}</span>
 			{item.fresh && <span role="img" aria-label="New" className="size-2 shrink-0 rounded-full bg-primary forced-colors:bg-[CanvasText]" />}
 		</div>
 	);
@@ -623,7 +624,7 @@ function Tab({
 				<div
 					role="presentation"
 					data-dragging={dragging || undefined}
-					className="group/tab relative flex max-w-40 shrink-0 supports-[min-width:calc-size(max-content,size)]:min-w-[calc-size(max-content,min(size,10rem))] supports-[min-width:calc-size(max-content,size)]:max-w-none supports-[min-width:calc-size(max-content,size)]:shrink in-data-tight:max-w-[min(10rem,100cqi)]! in-data-tight:min-w-0! in-data-tight:shrink-0! has-data-active:bg-background electrobun-webkit-app-region-no-drag data-dragging:opacity-40"
+					className="group/tab relative flex max-w-[min(10rem,100cqi)] shrink-0 supports-[min-width:calc-size(max-content,size)]:min-w-[calc-size(max-content,min(size,10rem,100cqi))] supports-[min-width:calc-size(max-content,size)]:max-w-none supports-[min-width:calc-size(max-content,size)]:shrink has-data-active:bg-background electrobun-webkit-app-region-no-drag data-dragging:opacity-40"
 				>
 					<ContextMenuTrigger render={tab} />
 					{!item.chat && (
@@ -662,6 +663,16 @@ function Tab({
 		</>
 	);
 }
+
+/** How wide an element's text is, also where it is cut or takes no room. */
+function textWidth(element: Element): number {
+	const range = document.createRange();
+	range.selectNodeContents(element);
+	return range.getBoundingClientRect().width;
+}
+
+/** What gives the tabs room: the channel's access buttons drop their words, then go in one menu. */
+type Fold = "words" | "icons" | "menu";
 
 type BarProps = {
 	actions?: (tight: boolean) => ReactNode;
@@ -709,24 +720,42 @@ function Bar({
 	const before = drop?.kind === "tab" ? drop.before : undefined;
 	const strip = useRef<HTMLDivElement>(null);
 	const [more, setMore] = useNow(useMemo(() => atom(false), []));
-	const [tight, setTight] = useNow(useMemo(() => atom(false), []));
+	const [fold, setFold] = useNow(useMemo(() => atom<Fold>("words"), []));
+	const add = useRef<HTMLButtonElement>(null);
 	const names = pane.tabs.map((id) => items.get(id)?.name).join();
-	// The width that holds the buttons beside the tabs, in bar heights: the menu of tabs and New tab 1 each, the two
-	// splits 2, the channel's access buttons and its machine's icon 3.5, and a button over an end of the bar 1.
-	const beside = 2 + (flat ? 0 : 2) + (actions ? 3.5 : 0) + (start ? 1 : 0) + (end ? 1 : 0);
+	// What the channel's access takes without its words, in bar heights: a face, an icon and 3 buttons, or 4.
+	const access = actions ? hosted ? 5 : 4 : 0;
 
-	// Keep the active tab in view, offer every tab in a menu once the strip overflows, and put the
-	// channel's access in a menu where the bar has no room for it beside the tabs.
+	// Keep the active tab in view, offer every tab in a menu once the strip overflows, and fold the channel's
+	// access where the bar has no room for it beside the tabs' whole names. Nothing measured for the fold may
+	// change with it, or it would undo its own reason.
 	useLayoutEffect(() => {
 		const el = strip.current;
 		if (!el) return;
 
 		function fit() {
-			if (!el) return;
-			const { clientWidth, clientHeight } = el.parentElement!;
-			// Folding the buttons leaves the tabs their width, so it can't undo its own reason. One tab has at least 5.
-			const tabs = Array.from(el.children).reduce((sum, tab) => sum + (tab as HTMLElement).offsetWidth, 0);
-			setTight(clientWidth < Math.max(5 * clientHeight, tabs) + beside * clientHeight);
+			if (!el || !add.current) return;
+			const bar = el.parentElement!;
+			const high = bar.clientHeight;
+			const { right } = bar.getBoundingClientRect();
+			const room = right - el.getBoundingClientRect().left;
+			const wide = (element: Element) => element.getBoundingClientRect().width;
+			// Without calc-size a tab never grows past its most, so it asks for no more.
+			const grows = CSS.supports("width", "calc-size(max-content, size)");
+			const whole = Array.from(el.querySelectorAll("[data-tab-name]")).reduce((sum, name) =>
+				sum + wide(name.closest("[role=presentation]")!) + (grows ? textWidth(name) - wide(name) : 0), 0);
+			const tabs = Math.ceil(Math.max(5 * high, whole));
+			const icons = tabs + access * high + right - add.current.getBoundingClientRect().left;
+			// The words, of which a machine's name takes at most 140px, what stands between them, and every face after the
+			// first, which is as wide as it is high.
+			const labels = Array.from(bar.querySelectorAll("[data-bar-label]"));
+			const faces = bar.querySelector<HTMLElement>("[data-bar-faces] > *");
+			const words = labels.reduce((sum, label) => sum + Math.min(140, textWidth(label)), 0.6 * high)
+				+ (faces ? faces.offsetWidth - faces.offsetHeight : 0);
+			const next = room < icons ? "menu" : !labels.length || room <= 560 || room < icons + words ? "icons" : "words";
+			setFold(next);
+			// The faces give way to the tabs, so nobody's arrival folds the buttons.
+			el.style.minWidth = next === "menu" ? "" : `${tabs}px`;
 			setMore(el.scrollWidth > el.clientWidth + 1);
 			if (!pane.active) return;
 			const tab = el.querySelector(`[data-layout-tab="${CSS.escape(pane.active)}"]`);
@@ -742,12 +771,19 @@ function Bar({
 		observer.observe(el);
 		// The tabs stop at their least width while the bar goes on narrowing.
 		observer.observe(el.parentElement!);
-		return () => observer.disconnect();
-	}, [pane.active, pane.tabs, names, beside]);
+		// A word that takes no room changes no size.
+		const words = new MutationObserver(fit);
+		words.observe(el.parentElement!, { characterData: true, subtree: true });
+		return () => {
+			observer.disconnect();
+			words.disconnect();
+		};
+	}, [pane.active, pane.tabs, names, access, fold]);
 
 	return (
 		<div
-			className={`@container/bar [--button-touch:44px] flex h-bar min-w-0 shrink-0 items-center overflow-hidden bg-(--nv-expand) contain-style ${
+			data-fold={fold}
+			className={`[--button-touch:44px] flex h-bar min-w-0 shrink-0 items-center overflow-hidden bg-(--nv-expand) contain-style ${
 				edge
 					? "relative before:pointer-events-none before:absolute before:inset-y-0 before:left-0 before:z-10 before:w-px before:-translate-x-1/2 before:bg-border before:content-['']"
 					: ""
@@ -759,9 +795,8 @@ function Bar({
 				data-layout-tabs
 				data-axis="x"
 				data-layout-pane={pane.uid}
-				data-tight={tight || undefined}
 				ref={strip}
-				className="overflow-x-auto overflow-y-hidden scrollbar-none @container/tabs flex h-full min-w-40 flex-1 items-center contain-style data-tight:min-w-0"
+				className="overflow-x-auto overflow-y-hidden scrollbar-none @container/tabs flex h-full min-w-0 flex-1 items-center contain-style"
 				onWheel={(event) => {
 					if (!event.deltaX) event.currentTarget.scrollLeft += event.deltaY;
 				}}
@@ -794,8 +829,8 @@ function Bar({
 				)}
 			</div>
 			{more && <More pane={pane} items={items} onSelect={onSelect} />}
-			{actions?.(tight)}
-			<Add choices={choices} onAdd={onAdd} />
+			{actions?.(fold === "menu")}
+			<Add ref={add} choices={choices} onAdd={onAdd} />
 			{!flat && <Tools split={onFork} can={can} />}
 		</div>
 	);

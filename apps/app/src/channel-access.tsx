@@ -113,17 +113,20 @@ function machine(channel: Listing) {
 		: { Icon: IconLaptop, name: place.host, detail: `Runs on ${place.host}.` };
 }
 
+/** A word beside an icon of the title bar: out of sight where the bar folds to icons, and still there to be measured. */
+const WORD = "in-data-[fold=icons]:absolute in-data-[fold=icons]:w-0 in-data-[fold=icons]:overflow-hidden";
+
 function Machine({ channel }: { channel: Listing }) {
 	const { Icon, name, detail } = machine(channel);
 	return (
 		<Tooltip>
 			<TooltipTrigger
 				render={
-					<span className="mr-2 @max-[35rem]/bar:mr-0.5 inline-flex min-w-3.5 shrink-[999] items-center gap-1.25 text-xs font-medium text-muted-foreground" />
+					<span className="mr-2 in-data-[fold=icons]:mr-0.5 inline-flex shrink-0 items-center gap-1.25 text-xs font-medium text-muted-foreground" />
 				}
 			>
 				<Icon className="size-3.5 shrink-0" aria-hidden />
-				<span className="max-w-35 truncate @max-[35rem]/bar:hidden">{name}</span>
+				<span data-bar-label className={`max-w-35 truncate ${WORD}`}>{name}</span>
 			</TooltipTrigger>
 			<TooltipContent>{detail}</TooltipContent>
 		</Tooltip>
@@ -232,11 +235,11 @@ function PermissionsButton({ mode, onClick }: {
 							aria-haspopup="dialog"
 							disabled={!mode}
 							data-full={mode === "full-access" || undefined}
-							className={`${BAR_BUTTON} px-2 @max-[35rem]/bar:px-0 data-full:bg-border data-full:text-foreground data-full:hover:bg-sidebar-edge`}
+							className={`${BAR_BUTTON} px-2 in-data-[fold=icons]:px-0 data-full:bg-border data-full:text-foreground data-full:hover:bg-sidebar-edge`}
 							onClick={onClick}
 						>
 							<IconLock aria-hidden />
-							<span className="@max-[35rem]/bar:hidden">{state}</span>
+							<span data-bar-label className={WORD}>{state}</span>
 						</Button>
 					</span>
 				}
@@ -284,7 +287,7 @@ function AccessMenu({ here, channel, link, toggles, mode, onPermissions }: {
 			<DropdownMenuContent align="end" sideOffset={6} className="inline-52">
 				<DropdownMenuGroup>
 					<DropdownMenuLabel className="flex h-7 items-center py-0">
-						<Presence members={here} />
+						<Presence members={here} each />
 					</DropdownMenuLabel>
 					<DropdownMenuLabel className="flex h-7 items-center gap-2 py-0 font-medium">
 						<Icon className="size-3.5 shrink-0" aria-hidden />
@@ -422,7 +425,7 @@ export function ChannelAccess({ channel, user, tight }: { channel: Listing; user
 				: (
 					<>
 						{/* The faces wrap out of sight where they don't fit, so nobody's arrival takes a button away. */}
-						<span className="ml-1.5 flex h-[20px] min-w-0 flex-wrap overflow-hidden before:h-full after:w-1.5">
+						<span data-bar-faces className="ml-1.5 flex h-[20px] min-w-0 flex-wrap overflow-hidden before:h-full after:w-1.5">
 							<Presence members={here} />
 						</span>
 						<Machine channel={channel} />

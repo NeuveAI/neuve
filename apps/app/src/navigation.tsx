@@ -58,7 +58,7 @@ export function Navigation({ page, user, github, repo, channel, needy, onPage, o
 	const [inviting, setInviting] = useAtom(useMemo(() => atom(false), []));
 	return (
 		<Nav
-			header={<NeuveMark size={22} className="ml-1.25 touch:ml-2.75" />}
+			header={<NeuveMark size={22} viewBox="26 26 254 254" className="ml-1.25 touch:ml-2.75" />}
 			footer={
 				<>
 					<Tooltip>

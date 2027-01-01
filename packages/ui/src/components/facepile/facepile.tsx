@@ -29,6 +29,9 @@ type Props = Omit<ComponentPropsWithRef<"div">, "children"> & {
 	more?: (remaining: number) => ReactNode;
 };
 
+/** What a face is called, which says who is away. */
+const label = ({ alt, away }: Avatar) => away ? `${alt} (away)` : alt;
+
 /** Stacked avatar group with SVG-mask cutouts between neighbors, collapsing to a `+N` indicator past `max`. */
 function Facepile({
 	avatars,
@@ -64,7 +67,7 @@ function Facepile({
 						{avatar.src
 							? (
 								<image
-									aria-label={avatar.alt}
+									aria-label={label(avatar)}
 									x="0"
 									y="0"
 									width="100%"
@@ -76,7 +79,7 @@ function Facepile({
 							: (
 								<text
 									role="img"
-									aria-label={avatar.alt}
+									aria-label={label(avatar)}
 									x="50%"
 									y="50%"
 									textAnchor="middle"
@@ -130,6 +133,8 @@ function Facepile({
 						? more(remaining)
 						: (
 							<div
+								role="img"
+								aria-label={avatars.slice(max).map(label).join(", ")}
 								className="flex items-center justify-center rounded-full border border-border bg-muted text-muted-foreground font-medium contain-strict"
 								style={{
 									inlineSize: size,

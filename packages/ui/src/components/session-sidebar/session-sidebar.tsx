@@ -420,7 +420,6 @@ function GroupHeaderContent({ group, collapsed }: {
 function GroupRows({
 	rows,
 	pinned,
-	archived,
 	selectedUid,
 	onSelect,
 	onPin,
@@ -437,7 +436,6 @@ function GroupRows({
 }: {
 	rows: SidebarRow[];
 	pinned: boolean;
-	archived: boolean;
 	selectedUid?: SidebarRow["uid"];
 	onSelect?: (row: SidebarRow) => void;
 	onPin?: (row: SidebarRow) => void;
@@ -453,7 +451,7 @@ function GroupRows({
 	onCompute?: (row: SidebarRow, action: "start" | "stop") => void;
 }) {
 	return (
-		<div className={cn("flex flex-col gap-px p-0.5", !archived && "pb-0")}>
+		<div className="flex flex-col gap-px p-0.5">
 			{rows.map((row) => (
 				<SessionItem
 					key={rowKey(row)}
@@ -590,7 +588,6 @@ function Group({
 		<GroupRows
 			rows={rows}
 			pinned={pinned}
-			archived={archived}
 			selectedUid={selectedUid}
 			onSelect={onSelect}
 			onPin={onPinRow}
@@ -610,6 +607,8 @@ function Group({
 		"overflow-hidden",
 		archived
 			&& "scroll-fade min-h-0 flex-1 [--focus-offset:-2px]",
+		// The room under the last row, for its outline, is part of the gap to the next group.
+		!archived && "-mb-0.5",
 	);
 
 	return (

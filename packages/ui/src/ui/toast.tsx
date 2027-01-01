@@ -22,10 +22,10 @@ const icons: Partial<Record<ToastType, ReactNode>> = {
 	loading: <Spinner />,
 };
 
-/** Shows what `toast` is given, in the window's bottom corner, over any dialog and above the message box and what waits over it. An app renders it once. */
+/** Shows what `toast` is given, in the window's bottom corner, over any dialog and above the message box and what waits over it, as far as the window has room for the tallest. An app renders it once. */
 function Toaster() {
 	return (
-		<ToastRegion side="bottom" align="end" expanded className="mr-4 mb-4 has-data-[slot=toast]:[bottom:max(0px,anchor(--message-box_top,0px)-0.75rem)]! [body:has([role=dialog])_&]:bottom-0! inline-89 max-sm:inline-[calc(100vw-2rem)]">
+		<ToastRegion side="bottom" align="end" expanded className="mr-4 mb-4 has-data-[slot=toast]:[bottom:clamp(0px,anchor(--message-box_top,0px)-0.75rem,72%-4rem)]! [body:has([role=dialog])_&]:bottom-0! inline-89 max-sm:inline-[calc(100vw-2rem)]">
 			{({ type = "default", duration, action }) => (
 				<Toast className="flex items-start gap-2 rounded-lg bg-popover p-3 text-popover-foreground shadow-popover outline-ring select-none focus-visible:outline-2 [&>svg]:mt-0.75 [&>svg]:size-3.5 [&>svg]:shrink-0">
 					{icons[type]}

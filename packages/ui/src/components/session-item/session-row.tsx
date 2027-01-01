@@ -87,8 +87,8 @@ function read(data: SidebarRow, selected: boolean) {
 /**
  * A channel's button, in the channel list and on the Dashboard: its name, then what is going on, then a line
  * for each thing that needs this person, the first in the person colour. A stuck channel shows only why. A long
- * name is cut to keep what is going on beside it, so the row's height stays as work starts and ends; only where
- * that would leave the name less than 5rem, or 2rem beside its owner, does the rest go under it. The name is bold while there is something
+ * name is cut to keep what is going on beside it, its owner's first, so the row's height stays as work starts and ends; only where
+ * that would leave the name less than 5rem does the rest go under it. The name is bold while there is something
  * new to read.
  *
  * Resting on it, by pointer or keyboard, shows its states in full, its summary and who is here; a screen reader
@@ -135,8 +135,8 @@ export function SessionRow({ data, selected = false, quiet = false, wide = false
 	);
 	const title = (
 		<span data-row-line className={cn("flex w-full flex-wrap items-center", wide ? "gap-x-2" : "gap-x-1.5", !wide && !end && "pr-7")}>
-			<span className={cn("max-w-max min-w-0 grow truncate", wide ? "basis-16 leading-5.5" : owner ? "basis-8 leading-5" : "basis-20 leading-5", (unread || mentions > 0) && "font-[650]")}>{data.name}</span>
-			{owner && <span className={cn("truncate text-xs text-muted-foreground", wide ? "max-w-full" : "ml-auto max-w-21")}>{owner}</span>}
+			<span className={cn("max-w-max min-w-0 grow-999 truncate", wide ? "basis-16 leading-5.5" : "basis-20 leading-5", (unread || mentions > 0) && "font-[650]")}>{data.name}</span>
+			{owner && <span className={cn("truncate text-xs text-muted-foreground", wide ? "max-w-full" : "ml-auto max-w-max grow basis-10 supports-[width:calc-size(max-content,size)]:max-w-[calc-size(max-content,min(size,5.25rem))]")}>{owner}</span>}
 			{!wide && end}
 		</span>
 	);

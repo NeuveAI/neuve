@@ -105,7 +105,7 @@ function NavListLink(
 					<span
 						aria-hidden
 						data-badge
-						className="pointer-events-none absolute -top-0.75 -right-1 z-2 grid h-4 min-w-4 shrink-0 place-items-center rounded-full bg-person px-1 text-2xs leading-none font-semibold text-person-foreground tabular-nums ring-2 ring-sidebar group-data-[status=active]:ring-background max-sm:right-0 sm:@min-[5rem]/nav:static sm:@min-[5rem]/nav:mr-2 sm:@min-[5rem]/nav:ml-1 sm:@min-[5rem]/nav:ring-0"
+						className="pointer-events-none absolute -top-0.75 -right-1 z-2 grid h-4 min-w-4 shrink-0 place-items-center rounded-full bg-person px-1 text-2xs leading-none font-semibold text-person-foreground tabular-nums ring-2 ring-sidebar group-data-[status=active]:ring-background max-sm:-top-0.5 max-sm:right-0 sm:@min-[5rem]/nav:static sm:@min-[5rem]/nav:mr-2 sm:@min-[5rem]/nav:ml-1 sm:@min-[5rem]/nav:ring-0"
 					>
 						{badge.count}
 					</span>

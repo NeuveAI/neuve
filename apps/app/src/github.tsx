@@ -16,7 +16,6 @@ import {
 	pressOnce,
 	ProjectSidebar,
 	PULL_ICONS,
-	PullIcon,
 	reviewPath,
 	type SessionSidebarRepo,
 	useLayoutLeft,
@@ -117,9 +116,13 @@ export function GithubSidebar(
 	);
 }
 
+/** An item's state at the start of its row. A draft has an open one's shape, as the row says "draft" in words. */
 export function StateIcon({ item }: { item: Pick<GithubItem, "kind" | "state"> }) {
-	if (item.kind === "prs") return <PullIcon state={item.state} />;
-	const [Icon, color] = ISSUE_ICONS[item.state === "closed" ? "closed" : "open"];
+	const [Icon, color] = item.kind === "issues"
+		? ISSUE_ICONS[item.state === "closed" ? "closed" : "open"]
+		: item.state === "draft"
+		? [PULL_ICONS.open[0], PULL_ICONS.draft[1]]
+		: PULL_ICONS[item.state];
 	return <Icon className={`size-4 shrink-0 ${color}`} aria-hidden />;
 }
 
@@ -418,7 +421,7 @@ function Item({ item, channel, busy, onChannel, onOpen, onPast, project, id }: {
 					tabIndex={0}
 					aria-describedby={described}
 				>
-					<IconExternal aria-hidden />
+					<IconExternal className="size-3.5" aria-hidden />
 				</a>
 			</span>
 		</li>

@@ -660,7 +660,7 @@ describeAce("Ace's layers", (use, ace) => {
 		try {
 			await page.focus("separator", "Resize sidebar");
 			await page.key("End");
-			// As the window narrows, first the machine's name shortens, then the faces go, then the menu takes the controls. The tabs always have room for a whole one.
+			// As the window narrows, first the machine and the mode lose their words, then the faces go, then the menu takes the controls. The tabs always have room for a whole one.
 			const bar = () => page.tab.evaluate<{ tabs: number; over: string[]; early: boolean }>(`(() => {
 				const strip = document.querySelector("[data-layout-tabs]"), boxes = [strip, ...[...strip.parentElement.querySelectorAll("button, .truncate")].filter((each) => !strip.contains(each) && each.checkVisibility())].map((each) => [each.ariaLabel ?? "Machine", each.getBoundingClientRect()]);
 				const access = strip.parentElement.querySelector("[role=group][aria-label='Channel access']"), name = access?.querySelector(".truncate"), faces = access?.querySelector("[role=img]");
@@ -676,6 +676,8 @@ describeAce("Ace's layers", (use, ace) => {
 			await page.find("button", "Channel access");
 			await page.size(HEIGHT, 320);
 			await page.press("button", "Channel access");
+			// Touch has no tooltip, so each face says who it is.
+			for (const name of ["made-up-ana", "made-up-ben", "made-up-cy, made-up-dee"]) await page.find("image", name);
 			await page.find("menuitem", "Permissions: Default");
 			await page.find("menuitem", "Channel desktop tools: Off");
 			await page.press("menuitem", "Agent access: Off");
@@ -707,6 +709,76 @@ describeAce("Ace's layers", (use, ace) => {
 			await page.gone("menuitem");
 		} finally {
 			// A window as narrow as a phone closes the channel list for the cases after this one too.
+			await page.tab.evaluate("localStorage.clear()");
+		}
+	}));
+
+	// What folds the buttons must not be changed by folding them, or they come and go on every frame.
+	test("the title bar's buttons stay as they are at every width, beside a tab with a long name", use(async (page) => {
+		const client = await connect(ace().url);
+		const channels = await client.request<Listing[]>({ op: "channels" }).finally(() => client.close());
+		await give(page, channels.map((channel) => channel.name === "other" ? { ...channel, name: "fix-permission-rules-on-windows" } : channel));
+		await page.press("button", "Channel fix-permission-rules-on-windows");
+		const changed: Record<number, number> = {}, cut: number[] = [];
+		for (let width = 700; width <= 840; width += 10) {
+			await page.size(HEIGHT, width);
+			changed[width] = await page.tab.evaluate<number>(`(async () => {
+				const frames = async (count) => { while (count--) await new Promise(requestAnimationFrame); };
+				await frames(5);
+				let changed = 0;
+				const observer = new MutationObserver(() => changed++);
+				observer.observe(document.querySelector("[data-layout-tabs]").parentElement, { childList: true, subtree: true, attributes: true });
+				await frames(20);
+				observer.disconnect();
+				return changed;
+			})()`);
+			// What folds for a tab's name gives the tab the room.
+			if (await page.tab.evaluate<boolean>("(() => { const strip = document.querySelector('[data-layout-tabs]'), name = strip.querySelector('[role=tab] .truncate'); return name.scrollWidth > name.clientWidth && strip.clientWidth > strip.firstElementChild.offsetWidth + 1; })()")) cut.push(width);
+		}
+		expect(cut).toEqual([]);
+		expect(Object.entries(changed).filter(([, count]) => count)).toEqual([]);
+	}));
+
+	// The tabs say what a person is looking at, so the machine and the mode lose their words before a tab loses any of its name.
+	test("the title bar's buttons drop their words, then go in one menu, before a tab's name is cut", use(async (page) => {
+		const client = await connect(ace().url);
+		const channels = await client.request<Listing[]>({ op: "channels" }).finally(() => client.close());
+		await give(page, channels.map((channel) => channel.name === "other" ? { ...channel, name: "review-lane-backfill" } : channel));
+		await page.press("button", "Channel review-lane-backfill");
+		for (const name of ["Diff", "Terminal"]) {
+			await page.press("button", "New tab");
+			await page.press("menuitem", name);
+			await page.find("tab", name);
+		}
+		await page.find("button", "Permissions: Default");
+		const bar = async (width: number) => {
+			await page.size(HEIGHT, width);
+			await page.tab.evaluate(`{ const machine = document.querySelector("[role=group][aria-label='Channel access'] .truncate"); if (machine) machine.firstChild.data = "studio-mac"; }`);
+			await page.rest();
+			return page.tab.evaluate<{ tabs: string; access: string }>(`(() => {
+				const bar = document.querySelector("[data-layout-tabs]").parentElement, names = [...bar.querySelectorAll("[role=tab] .truncate")];
+				const access = bar.querySelector("[role=group][aria-label='Channel access']"), words = access && [...access.querySelectorAll("span")].filter((each) => !each.childElementCount && each.textContent && each.clientWidth);
+				return {
+					tabs: names.some((name) => name.scrollWidth > name.clientWidth) || bar.querySelector("[aria-label^='All ']") ? "cut" : "whole",
+					access: !access ? "menu" : words.length ? "words" : "icons",
+				};
+			})()`);
+		};
+		try {
+			for (const width of [960, 920, 900]) expect({ width, ...await bar(width) }).toEqual({ width, tabs: "whole", access: "icons" });
+			// The bar looks the same at a width however the window came to it.
+			const widths = [1280, 1040, 1000, 960, 880, 840, 800];
+			const narrowing: string[] = [], widening: string[] = [];
+			for (const width of widths) narrowing.push(Object.values(await bar(width)).join());
+			for (const width of widths.toReversed()) widening.unshift(Object.values(await bar(width)).join());
+			expect(widening).toEqual(narrowing);
+			expect([...new Set(narrowing)]).toEqual(["whole,words", "whole,icons", "whole,menu"]);
+		} finally {
+			// The cases after this one open the same channel, without these tabs.
+			for (const name of ["Diff", "Terminal"]) {
+				await page.press("button", `Close ${name}`);
+				await page.gone("tab", name);
+			}
 			await page.tab.evaluate("localStorage.clear()");
 		}
 	}));
