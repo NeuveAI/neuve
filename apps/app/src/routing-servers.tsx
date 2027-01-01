@@ -555,7 +555,7 @@ export function ServerForm({ view, initial, from, offline, onDone }: {
 			}}
 			onKeyDown={(event) => {
 				if (event.key !== "Escape" || busy) return;
-				// Escape closes the form before it reaches the dialog.
+				// Escape closes the form and nothing around it.
 				event.stopPropagation();
 				onDone();
 			}}

@@ -11,7 +11,7 @@ import {
 	toast,
 } from "@ace/ui";
 import { useLocalAtom } from "@ace/ui/local-atom";
-import { recordTime } from "@ace/ui/time";
+import { shortTime } from "@ace/ui/time";
 
 import { desktop } from "./desktop";
 import { isFocused } from "./focus";
@@ -69,7 +69,7 @@ export function TeamAsks() {
 						{ask.login} on {ask.host}{" "}
 						asked from Neuve. Approving sends this host’s directory URL and team secret to {ask.host}
 						{" "}
-						over your tailnet. The request lapses at {recordTime(ask.expires, Date.now())}.
+						over your tailnet. The request lapses at {shortTime(ask.expires)}.
 					</DialogDescription>
 				</DialogHeader>
 				{error && <p role="alert" className="text-xs/4.5 text-destructive">{error}</p>}

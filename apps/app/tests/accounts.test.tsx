@@ -67,6 +67,13 @@ test("a sign-in from outside Claude Code's login names its source", async () => 
 	).toBe("Signed in through a credential helper, not a Claude Code login");
 });
 
+// Why: a provider names its plans in small letters, and a person reads them as names.
+test("a plan's name starts with a capital", async () => {
+	const { accountDescription } = await import("@neuve/runtime/account-wording");
+	const signIn = { state: "signed-in", sourceMatchesAccount: true, plan: "max" } as const;
+	expect(accountDescription("claude-subscription", signIn)).toBe("Signed in · Max");
+});
+
 // Why: one ChatGPT plan must not be listed once per runtime that reaches it.
 test("accounts of one sign-in show as one row, and a different sign-in keeps its own", async () => {
 	const chatgpt = (name: string, signIn: AccountStatus["signIn"], limits: AccountStatus["limits"] = []) =>

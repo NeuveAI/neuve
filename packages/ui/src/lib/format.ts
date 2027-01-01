@@ -15,9 +15,9 @@ export function face(name: string): string {
 	return ["var(--face)", "var(--face-2)", "var(--face-3)"][sum % 3]!;
 }
 
-/** Two initials for a person without a picture: of the first and last name, or the start of a single one. */
+/** Two letters for a person without a picture: of the first and last parts of their name, or the start of a name in one part. An address counts up to its @. */
 export function initials(name: string): string {
-	let parts = name.trim().split(/\s+/);
-	let letters = parts.length > 1 ? parts[0]![0]! + parts.at(-1)![0]! : parts[0]!.slice(0, 2);
-	return letters.toUpperCase() || "?";
+	let parts = name.replace(/@.*$/, "").split(/[\s._-]+/).filter(Boolean);
+	let letters = parts.length > 1 ? parts[0]![0]! + parts.at(-1)![0]! : parts[0]?.slice(0, 2);
+	return letters?.toUpperCase() || "?";
 }

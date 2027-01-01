@@ -625,9 +625,15 @@ describeAce("Ace's layers", (use, ace) => {
 		await page.tab.navigate(ace().url);
 		await page.wait("the line", () => page.tab.evaluate<boolean>("[...document.querySelectorAll('[role=status]')].some((line) => line.textContent.startsWith('Connecting') && line.checkVisibility({ visibilityProperty: true }))"));
 		expect(await page.tab.evaluate("__first")).toBe(false);
+		// Settings has it too, above the page, which starts below it.
+		await page.tab.evaluate(`void (location.hash = "#settings/general")`);
+		await page.wait("the line above Settings", () => page.tab.evaluate<boolean>(`(() => {
+			const settings = document.querySelector("main[aria-label=Settings]"), line = settings?.querySelector("[role=status]");
+			return !!line?.textContent.startsWith("Connecting") && line.checkVisibility({ visibilityProperty: true }) && line.getBoundingClientRect().bottom <= settings.querySelector("h1").getBoundingClientRect().top;
+		})()`));
 	}));
 
-	// A line that comes and goes with the connection must not move what a person is reading or about to press.
+	// The line takes its room from the top of the page, so it covers nothing a person is reading or about to press.
 	test("losing the host says so above the page, which gives it the room and covers nothing", use(async (page) => {
 		await page.tab.send("Page.addScriptToEvaluateOnNewDocument", { source: `globalThis.WebSocket = class extends WebSocket {
 			constructor(...address) {

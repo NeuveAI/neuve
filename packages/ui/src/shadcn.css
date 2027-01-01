@@ -63,7 +63,7 @@
 	}
 }
 
-/* Keeps back for a moment what would only flash when all goes well. */
+/* Keeps back for a moment, and gives no room to, what would only flash when all goes well. */
 @utility appear-late {
 	animation: appear-late 0s 600ms both;
 }
@@ -71,6 +71,9 @@
 @keyframes appear-late {
 	from {
 		visibility: hidden;
+		block-size: 0;
+		padding-block: 0;
+		border-block-width: 0;
 	}
 }
 

@@ -28,7 +28,7 @@ export const useSettingsSection = () => useSyncExternalStore(subscribe, read);
 
 function go(hash: string) {
 	if (window.location.hash === hash) return;
-	window.history.pushState(null, "", window.location.pathname + hash);
+	window.history.pushState(null, "", window.location.pathname + window.location.search + hash);
 	window.dispatchEvent(new PopStateEvent("popstate"));
 }
 

@@ -2,7 +2,7 @@ import { atom, useAtom } from "jotai";
 import { useMemo } from "react";
 
 import { Button, Input } from "@ace/ui";
-import { recordTime } from "@ace/ui/time";
+import { shortTime } from "@ace/ui/time";
 import { type Diagnostics, type Share, TEAM } from "@ace/host/protocol";
 import { useLocalAtom } from "@ace/ui/local-atom";
 
@@ -415,7 +415,7 @@ function TeamDirectory(
 						)}
 						{directory.error && (
 							<Problem>
-								{directory.failed ? `Sync failed at ${recordTime(directory.failed, Date.now())}: ` : ""}
+								{directory.failed ? `Sync failed at ${shortTime(directory.failed)}: ` : ""}
 								{directory.error}
 							</Problem>
 						)}
@@ -427,7 +427,7 @@ function TeamDirectory(
 				{directory.url && (
 					<Value>
 						{directory.synced
-							? `Synced ${recordTime(directory.synced, Date.now(), true)}`
+							? `Synced ${shortTime(directory.synced, true)}`
 							: directory.error
 							? "Not synced"
 							: "Syncing…"}

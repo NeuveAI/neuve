@@ -34,10 +34,10 @@ function ChoiceCards<T extends string>({ label, labelHidden, compact, value, cho
 				<div
 					key={choice.value}
 					className={cn(
-						"border bg-card outline-offset-2 outline-ring transition-[background-color,border-color,box-shadow] not-has-[>label>:disabled]:hover:bg-background has-[>label>:focus-visible]:outline-2 motion-reduce:transition-none",
+						"border bg-card outline-ring transition-[background-color,border-color,box-shadow] not-has-[>label>:disabled]:hover:bg-background has-[>label>:focus-visible]:outline-2 motion-reduce:transition-none",
 						compact
-							? "rounded-md has-[>label>:checked]:border-primary has-[>label>:checked]:bg-background"
-							: "rounded-lg border-edge has-[>label>:checked]:shadow-[0_0_0_1px_var(--primary)]",
+							? "rounded-md outline-offset-2 has-[>label>:checked]:border-primary has-[>label>:checked]:bg-background"
+							: "rounded-lg border-edge -outline-offset-1 has-[>label>:checked]:shadow-[0_0_0_1px_var(--primary)]",
 					)}
 				>
 					<label

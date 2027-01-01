@@ -1348,6 +1348,16 @@ test("Settings holds only this browser's appearance", async () => {
 	expect(asked.map((value) => value.op).filter((op) => !ALLOWED.has(op))).toEqual([]);
 });
 
+test("Settings keeps the open channel in the address, so signing in again still returns to it", async () => {
+	await open(`/?channel=${LINKED}`);
+	await act(async () => window.dispatchEvent(new window.Event("ace:settings")));
+	await settle();
+	expect(window.location.href).toBe(`${ORIGIN}/?channel=${LINKED}#settings/general`);
+	await act(async () => button("Close")!.click());
+	await settle();
+	expect(window.location.href).toBe(`${ORIGIN}/?channel=${LINKED}`);
+});
+
 test("the command palette offers no way to another team, since this page is one", async () => {
 	await open("/");
 	await act(async () => void window.dispatchEvent(new window.KeyboardEvent("keydown", { key: "k", metaKey: true, bubbles: true, cancelable: true })));

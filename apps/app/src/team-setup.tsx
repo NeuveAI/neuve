@@ -19,7 +19,7 @@ import {
 	Spinner,
 } from "@ace/ui";
 import { IconCheck, IconCircleAlert, IconCircleDashed, IconUsers } from "@ace/ui/icons";
-import { recordTime } from "@ace/ui/time";
+import { shortTime } from "@ace/ui/time";
 import { type Diagnostics, TEAM_ASK_EXPIRES, type TeamPeer } from "@ace/host/protocol";
 import { useLocalAtom } from "@ace/ui/local-atom";
 
@@ -562,7 +562,7 @@ function Nearby({ peers: all, onJoined, team }: {
 				<p className="text-xs/4.5 text-pretty text-muted-foreground">
 					Asked {asking.who}{" "}
 					to approve it in their Neuve. You join as soon as they do; the request lapses at{" "}
-					{recordTime(asking.lapses, Date.now())} if nobody answers.
+					{shortTime(asking.lapses)} if nobody answers.
 				</p>
 			)}
 			{error && <p role="alert" className="text-xs/4.5 text-destructive">{error}</p>}
@@ -768,7 +768,7 @@ function Joined({ directory, self }: { directory: Diagnostics["directory"]; self
 						<span className="font-medium">{host.name === self ? `${host.name} (this Mac)` : host.name}</span>
 						<span className="text-xs text-(--nv-ink-2)">{host.github || host.login}</span>
 					</span>
-					<span className="text-xs text-(--nv-ink-2)">Synced {recordTime(host.seen, Date.now(), true)}</span>
+					<span className="text-xs text-(--nv-ink-2)">Synced {shortTime(host.seen, true)}</span>
 				</li>
 			))}
 		</ul>
@@ -796,7 +796,7 @@ export function DirectoryHosts(
 					label={host.name === self ? `${host.name} (this Mac)` : host.name}
 					description={host.github || host.login}
 				>
-					<Value>Synced {recordTime(host.seen, Date.now(), true)}</Value>
+					<Value>Synced {shortTime(host.seen, true)}</Value>
 				</Row>
 			))}
 		</>

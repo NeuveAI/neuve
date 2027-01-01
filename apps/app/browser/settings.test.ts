@@ -356,7 +356,39 @@ describeAce("Ace's choices and questions", (use) => {
 		await page.press("button", "Close");
 		await section();
 		await page.find("textbox", "Message");
+
+		// What was typed waits while the person is elsewhere, and only Close drops it.
+		const prefix = () => page.tab.evaluate<string | undefined>(`document.querySelector("main[aria-label=Settings] [aria-label='Branch prefix']")?.value`);
+		await openSettings(page);
+		await page.focus("textbox", "Branch prefix");
+		const kept = (await prefix())!;
+		await page.key("End");
+		await page.type("-typed");
+		await page.press("link", "Channels");
+		await section();
+		await openSettings(page);
+		await page.find("textbox", "Branch prefix");
+		expect(await prefix()).toBe(`${kept}-typed`);
+		await page.press("button", "Close");
+		await section();
+		await openSettings(page);
+		await page.find("textbox", "Branch prefix");
+		expect(await prefix()).toBe(kept);
+		await page.press("button", "Close");
 	}));
+
+	// Why: in a narrow window the details lie over the channel, where Settings has to close them to be reached.
+	test("details open over the channel are open again once Settings closes", use(narrow(async (page) => {
+		const details = () => page.tab.evaluate<boolean>(`document.querySelector(".layout\\\\:right").checkVisibility({ visibilityProperty: true })`);
+		await page.size(800, 900);
+		await page.press("button", "Toggle details sidebar");
+		await page.wait("the details", details);
+		await page.tab.evaluate(`void dispatchEvent(new Event("ace:settings"))`);
+		await page.press("button", "Close");
+		await page.wait("the details again", details);
+		await page.press("button", "Close details sidebar");
+		await page.wait("no details", async () => !(await details()));
+	})));
 
 	test("every section of Settings fits a narrow phone with large text", use(narrow(async (page) => {
 		await page.touch();

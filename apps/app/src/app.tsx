@@ -1,5 +1,5 @@
 import { atom, useAtom } from "jotai";
-import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useSyncExternalStore } from "react";
 
 import {
 	Button,
@@ -99,17 +99,24 @@ localStorage.removeItem(`ace:github-targets:${host.url}`);
  */
 function Drawers({ page, channel, project }: { page: string; channel?: string; project?: string }) {
 	const left = useLayoutLeft();
-	const { setOpen: setRightOpen } = useLayoutRight();
+	const { open: details, setOpen: setRightOpen } = useLayoutRight();
 	const phone = useMedia("(width < 40rem)");
-	const over = useMedia("(width < 64rem)");
+	const covered = useMedia("(width < 64rem)") && page === "settings";
 	const { setOpen } = left;
 	useEffect(() => {
 		if (phone) setOpen(page === "channels" && !channel);
 	}, [phone, page, channel, project, setOpen]);
+	// Beside the channel, its details wait under Settings; over it, they would keep Settings out of reach, so they close
+	// for as long as it is open.
+	const showing = useEffectEvent(() => details);
 	useEffect(() => {
-		// Beside the channel, its details wait under Settings; over it, they would cover Settings.
-		if (page === "settings" ? over : page !== "channels" || !channel) setRightOpen(false);
-	}, [over, page, channel, setRightOpen]);
+		if (!covered || !showing()) return;
+		setRightOpen(false);
+		return () => setRightOpen(true);
+	}, [covered, setRightOpen]);
+	useEffect(() => {
+		if (page !== "settings" && (page !== "channels" || !channel)) setRightOpen(false);
+	}, [page, channel, setRightOpen]);
 	return null;
 }
 
@@ -1078,8 +1085,10 @@ export function App() {
 	}
 
 	/** Stays in view over a page that scrolls. */
-	const notice = status !== "open" && status !== "connecting" && (
-		<p role="status" className={`sticky top-0 z-10 rounded-none! ${NOTICE}`}><Disconnected /></p>
+	const notice = status !== "open" && (
+		<p role="status" className={`sticky top-0 z-10 rounded-none! ${NOTICE} ${status === "connecting" ? "appear-late" : ""}`}>
+			{status === "connecting" ? <Connecting /> : <Disconnected />}
+		</p>
 	);
 	return (
 		<ThemeProvider storageKey="ace-theme">
@@ -1227,13 +1236,7 @@ export function App() {
 						? "overflow-hidden bg-background"
 						: "overflow-y-auto bg-background *:shrink-0"}
 				>
-					{status === "connecting"
-						? (
-							<p role="status" className={`absolute inset-x-0 z-10 rounded-none! appear-late ${NOTICE} ${page === "dashboard" ? "top-0" : "top-bar"}`}>
-								<Connecting />
-							</p>
-						)
-						: notice}
+					{notice}
 					{!current && (!connected || !loaded)
 						? null
 						: !current && hosted
