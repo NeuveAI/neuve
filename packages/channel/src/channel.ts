@@ -1252,7 +1252,7 @@ export class Channel {
 				let planEntry: EntryId | undefined;
 				for (const submission of submissions.toReversed()) {
 					if (submission?.type !== "input" || submission.conversationId !== chat || submission.entry === undefined) continue;
-					if (this.#builds.isBrief(submission) || isMentionSubmission(submission)) continue;
+					if (this.#builds.isBrief(submission) || (isMentionSubmission(submission) && this.#builds.agent(chat))) continue;
 					if (submission.requestId && reservedPlanRequestId(submission.requestId)
 						&& (await tx.doc(ChatModesDoc)).entered?.[chat]?.includes(submission.requestId)) {
 						planEntry ??= submission.entry;
