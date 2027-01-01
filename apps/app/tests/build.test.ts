@@ -200,6 +200,18 @@ test("a run that was tried again is one failed row if every try failed and none 
 	expect(drawn({ text: "Done." }, [])).toEqual([["Half done.", undefined], ["Done.", undefined]]);
 });
 
+// Why: a run that waits to try again is still going, and reads as failed. The one that failed before it stays failed.
+test("a run shows no failed row while it may try again, and the one that failed before it keeps its own", () => {
+	const drawn = withNotes([ran(1, { error: "Rate limited." }), ran(3, { text: "Half done.", error: "Overloaded." })], undefined, undefined, [], false, 3);
+	expect(drawn.map((item) => item.kind === "reply" && [item.text, item.error])).toEqual([["", "Rate limited."], ["Half done.", undefined]]);
+});
+
+// Why: a person who stops a run that waits to try again would read that it failed as well.
+test("a run a person stopped while it waited to try again says who stopped it, and not that it failed", () => {
+	const drawn = withNotes([ran(1, { error: "Overloaded.", stopped: true, stopper: "owner" })], undefined, undefined, [], false);
+	expect(drawn).toEqual([ran(1, { stopped: true, stopper: "owner" })]);
+});
+
 // Why: a person follows the agents' talk by who said what to whom. The chat that planned must read as
 // Neuve, an answer must name the person it is for, and a name an agent only wrote must not look like
 // the agent was asked.

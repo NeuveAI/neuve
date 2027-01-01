@@ -287,15 +287,16 @@ export function buildBranches(builds: Build[], repo: string | undefined): [strin
 /** What a chat says of a run that failed without a reason of its provider's. */
 const UNEXPLAINED = "This turn did not produce an answer. Try another message.";
 
-/** What a reply that failed had written and done before, if anything. */
-const withoutError = ({ error, ...rest }: Extract<Item, { kind: "reply" }>): Item[] => rest.text || rest.tools.length ? [rest] : [];
+/** What a reply that failed had written and done before, and who stopped it, if anything. */
+const withoutError = ({ error, ...rest }: Extract<Item, { kind: "reply" }>): Item[] => rest.text || rest.tools.length || rest.stopped ? [rest] : [];
 
 /**
  * An agent's own chat with what the channel knows of its work where it happened: when it was started,
  * what it last landed, and how each failed run ended, with the reason its provider gave in place of
- * the chat's own row. What was before the first item shown waits until `older` ones load.
+ * the chat's own row. The turn now `running` has not failed. What was before the first item shown waits
+ * until `older` ones load.
  */
-export function withNotes(items: Item[], agent: BuildAgent | undefined, branch: string | undefined, failures: WorkMessage[], older: boolean): Item[] {
+export function withNotes(items: Item[], agent: BuildAgent | undefined, branch: string | undefined, failures: WorkMessage[], older: boolean, running?: number): Item[] {
 	const note = (note: Note, at: number, text: string, detail?: string): Item => ({
 		kind: "reply", key: `${note}:${at}`, at, model: "", text, tools: [], note, ...(detail ? { detail } : {}),
 	});
@@ -309,10 +310,10 @@ export function withNotes(items: Item[], agent: BuildAgent | undefined, branch: 
 	};
 	// One still queued was asked for, and has started nothing.
 	const started = agent && (agent.state !== "queued" || items.some((item) => item.kind === "reply"));
-	// A run tries again after some errors, and only the one it ended with is how it failed.
+	// A run tries again after some errors, and only the one it ended with by itself is how it failed.
 	const ended = items.flatMap((item) =>
 		item.kind === "reply" && item.error && item.turn !== undefined
-			&& items.findLast((other) => other.kind === "reply" && other.turn === item.turn) !== item
+			&& (item.stopped || item.turn === running || items.findLast((other) => other.kind === "reply" && other.turn === item.turn) !== item)
 			? withoutError(item)
 			: [item]
 	);

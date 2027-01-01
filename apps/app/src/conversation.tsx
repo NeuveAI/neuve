@@ -269,6 +269,7 @@ export const Conversation = memo(function Conversation(
 		if (log && transcript.older && told.length === count.current) transcript.more();
 		count.current = told.length;
 	}, [transcript.before]);
+	const running = log && transcript.busy ? transcript.turn : undefined;
 	const drawn = useMemo(
 		() =>
 			withRequests(
@@ -279,13 +280,14 @@ export const Conversation = memo(function Conversation(
 						transcript.builds.find((build) => build.agents.some((agent) => agent.chat === id))?.branch,
 						transcript.failures.filter((failure) => failure.from === id),
 						transcript.older,
+						running,
 					)
 					: told,
 				transcript.approvals,
 				(author, label) => author === user ? "you" : names[author] || label || unnamed(author),
 				transcript.older,
 			),
-		[beside, id, told, agents, transcript.builds, transcript.failures, transcript.approvals, transcript.older, user, names],
+		[beside, id, told, agents, transcript.builds, transcript.failures, transcript.approvals, transcript.older, running, user, names],
 	);
 	const sends = useMemo(() => commentSends(transcript.planComments), [transcript.planComments]);
 	const said = useMemo(
