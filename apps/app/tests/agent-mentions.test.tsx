@@ -195,15 +195,12 @@ test("pasted text that names an agent goes as words to no agent", async () => {
 	expect(sent).toEqual([{ op: "say", chat: 1, author: "me", text: "@reviewer hold the final review" }]);
 });
 
-// Why: a message Stop returns is read from its text and sent again from the box, so its names must not lose their bold on the way.
+// Why: a message Stop returns is read from its text and sent again from the box, so its names must not lose their bold on the way, nor gain a space.
 test("a returned message is sent again with its names as they were", async () => {
-	for (const [text, again] of [
-		["@neuve **beta @vivienne knows it**", "@neuve **beta @vivienne knows it**"],
-		["@neuve alpha (@vivienne) knows", "@neuve alpha ( @vivienne) knows"],
-	]) {
-		const editor = await open(false, { returned: [{ submission: 1, author: "me", text: text!, invoked: true }] });
+	for (const text of ["@neuve **beta @vivienne knows it**", "@neuve alpha (@vivienne) knows"]) {
+		const editor = await open(false, { returned: [{ submission: 1, author: "me", text, invoked: true }] });
 		await key(editor, "Enter");
-		expect(sent.splice(0)).toMatchObject([{ op: "ask", text: again }]);
+		expect(sent.splice(0)).toMatchObject([{ op: "ask", text }]);
 		act(() => root!.unmount());
 		document.body.replaceChildren();
 	}

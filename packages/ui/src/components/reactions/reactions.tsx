@@ -177,7 +177,7 @@ function Reactions(
 									i > 0 && stack(shown[i - 1]!.count, right),
 									size(count),
 									mine
-										? "border border-(--nv-add-fg) bg-(--nv-own) hover:bg-[color-mix(in_srgb,var(--nv-own),var(--nv-add-fg)_8%)]"
+										? "border border-success bg-(--nv-own) hover:bg-[color-mix(in_srgb,var(--nv-own),var(--nv-add-fg)_8%)]"
 										: "border border-edge bg-(--nv-expand) hover:bg-muted",
 								)}
 							/>

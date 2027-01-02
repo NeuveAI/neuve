@@ -1120,18 +1120,19 @@ test("an edit accepted after it was cancelled leaves the next edit open with its
 	expect(kept(`/channels/${LINKED}/1/edit`)).toBe(next);
 });
 
-// Why: the box turns names into mentions, which it writes apart from what is before them. Saving a message nobody changed must not rewrite it, and a real edit keeps a name's formatting.
+// Why: the box reads stored text and writes it back in its own form, with names as mentions. Saving a message nobody changed must not rewrite it, and a real edit leaves the names the person didn't touch.
 test.each([
-	["alpha (@ines) knows", "alpha ( @ines) knows now"],
-	["**@neuve beta @ines knows it**", "**@neuve beta @ines knows it now**"],
-])("an edit of %p is sent only once the person changes it, with its names as they were", async (text, kept) => {
+	["alpha (@ines) knows", "alpha (@ines) knows now", 0],
+	["**@neuve beta @ines knows it**", "**@neuve beta @ines knows it now**", 1],
+	["__alpha__ knows", "**alpha** knows now", 0],
+])("an edit of %p is sent only once the person changes it, with its names as they were", async (text, kept, mentions) => {
 	await until(() => host.status === "open");
 	const element = document.createElement("div");
 	document.body.append(element);
 	root = createRoot(element);
 	const done = mock(() => {});
 	await act(async () => root!.render(<EditMessage channel={LINKED} chat={1} user={ana.user} entry={1} text={text} agents members={[{ name: "ines" }]} builds={[]} onDone={done} />));
-	expect(document.querySelector("[data-mention-name=ines]")).not.toBeNull();
+	expect(document.querySelectorAll("[data-mention-name=ines]")).toHaveLength(mentions);
 	await act(async () => button("Save edit")!.click());
 	expect(done).toHaveBeenCalledTimes(1);
 	expect(sent("edit")).toBeUndefined();

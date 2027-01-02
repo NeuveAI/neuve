@@ -185,7 +185,7 @@ function inline(
 
 	let out: PMNode[] = [];
 	let re =
-		/(^|[\s([{\uFFFC])(\\*)&([a-z0-9]+(?:-[a-z0-9]+)*(?:\.|\uE001)md)|(^|[\s([{\uFFFC])(plan(?:\.|\uE001)md)|(^|[\s([{\uFFFC])@([A-Za-z0-9-]+)|:([\w+-]+):/gi;
+		/(^|[\s([{\uFFFC])(\\*)&([a-z0-9]+(?:-[a-z0-9]+)*(?:\.|\uE001)md)|(^|[\s([{\uFFFC])(plan(?:\.|\uE001)md)|(^|[\s\uFFFC])@([A-Za-z0-9-]+)|:([\w+-]+):/gi;
 	let last = 0;
 	let match;
 
