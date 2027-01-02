@@ -76,13 +76,13 @@ export function CommandPalette({
 				className="grid w-full touch:min-h-touch grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-md px-2.5 py-1.5 text-left text-sm/5.5 data-highlighted:bg-sidebar-hover! text-foreground outline-none transition-[background-color,color] duration-150 ease-out data-disabled:cursor-not-allowed data-disabled:text-muted-foreground"
 			>
 				<span className="min-inline-size-0 truncate">
-					<span className="text-muted-foreground">{item.group}:</span>{" "}
+					<span className="text-muted-foreground!">{item.group}:</span>{" "}
 					<span>{item.label}</span>
 				</span>
 				{label && (
 					<span
 						className={cn(
-							"grid h-5 min-w-5.5 shrink-0 place-items-center rounded-[5px] border border-edge bg-card px-1.25 text-xs font-medium",
+							"grid h-5 min-w-5.5 shrink-0 place-items-center rounded-[5px] border border-edge bg-card px-1.5 text-xs font-medium",
 							TONES[item.kind !== "session" || item.archived ? "plain" : item.need ? "mention" : item.status ?? "plain"],
 						)}
 					>
@@ -136,7 +136,7 @@ export function CommandPalette({
 						onKeyDown={pressOnce}
 						className="block w-full border-b border-border bg-transparent px-4.5 py-3.5 text-[15px]/5.5 text-foreground outline-none placeholder:text-muted-foreground"
 					/>
-					<CommandEmpty className="text-center not-empty:px-6 not-empty:py-8 text-sm/5.5 text-muted-foreground">{emptyLabel}</CommandEmpty>
+					<CommandEmpty className="text-center not-empty:px-6 not-empty:pt-10 not-empty:pb-6 text-sm/5.5 text-muted-foreground">{emptyLabel}</CommandEmpty>
 					<CommandList ref={list} className="grid min-h-0 flex-1 content-start overflow-y-auto overscroll-contain p-2">
 						{rows}
 					</CommandList>

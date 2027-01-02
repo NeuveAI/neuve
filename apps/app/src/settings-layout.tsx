@@ -21,7 +21,7 @@ export function Link({ href, children }: { href: string; children: ReactNode }) 
 }
 
 /** One outlined list in a dialog, a line for each person, machine or question. */
-export const DIALOG_LIST = "flex min-w-0 flex-col divide-y divide-(--nv-line-2) rounded-lg border border-edge bg-card text-ui *:flex *:min-h-11 *:min-w-0 *:items-center *:gap-2.5 *:px-3 *:py-1.75";
+export const DIALOG_LIST = "flex min-w-0 flex-col divide-y divide-[light-dark(#f0ebe0,var(--nv-line-2))] rounded-lg border border-edge bg-card text-ui *:flex *:min-h-11 *:min-w-0 *:items-center *:gap-2.5 *:px-3 *:py-1.75";
 
 /** A person's picture from GitHub, or their initials. One who is `away` has only a ring. */
 export function Person({ name, github, away }: { name: string; github?: string | undefined; away?: boolean }) {

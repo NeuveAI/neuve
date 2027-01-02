@@ -784,9 +784,29 @@ describeAce("Ace's layers", (use, ace) => {
 			for (const width of widths.toReversed()) widening.unshift(Object.values(await bar(width)).join());
 			expect(widening).toEqual(narrowing);
 			expect([...new Set(narrowing)]).toEqual(["whole,words", "whole,icons", "whole,menu"]);
+			// The button that lists every tab goes where they fit without it, also when it was there before.
+			await page.press("button", "New tab");
+			await page.press("menuitem", "Plan");
+			await page.find("tab", "Plan");
+			// Loading again brings back the channel's own short name.
+			const reload = async () => {
+				await page.tab.send("Page.reload");
+				await page.find("tab", "Plan");
+			};
+			await reload();
+			for (const width of [708, 716, 724]) {
+				const ways: unknown[] = [];
+				for (const from of [width + 200, 692]) {
+					await bar(from);
+					ways.push(await bar(width));
+				}
+				await reload();
+				ways.push(await bar(width));
+				expect({ width, ways }).toEqual({ width, ways: Array(3).fill({ tabs: "whole", access: "menu" }) });
+			}
 		} finally {
 			// The cases after this one open the same channel, without these tabs.
-			for (const name of ["Diff", "Terminal"]) {
+			for (const name of ["Diff", "Terminal", "Plan"]) {
 				await page.press("button", `Close ${name}`);
 				await page.gone("tab", name);
 			}
@@ -1460,6 +1480,12 @@ describeAce("Ace's layers", (use, ace) => {
 		const before = await page.count("Agent access");
 		await page.hover("button", "Agent access");
 		await page.wait("the tooltip", async () => (await page.count("Agent access")) > before);
+		// It can lie over the next button, which still takes the press.
+		expect(await page.tab.evaluate(`(() => {
+			const tip = document.evaluate('(//body//text()[.="Agent access"])[last()]', document, null, XPathResult.FIRST_ORDERED_NODE_TYPE).singleNodeValue.parentElement;
+			const { x, y, width, height } = tip.getBoundingClientRect();
+			return tip.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+		})()`)).toBe(false);
 		await page.moveTo(700, 400);
 		await page.wait("the tooltip gone", async () => (await page.count("Agent access")) === before);
 	}));

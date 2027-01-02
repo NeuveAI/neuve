@@ -361,7 +361,7 @@ function Add({ ref, ...props }: AddProps & { ref?: Ref<HTMLButtonElement> }) {
 			</DropdownMenuTrigger>
 			<DropdownMenuContent
 				align="start"
-				sideOffset={6}
+				sideOffset={4}
 				className="max-h-80 inline-56 overflow-y-auto"
 			>
 				<DropdownMenuGroup>
@@ -374,10 +374,12 @@ function Add({ ref, ...props }: AddProps & { ref?: Ref<HTMLButtonElement> }) {
 
 /** Every tab of a pane. */
 function More({
+	ref,
 	pane,
 	items,
 	onSelect,
 }: {
+	ref: Ref<HTMLButtonElement>;
 	pane: Split.Pane;
 	items: Map<string, Item>;
 	onSelect: (id: string) => void;
@@ -387,6 +389,7 @@ function More({
 			<DropdownMenuTrigger
 				render={
 					<Button
+						ref={ref}
 						type="button"
 						variant="ghost"
 						size="icon-sm"
@@ -399,7 +402,7 @@ function More({
 			</DropdownMenuTrigger>
 			<DropdownMenuContent
 				align="end"
-				sideOffset={6}
+				sideOffset={4}
 				className="max-h-80 inline-56 overflow-y-auto"
 			>
 				<DropdownMenuGroup>
@@ -649,11 +652,11 @@ function Tab({
 				<ContextMenuContent sideOffset={4} className="inline-36">
 					<ContextMenuGroup>
 						<ContextMenuItem disabled={item.chat} onClick={rename}>
-							<IconPencil aria-hidden />
+							<IconPencil aria-hidden className="text-current" />
 							Rename
 						</ContextMenuItem>
 						<ContextMenuItem disabled={item.chat} onClick={close}>
-							<IconX aria-hidden />
+							<IconX aria-hidden className="text-current" />
 							Close
 						</ContextMenuItem>
 					</ContextMenuGroup>
@@ -721,6 +724,7 @@ function Bar({
 	const strip = useRef<HTMLDivElement>(null);
 	const [more, setMore] = useNow(useMemo(() => atom(false), []));
 	const [fold, setFold] = useNow(useMemo(() => atom<Fold>("words"), []));
+	const all = useRef<HTMLButtonElement>(null);
 	const add = useRef<HTMLButtonElement>(null);
 	const names = pane.tabs.map((id) => items.get(id)?.name).join();
 	// What the channel's access takes without its words, in bar heights: a face, an icon and 3 buttons.
@@ -759,7 +763,11 @@ function Bar({
 			setFold(next);
 			// The faces give way to the tabs, so nobody's arrival folds the buttons.
 			el.style.minWidth = next === "menu" || !access ? "" : `${tabs}px`;
+			// Read with the menu out of the row: a tab is never wider than the strip, so the room the menu takes
+			// can't be added back.
+			if (all.current) all.current.style.position = "absolute";
 			setMore(el.scrollWidth > el.clientWidth + 1);
+			if (all.current) all.current.style.position = "";
 			if (!pane.active) return;
 			const tab = el.querySelector(`[data-layout-tab="${CSS.escape(pane.active)}"]`);
 			if (!tab) return;
@@ -831,7 +839,7 @@ function Bar({
 					/>
 				)}
 			</div>
-			{more && <More pane={pane} items={items} onSelect={onSelect} />}
+			{more && <More ref={all} pane={pane} items={items} onSelect={onSelect} />}
 			{actions?.(fold === "menu")}
 			<Add ref={add} choices={choices} onAdd={onAdd} />
 			{!flat && <Tools split={onFork} can={can} />}

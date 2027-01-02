@@ -52,7 +52,7 @@ function NavListLink(
 						{...(active && { "data-status": "active", "aria-current": "page" })}
 						className={cn(
 							// layout
-							"group relative inline-flex items-center gap-0.5 whitespace-nowrap contain-layout cursor-default",
+							"group relative inline-flex items-center whitespace-nowrap contain-layout cursor-default",
 							// sizing
 							"max-sm:h-8 max-sm:min-w-8 sm:shrink-0 sm:size-8 sm:@min-[5rem]/nav:w-full",
 							"touch:h-touch touch:min-w-touch touch:px-0",
@@ -97,7 +97,7 @@ function NavListLink(
 					)}
 				</span>
 				{shortcut && (
-					<kbd className="relative z-1 mr-1.5 group-has-data-badge:mr-0 hidden h-4.5 shrink-0 items-center justify-center rounded-[5px] border border-edge bg-card px-1.25 text-2xs text-muted-foreground font-medium leading-none sm:@min-[5rem]/nav:group-hover:inline-flex sm:@min-[5rem]/nav:group-focus-visible:inline-flex sm:@min-[5rem]/nav:group-data-hover:inline-flex">
+					<kbd className="relative z-1 mr-1.5 group-has-data-badge:mr-0 hidden h-4.5 shrink-0 items-center justify-center rounded-[5px] border border-edge bg-card px-1.25 font-sans text-2xs text-muted-foreground font-medium leading-none sm:@min-[5rem]/nav:group-hover:inline-flex sm:@min-[5rem]/nav:group-focus-visible:inline-flex sm:@min-[5rem]/nav:group-data-hover:inline-flex">
 						{formatShortcut(shortcut)}
 					</kbd>
 				)}

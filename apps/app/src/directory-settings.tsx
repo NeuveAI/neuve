@@ -155,7 +155,7 @@ function TeamPeople() {
 				</Button>
 			}
 		>
-			<People roster={roster} className="divide-y divide-(--nv-line-2) px-0! *:px-3.5 *:py-2.5" large />
+			<People roster={roster} className="divide-y divide-[light-dark(#f0ebe0,var(--nv-line-2))] px-0! *:px-3.5 *:py-2.5" large />
 		</Group>
 	);
 }

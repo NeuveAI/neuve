@@ -36,7 +36,7 @@ function Nav({
 			className={cn(
 				// Across a phone, large text leaves each button what the bar has room for, and never less than a finger.
 				"max-sm:[--spacing-touch:clamp(44px,15cqw,2.75rem)]",
-				"px-0.5 -mx-0.5 @container/nav group/nav layout:nav gap-2 sm:gap-3.5 sm:pr-2 relative max-sm:scroll-fade electrobun-webkit-app-region-no-drag",
+				"px-0.5 -mx-0.5 @container/nav group/nav layout:nav gap-2 sm:gap-3.5 sm:pr-2 sm:data-[state=expanded]:pr-2.5 relative max-sm:scroll-fade electrobun-webkit-app-region-no-drag",
 				className,
 			)}
 			{...props}

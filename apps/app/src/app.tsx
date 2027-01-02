@@ -1302,7 +1302,7 @@ export function App() {
 										: `Choose a channel in ${current.label}`}
 								</h1>
 								{link && (
-									<p className="max-w-[34rem] text-sm text-muted-foreground">
+									<p className="max-w-[34rem] text-sm/5.5 text-muted-foreground">
 										{link === "invalid"
 											? "It’s cut short or names more than one channel. Ask whoever sent it for the whole link, or choose a"
 											: "It was deleted, or it isn’t shared with your account. Choose another"}{" "}
@@ -1310,18 +1310,18 @@ export function App() {
 									</p>
 								)}
 								{modelless && (
-									<p role="status" className="max-w-[34rem] text-sm text-muted-foreground">
+									<p role="status" className="max-w-[34rem] text-sm/5.5 text-muted-foreground">
 										{NO_TEAM_MODEL} New channels can’t start until they are, and you can still chat in
 										existing ones.
 									</p>
 								)}
 								{allProjects && (
-									<p className="text-sm text-muted-foreground">
+									<p className="text-sm/5.5 text-muted-foreground">
 										Use + beside a project to start a new channel.
 									</p>
 								)}
 								{!allProjects && !local && (
-									<p className="max-w-[34rem] text-sm text-muted-foreground">
+									<p className="max-w-[34rem] text-sm/5.5 text-muted-foreground">
 										{current.label} isn’t on {here} yet. {current.repo
 											? "Set it up to start channels here."
 											: `Open a checkout of it on ${here} to start channels here.`}
