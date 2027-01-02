@@ -77,14 +77,14 @@ function NavListLink(
 				}
 			>
 				{/* Across a phone, a name the bar has no room for wraps under the icon, where it is cut off: it stays for a screen reader. Less than half a pixel short is room. */}
-				<span className="flex h-full w-[calc(100%+0.5px)] shrink-0 flex-wrap content-start items-center justify-center gap-x-0.5 overflow-hidden sm:contents">
-					<span className="relative z-1 @container grid h-full aspect-square place-items-center shrink-0 [&>svg]:size-4 [&_svg]:pointer-events-none [&_svg]:shrink-0">
+				<span className="flex h-full w-[calc(100%+0.5px)] shrink-0 flex-wrap content-start items-center justify-center overflow-hidden sm:contents">
+					<span className="relative z-1 @container grid h-full sm:aspect-square max-sm:w-8 place-items-center shrink-0 [&>svg]:size-4 [&_svg]:pointer-events-none [&_svg]:shrink-0">
 						{icon}
 					</span>
 					{children && (
 						<span
 							className={cn(
-								"relative z-1 text-sm font-medium pr-2.5 touch:max-sm:pr-1 sm:opacity-0 sm:@min-[5rem]/nav:opacity-100",
+								"relative z-1 text-sm font-medium pr-2.5 sm:opacity-0 sm:@min-[5rem]/nav:opacity-100",
 								// A phone's tab bar names only the current page.
 								"max-sm:group-not-data-[status=active]:sr-only",
 								badge && "max-sm:pr-4!",

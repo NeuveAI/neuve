@@ -422,7 +422,8 @@ describeAce("Ace on GitHub", (use, ace) => {
 		expect(await all(["Dashboard", "Channels"])).toEqual({ "mouse 16px": [320, 320], "mouse 20px": [320, 320], "finger 16px": [320, 320], "finger 20px": [320, 320] });
 		await page.size(800);
 		await onGithub(page, { pull: null, channels: { long: { plans: { ready: true } } } });
-		expect((await all(["Dashboard", "Issues", "PRs", "Channels"]))["mouse 16px"]).toEqual([320, 320, 320, 320]);
+		// A finger's buttons are wider, and still leave the usual phones, 375px and up, every name.
+		expect(await all(["Dashboard", "Issues", "PRs", "Channels"])).toMatchObject({ "mouse 16px": [320, 320, 320, 320], "finger 16px": [364, 342, 320, 364] });
 		// What names the search button must not cover the links beside it.
 		await page.press("button", "Search channels, tabs, and actions");
 		await page.focuses("combobox", "Command Palette");
