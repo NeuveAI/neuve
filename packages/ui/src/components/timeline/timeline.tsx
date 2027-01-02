@@ -1984,7 +1984,7 @@ function Timeline(input: TimelineProps) {
 						let line = logLine(item);
 						let [Icon, tone] = step.note ? NOTE_ICONS[step.note] : [live ? Spinner : IconCommit];
 						return (
-							<LogRow {...row} words={words}>
+							<LogRow key="words" {...row} words={words}>
 								<LogWords icon={Icon} tone={tone} id={words} line={line}>
 									<Words blocks={blocks.get(step.id) || []} width={logWordsWidth(width)} tone={step.note === "failed" ? tone : undefined} />
 								</LogWords>
@@ -2029,7 +2029,7 @@ function Timeline(input: TimelineProps) {
 					if (item.kind === "event" && input.log) {
 						let words = `${ids}-${item.row.uid}`;
 						return (
-							<LogRow {...row} words={words}>
+							<LogRow key="words" {...row} words={words}>
 								<LogWords icon={eventIcon(item.row)[0]} id={words}>
 									<Words blocks={blocks.get(item.row.uid) || []} width={logWordsWidth(width)} />
 								</LogWords>
