@@ -1305,7 +1305,8 @@ describeAce("Ace's layers", (use, ace) => {
 			await page.key("Enter");
 			await page.gone("combobox", "Command Palette");
 			await page.find(role, command);
-			await page.press("button", "Close");
+			if (role === "main") await page.press("button", "Close");
+			else await page.key("Escape");
 			await page.gone(role, command);
 			await page.focuses("button", "New tab");
 		}

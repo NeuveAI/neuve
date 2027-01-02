@@ -235,7 +235,8 @@ describeAce("Ace's choices and questions", (use) => {
 			diagnostics: { tools: [], web, tailscale: { state: "running", name: "studio" }, directory: { url: "https://directory.example.test", secret: { source: "missing" }, services: {}, serving: false, shares: [] }, shell: { state: "adopted" } },
 		});
 		await openSettings(page, "Host");
-		await page.find("button", "Copy address");
+		await page.hover("button", "Copy address");
+		await page.find("tooltip", "Copy address");
 		await page.rest();
 		const { x, y, right } = await page.tab.evaluate<{ x: number; y: number; right: number }>(`(() => {
 			const text = document.createRange();
