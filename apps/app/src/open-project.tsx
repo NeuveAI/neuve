@@ -16,20 +16,22 @@ export function EmptyProjects({ onOpen, onClone, disabled }: {
 	const keys = desktop && actionFor("project-open")?.shortcut;
 	return (
 		<div className="mx-auto flex w-full max-w-[42rem] grow flex-col justify-center px-5 py-10">
-			<div className="flex flex-col items-center gap-2 text-center">
-				<IconFolderSearch className="size-6 text-muted-foreground" aria-hidden />
-				<h1 className="text-xl font-semibold">Open a project</h1>
-				<p className="text-ui text-muted-foreground">
-					Choose a folder or clone a GitHub repository to get started.
-				</p>
-				<div className="flex flex-wrap justify-center gap-2 *:gap-2 *:px-3 *:text-ui">
+			<div className="flex flex-col items-center gap-5 text-center">
+				<div className="flex flex-col items-center gap-2">
+					<IconFolderSearch className="size-6 text-muted-foreground" aria-hidden />
+					<h1 className="text-xl font-semibold">Open a project</h1>
+					<p className="text-ui/5 text-muted-foreground">
+						Choose a folder or clone a GitHub repository to get started.
+					</p>
+				</div>
+				<div className="flex flex-wrap justify-center gap-2">
 					<Button size="lg" onClick={onOpen} disabled={disabled}>
-						<IconFolderSearch aria-hidden className="size-3.5" />
+						<IconFolderSearch className="size-3.5" aria-hidden />
 						Open folder…
-						{keys && <kbd className="ml-2 text-xs">{formatShortcut(keys)}</kbd>}
+						{keys && <kbd className="text-xs">{formatShortcut(keys)}</kbd>}
 					</Button>
-					<Button size="lg" variant="outline" onClick={onClone} disabled={disabled}>
-						<IconArrowDownToLine aria-hidden className="size-3.5" />
+					<Button size="lg" variant="outline" className="bg-card" onClick={onClone} disabled={disabled}>
+						<IconArrowDownToLine className="size-3.5" aria-hidden />
 						Clone from URL…
 					</Button>
 				</div>
@@ -77,9 +79,9 @@ export function InitGit({ path, name, empty, ignored, disabled, onInit }: {
 		? `Channels work in lanes, which are Git worktrees, and ${name} has no commit yet.`
 		: "Channels work in lanes, which are Git worktrees.";
 	return (
-		<div className="flex w-full flex-col items-center gap-3 rounded-lg border border-edge bg-card px-5 py-6 text-center">
+		<div className="flex w-full flex-col items-center gap-2.5 rounded-lg border border-edge bg-card p-6 text-center">
 			<IconBranch className="size-5 text-muted-foreground" aria-hidden />
-			<h2 className="text-sm font-medium">
+			<h2 className="text-[15px]/5.5 font-medium">
 				{empty
 					? "Make the first commit to get started"
 					: "Initialize a Git repository to get started"}
@@ -87,9 +89,9 @@ export function InitGit({ path, name, empty, ignored, disabled, onInit }: {
 			{ignored
 				? (
 					<>
-						<p className="max-w-[30rem] text-pretty text-xs leading-5 text-muted-foreground">
+						<p className="max-w-[60ch] text-pretty text-ui/5 text-muted-foreground">
 							{lanes} {name} already has a{" "}
-							<CodeChip>.gitignore</CodeChip>, so Neuve won't commit under its rules. {empty ? "Commit" : (
+							<CodeChip>.gitignore</CodeChip>, so Neuve won’t commit under its rules. {empty ? "Commit" : (
 								<>
 									Run <CodeChip>git init</CodeChip> and commit
 								</>
@@ -102,7 +104,7 @@ export function InitGit({ path, name, empty, ignored, disabled, onInit }: {
 				)
 				: (
 					<>
-						<p className="max-w-[30rem] text-pretty text-xs leading-5 text-muted-foreground">
+						<p className="max-w-[60ch] text-pretty text-ui/5 text-muted-foreground">
 							{lanes} Neuve will {empty ? "add" : (
 								<>
 									run <CodeChip>git init</CodeChip> in {name}, add
@@ -111,6 +113,7 @@ export function InitGit({ path, name, empty, ignored, disabled, onInit }: {
 							<CodeChip>.env</CodeChip>, dependencies, and build output, and commit the rest.
 						</p>
 						<Button
+							size="lg"
 							disabled={disabled || busy}
 							onClick={() => void init()}
 						>

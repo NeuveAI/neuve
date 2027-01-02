@@ -75,7 +75,7 @@
 	}
 }
 
-/* Keeps back for a moment what would only flash when all goes well. */
+/* Keeps back for a moment, and gives no room to, what would only flash when all goes well. */
 @utility appear-late {
 	animation: appear-late 0s 600ms both;
 }
@@ -83,6 +83,9 @@
 @keyframes appear-late {
 	from {
 		visibility: hidden;
+		block-size: 0;
+		padding-block: 0;
+		border-block-width: 0;
 	}
 }
 
@@ -674,6 +677,25 @@
 					border-width: 1px 1px 1px 0;
 				}
 			}
+		}
+
+		/* A page over the whole window but the navigation. What it covers keeps its place and its state, out of sight and reach. */
+		.layout\:cover {
+			grid-area: 1 / 1 / 2 / -1;
+			z-index: 3;
+			scale: 1;
+
+			&::after {
+				display: none;
+			}
+
+			@media (width >= 40rem) {
+				grid-area: 1 / 2 / -1 / -1;
+			}
+		}
+
+		&:has(> .layout\:cover:not([hidden])) > :is(.layout\:left, .layout\:main, .layout\:right):not(.layout\:cover) {
+			visibility: hidden;
 		}
 	}
 

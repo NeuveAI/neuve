@@ -11,7 +11,7 @@ import {
 	toast,
 } from "@ace/ui";
 import { useLocalAtom } from "@ace/ui/local-atom";
-import { recordTime } from "@ace/ui/time";
+import { shortTime } from "@ace/ui/time";
 
 import { desktop } from "./desktop";
 import { isFocused } from "./focus";
@@ -50,9 +50,9 @@ export function TeamAsks() {
 			await host.request({ op: "team-answer", ask: ask!.id, approve });
 			if (approve) {
 				toast.success(`Let ${who} in`, {
-					description: `${ask!.host} has your team's directory and joins it now.`,
+					description: `${ask!.host} has your team’s directory and joins it now.`,
 				});
-			} else toast(`Declined ${who}'s request`);
+			} else toast(`Declined ${who}’s request`);
 		} catch (error) {
 			setError((error as Error).message);
 		} finally {
@@ -62,17 +62,17 @@ export function TeamAsks() {
 
 	return (
 		<Dialog open onOpenChange={(next) => next || setDismissed([...dismissed, ask.id])}>
-			<DialogContent className="gap-4 sm:max-w-[28rem]">
+			<DialogContent className="sm:max-w-110">
 				<DialogHeader>
 					<DialogTitle>Let {who} join your team?</DialogTitle>
 					<DialogDescription>
 						{ask.login} on {ask.host}{" "}
-						asked from Neuve. Approving sends this host's directory URL and team secret to {ask.host}
+						asked from Neuve. Approving sends this host’s directory URL and team secret to {ask.host}
 						{" "}
-						over your tailnet. The request lapses on {recordTime(ask.expires)}.
+						over your tailnet. The request lapses at {shortTime(ask.expires)}.
 					</DialogDescription>
 				</DialogHeader>
-				{error && <p role="alert" className="text-xs text-destructive">{error}</p>}
+				{error && <p role="alert" className="text-xs/4.5 text-destructive">{error}</p>}
 				<DialogFooter>
 					<Button variant="outline" disabled={busy} onClick={() => void answer(false)}>
 						Deny

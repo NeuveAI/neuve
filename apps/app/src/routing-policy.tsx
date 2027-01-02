@@ -386,7 +386,7 @@ function RuleCard({ rule, index, count, open, models, policy, disabled, onOpen, 
 					<div className="flex flex-col gap-1.5">
 						<span className="text-xs font-medium">Prefer, in order</span>
 						<RouteList
-							label={`${rule.name || "this rule"}'s models`}
+							label={`${rule.name || "this rule"}’s models`}
 							refs={rule.prefer}
 							models={models}
 							policy={policy}
@@ -517,7 +517,7 @@ export function PolicyEditor({ view, onView, disabled, override, live }: {
 					description={override
 						? `ACE_MODEL starts new chats on ${modelName(override, models)}`
 						: policy.enabled && policy.automatic.length
-						? "Used before Automatic models when a task's complexity is unknown"
+						? "Used before Automatic models when a task’s complexity is unknown"
 						: "For work no rule matches"}
 				>
 					<RouteSelect

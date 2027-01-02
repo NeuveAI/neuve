@@ -99,7 +99,7 @@
 		0 -4px 8px -2px rgb(28 26 22 / 0.05);
 	--shadow-popover: 0 0 0 1px rgb(28 26 22 / 0.1), 0 12px 32px -8px rgb(28 26 22 / 0.28);
 	--shadow-suggest: 0 16px 40px -12px rgb(28 26 22 / 0.35);
-	--shadow-modal: var(--nv-shadow-dock);
+	--shadow-modal: 0 0 0 1px rgb(28 26 22 / 0.1), 0 24px 60px -16px rgb(28 26 22 / 0.4);
 	--shadow-surface: 0 0 0 1px rgb(28 26 22 / 0.07), 0 1px 2px rgb(28 26 22 / 0.06);
 	--shadow-request: 0 1px 2px rgb(28 26 22 / 0.06), 0 -4px 8px -2px rgb(28 26 22 / 0.05);
 	--shadow-button-primary: 0 0 0 0.5px rgb(28 26 22 / 0.7), 0 1px 2px rgb(28 26 22 / 0.2);
@@ -111,6 +111,7 @@
 /* A shadow's dark mode differs in size as well as colour, which light-dark() cannot carry. */
 .dark {
 	--shadow-popover: var(--nv-shadow-card);
+	--shadow-modal: var(--nv-shadow-dock);
 	--shadow-surface: 0 0 0 1px rgb(255 255 255 / 0.08);
 	--shadow-button-primary: 0 0 0 0.5px rgb(255 255 255 / 0.2), 0 1px 2px rgb(0 0 0 / 0.3);
 	--shadow-button-neutral: 0 0 0 0.5px rgb(255 255 255 / 0.14), 0 1px 2px rgb(0 0 0 / 0.24);
@@ -397,7 +398,8 @@
 
 	/* Nor does it draw a tone, so what is open or on takes the system's selected colours. */
 	[data-status="active"],
-	[data-slot="button"][aria-pressed="true"] {
+	[data-slot="button"][aria-pressed="true"],
+	[class*="shadow-button"][aria-checked="true"] {
 		background: SelectedItem;
 		color: SelectedItemText;
 		forced-color-adjust: none;

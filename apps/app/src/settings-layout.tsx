@@ -1,8 +1,11 @@
 import { type ComponentProps, type ComponentType, type KeyboardEvent, type ReactNode } from "react";
 
-import { Button, DESTRUCTIVE_ACTION, Input, LIST } from "@ace/ui";
+import { Button, DESTRUCTIVE_ACTION, face, initials, Input, LIST } from "@ace/ui";
 import type { CredentialStatus } from "@ace/host/protocol";
 import { useLocalAtom } from "@ace/ui/local-atom";
+
+/** What a link in Settings' words looks like. */
+export const LINK = "rounded-sm [--focus-offset:2px] text-foreground underline decoration-input underline-offset-2 hover:text-accent hover:decoration-current";
 
 export function Link({ href, children }: { href: string; children: ReactNode }) {
 	return (
@@ -10,10 +13,27 @@ export function Link({ href, children }: { href: string; children: ReactNode }) 
 			href={href}
 			target="_blank"
 			rel="noopener noreferrer"
-			className="text-primary underline underline-offset-2"
+			className={LINK}
 		>
 			{children}
 		</a>
+	);
+}
+
+/** One outlined list in a dialog, a line for each person, machine or question. */
+export const DIALOG_LIST = "flex min-w-0 flex-col divide-y divide-[light-dark(#f0ebe0,var(--nv-line-2))] rounded-lg border border-edge bg-card text-ui *:flex *:min-h-11 *:min-w-0 *:items-center *:gap-2.5 *:px-3 *:py-1.75";
+
+/** A person's picture from GitHub, or their initials. One who is `away` has only a ring. */
+export function Person({ name, github, away }: { name: string; github?: string | undefined; away?: boolean }) {
+	if (github) return <img src={`https://github.com/${github}.png?size=48`} alt="" className="size-6 shrink-0 rounded-full bg-muted" />;
+	return (
+		<span
+			aria-hidden
+			className={`grid size-6 shrink-0 place-items-center rounded-full text-[10px]/2.5 font-semibold ${away ? "bg-(--nv-expand) text-(--nv-ink-2) inset-ring inset-ring-input" : ""}`}
+			style={away ? undefined : { background: face(name) }}
+		>
+			{initials(name)}
+		</span>
 	);
 }
 
@@ -23,7 +43,7 @@ export function holdEnter(event: KeyboardEvent) {
 }
 
 export function Page({ children }: { children: ReactNode }) {
-	return <div className="flex flex-col gap-5">{children}</div>;
+	return <div className="flex flex-col gap-7">{children}</div>;
 }
 
 /** A titled list of rows. */
@@ -34,10 +54,10 @@ export function Group({ title, action, children }: {
 	children: ReactNode;
 }) {
 	return (
-		<section className="flex flex-col" aria-label={title}>
+		<section className="flex flex-col gap-2" aria-label={title}>
 			{title && (
-				<div className="flex min-h-7 items-center justify-between gap-2 pb-1.5">
-					<h3 className="text-xs font-semibold text-(--nv-ink-2)">{title}</h3>
+				<div className="flex min-h-7 items-center justify-between gap-2">
+					<h3 className="text-xs/4.5 font-semibold text-(--nv-ink-2)">{title}</h3>
 					{action}
 				</div>
 			)}
@@ -47,7 +67,7 @@ export function Group({ title, action, children }: {
 }
 
 /** Label and at most one line of description on the left, controls on the right, or under it where they don't fit beside it. */
-export function Row({ label, description, children, busy, footer, id }: {
+export function Row({ label, description, children, busy, footer, id, under }: {
 	label: ReactNode;
 	description?: ReactNode;
 	children?: ReactNode;
@@ -56,20 +76,22 @@ export function Row({ label, description, children, busy, footer, id }: {
 	/** Full-width content under the row: inline forms, confirmations, and action results. */
 	footer?: ReactNode;
 	id?: string;
+	/** Belongs to the row above it. */
+	under?: boolean;
 }) {
 	return (
-		<div className="flex flex-col gap-2 py-2.5">
-			<div className="flex min-h-8 flex-wrap items-center gap-2 @md:flex-nowrap">
-				<div className="flex min-w-0 grow basis-28 flex-col gap-0.5 wrap-anywhere @md:pr-4">
-					<div id={id} className="text-sm font-medium text-foreground">{label}</div>
+		<div className={`flex flex-col gap-2 pb-2.5 ${under ? "" : "pt-2.5"}`}>
+			<div className="flex min-h-8 flex-wrap items-center gap-2 md:flex-nowrap">
+				<div className="flex min-w-0 grow basis-45 flex-col gap-px wrap-anywhere md:pr-2">
+					<div id={id} className={`font-medium text-foreground ${under ? "text-ui" : "text-sm"}`}>{label}</div>
 					{description && (
-						<div data-slot="value" className="text-xs/relaxed text-pretty text-(--nv-ink-2)">
+						<div data-slot="value" className="text-xs/4.5 text-pretty text-(--nv-ink-2)">
 							{description}
 						</div>
 					)}
 				</div>
-				{busy && <div className="order-last basis-full @md:order-none @md:basis-auto"><Status>{busy}</Status></div>}
-				{children && <div className="flex max-w-full shrink-0 flex-wrap items-center gap-2">{children}</div>}
+				{busy && <div className="order-last basis-full md:order-none md:basis-auto"><Status>{busy}</Status></div>}
+				{children && <div className="contents shrink-0 flex-wrap items-center gap-2 md:flex md:max-w-[calc(100%-5.5rem)]">{children}</div>}
 			</div>
 			{footer}
 		</div>
@@ -89,7 +111,7 @@ export function Labeled({ label, hint, children, id }: { label: string; hint?: R
 
 /** A read-only value in a row's control slot. */
 export function Value({ children }: { children: ReactNode }) {
-	return <span role="status" data-slot="value" className="text-xs wrap-anywhere text-(--nv-ink-2)">{children}</span>;
+	return <span role="status" data-slot="value" className="text-xs/4.5 wrap-anywhere text-(--nv-ink-2)">{children}</span>;
 }
 
 /** A text setting saved explicitly; Save appears once the draft differs from the saved value. */
@@ -125,7 +147,7 @@ export function TextRow({ label, description, saved, onSave, field: Field = Inpu
 
 	const form = (
 		<form
-			className="flex max-w-full min-w-0 gap-2"
+			className="flex max-w-full min-w-0 gap-1.5"
 			onSubmit={(event) => {
 				event.preventDefault();
 				void save(value.trim());
@@ -134,14 +156,12 @@ export function TextRow({ label, description, saved, onSave, field: Field = Inpu
 			<Field
 				spellCheck={false}
 				aria-label={label}
-				className="w-64"
+				className="md:w-80"
 				value={value}
 				disabled={locked}
 				onChange={(event) => setDraft(event.target.value)}
 				onKeyDown={(event) => {
 					if (event.key !== "Escape" || draft === undefined) return;
-					// Escape discards the draft before it reaches the dialog.
-					event.stopPropagation();
 					setDraft(undefined);
 				}}
 				{...props}
@@ -164,8 +184,7 @@ export function TextRow({ label, description, saved, onSave, field: Field = Inpu
 		>
 			{control
 				? (
-					// Beside the label, extra controls wrap before they squeeze it.
-					<div className="flex min-w-0 flex-wrap items-center gap-2 @md:max-w-84 @md:justify-end @min-[40rem]:max-w-none">
+					<div className="flex min-w-0 flex-wrap items-center gap-2 md:justify-end">
 						{form}
 						{control(save, locked)}
 					</div>
@@ -183,13 +202,14 @@ const sources = {
 };
 
 /** A secret Ace finds as it finds a provider key: in the environment or in Keychain. */
-export function KeyRow({ id, label, subject, status, disabled, onSave, onRemove, onCheck }: {
+export function KeyRow({ id, label, subject, status, disabled, under, onSave, onRemove, onCheck }: {
 	id: string;
 	label: string;
 	/** What the controls name, such as "Anthropic key". */
 	subject: string;
 	status: CredentialStatus & { rejected?: true };
 	disabled: boolean;
+	under?: boolean;
 	onSave: (value: string) => Promise<unknown>;
 	onRemove: () => Promise<unknown>;
 	onCheck?: () => Promise<unknown>;
@@ -224,6 +244,7 @@ export function KeyRow({ id, label, subject, status, disabled, onSave, onRemove,
 	return (
 		<Row
 			id={`${id}-label`}
+			under={under}
 			label={label}
 			description={`${
 				status.override ? `${status.override} overrides Keychain` : sources[status.source]
@@ -232,13 +253,14 @@ export function KeyRow({ id, label, subject, status, disabled, onSave, onRemove,
 				<>
 					{editing && (
 						<form
-							className="flex flex-col gap-2 @md:flex-row"
+							className="flex flex-col gap-2.5"
 							onSubmit={(event) => {
 								event.preventDefault();
 								void run("save");
 							}}
 						>
 							<Input
+								tall
 								id={id}
 								autoFocus
 								type="password"
@@ -252,13 +274,14 @@ export function KeyRow({ id, label, subject, status, disabled, onSave, onRemove,
 								onChange={(event) => setValue(event.target.value)}
 								onKeyDown={(event) => {
 									if (event.key !== "Escape" || action.busy) return;
-									// Escape cancels the key form before it reaches the dialog.
-									event.stopPropagation();
 									setEditing(false);
 									setValue("");
 								}}
 							/>
-							<div className="flex shrink-0 justify-end gap-2">
+							<div className="flex gap-1.5">
+								<Button type="submit" disabled={locked || !value.trim()}>
+									{onCheck ? "Check and save" : "Save"}
+								</Button>
 								<Button
 									type="button"
 									variant="ghost"
@@ -269,9 +292,6 @@ export function KeyRow({ id, label, subject, status, disabled, onSave, onRemove,
 									}}
 								>
 									Cancel
-								</Button>
-								<Button type="submit" disabled={locked || !value.trim()}>
-									{onCheck ? "Check and save" : "Save"}
 								</Button>
 							</div>
 						</form>
@@ -321,6 +341,7 @@ export function KeyRow({ id, label, subject, status, disabled, onSave, onRemove,
 			{status.stored && !confirm && (
 				<Button
 					variant="ghost"
+					className="-mr-2"
 					aria-label={`Remove ${subject}…`}
 					disabled={locked}
 					onClick={() => {
@@ -344,20 +365,20 @@ export function Confirm({ children, action, busy, onConfirm, onCancel }: {
 	onCancel: () => void;
 }) {
 	return (
-		<div className="flex flex-col gap-2 rounded-md border bg-muted/50 p-3 text-ui @md:flex-row @md:items-center @md:justify-between">
+		<div className="flex flex-col gap-2.5 rounded-[9px] border bg-(--nv-expand) p-3 text-ui text-pretty">
 			<p>{children}</p>
-			<div className="flex shrink-0 flex-wrap justify-end gap-2">
-				<Button variant="ghost" disabled={busy} onClick={onCancel}>Cancel</Button>
+			<div className="flex flex-wrap gap-1.5">
 				<Button className={DESTRUCTIVE_ACTION} disabled={busy} onClick={onConfirm}>{action}</Button>
+				<Button variant="ghost" disabled={busy} onClick={onCancel}>Cancel</Button>
 			</div>
 		</div>
 	);
 }
 
 export function Status({ children }: { children: ReactNode }) {
-	return <p role="status" className="text-xs/relaxed text-(--nv-ink-2)">{children}</p>;
+	return <p role="status" className="text-xs/4.5 text-(--nv-ink-2)">{children}</p>;
 }
 
 export function Problem({ children }: { children: ReactNode }) {
-	return <p role="alert" className="text-xs/relaxed break-words text-destructive">{children}</p>;
+	return <p role="alert" className="text-xs/4.5 break-words text-destructive">{children}</p>;
 }

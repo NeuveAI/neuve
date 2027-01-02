@@ -8,10 +8,10 @@ function Progress({ className, ...props }: ComponentProps<typeof ProgressPrimiti
 	return (
 		<ProgressPrimitive
 			data-slot="progress"
-			className={cn("h-1 w-full overflow-hidden rounded-full bg-muted", className)}
+			className={cn("h-1 w-full overflow-hidden rounded-full bg-(--nv-raised-2)", className)}
 			{...props}
 		>
-			<ProgressIndicator className="h-full rounded-full bg-primary data-indeterminate:w-full data-indeterminate:bg-(--nv-muted) motion-safe:data-indeterminate:animate-pulse" />
+			<ProgressIndicator className="h-full bg-primary data-indeterminate:w-full data-indeterminate:bg-(--nv-muted) motion-safe:data-indeterminate:animate-pulse" />
 		</ProgressPrimitive>
 	);
 }

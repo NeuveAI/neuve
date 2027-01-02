@@ -6,9 +6,11 @@ import { cn } from "../lib/utils";
 import { Button } from "./button";
 
 /** Copies `value`, and shows a check once it has. `onResult` says whether the browser allowed it. */
-function CopyButton({ value, name, className, onResult, ref }: {
+function CopyButton({ value, name, word, className, onResult, ref }: {
 	value: string;
 	name: string;
+	/** Says "Copy" in place of the icon. */
+	word?: boolean;
 	className?: string;
 	onResult?: (copied: boolean) => void;
 	ref?: Ref<HTMLButtonElement>;
@@ -36,14 +38,14 @@ function CopyButton({ value, name, className, onResult, ref }: {
 			<Button
 				ref={ref}
 				type="button"
-				variant="ghost"
-				size="icon-sm"
-				className={cn(copied && "bg-(--nv-raised-2)", className)}
+				variant={word ? "outline" : "ghost"}
+				size={word ? "sm" : "icon-sm"}
+				className={cn(word ? "min-w-11.25" : "size-6.5 rounded-sm text-(--nv-ink-2)", copied && "bg-(--nv-raised-2)", className)}
 				data-copied={copied || undefined}
 				aria-label={name}
 				onClick={copy}
 			>
-				{copied ? <IconCheck aria-hidden /> : <IconCopy aria-hidden />}
+				{copied ? <IconCheck aria-hidden /> : word ? "Copy" : <IconCopy aria-hidden />}
 			</Button>
 			<span role="status" className="sr-only">{copied && "Copied"}</span>
 		</>
@@ -51,15 +53,17 @@ function CopyButton({ value, name, className, onResult, ref }: {
 }
 
 /**
- * A value to take elsewhere, shown whole, with a button that copies it. When the browser refuses,
+ * A value to take elsewhere, on one line, with a button that copies all of it. When the browser refuses,
  * the value is left selected and the field says so.
  */
-function CopyField({ value, shown, name = "Copy", refused, ref }: {
+function CopyField({ value, shown, name = "Copy", word = false, refused, ref }: {
 	value: string;
 	/** Stands in for a value that is a secret or carries one, which then never reaches the page and is never selected. */
 	shown?: string;
 	/** The button's name, where there is more than one. */
 	name?: string;
+	/** Says "Copy" on the button in place of its icon. */
+	word?: boolean;
 	/** What to say when the browser refuses, in place of the field's own words. */
 	refused?: string;
 	/** The button. */
@@ -76,13 +80,13 @@ function CopyField({ value, shown, name = "Copy", refused, ref }: {
 
 	return (
 		<div className="flex min-w-0 flex-col gap-1.5">
-			<div className="flex items-center gap-2 rounded-md border border-input bg-card py-1 pr-1 pl-3 font-mono text-xs/5 text-foreground">
-				<span ref={text} translate="no" data-slot={shown ? undefined : "value"} className="min-w-0 flex-1 wrap-anywhere">{shown ?? value}</span>
-				<CopyButton ref={ref} value={value} name={name} onResult={finish} />
+			<div className="flex min-w-0 items-center gap-2 min-h-8.5 rounded-[9px] border border-edge bg-card py-0.75 pr-1 pl-3 font-mono text-xs/4.5 text-foreground">
+				<span ref={text} translate="no" data-slot={shown ? undefined : "value"} title={shown ? undefined : value} className="min-w-0 flex-1 truncate">{shown ?? value}</span>
+				<CopyButton ref={ref} value={value} name={name} word={word} onResult={finish} />
 			</div>
 			{denied && (
 				<p role="alert" className="text-xs/relaxed text-destructive">
-					{refused ?? `Your browser didn't allow copying.${shown ? "" : ` Copy the selected ${kind} yourself.`}`}
+					{refused ?? `Your browser didn’t allow copying.${shown ? "" : ` Copy the selected ${kind} yourself.`}`}
 				</p>
 			)}
 		</div>

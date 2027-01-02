@@ -131,7 +131,7 @@ function Section({ title, action, children }: {
 }) {
 	return (
 		<section className="mt-8">
-			<div className="mb-2 flex min-h-6.5 items-center justify-between gap-3">
+			<div className="mb-2 flex min-h-7 items-center justify-between gap-3">
 				<h2 className="text-xs/4.5 font-semibold text-muted-foreground">{title}</h2>
 				{action}
 			</div>
@@ -492,7 +492,7 @@ export function Dashboard(
 
 	return (
 		<div className="mx-auto grow w-full max-w-[49.5rem] px-4 pb-8">
-			<section className="flex flex-col items-start gap-1.5 pt-10 md:pt-12">
+			<section className="flex flex-col items-start gap-1.5 pt-11 md:pt-12">
 				<ProjectPicker
 					repos={repos}
 					selectedRepoId={project.id}
@@ -604,7 +604,7 @@ export function Dashboard(
 								)}
 						>
 							{hosted
-								? `${NO_TEAM_MODEL} New channels can't start until they are. What you write here is kept, and you can still chat in existing channels.`
+								? `${NO_TEAM_MODEL} New channels can’t start until they are. What you write here is kept, and you can still chat in existing channels.`
 								: `Add a provider key or connect a model server so Neuve can work on ${project.label}.`}
 						</Notice>
 					)}

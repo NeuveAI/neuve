@@ -1824,6 +1824,13 @@ describeAce("Ace's chat", (use, ace) => {
 			await page.rest();
 			expect(await places()).toBe(before);
 			expect(await page.all("button", "Sending")).toHaveLength(1);
+			// The round button's own look, not that of a main button that is off.
+			expect(await page.tab.evaluate(`(() => {
+				const button = document.querySelector("button[aria-label=Sending]");
+				for (const each of button.getAnimations()) each.finish();
+				const { backgroundColor, color, boxShadow } = getComputedStyle(button);
+				return { backgroundColor, color, line: boxShadow.split(/, (?=rgb)/).at(-1) };
+			})()`)).toEqual({ backgroundColor: "rgb(243, 239, 230)", color: "rgb(69, 65, 58)", line: "rgb(214, 206, 189) 0px 0px 0px 1px inset" });
 			expect(await page.all("StaticText", "Sending")).toEqual([]);
 			await page.tab.evaluate(`settle.${answer}()`);
 			await page.wait("the word to go", async () => (await page.count("Sending")) === 0);

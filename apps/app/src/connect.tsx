@@ -1,10 +1,13 @@
-import { type ReactNode, useId } from "react";
+import type { ReactNode } from "react";
 
-import { Button, Field, FieldLabel, Input, ThemeProvider } from "@ace/ui";
+import { Button, Input, ThemeProvider } from "@ace/ui";
 import { IconGlobe } from "@ace/ui/icons";
 import { useLocalAtom } from "@ace/ui/local-atom";
 
 import { normalize, remember } from "./address";
+
+/** A line across the top of a page that has lost its host. */
+export const NOTICE = "border-b bg-(--nv-expand) px-4 py-2 text-xs/4.5";
 
 /** The page shown before the app can load. */
 export function Front({ children }: { children: ReactNode }) {
@@ -12,7 +15,7 @@ export function Front({ children }: { children: ReactNode }) {
 		<ThemeProvider storageKey="ace-theme">
 			<main className="flex min-h-dvh items-center justify-center bg-background px-5 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
 				<div className="flex w-full max-w-sm flex-col gap-5">
-					<div className="grid size-10 place-items-center rounded-md border border-border/70 bg-muted/40 text-muted-foreground">
+					<div className="grid size-10 place-items-center rounded-md border border-edge bg-muted">
 						<IconGlobe className="size-5" aria-hidden />
 					</div>
 					{children}
@@ -26,7 +29,6 @@ export function Front({ children }: { children: ReactNode }) {
 export function Connect({ previous }: { previous?: string }) {
 	const [value, setValue] = useLocalAtom(() => previous ?? "");
 	const target = normalize(value);
-	const id = useId();
 
 	return (
 		<Front>
@@ -43,26 +45,23 @@ export function Connect({ previous }: { previous?: string }) {
 					<h1 className="text-xl font-medium">Connect to your host</h1>
 					<p className="text-sm leading-6 text-muted-foreground">
 						{previous
-							? `Couldn't reach ${previous}. Check that Tailscale is on, then try again or enter another host.`
+							? `Couldn’t reach ${previous}. Check that Tailscale is on, then try again or enter another host.`
 							: "Enter the address your Neuve host prints for HTTPS, such as mac.tailnet.ts.net:5140. This device must be on your tailnet."}
 					</p>
 				</div>
-				<Field>
-					<FieldLabel htmlFor={id}>Host address</FieldLabel>
-					<Input
-						id={id}
-						placeholder="mac.tailnet.ts.net:5140"
-						autoCapitalize="none"
-						autoCorrect="off"
-						spellCheck={false}
-						inputMode="url"
-						enterKeyHint="go"
-						className="h-11 text-base"
-						value={value}
-						onChange={(event) => setValue(event.target.value)}
-					/>
-				</Field>
-				<Button type="submit" size="lg" className="h-11" disabled={!target}>
+				<Input
+					aria-label="Host address"
+					placeholder="mac.tailnet.ts.net:5140"
+					autoCapitalize="none"
+					autoCorrect="off"
+					spellCheck={false}
+					inputMode="url"
+					enterKeyHint="go"
+					className="h-11 text-base/5.5"
+					value={value}
+					onChange={(event) => setValue(event.target.value)}
+				/>
+				<Button type="submit" size="lg" className="h-11 justify-start" disabled={!target}>
 					{previous && target === previous ? "Try again" : "Connect"}
 				</Button>
 			</form>

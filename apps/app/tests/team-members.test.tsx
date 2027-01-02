@@ -167,7 +167,7 @@ test("with no channel open and a browser that won't copy, the workspace's link i
 	Object.defineProperty(window.navigator, "clipboard", { value: undefined, configurable: true });
 	await invite();
 	await press("Copy link");
-	await says("Your browser didn't allow copying. Copy the selected link yourself.");
+	await says("Your browser didn’t allow copying. Copy the selected link yourself.");
 	expect(String(document.getSelection())).toBe(`${ORIGIN}/`);
 });
 
@@ -235,10 +235,10 @@ test.each([
 	for (const refresh of [false, true]) {
 		if (refresh) await press("Refresh list");
 		await says(words);
-		await says("Who has access isn't known");
+		await says("Who has access isn’t known");
 		expect([names(), button(action)]).toEqual([[], undefined]);
 		expect(document.body.textContent).not.toContain("Nobody yet.");
-		expect(document.activeElement!.textContent).toBe("People you've added");
+		expect(document.activeElement!.textContent).toBe("People you’ve added");
 	}
 	await press("Refresh list");
 	await until(() => !document.body.textContent!.includes("Loading") && !document.body.textContent!.includes(words));
@@ -320,7 +320,7 @@ test("an add still under way at the service stays unsettled through empty lists 
 	await press("Add ben");
 	const unsettled = () => {
 		expect(document.body.textContent).toContain("The request to add ben (GitHub ID 2) may still complete");
-		expect(document.body.textContent).not.toMatch(/Nobody yet|isn't added/);
+		expect(document.body.textContent).not.toMatch(/Nobody yet|isn’t added/);
 		expect(button("Cancel")).toBeUndefined();
 	};
 	await settle();
@@ -371,7 +371,7 @@ test("a search that can't read the list claims nothing about access, and works a
 	await invite();
 	faults = [(obey) => obey(), lost];
 	await find("cleo");
-	await says("Couldn't check whether cleo has access. Try again.");
+	await says("Couldn’t check whether cleo has access. Try again.");
 	expect([names(), button("Add cleo")]).toEqual([[], undefined]);
 	await find("cleo");
 	await says("cleo (GitHub ID 7) already has access");
@@ -389,7 +389,7 @@ test.each([
 	await invite();
 	faults = [() => Response.json(account)];
 	await find("ben");
-	await says("this page can't read");
+	await says("this page can’t read");
 	expect(document.querySelector("[role=dialog] a")).toBeNull();
 	expect(asks.some(({ op }) => op === "add")).toBe(false);
 });
@@ -442,7 +442,7 @@ test("removing takes a second press, goes by ID after a rename, and never claims
 	await invite();
 	await press("Remove cleo (GitHub ID 7)");
 	const warning = document.querySelector("li [role=group][aria-label='Remove cleo (GitHub ID 7)?']")!.textContent;
-	expect(warning).toContain("closes all of cleo's sessions in this workspace and prevents new access. Work already running continues.");
+	expect(warning).toContain("closes all of cleo’s sessions in this workspace and prevents new access. Work already running continues.");
 	await press("Back");
 	expect(document.activeElement).toBe(button("Remove cleo (GitHub ID 7)")!);
 	expect(asks).toEqual([{ op: "list" }]);
@@ -550,7 +550,7 @@ test("a list the service can't read is told as that, not as an empty team, and e
 	expect(document.body.textContent).not.toContain("Nobody yet.");
 	faults = [() => Response.json({ members: [{ id: "7" }] })];
 	await press("Refresh list");
-	await says("this page can't read");
+	await says("this page can’t read");
 	await press("Refresh list");
 	await until(() => names().length);
 	await press("Close");

@@ -80,6 +80,8 @@ const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { ThemeProvider } = await import("@ace/ui");
 const { Settings } = await import("../src/settings");
+const { openSettings, useSettingsSection } = await import("../src/settings-address");
+const Opened = () => <Settings section={useSettingsSection() ?? "general"} onClose={() => {}} />;
 
 let root: ReturnType<typeof createRoot> | undefined;
 beforeEach(() => {
@@ -96,8 +98,9 @@ afterEach(async () => {
 
 const settle = () => act(async () => await new Promise((resolve) => setTimeout(resolve, 30)));
 async function open(section: "neuve" | "general" = "neuve") {
+	openSettings(section);
 	root = createRoot(document.body.appendChild(document.createElement("div")));
-	await act(async () => root!.render(<ThemeProvider><Settings initialSection={section} onClose={() => {}} /></ThemeProvider>));
+	await act(async () => root!.render(<ThemeProvider><Opened /></ThemeProvider>));
 	await settle();
 }
 async function close() {
@@ -220,8 +223,8 @@ test("while one option saves the others wait, so no answer overwrites a later ch
 test("until hybrid search is set up neither option can be turned on, one that is on can be turned off, and Refresh checks again", async () => {
 	saved = { ...saved, hybridSearch: true, hybridAvailable: false };
 	await open();
-	expect(text()).toContain("Hybrid search isn't set up");
-	expect(text()).toContain("Check search.hybrid in Neuve's settings, then refresh.");
+	expect(text()).toContain("Hybrid search isn’t set up");
+	expect(text()).toContain("Check search.hybrid in Neuve’s settings, then refresh.");
 	expect(toggle(PREPARE).getAttribute("aria-describedby")).toContain("hybrid-setup-about");
 	expect([off(PREPARE), off(USE)]).toEqual([true, false]);
 	await click(toggle(USE));
@@ -233,7 +236,7 @@ test("until hybrid search is set up neither option can be turned on, one that is
 	const before = reads();
 	await click("Refresh");
 	expect(reads()).toBe(before + 1);
-	expect(text()).not.toContain("Hybrid search isn't set up");
+	expect(text()).not.toContain("Hybrid search isn’t set up");
 	expect([off(PREPARE), off(USE)]).toEqual([false, false]);
 });
 
@@ -242,7 +245,7 @@ test("someone other than the host's owner is told so, and the options are neithe
 		canManageSandboxes = answer;
 		await open();
 		await changed();
-		expect(text()).toContain("Only this host's owner can change them.");
+		expect(text()).toContain("Only this host’s owner can change them.");
 		expect(toggle(PREPARE)).toBeNull();
 		expect(toggle(USE)).toBeNull();
 		expect(deadline()).toBeNull();

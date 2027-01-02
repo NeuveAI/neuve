@@ -171,7 +171,7 @@ function MessageToolbar(
 							<IconCopy className="size-3.5 text-foreground" />
 							Copy
 						</DropdownMenuItem>
-						{(edit || remove) && <DropdownMenuSeparator className="mx-0 notouch:hidden" />}
+						{(edit || remove) && <DropdownMenuSeparator className="mx-0 bg-border notouch:hidden" />}
 						{edit && (
 							<DropdownMenuItem
 								onClick={() => {
@@ -183,7 +183,7 @@ function MessageToolbar(
 								Edit
 							</DropdownMenuItem>
 						)}
-						{edit && remove && <DropdownMenuSeparator className="mx-0" />}
+						{edit && remove && <DropdownMenuSeparator className="mx-0 bg-border" />}
 						{remove && (
 							<DropdownMenuItem
 								variant="destructive"

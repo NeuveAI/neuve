@@ -40,7 +40,7 @@ test("a never-checked account shows no check time", async () => {
 
 test("an account whose saved status needs a newer build shows no check time", async () => {
 	const text = await card(accountFixtures.needsNewerBuild);
-	expect(text).toContain("Couldn't check this account");
+	expect(text).toContain("Couldn’t check this account");
 	expect(text).not.toContain("Checked");
 });
 
@@ -65,6 +65,13 @@ test("a sign-in from outside Claude Code's login names its source", async () => 
 	expect(
 		accountDescription("claude-subscription", { ...signedIn, credentialSource: "credential-helper" }),
 	).toBe("Signed in through a credential helper, not a Claude Code login");
+});
+
+// Why: a provider names its plans in small letters, and a person reads them as names.
+test("a plan's name starts with a capital", async () => {
+	const { accountDescription } = await import("@neuve/runtime/account-wording");
+	const signIn = { state: "signed-in", sourceMatchesAccount: true, plan: "max" } as const;
+	expect(accountDescription("claude-subscription", signIn)).toBe("Signed in · Max");
 });
 
 // Why: one ChatGPT plan must not be listed once per runtime that reaches it.
@@ -129,7 +136,7 @@ test("a sign-in command the browser won't copy is left selected, and says so", a
 	const button = element.querySelector("button")!;
 	const command = button.parentElement!.querySelector("[data-slot=value]")!.textContent!;
 	await act(async () => button.click());
-	expect(element.querySelector("[role=alert]")!.textContent).toBe("Couldn't copy the command");
+	expect(element.querySelector("[role=alert]")!.textContent).toBe("Couldn’t copy the command");
 	expect(String(document.getSelection())).toBe(command);
 	await act(async () => root.unmount());
 	element.remove();

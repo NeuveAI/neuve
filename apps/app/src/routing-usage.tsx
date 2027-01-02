@@ -158,7 +158,7 @@ export function UsageView({ usage, error, busy, offline, reload, models, onConne
 					{PERIODS.map((period) => <option key={period} value={period}>Last {period} days</option>)}
 				</Select>
 				<Popover>
-					<PopoverTrigger render={<Button variant="outline" className="gap-1.5 border border-input bg-background font-normal shadow-none @max-md:h-8" />}>
+					<PopoverTrigger render={<Button variant="outline" className="bg-card" />}>
 						<IconListFilter aria-hidden />
 						Filter{applied.length > 0 && ` · ${applied.length}`}
 					</PopoverTrigger>

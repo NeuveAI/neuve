@@ -1,15 +1,22 @@
 import type { ComponentProps } from "react";
 
-import { CONTROL } from "../lib/control";
+import { IconChevronDown } from "../icons";
+import { buttonVariants } from "../lib/button-variants";
 import { cn } from "../lib/utils";
 
-/** The browser's select, whose list the system draws. */
+/** The browser's select, whose list the system draws, in the look of a button that opens a menu. `className` sizes it. */
 function Select({ className, ...props }: ComponentProps<"select">) {
 	return (
-		<select
-			className={cn(CONTROL, "h-7 max-w-full min-w-28 px-2 font-medium enabled:hover:bg-muted touch:h-touch", className)}
-			{...props}
-		/>
+		<span className={cn("relative inline-flex max-w-full", className)}>
+			<select
+				className={cn(
+					buttonVariants({ variant: "outline" }),
+					"w-full min-w-0 appearance-none justify-start truncate bg-card pr-6 pl-2 text-left field-sizing-content touch:h-touch",
+				)}
+				{...props}
+			/>
+			<IconChevronDown aria-hidden className="pointer-events-none absolute inset-e-2 top-1/2 size-3 -translate-y-1/2" />
+		</span>
 	);
 }
 

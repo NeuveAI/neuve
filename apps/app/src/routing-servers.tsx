@@ -144,11 +144,11 @@ function withModel(draft: Draft, filled: Filled, modelId: string, listed: Discov
  * and sets `verified` only after its own test, so a draft never carries one.
  */
 export function endpointOf(draft: Draft): { endpoint: Endpoint } | { problem: string } {
-	if (!draft.baseUrl.trim()) return { problem: "Enter the server's base URL." };
+	if (!draft.baseUrl.trim()) return { problem: "Enter the server’s base URL." };
 	const baseUrl = serverUrl(draft.baseUrl);
 	if (!baseUrl) return { problem: URL_PROBLEM };
 	if (draft.location === "local" && !loopback(new URL(baseUrl))) {
-		return { problem: "Only a server on this machine's loopback address runs locally." };
+		return { problem: "Only a server on this machine’s loopback address runs locally." };
 	}
 	const modelId = draft.modelId.trim();
 	if (!modelId) return { problem: "Enter or list the served model." };
@@ -211,7 +211,7 @@ function savedText(endpoint: Endpoint, policy: RoutingPolicy) {
 		return `Saved ${endpoint.id}. Its tool calls failed the test, so agents cannot run on ${label}.`;
 	}
 	const refusal = destinationRefusal(policy, endpointRef(endpoint), endpoint);
-	return refusal ? `Saved ${endpoint.id}. ${refusal}` : `Saved ${endpoint.id}. Choose ${label} as an agent's model.`;
+	return refusal ? `Saved ${endpoint.id}. ${refusal}` : `Saved ${endpoint.id}. Choose ${label} as an agent’s model.`;
 }
 
 /**
@@ -472,7 +472,7 @@ export function ServerForm({ view, initial, from, offline, onDone }: {
 
 	async function list() {
 		if (offline || action.busy) return;
-		if (!url) return setAction({ error: draft.baseUrl.trim() ? URL_PROBLEM : "Enter the server's base URL." });
+		if (!url) return setAction({ error: draft.baseUrl.trim() ? URL_PROBLEM : "Enter the server’s base URL." });
 		if (needsKey) return setAction({ error: "Enter the API key." });
 		// The field shows the URL the host is asked about.
 		const asked = { ...draft, baseUrl: url };
@@ -555,7 +555,7 @@ export function ServerForm({ view, initial, from, offline, onDone }: {
 			}}
 			onKeyDown={(event) => {
 				if (event.key !== "Escape" || busy) return;
-				// Escape closes the form before it reaches the dialog.
+				// Escape closes the form and nothing around it.
 				event.stopPropagation();
 				onDone();
 			}}
@@ -607,7 +607,7 @@ export function ServerForm({ view, initial, from, offline, onDone }: {
 			)}
 
 			{draft.auth === "key" && (
-				<Labeled id={`${id}-key`} label="API key" hint="Kept in this host's keychain.">
+				<Labeled id={`${id}-key`} label="API key" hint="Kept in this host’s keychain.">
 					<Input
 						id={`${id}-key`}
 						type="password"
@@ -733,7 +733,7 @@ export function ServerForm({ view, initial, from, offline, onDone }: {
 				<Labeled
 					id={`${id}-window`}
 					label="Context window"
-					hint={unreported && "Not reported. Enter the server's limit per request."}
+					hint={unreported && "Not reported. Enter the server’s limit per request."}
 				>
 					<Input
 						id={`${id}-window`}

@@ -44,11 +44,11 @@ function reach(
 ): { agents: string; confirm: string; desktop: boolean; desktopTools: string } {
 	const place = placement(channel);
 	if (place.kind === "workspace") {
-		const runs = `run commands on ${place.host} with the team's model account`;
+		const runs = `run commands on ${place.host} with the team’s model account`;
 		return {
 			agents: owner
-				? `Let teammates invoke this channel's agents, which ${runs}. Turning this off leaves chat available and active runs continue.`
-				: `Teammates can invoke this channel's agents, which ${runs}.`,
+				? `Let teammates invoke this channel’s agents, which ${runs}. Turning this off leaves chat available and active runs continue.`
+				: `Teammates can invoke this channel’s agents, which ${runs}.`,
 			confirm: `Teammates can ${runs}.`,
 			desktop: false,
 			desktopTools: "",
@@ -57,35 +57,35 @@ function reach(
 	if (place.kind === "cloud") {
 		return {
 			agents:
-				`Let teammates invoke this channel's agents, which run commands in this channel's cloud container on ${place.service}, with its GitHub access to the repository. No macOS permissions apply. Turning this off leaves chat available and active runs continue.`,
+				`Let teammates invoke this channel’s agents, which run commands in this channel’s cloud container on ${place.service}, with its GitHub access to the repository. No macOS permissions apply. Turning this off leaves chat available and active runs continue.`,
 			confirm:
-				"Teammates can run commands in this channel's cloud container, with its GitHub access to the repository. No macOS permissions apply.",
+				"Teammates can run commands in this channel’s cloud container, with its GitHub access to the repository. No macOS permissions apply.",
 			desktop: false,
 			desktopTools: "",
 		};
 	}
 	const name = people[channel.owner] || channel.owner.split("@")[0];
 	const machine = place.kind === "local" ? place.host : place.workspace;
-	const mac = owner ? "your Mac" : `${name}'s Mac`;
+	const mac = owner ? "your Mac" : `${name}’s Mac`;
 	if (isolated) {
 		return {
 			agents: owner
-				? "Let teammates invoke this channel's agents, whose commands run inside this channel's sandbox. Desktop tools, when on and available, operate your Mac. Turning this off leaves chat available and active runs continue."
-				: `Teammates can invoke this channel's agents, whose commands run inside this channel's sandbox, with ${name}'s model keys. Desktop tools, when on and available, operate ${mac}.`,
-			confirm: "Teammates can run commands inside this channel's sandbox.",
+				? "Let teammates invoke this channel’s agents, whose commands run inside this channel’s sandbox. Desktop tools, when on and available, operate your Mac. Turning this off leaves chat available and active runs continue."
+				: `Teammates can invoke this channel’s agents, whose commands run inside this channel’s sandbox, with ${name}’s model keys. Desktop tools, when on and available, operate ${mac}.`,
+			confirm: "Teammates can run commands inside this channel’s sandbox.",
 			desktop: true,
 			desktopTools:
-				`Allow native computer use in this channel, including the owner's and teammates' runs. It operates ${mac}, outside the sandbox. Turning this off refuses new desktop calls only.`,
+				`Allow native computer use in this channel, including the owner’s and teammates’ runs. It operates ${mac}, outside the sandbox. Turning this off refuses new desktop calls only.`,
 		};
 	}
 	return {
 		desktopTools:
-			"Allow native computer use in this channel, including the owner's and teammates' runs. Turning this off refuses new desktop calls only. Shell commands keep Neuve's macOS permissions, such as Screen Recording, so this isn't a security boundary.",
+			"Allow native computer use in this channel, including the owner’s and teammates’ runs. Turning this off refuses new desktop calls only. Shell commands keep Neuve’s macOS permissions, such as Screen Recording, so this isn’t a security boundary.",
 		agents: owner
-			? "Let teammates invoke this channel's agents, which run commands as you on this machine with Neuve's macOS permissions, such as Screen Recording. Turning this off leaves chat available and active runs continue."
-			: `Teammates can invoke this channel's agents, which run commands as ${name} on ${machine}, with ${name}'s model keys and Neuve's macOS permissions there, such as Screen Recording.`,
+			? "Let teammates invoke this channel’s agents, which run commands as you on this machine with Neuve’s macOS permissions, such as Screen Recording. Turning this off leaves chat available and active runs continue."
+			: `Teammates can invoke this channel’s agents, which run commands as ${name} on ${machine}, with ${name}’s model keys and Neuve’s macOS permissions there, such as Screen Recording.`,
 		confirm:
-			"Teammates can run commands as you on this machine, with Neuve's macOS permissions such as Screen Recording.",
+			"Teammates can run commands as you on this machine, with Neuve’s macOS permissions such as Screen Recording.",
 		desktop: true,
 	};
 }
@@ -97,8 +97,8 @@ const TURNING_OFF = "Paused work may resume, and plans you approved may start.";
 function guestAgents(shared: boolean | undefined, on: string): string {
 	if (shared) return on;
 	return shared === false
-		? "Only the channel owner can invoke this channel's agents. Chat stays available."
-		: "Whether teammates can invoke this channel's agents isn't known yet.";
+		? "Only the channel owner can invoke this channel’s agents. Chat stays available."
+		: "Whether teammates can invoke this channel’s agents isn’t known yet.";
 }
 
 /** Where the channel runs: a cloud unless that is a person's own host. */
@@ -189,7 +189,7 @@ const MODE_NAMES = { default: "Default", ask: ASK_FIRST, "full-access": "Full ac
 /** Copies the channel's team link; whoever opens it signs in, so it carries no secret. */
 const copyLink = (channel: string) =>
 	void navigator.clipboard.writeText(teamLink(location.origin, channel)).then(
-		() => toast.success("Copied the channel's link", {
+		() => toast.success("Copied the channel’s link", {
 			description: `Your team signs in with ${githubNames ? "GitHub" : "a company account"} to open it.`,
 		}),
 		(error: Error) => toast.error("Could not copy the link", { description: error.message }),
@@ -227,7 +227,7 @@ function PermissionsButton({ mode, onClick }: {
 		<Tooltip>
 			<TooltipTrigger
 				render={
-					<span className="inline-flex shrink-0">
+					<span className="inline-flex min-w-7 shrink-0">
 						<Button
 							type="button"
 							variant="ghost"
@@ -284,12 +284,12 @@ function AccessMenu({ here, channel, link, toggles, mode, onPermissions }: {
 			>
 				<IconDots aria-hidden />
 			</DropdownMenuTrigger>
-			<DropdownMenuContent align="end" sideOffset={6} className="inline-52">
-				<DropdownMenuGroup>
+			<DropdownMenuContent align="start" sideOffset={4} className="inline-[max-content] min-inline-52 max-inline-(--available-width)">
+				<DropdownMenuGroup className="*:not-first:mt-0.5!">
 					<DropdownMenuLabel className="flex h-7 items-center py-0">
 						<Presence members={here} each />
 					</DropdownMenuLabel>
-					<DropdownMenuLabel className="flex h-7 items-center gap-2 py-0 font-medium">
+					<DropdownMenuLabel className="flex h-7 items-center gap-2 py-0 text-ui/4 font-medium">
 						<Icon className="size-3.5 shrink-0" aria-hidden />
 						<span className="min-w-0 truncate" aria-hidden>{name}</span>
 						<span className="sr-only">{detail}</span>
@@ -305,7 +305,7 @@ function AccessMenu({ here, channel, link, toggles, mode, onPermissions }: {
 							key={toggle.label}
 							disabled={!!toggle.refusal || toggle.pending}
 							data-on={toggle.value || undefined}
-							className="text-ui/4 font-medium data-on:bg-border"
+							className="text-ui/4 font-medium text-muted-foreground data-on:bg-border data-on:text-foreground data-on:[&_svg]:text-foreground!"
 							aria-label={`${toggle.label}: ${stateOf(toggle)}`}
 							aria-description={`${toggle.description} ${toggle.refusal ?? ""}`.trim()}
 							onClick={toggle.onClick}
@@ -313,11 +313,11 @@ function AccessMenu({ here, channel, link, toggles, mode, onPermissions }: {
 							{toggle.icon}
 							<span className="min-w-0">
 								{toggle.label}: {stateOf(toggle)}
-								{toggle.refusal && <span className="block font-normal">{toggle.refusal}</span>}
+								{toggle.refusal && <span className="block w-0 min-w-full font-normal">{toggle.refusal}</span>}
 							</span>
 						</DropdownMenuItem>
 					))}
-					<DropdownMenuItem disabled={!mode} className="font-medium" aria-label={`Permissions: ${state}`} onClick={onPermissions}>
+					<DropdownMenuItem disabled={!mode} className="font-medium text-muted-foreground" aria-label={`Permissions: ${state}`} onClick={onPermissions}>
 						<IconLock aria-hidden />
 						{state}
 					</DropdownMenuItem>
@@ -469,7 +469,7 @@ export function ChannelAccess({ channel, user, tight }: { channel: Listing; user
 				>
 					{shareStale && (
 						<p role="alert" className="text-xs text-destructive">
-							This channel's access changed. Cancel and check it before turning this on.
+							This channel’s access changed. Cancel and check it before turning this on.
 						</p>
 					)}
 				</ConfirmDialog>

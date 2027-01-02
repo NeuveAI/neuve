@@ -58,7 +58,7 @@ export function Plugin({ plugin, disabled, request }: {
 	}
 
 	return (
-		<div className="*:not-first:pt-0">
+		<div>
 			<Row
 				label={plugin.displayName}
 				description={plugin.description}
@@ -75,13 +75,14 @@ export function Plugin({ plugin, disabled, request }: {
 			</Row>
 			{plugin.signIn && (
 				<Row
+					under
 					label={plugin.signIn.signedIn ? "Signed in" : "Not signed in"}
 					footer={
 						<>
 							{plugin.signIn.error && <Problem>{plugin.signIn.error}</Problem>}
 							{account.error && <Problem>{account.error}</Problem>}
 							{account.url && (
-								<p className="text-xs">
+								<p className="text-ui">
 									<Link href={account.url}>Open sign-in page</Link>
 								</p>
 							)}
@@ -89,13 +90,13 @@ export function Plugin({ plugin, disabled, request }: {
 								<Button
 									variant="ghost"
 									size="sm"
-									className="-ml-2 self-start text-muted-foreground"
+									className="-ml-2 h-6.5 self-start text-(--nv-ink-2) aria-expanded:bg-(--nv-line)"
 									aria-expanded={keys}
 									onClick={() => setKeys(!keys)}
 								>
 									<IconChevronRight
 										aria-hidden
-										className={`size-3.5 transition-transform motion-reduce:transition-none ${
+										className={`size-3 transition-transform motion-reduce:transition-none ${
 											keys ? "rotate-90" : ""
 										}`}
 									/>
@@ -109,6 +110,7 @@ export function Plugin({ plugin, disabled, request }: {
 						? (
 							<Button
 								variant="ghost"
+								className="-mr-2"
 								aria-label={`Sign out of ${plugin.displayName}`}
 								disabled={disabled || account.busy}
 								onClick={() => void signOut()}
@@ -131,6 +133,7 @@ export function Plugin({ plugin, disabled, request }: {
 			{keys && plugin.credentials.map((credential) => (
 				<KeyRow
 					key={credential.name}
+					under
 					id={`plugin-${plugin.name}-${credential.name}`}
 					label={credential.name}
 					subject={credential.name}

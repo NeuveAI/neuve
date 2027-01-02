@@ -14,7 +14,7 @@ function describe({ name, path, link, shell }: CommandState) {
 	if (link === "stale") return <>{path} points to another copy of Neuve</>;
 	if (shell === path) return path;
 	if (shell) return <>Your shell runs {shell} first</>;
-	return <>{dir} isn't on your PATH</>;
+	return <>{dir} isn’t on your PATH</>;
 }
 
 /** The desktop app's own CLI; a browser has no app to link. */

@@ -6,6 +6,7 @@ import type { FolderListing } from "@ace/host/protocol";
 
 import { desktop } from "./desktop";
 import { host } from "./host";
+import { useClosesWithSection } from "./settings-address";
 import { Problem, TextRow } from "./settings-layout";
 
 /** A path for `name` inside `folder`, which may be the root. */
@@ -21,16 +22,17 @@ export function PathEnd({ children, className = "" }: { children: string; classN
 }
 
 /** A field for a path that shows the path's end until it is focused. `className` sizes the whole field. */
-export function PathInput({ className = "", ...props }: ComponentProps<typeof Input>) {
+export function PathInput({ className = "", tall, ...props }: ComponentProps<typeof Input>) {
 	return (
 		<div className={`relative min-w-0 ${className}`}>
 			<Input
 				{...props}
+				tall={tall}
 				className="peer transition-none not-focus:text-transparent disabled:text-transparent forced-colors:not-focus:text-[FieldText]"
 			/>
 			<span
 				aria-hidden
-				className="pointer-events-none absolute inset-x-2.25 inset-y-0 flex items-center text-ui peer-focus:hidden peer-disabled:text-(--nv-ink-2) touch:text-base forced-colors:hidden"
+				className={`pointer-events-none absolute inset-x-2.75 inset-y-0 flex items-center ${tall ? "text-sm" : "text-ui"} peer-focus:hidden touch:text-base forced-colors:hidden`}
 			>
 				<PathEnd className="flex-1">{String(props.value ?? "")}</PathEnd>
 			</span>
@@ -100,6 +102,8 @@ export function useFolderPicker({ title, start, onChoose, onError }: FolderChoic
 	/** Closes the list and drops an answer still to come. */
 	const close = () => setPhase(REST);
 	useEffect(() => close, []);
+	const listing = phase.at === "listing" || phase.at === "loading" ? phase.listing : undefined;
+	useClosesWithSection(!!listing, close);
 
 	async function choose(path: string) {
 		try {
@@ -109,12 +113,13 @@ export function useFolderPicker({ title, start, onChoose, onError }: FolderChoic
 		}
 	}
 
-	/** Lists the folder on its way, over the one in `last` when a list is already open. */
-	async function show(next: Promise<FolderListing>, last?: FolderListing) {
+	/** Lists the folder on its way, over the one in `last` when a list is already open. None opens once `from` is hidden. */
+	async function show(next: Promise<FolderListing>, last?: FolderListing, from?: Element) {
 		const asked: Phase = last ? { at: "loading", listing: last } : { at: "asking" };
 		setPhase(asked);
 		try {
-			answer(asked, { at: "listing", listing: await next });
+			const listing = await next;
+			answer(asked, from?.closest("[hidden]") ? REST : { at: "listing", listing });
 		} catch (error) {
 			if (answer(asked, REST)) onError((error as Error).message);
 		}
@@ -133,7 +138,7 @@ export function useFolderPicker({ title, start, onChoose, onError }: FolderChoic
 			if (!answer(asked, REST)) return;
 			if (path) void choose(path);
 			// A start on a missing drive still leaves the home folder to begin from.
-			else if (path === false && !from?.closest("[hidden]")) void show(list(start).catch(() => list()));
+			else if (path === false && !from?.closest("[hidden]")) void show(list(start).catch(() => list()), undefined, from);
 		} catch (error) {
 			if (answer(asked, REST)) onError((error as Error).message);
 		} finally {
@@ -141,7 +146,6 @@ export function useFolderPicker({ title, start, onChoose, onError }: FolderChoic
 		}
 	}
 
-	const listing = phase.at === "listing" || phase.at === "loading" ? phase.listing : undefined;
 	const palette = listing && (
 		<CommandPalette
 			title={title}
@@ -217,7 +221,7 @@ export function FolderRow({ footer, onSave, reset, ...props }:
 		<TextRow
 			{...props}
 			field={PathInput}
-			className="w-48 @min-[40rem]:w-64"
+			className="w-full md:w-61"
 			title={props.saved}
 			footer={(footer || error) && (
 				<>

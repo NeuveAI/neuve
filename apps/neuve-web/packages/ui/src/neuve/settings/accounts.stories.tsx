@@ -99,19 +99,19 @@ export const ResetPassed = state(
 export const Unknown = state("unknown", ["Not checked yet"], [], [], /^Checked/)
 export const CheckFailed = state(
   "checkFailed",
-  ["Couldn't check this account"],
+  ["Couldn’t check this account"],
   [claudeCommand]
 )
 export const NotInstalled = state("notInstalled", [
-  "Claude Code isn't installed",
+  "Claude Code isn’t installed",
 ])
 export const NotRegistered = state("notRegistered", [
-  "Claude Code isn't set up for Neuve",
+  "Claude Code isn’t set up for Neuve",
 ])
 export const UnsupportedVersion = state("unsupportedVersion", [
   "Claude Code needs a newer version",
 ])
-export const StartFailed = state("startFailed", ["Claude Code couldn't start"])
+export const StartFailed = state("startFailed", ["Claude Code couldn’t start"])
 export const EnvironmentMismatch = state("environmentMismatch", [
   "Signed in through a credential from the environment, not a Claude Code login",
 ])

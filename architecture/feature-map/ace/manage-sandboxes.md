@@ -12,7 +12,7 @@ See which chats use space on each drive. Choose where new work goes, limit sandb
 
 ## How a person reaches it
 
-- In **Settings → General**, use **Choose…** beside **Projects folder**, **Work lanes folder** or **Sandbox folder**. The system dialog lets you choose a folder on a mounted drive, including when you host a team on this machine. If the host has no dialog, choose from its folders in the command palette. One system dialog opens at a time, and the other **Choose…** buttons wait for it. Cancel keeps the current folder.
+- In **Settings → General**, use **Choose…** beside **Projects folder**, **Lanes folder** or **Sandbox folder**. The system dialog lets you choose a folder on a mounted drive, including when you host a team on this machine. If the host has no dialog, choose from its folders in the command palette. One system dialog opens at a time, and the other **Choose…** buttons wait for it. Cancel keeps the current folder.
 - From another device on your tailnet, the command palette lets you open a project, choose a clone destination or change project and lane folders on your own host. It opens no window on that machine. Manage sandboxes and team directory storage on the host itself.
 - Choose folders outside Git checkouts for worktrees, sandboxes and the team directory. If Git cannot start, Neuve keeps the previous location. Check Git on the host and try again.
 - In **General → Storage**, set **Run agents in sandboxes** and **Sandbox budget (GiB)**. The budget counts only sandboxes. Open **Manage storage…** to see both kinds of storage by folder. Select what to **Prune** or **Purge…**. Nothing starts selected.

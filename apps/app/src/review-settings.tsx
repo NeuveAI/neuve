@@ -85,7 +85,7 @@ export function ReviewOptions({ settings, active, offline }: {
 			<Group title="Reviews">
 				<Row
 					label="Review options"
-					description="Only this host's owner can change them."
+					description="Only this host’s owner can change them."
 				/>
 			</Group>
 		);
@@ -126,11 +126,11 @@ export function ReviewOptions({ settings, active, offline }: {
 			{unavailable && (
 				<Row
 					id="hybrid-setup-label"
-					label="Hybrid search isn't set up"
+					label="Hybrid search isn’t set up"
 					description={
 						<span id="hybrid-setup-about">
-							Neuve can't use its setup files. They may be missing or not match the configuration, so
-							neither option can be turned on. Check search.hybrid in Neuve's settings, then refresh.
+							Neuve can’t use its setup files. They may be missing or not match the configuration, so
+							neither option can be turned on. Check search.hybrid in Neuve’s settings, then refresh.
 						</span>
 					}
 				>
@@ -171,7 +171,7 @@ export function ReviewOptions({ settings, active, offline }: {
 			/>
 			{/* Offline, the page itself says it is waiting for the host. */}
 			{!offline && (read.at === "failed" || (!options && reading)) && (
-				<div className="flex flex-col items-start gap-2 py-3">
+				<div className="flex flex-col items-start gap-2 py-2.5">
 					{read.at === "failed"
 						? (
 							<>

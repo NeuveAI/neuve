@@ -25,7 +25,7 @@ export function DeleteChannel({ name, onDelete, onCancel }: Props) {
 			title={`Delete #${name}?`}
 			description={
 				<>
-					This permanently removes the channel's messages, runs, chats, and tool results. Run{" "}
+					This permanently removes the channel’s messages, runs, chats, and tool results. Run{" "}
 					<CodeChip>ace backup</CodeChip> first to keep a copy.
 				</>
 			}

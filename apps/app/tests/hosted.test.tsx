@@ -513,7 +513,7 @@ test("an account outside the team reads why, and can sign in again to the same c
 	document.body.append(element);
 	root = createRoot(element);
 	await act(async () => root!.render(<SignIn />));
-	expect(document.querySelector("[role=alert]")!.textContent).toBe("That GitHub account isn't a member of this team. Ask the team owner or workspace operator to add it.");
+	expect(document.querySelector("[role=alert]")!.textContent).toBe("That GitHub account isn’t a member of this team. Ask the team owner or workspace operator to add it.");
 	expect(button("Continue with GitHub")!.getAttribute("href")).toBe(`/auth/login?channel=${LINKED}`);
 });
 
@@ -551,7 +551,7 @@ test("a new channel starts in the project the service listed, and the address fo
 
 test("a link to a channel the account can't see says so and opens nothing", async () => {
 	await open("/?channel=ffffffffffffffff");
-	await until(() => document.body.textContent!.includes("This channel isn't available"));
+	await until(() => document.body.textContent!.includes("This channel isn’t available"));
 	expect(asked.some((value) => value.op === "channel")).toBe(false);
 	expect(window.location.search).toBe("");
 });
@@ -576,7 +576,7 @@ test.each(BROKEN)("a link with %s says so and never opens the channel left open 
 	asked = [];
 	await open(`/${link}`);
 	await until(() => document.querySelector("h1[role=alert]"));
-	expect(document.querySelector("h1[role=alert]")!.textContent).toBe("This channel link isn't valid");
+	expect(document.querySelector("h1[role=alert]")!.textContent).toBe("This channel link isn’t valid");
 	expect(document.querySelector(".ProseMirror")).toBeNull();
 	expect(asked.some((value) => value.op === "channel")).toBe(false);
 	expect(window.location.href).toBe(`${ORIGIN}/`);
@@ -621,7 +621,7 @@ test.each(BROKEN)("signing in from a link with %s says the link is broken and op
 	document.body.append(element);
 	root = createRoot(element);
 	await act(async () => root!.render(<SignIn />));
-	expect(document.body.textContent).toContain("This channel link isn't valid");
+	expect(document.body.textContent).toContain("This channel link isn’t valid");
 	expect(button("Continue with GitHub")!.getAttribute("href")).toBe("/auth/login");
 });
 
@@ -643,7 +643,7 @@ test("an ended session loads the page again, and signing in finds nothing left o
 test("a page waits for a server that isn't answering, then opens", async () => {
 	probe = () => new Response("Bad gateway", { status: 502 });
 	await load("/");
-	expect(document.body.textContent).toContain(`Can't reach ${HOST}`);
+	expect(document.body.textContent).toContain(`Can’t reach ${HOST}`);
 	probe = signedIn;
 	await until(() => button("New channel"));
 });
@@ -689,7 +689,7 @@ test("a service that doesn't say who signed in opens nothing and erases nothing"
 		expect(enter(leave)).rejects.toThrow("without saying who signed in");
 	}
 	await load("/");
-	expect(document.body.textContent).toContain(`Can't reach ${HOST}`);
+	expect(document.body.textContent).toContain(`Can’t reach ${HOST}`);
 	expect({ ...window.localStorage }).toEqual({ "ace:pinned-channels": "someone's" });
 	probe = signedIn;
 	await until(() => button("New channel"));
@@ -1253,7 +1253,7 @@ test("a page whose answers disagree waits as for a server it can't reach, then o
 	fetched.mockClear();
 	await load(`/?channel=${LINKED}`);
 	const asks = fetched.mock.calls.length;
-	expect(document.body.textContent).toContain(`Can't reach ${HOST}. Reconnecting…`);
+	expect(document.body.textContent).toContain(`Can’t reach ${HOST}. Reconnecting…`);
 	// Only the page's own retry asks again.
 	await until(() => fetched.mock.calls.length > asks);
 	await settle();
@@ -1262,7 +1262,7 @@ test("a page whose answers disagree waits as for a server it can't reach, then o
 	member = ben;
 	probe = signedIn;
 	// A browser opens the page's connection only once it knows whose page it is.
-	await until(() => !document.body.textContent!.includes("Can't reach"));
+	await until(() => !document.body.textContent!.includes("Can’t reach"));
 	sockets.at(-1)!.end();
 	await until(() => document.querySelector(".ProseMirror"));
 	entered = ben.user;
@@ -1370,6 +1370,42 @@ test("Settings holds only this browser's appearance", async () => {
 	expect(asked.map((value) => value.op).filter((op) => !ALLOWED.has(op))).toEqual([]);
 });
 
+test("Settings keeps the open channel in the address, so signing in again still returns to it", async () => {
+	await open(`/?channel=${LINKED}`);
+	await act(async () => window.dispatchEvent(new window.Event("ace:settings")));
+	await settle();
+	expect(window.location.href).toBe(`${ORIGIN}/?channel=${LINKED}#settings/general`);
+	await act(async () => button("Close")!.click());
+	await settle();
+	expect(window.location.href).toBe(`${ORIGIN}/?channel=${LINKED}`);
+});
+
+// Why: a new browser remembers no page, so only the address can say that Close goes to its channel.
+test("a link to Settings over a channel opens that channel behind it, also where no page is remembered", async () => {
+	await open("/?channel=00000000000000aa#settings/general");
+	await until(() => sent("watch"));
+	expect(sent("watch")!.channel).toBe("00000000000000aa");
+	expect(window.location.href).toBe(`${ORIGIN}/?channel=00000000000000aa#settings/general`);
+	await act(async () => button("Close")!.click());
+	await settle();
+	expect(window.location.href).toBe(`${ORIGIN}/?channel=00000000000000aa`);
+});
+
+// Why: Back brings Settings' own older address with it, which has to name the channel open now for a reload to open that one.
+test("Back into Settings has the channel open now in the address, so a reload still opens it", async () => {
+	await open(`/?channel=${LINKED}`);
+	await act(async () => window.dispatchEvent(new window.Event("ace:settings")));
+	await settle();
+	await act(async () => button("Close")!.click());
+	await settle();
+	await act(async () => channelRow("billing").click());
+	await settle();
+	await act(async () => window.history.back());
+	await until(() => window.location.hash === "#settings/general");
+	await settle();
+	expect(window.location.href).toBe(`${ORIGIN}/?channel=00000000000000aa#settings/general`);
+});
+
 test("the command palette offers no way to another team, since this page is one", async () => {
 	await open("/");
 	await act(async () => void window.dispatchEvent(new window.KeyboardEvent("keydown", { key: "k", metaKey: true, bubbles: true, cancelable: true })));
@@ -1416,7 +1452,7 @@ test("a company's sign-in names the company account, keeps the channel and never
 	expect(await enter(leave)).toBe(false);
 	await load(`/?channel=${LINKED}&denied=1`);
 	expect(button("Continue with your company account")!.getAttribute("href")).toBe(`/auth/login?channel=${LINKED}`);
-	expect(document.querySelector("[role=alert]")!.textContent).toBe("That company account isn't a member of this team. Ask the team owner or workspace operator to add it.");
+	expect(document.querySelector("[role=alert]")!.textContent).toBe("That company account isn’t a member of this team. Ask the team owner or workspace operator to add it.");
 	expect(document.body.textContent).not.toContain("GitHub");
 	await github();
 });
@@ -1494,9 +1530,9 @@ test("a teammate's run in a hosted workspace is the workspace's, not its creator
 test("a guest reads whether the agent can be asked, not that it always can", async () => {
 	// A channel's last known access is kept while the page is open, so each case is its own channel.
 	for (const [id, value, words] of [
-		["00000000000000b1", true, "Teammates can invoke this channel's agents"],
-		["00000000000000b2", false, "Only the channel owner can invoke this channel's agents"],
-		["00000000000000b3", undefined, "isn't known yet"],
+		["00000000000000b1", true, "Teammates can invoke this channel’s agents"],
+		["00000000000000b2", false, "Only the channel owner can invoke this channel’s agents"],
+		["00000000000000b3", undefined, "isn’t known yet"],
 	] as const) {
 		shared = value;
 		channels = [listing(id, "exports", "github-2")];
@@ -1526,7 +1562,7 @@ const WITHDRAWN: [string, () => void][] = [
 test.each(WITHDRAWN)("with %s no channel can start, the draft waits, and it sends once a model is back", async (_, withdraw) => {
 	withdraw();
 	await open("/#dashboard");
-	await until(() => document.body.textContent!.includes("The team's agents aren't available right now. New channels can't start"));
+	await until(() => document.body.textContent!.includes("The team’s agents aren’t available right now. New channels can’t start"));
 	const editor = await paste();
 	await settle();
 	expect(button("New channel")!.hasAttribute("disabled")).toBe(true);
@@ -1554,7 +1590,7 @@ test.each(WITHDRAWN)("with %s no channel can start, the draft waits, and it send
 test("the channels page offers no new channel without a team model, and does once the person comes back to one", async () => {
 	models = [];
 	await open("/#channels");
-	await until(() => document.body.textContent!.includes("New channels can't start until they are"));
+	await until(() => document.body.textContent!.includes("New channels can’t start until they are"));
 	const offers = () =>
 		[...document.querySelectorAll("button")].filter((element) => !element.disabled)
 			.map((element) => element.getAttribute("aria-label") || element.textContent!)
@@ -1563,7 +1599,7 @@ test("the channels page offers no new channel without a team model, and does onc
 	models = MODELS;
 	await act(async () => void window.dispatchEvent(new window.Event("focus")));
 	await until(() => offers().length);
-	expect(document.body.textContent).not.toContain("New channels can't start");
+	expect(document.body.textContent).not.toContain("New channels can’t start");
 });
 
 test("a refused new channel keeps the draft and never points at a person's own provider key", async () => {
@@ -1577,7 +1613,7 @@ test("a refused new channel keeps the draft and never points at a person's own p
 	await act(async () => button("Send")!.click());
 	await until(() => document.body.textContent!.includes("Could not start channel"));
 	await until(() => button("Send")!.hasAttribute("disabled"));
-	expect(document.body.textContent).toContain("The team's agents aren't available right now. Chat is still available.");
+	expect(document.body.textContent).toContain("The team’s agents aren’t available right now. Chat is still available.");
 	expect(document.body.textContent).not.toMatch(/provider/i);
 	expect(editor.textContent).toContain("add the export");
 });
@@ -1617,12 +1653,12 @@ test("a connection lost while asking the agent is told as that, not as a missing
 	await act(async () => sockets.at(-1)!.end());
 	await until(() => document.body.textContent!.includes("Could not invoke agent"));
 	expect(document.body.textContent).toContain("Disconnected from the host");
-	expect(document.body.textContent).not.toContain("The team's agents aren't available right now");
+	expect(document.body.textContent).not.toContain("The team’s agents aren’t available right now");
 	expect(editor.textContent).toContain("add the export");
 	expect(sent("ask")).toBeUndefined();
 	unsaid = undefined;
 	await until(() => host.status === "open" && !button("Send")!.hasAttribute("disabled"));
-	expect(document.body.textContent).not.toContain("The team's agents aren't available right now");
+	expect(document.body.textContent).not.toContain("The team’s agents aren’t available right now");
 	// The refusal stays until the agent is asked again.
 	expect(document.body.textContent).toContain("Could not invoke agent");
 	await act(async () => button("Send")!.click());
@@ -2143,7 +2179,7 @@ test("a link that can't open never leaves the last channel open in its place", a
 	asked = [];
 	await open("/?channel=ffffffffffffffff");
 	await until(() => document.querySelector("h1[role=alert]"));
-	expect(document.querySelector("h1[role=alert]")!.textContent).toBe("This channel isn't available");
+	expect(document.querySelector("h1[role=alert]")!.textContent).toBe("This channel isn’t available");
 	expect(document.querySelector(".ProseMirror")).toBeNull();
 	expect(sent("watch")).toBeUndefined();
 	await act(async () => channelRow("billing").click());
