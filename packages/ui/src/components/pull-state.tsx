@@ -14,9 +14,9 @@ export const PULL_ICONS: Record<PullState, [ComponentType<{ className?: string }
 };
 
 /** The icon alone says the state to the eye; what holds it says it in words, as `pullName` does. */
-export function PullIcon({ state, className }: { state: PullState; className?: string }) {
+export function PullIcon({ state }: { state: PullState }) {
 	const [Icon, color] = PULL_ICONS[state];
-	return <Icon className={cn("size-3.5 shrink-0", color, className)} aria-hidden />;
+	return <Icon className={cn("size-3.5 shrink-0", color)} aria-hidden />;
 }
 
 /** What a link to a pull request is called, its state included. */

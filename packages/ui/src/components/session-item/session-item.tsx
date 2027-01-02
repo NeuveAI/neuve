@@ -111,14 +111,7 @@ export function SessionItem(
 				<div
 					data-status={status}
 					data-lifecycle={data.lifecycle}
-					className={cn(
-						"group/row relative z-0 w-full text-sm data-[status=active]:z-1",
-						"-my-0.5 touch:my-0 rounded-lg",
-						"not-data-[status=active]:hover:bg-background/50",
-						"not-data-[status=active]:hover:backdrop-blur-[1px]",
-						"group-data-[menu-open=true]/menu:not-data-[status=active]:bg-background/50",
-						"group-data-[menu-open=true]/menu:not-data-[status=active]:backdrop-blur-[1px]",
-					)}
+					className="group/row relative z-0 w-full text-sm data-[status=active]:z-1"
 				>
 					<SessionRow
 						ref={ref}
@@ -128,12 +121,10 @@ export function SessionItem(
 						data-status={status}
 						data-lifecycle={data.lifecycle}
 						className={cn(
-							"relative touch:min-h-touch touch:justify-center px-2 py-1",
-							"rounded-lg border border-transparent bg-clip-padding",
-							"data-[status=active]:z-1 data-[status=active]:bg-background",
-							"data-[status=active]:selected-surface",
-							"data-[status=active]:font-medium",
-							"-outline-offset-2 motion-safe:group-data-[primary=true]/menu:active:translate-y-px group-data-[primary=true]/menu:active:brightness-95",
+							"relative min-h-7.5 touch:min-h-touch touch:justify-center rounded-md px-2 py-1.25 transition-[background-color,box-shadow] duration-[120ms] ease-out",
+							"not-data-[status=active]:group-hover/menu:bg-sidebar-hover not-data-[status=active]:group-data-[menu-open=true]/menu:bg-sidebar-hover",
+							"data-[status=active]:z-1 data-[status=active]:bg-background data-[status=active]:selected-surface",
+							"-outline-offset-2 motion-safe:group-data-[primary=true]/menu:active:translate-y-px not-data-[status=active]:group-data-[primary=true]/menu:active:bg-sidebar-press",
 							className,
 						)}
 						{...props}

@@ -219,7 +219,7 @@ export function Welcome({ github, onClose }: { github?: string; onClose: () => v
 										)}
 										{saving.saved && !saving.error && (
 											<span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-												<IconCheck className="size-3.5 text-success" aria-hidden />
+												<IconCheck className="size-3.5 text-accent" aria-hidden />
 												{saving.environment
 													? `Using the ${label(saving.saved)} key from Neuve Helper's environment.`
 													: `${label(saving.saved)} key works. Saved in Keychain.`}
@@ -393,7 +393,7 @@ export function OfflineHost({ name, host: machine }: { name: string; host: strin
 			<div className="flex flex-col items-center gap-2">
 				<IconLaptop className="size-6 text-muted-foreground" aria-hidden />
 				<p className="text-base font-medium">{machine} is offline</p>
-				<p className="max-w-sm text-sm text-muted-foreground">
+				<p className="max-w-sm text-sm/5.5 text-muted-foreground">
 					{name} runs on that Mac. Its chat opens here when the Mac is back.
 				</p>
 			</div>

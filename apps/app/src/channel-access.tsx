@@ -11,7 +11,6 @@ import {
 	DropdownMenuItem,
 	DropdownMenuLabel,
 	DropdownMenuTrigger,
-	names,
 	Presence,
 	type SidebarRow,
 	toast,
@@ -19,14 +18,15 @@ import {
 	TooltipContent,
 	TooltipTrigger,
 } from "@ace/ui";
-import { IconBot, IconCloud, IconCopy, IconLaptop, IconLock, IconMonitor } from "@ace/ui/icons";
+import { IconBot, IconCloud, IconCopy, IconDots, IconLaptop, IconLock, IconMonitor } from "@ace/ui/icons";
 import { useLocalAtom } from "@ace/ui/local-atom";
 
 import { ASK_FIRST, PermissionsDialog, sameAccess } from "./channel-permissions";
 import { useDetails } from "./details";
 import { host } from "./host";
-import { githubNames, hosted } from "./hosted";
+import { githubNames, githubPicture, hosted, unnamed } from "./hosted";
 import { placement } from "./placement";
+import { BAR_BUTTON } from "./layout/bar";
 import { present } from "./presence";
 import { teamLink } from "./team-link";
 
@@ -113,17 +113,20 @@ function machine(channel: Listing) {
 		: { Icon: IconLaptop, name: place.host, detail: `Runs on ${place.host}.` };
 }
 
+/** A word beside an icon of the title bar: out of sight where the bar folds to icons, and still there to be measured. */
+const WORD = "in-data-[fold=icons]:absolute in-data-[fold=icons]:w-0 in-data-[fold=icons]:overflow-hidden";
+
 function Machine({ channel }: { channel: Listing }) {
 	const { Icon, name, detail } = machine(channel);
 	return (
 		<Tooltip>
 			<TooltipTrigger
 				render={
-					<span className="mr-3 inline-flex min-w-4.5 shrink-[999] items-center gap-1 text-xs text-muted-foreground" />
+					<span className="mr-2 in-data-[fold=icons]:mr-0.5 inline-flex shrink-0 items-center gap-1.25 text-xs font-medium text-muted-foreground" />
 				}
 			>
 				<Icon className="size-3.5 shrink-0" aria-hidden />
-				<span className="max-w-40 truncate">{name}</span>
+				<span data-bar-label className={`max-w-35 truncate ${WORD}`}>{name}</span>
 			</TooltipTrigger>
 			<TooltipContent>{detail}</TooltipContent>
 		</Tooltip>
@@ -164,7 +167,7 @@ function AccessToggle({ toggle }: { toggle: Toggle }) {
 							aria-description={description}
 							aria-pressed={value === undefined ? "mixed" : value}
 							disabled={!!refusal || pending}
-							className="text-muted-foreground aria-pressed:bg-primary/10 aria-pressed:text-primary"
+							className={BAR_BUTTON}
 							onClick={onClick}
 						>
 							{icon}
@@ -172,7 +175,7 @@ function AccessToggle({ toggle }: { toggle: Toggle }) {
 					</span>
 				}
 			/>
-			<TooltipContent className="max-w-72 flex-col items-start">
+			<TooltipContent className="max-w-72 flex-col items-start gap-0">
 				<p className="font-medium">{label}: {state}</p>
 				<p>{description}</p>
 				{refusal && <p>{refusal}</p>}
@@ -202,7 +205,7 @@ function CopyLink({ channel }: { channel: string }) {
 						variant="ghost"
 						size="icon-sm"
 						aria-label="Copy channel link"
-						className="text-muted-foreground"
+						className={BAR_BUTTON}
 						onClick={() => copyLink(channel)}
 					/>
 				}
@@ -224,19 +227,19 @@ function PermissionsButton({ mode, onClick }: {
 		<Tooltip>
 			<TooltipTrigger
 				render={
-					<span className="inline-flex shrink-0">
+					<span className="inline-flex min-w-7 shrink-0">
 						<Button
 							type="button"
 							variant="ghost"
-							size="icon-sm"
 							aria-label={`Permissions: ${state}`}
 							aria-haspopup="dialog"
 							disabled={!mode}
 							data-full={mode === "full-access" || undefined}
-							className="text-muted-foreground data-full:bg-primary/10 data-full:text-primary"
+							className={`${BAR_BUTTON} px-2 in-data-[fold=icons]:px-0 data-full:bg-border data-full:text-foreground data-full:hover:bg-sidebar-edge`}
 							onClick={onClick}
 						>
 							<IconLock aria-hidden />
+							<span data-bar-label className={WORD}>{state}</span>
 						</Button>
 					</span>
 				}
@@ -253,15 +256,17 @@ export function useHere(channel: Listing, user: string): SidebarRow["online"] {
 	return present(presence[channelProject(channel)], people[user], channel.id);
 }
 
-/** One button in place of the access controls, tinted as they are and named for what is on; its menu says what each says beside the tabs. */
-function AccessMenu({ here, detail, link, toggles, mode, onPermissions }: {
+/** One button in place of the access controls, tinted as they are and named for what is on; its menu has one line for each. */
+function AccessMenu({ here, channel, link, toggles, mode, onPermissions }: {
 	here: SidebarRow["online"];
-	detail: string;
+	channel: Listing;
 	link?: string;
 	toggles: Toggle[];
 	mode?: ChannelPermissions["mode"];
 	onPermissions: () => void;
 }) {
+	const { Icon, name, detail } = machine(channel);
+	const state = mode ? MODE_NAMES[mode] : "Unknown";
 	const on = [...toggles.filter(({ value }) => value).map(({ label }) => `${label} on`), ...(mode === "full-access" ? [MODE_NAMES[mode]] : [])];
 	return (
 		<DropdownMenu>
@@ -273,20 +278,24 @@ function AccessMenu({ here, detail, link, toggles, mode, onPermissions }: {
 						size="icon-sm"
 						aria-label={["Channel access", ...on].join(", ")}
 						data-on={on.length > 0 || undefined}
-						className="text-muted-foreground data-on:bg-primary/10 data-on:text-primary"
+						className={`${BAR_BUTTON} data-on:bg-border data-on:text-foreground data-on:hover:bg-sidebar-edge`}
 					/>
 				}
 			>
-				<IconLock aria-hidden />
+				<IconDots aria-hidden />
 			</DropdownMenuTrigger>
-			<DropdownMenuContent align="end" sideOffset={6} className="inline-72 max-inline-[calc(100vw-1rem)]">
-				<DropdownMenuGroup>
-					<DropdownMenuLabel>
-						{here.length > 0 && <p>Here: {names(here)}</p>}
-						<p>{detail}</p>
+			<DropdownMenuContent align="start" sideOffset={4} className="inline-[max-content] min-inline-52 max-inline-(--available-width)">
+				<DropdownMenuGroup className="*:not-first:mt-0.5!">
+					<DropdownMenuLabel className="flex h-7 items-center py-0">
+						<Presence members={here} each />
+					</DropdownMenuLabel>
+					<DropdownMenuLabel className="flex h-7 items-center gap-2 py-0 text-ui/4 font-medium">
+						<Icon className="size-3.5 shrink-0" aria-hidden />
+						<span className="min-w-0 truncate" aria-hidden>{name}</span>
+						<span className="sr-only">{detail}</span>
 					</DropdownMenuLabel>
 					{link && (
-						<DropdownMenuItem onClick={() => copyLink(link)}>
+						<DropdownMenuItem className="font-medium" onClick={() => copyLink(link)}>
 							<IconCopy aria-hidden />
 							Copy channel link
 						</DropdownMenuItem>
@@ -295,21 +304,22 @@ function AccessMenu({ here, detail, link, toggles, mode, onPermissions }: {
 						<DropdownMenuItem
 							key={toggle.label}
 							disabled={!!toggle.refusal || toggle.pending}
-							className="items-start"
+							data-on={toggle.value || undefined}
+							className="text-ui/4 font-medium text-muted-foreground data-on:bg-border data-on:text-foreground data-on:[&_svg]:text-foreground!"
 							aria-label={`${toggle.label}: ${stateOf(toggle)}`}
 							aria-description={`${toggle.description} ${toggle.refusal ?? ""}`.trim()}
 							onClick={toggle.onClick}
 						>
-							<span className="flex h-lh items-center">{toggle.icon}</span>
-							<span className="min-w-0">
-								<span className="font-medium">{toggle.label}: {stateOf(toggle)}</span>
-								<span className="block text-muted-foreground">{toggle.description} {toggle.refusal}</span>
+							{toggle.icon}
+							<span className="min-w-0 grow">
+								{toggle.label}: {stateOf(toggle)}
+								{toggle.refusal && <span className="block w-0 min-w-full font-normal">{toggle.refusal}</span>}
 							</span>
 						</DropdownMenuItem>
 					))}
-					<DropdownMenuItem disabled={!mode} onClick={onPermissions}>
+					<DropdownMenuItem disabled={!mode} className="font-medium text-muted-foreground" aria-label={`Permissions: ${state}`} onClick={onPermissions}>
 						<IconLock aria-hidden />
-						Permissions: {mode ? MODE_NAMES[mode] : "Unknown"}
+						{state}
 					</DropdownMenuItem>
 				</DropdownMenuGroup>
 			</DropdownMenuContent>
@@ -329,8 +339,11 @@ export function ChannelAccess({ channel, user, tight }: { channel: Listing; user
 	/** Counts each opening, so reopening starts the form from the current settings. */
 	const [editing, setEditing] = useLocalAtom(() => 0);
 	const people = useSyncExternalStore(host.subscribe, () => host.people);
-	const here = useHere(channel, user);
+	const login = people[user];
 	const owner = channel.owner === user;
+	// Its owner first, then the person here, then everyone else.
+	const here = [{ id: user, name: login ?? unnamed(user), avatar: (login && githubPicture(login, 40)) ?? "" }, ...useHere(channel, user)]
+		.sort((a, b) => Number(b.id === people[channel.owner]) - Number(a.id === people[channel.owner]));
 	const connected = useSyncExternalStore(host.subscribe, () => host.status === "open");
 	const copy = reach(channel, owner, people, isolated);
 	// A save names the access it replaces, so the dialog opens only once all of it is known.
@@ -396,13 +409,13 @@ export function ChannelAccess({ channel, user, tight }: { channel: Listing; user
 	return (
 		<div
 			{...(!tight && { role: "group", "aria-label": "Channel access" })}
-			className={`flex min-w-0 items-center gap-0.5 electrobun-webkit-app-region-no-drag ${tight ? "" : "mr-2"}`}
+			className="flex min-w-0 items-center electrobun-webkit-app-region-no-drag"
 		>
 			{tight
 				? (
 					<AccessMenu
 						here={here}
-						detail={machine(channel).detail}
+						channel={channel}
 						link={hosted ? channel.id : undefined}
 						toggles={toggles}
 						mode={mode}
@@ -412,11 +425,9 @@ export function ChannelAccess({ channel, user, tight }: { channel: Listing; user
 				: (
 					<>
 						{/* The faces wrap out of sight where they don't fit, so nobody's arrival takes a button away. */}
-						{here.length > 0 && (
-							<span className="flex h-[20px] min-w-0 flex-wrap overflow-hidden before:h-full after:w-1.5">
-								<Presence members={here} />
-							</span>
-						)}
+						<span data-bar-faces className="ml-1.5 flex h-[20px] min-w-0 flex-wrap overflow-hidden before:h-full after:w-1.5">
+							<Presence members={here} />
+						</span>
 						<Machine channel={channel} />
 						{hosted && <CopyLink channel={channel.id} />}
 						{toggles.map((toggle) => <AccessToggle key={toggle.label} toggle={toggle} />)}
