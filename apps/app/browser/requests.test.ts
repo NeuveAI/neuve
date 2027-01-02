@@ -19,8 +19,8 @@ const LIST = "[role=tabpanel]:has(section[aria-label='Permission requests'])";
 
 const listed = (page: Page) => page.wait("the requests", () => page.tab.evaluate<boolean>(`!!document.querySelector("${LIST}")?.checkVisibility()`));
 
-const requests = async (page: Page, menu = "New tab") => {
-	await page.press("button", menu);
+const requests = async (page: Page) => {
+	await page.press("button", "New tab");
 	await page.press("menuitem", "Permission requests");
 	await listed(page);
 };
@@ -550,7 +550,7 @@ describeAce("Permission requests", (use, ace) => {
 		await page.find("button", "Deny");
 		await page.touch();
 		await page.size(700, 320);
-		await requests(page, "Tabs");
+		await requests(page);
 		expect(await page.missed(LIST)).toEqual([]);
 		await page.press("button", "Deny");
 		await page.text("git push origin thumb");

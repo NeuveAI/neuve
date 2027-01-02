@@ -36,15 +36,15 @@ function Nav({
 			className={cn(
 				// Across a phone, large text leaves each button what the bar has room for, and never less than a finger.
 				"max-sm:[--spacing-touch:clamp(44px,15cqw,2.75rem)]",
-				"px-0.5 -mx-0.5 @container/nav group/nav layout:nav gap-2 sm:pr-2 relative max-sm:scroll-fade electrobun-webkit-app-region-no-drag",
+				"px-0.5 -mx-0.5 @container/nav group/nav layout:nav gap-2 sm:gap-3.5 sm:pr-2 sm:data-[state=expanded]:pr-2.5 relative max-sm:scroll-fade electrobun-webkit-app-region-no-drag",
 				className,
 			)}
 			{...props}
 		>
-			{header && <header className="flex h-8 shrink-0 items-center max-sm:hidden">{header}</header>}
+			{header && <header className="flex h-8.5 shrink-0 items-center max-sm:hidden">{header}</header>}
 			{children}
 			{footer && (
-				<footer className="flex shrink-0 touch:gap-1 max-sm:relative max-sm:z-1 sm:flex-col sm:items-start sm:gap-2 sm:mt-auto sm:@min-[5rem]/nav:flex-row-reverse sm:@min-[5rem]/nav:items-center sm:@min-[5rem]/nav:pr-0.5">
+				<footer className="flex shrink-0 gap-2 touch:gap-1 max-sm:relative max-sm:z-1 sm:flex-col sm:items-start sm:gap-2 sm:mt-auto sm:pb-0.5 sm:@min-[5rem]/nav:flex-row-reverse sm:@min-[5rem]/nav:items-center">
 					{footer}
 				</footer>
 			)}

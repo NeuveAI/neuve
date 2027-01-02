@@ -443,7 +443,7 @@ describeAce("Ace's buttons", (use, ace) => {
 			};
 			await look("a channel");
 			if (width < 640) {
-				for (const menu of ["Tabs", "Channel access"]) {
+				for (const menu of ["New tab", "Channel access"]) {
 					await tap("button", menu);
 					await page.find("menu");
 					await look(`${menu}'s menu`, "[role=menu]");
@@ -452,6 +452,8 @@ describeAce("Ace's buttons", (use, ace) => {
 				}
 				await tap("button", "Toggle channels sidebar");
 				await look("the channel list", ".layout\\:left");
+				// The newest channel is first, and the largest text leaves room for one row, so this one may need a scroll.
+				await page.tab.evaluate("document.querySelector('[aria-label=\"Channel other\"]').scrollIntoView({ block: 'nearest' })");
 				await tap("button", "Channel other");
 			}
 			await tap("button", "Toggle details sidebar");

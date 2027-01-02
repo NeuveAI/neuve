@@ -20,6 +20,14 @@ function chip(item: CommandPaletteItem) {
 	if (item.status === "busy") return "Busy";
 }
 
+/** Each tag's colour, which it keeps on the selected item. */
+const TONES: Record<string, string> = {
+	plain: "text-muted-foreground!",
+	unread: "text-foreground!",
+	mention: "border-[light-dark(#e6bcd4,var(--nv-req-tint-2))] text-person!",
+	busy: "border-(--nv-agt-tint-2) text-(--nv-agt-ink)!",
+};
+
 /** The id of the item a search selects before the person moves to another. */
 function firstMatch(items: CommandPaletteItem[], query: string) {
 	let results = filterCommandPaletteItems(items, query);
@@ -65,23 +73,17 @@ export function CommandPalette({
 				key={item.id}
 				value={item.id}
 				disabled={item.disabled}
-				className="grid w-full touch:min-h-touch grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-md px-2 py-1.5 text-left text-sm/5 text-foreground outline-none transition-[background-color,color] duration-150 ease-out data-disabled:cursor-not-allowed data-disabled:text-(--nv-muted)"
+				className="grid w-full touch:min-h-touch grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-md px-2.5 py-1.5 text-left text-sm/5.5 data-highlighted:bg-sidebar-hover! text-foreground outline-none transition-[background-color,color] duration-150 ease-out data-disabled:cursor-not-allowed data-disabled:text-muted-foreground"
 			>
 				<span className="min-inline-size-0 truncate">
-					<span className="text-muted-foreground">{item.group}:</span>{" "}
+					<span className="text-muted-foreground!">{item.group}:</span>{" "}
 					<span>{item.label}</span>
 				</span>
 				{label && (
 					<span
 						className={cn(
-							"shrink-0 rounded-sm border border-border/70 bg-background/80 px-1.5 py-0.5 text-xs/none text-muted-foreground",
-							item.kind === "session"
-								&& (item.need || item.status === "mention")
-								&& "text-person",
-							item.kind === "session" && !item.need && item.status === "unread"
-								&& "text-accent-text",
-							item.kind === "session" && !item.need && item.status === "busy"
-								&& "text-success",
+							"grid h-5 min-w-5.5 shrink-0 place-items-center rounded-[5px] border border-edge bg-card px-1.5 text-xs font-medium",
+							TONES[item.kind !== "session" || item.archived ? "plain" : item.need ? "mention" : item.status ?? "plain"],
 						)}
 					>
 						{label}
@@ -103,7 +105,7 @@ export function CommandPalette({
 			<DialogContent
 				container={menuLayer()}
 				showCloseButton={false}
-				className="[--dialog-top:64px] flex h-[min(34rem,var(--dialog-max))] w-[min(44rem,calc(100vw-2rem))] max-w-none flex-col gap-0 overflow-hidden sm:max-w-none rounded-2xl border border-border/70 bg-popover/95 p-0 shadow-modal supports-backdrop-filter:backdrop-blur-xl"
+				className="[--dialog-top:64px] flex max-h-[min(34rem,var(--dialog-max))] w-[min(44rem,calc(100vw-2rem))] max-w-none flex-col gap-0 overflow-hidden sm:max-w-none rounded-[16px] border border-edge bg-popover p-0 shadow-[0_24px_60px_-16px_rgb(28_26_22/0.5)]"
 			>
 				<DialogTitle className="sr-only">{title}</DialogTitle>
 				<DialogDescription className="sr-only">{description}</DialogDescription>
@@ -132,10 +134,10 @@ export function CommandPalette({
 						placeholder={placeholder}
 						autoCorrect="off"
 						onKeyDown={pressOnce}
-						className="block w-full border-b border-border/70 bg-transparent px-4 py-3 text-sm text-foreground outline-none placeholder:text-muted-foreground"
+						className="block w-full border-b border-border bg-transparent px-4.5 py-3.5 text-[15px]/5.5 text-foreground outline-none placeholder:text-muted-foreground"
 					/>
-					<CommandEmpty className="text-center not-empty:px-6 not-empty:py-10 text-sm text-muted-foreground">{emptyLabel}</CommandEmpty>
-					<CommandList ref={list} className="grid min-h-0 flex-1 content-start gap-0.5 overflow-y-auto overscroll-contain p-2">
+					<CommandEmpty className="text-center not-empty:px-6 not-empty:pt-10 not-empty:pb-6 text-sm/5.5 text-muted-foreground">{emptyLabel}</CommandEmpty>
+					<CommandList ref={list} className="grid min-h-0 flex-1 content-start overflow-y-auto overscroll-contain p-2">
 						{rows}
 					</CommandList>
 				</Command>

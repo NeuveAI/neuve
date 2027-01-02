@@ -33,8 +33,6 @@ function DialogContent({
 					"fixed top-(--dialog-top) left-1/2 grid max-h-(--dialog-max) w-full max-w-[calc(100%-2rem)] -translate-x-1/2 origin-top gap-4 overflow-y-auto overscroll-contain rounded-xl bg-popover p-4 text-xs/relaxed text-popover-foreground shadow-modal duration-100 outline-none contain-layout [--dialog-max:calc(100dvh-var(--dialog-top)-1rem)] [--dialog-top:64px] sm:max-w-sm motion-safe:data-open:animate-in motion-safe:data-open:fade-in-0 motion-safe:data-open:zoom-in-98 motion-safe:data-ending-style:animate-out motion-safe:data-ending-style:fade-out-0 motion-safe:data-ending-style:zoom-out-98",
 					// The header leaves the close button its room, also at the size a finger needs.
 					showCloseButton && "[&>[data-slot=dialog-header]]:pr-9",
-					// Without a close button it asks one thing, so it opens below the tallest toast, or higher in a window too short for both.
-					!showCloseButton && "[--dialog-top:max(64px,min(var(--viewport-height,100dvh)*0.28+8rem,var(--viewport-height,100dvh)-20rem))]",
 					className,
 				)}
 				{...props}
