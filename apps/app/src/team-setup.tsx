@@ -29,6 +29,7 @@ import { here } from "./desktop";
 import { host } from "./host";
 import { useDiagnostics } from "./host-settings";
 import { type Invite as Team, link, page, parse } from "./invite";
+import { useClosesWithSection } from "./settings-address";
 import { DIALOG_LIST, LINK, Link, Person, Row, Status, Value } from "./settings-layout";
 import { parseTeamLink } from "./team-link";
 
@@ -91,6 +92,7 @@ export function TeamSetup({ github, invite, inviting, onClose }: {
 	// Someone on the tailnet is already in a team, so this person isn't the first.
 	const team = !!checked?.directory.offered || peers.length > 0;
 	const starting = chosen ?? !team;
+	useClosesWithSection(true, onClose);
 
 	useEffect(() => {
 		if (!inviting) return;

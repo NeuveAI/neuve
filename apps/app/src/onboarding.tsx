@@ -10,6 +10,7 @@ import { here } from "./desktop";
 import { ChooseFolder } from "./folder-chooser";
 import { host } from "./host";
 import { hosted } from "./hosted";
+import { useClosesWithSection } from "./settings-address";
 import { DIALOG_LIST, holdEnter, Link, Person, Row } from "./settings-layout";
 import { Checks, Footer, Header, OpenTeamLink, STEPS_LIST } from "./team-setup";
 
@@ -351,13 +352,13 @@ export function OfflineHost({ name, host: machine }: { name: string; host: strin
 	const directory = useDirectory();
 	return (
 		<div
-			className="grid h-full place-content-center justify-items-center gap-5 px-6 text-center"
+			className="grid h-full place-content-center justify-items-center gap-5 px-8 text-center"
 			role="status"
 		>
 			<div className="flex flex-col items-center gap-2">
 				<IconLaptop className="size-6 text-muted-foreground" aria-hidden />
 				<p className="text-base/5.5 font-medium">{machine} is offline</p>
-				<p className="max-w-[366px] text-sm/5.5 text-muted-foreground">
+				<p className="max-w-sm text-sm/5.5 text-muted-foreground">
 					#{name} runs on that Mac. Its chat opens here when the Mac is back.
 				</p>
 			</div>
@@ -393,6 +394,9 @@ export function CreateDirectory({ onAdd, onClose }: { onAdd: () => void; onClose
 	const placed = useDirectory()?.serving;
 	const roster = useRoster();
 
+	const close = () => busy || onClose();
+	useClosesWithSection(true, close);
+
 	function place(path?: string) {
 		setFolder(path);
 		setError("");
@@ -418,7 +422,7 @@ export function CreateDirectory({ onAdd, onClose }: { onAdd: () => void; onClose
 	}
 
 	return (
-		<Dialog open onOpenChange={next => next || busy || onClose()}>
+		<Dialog open onOpenChange={next => next || close()}>
 			<DialogContent className="sm:max-w-135">
 				{step === "where" && (
 					<>
@@ -526,6 +530,7 @@ export function CreateDirectory({ onAdd, onClose }: { onAdd: () => void; onClose
 
 /** Getting someone onto the team is getting them onto the tailnet. */
 export function AddTeammate({ onClose }: { onClose: () => void }) {
+	useClosesWithSection(true, onClose);
 	return (
 		<Dialog open onOpenChange={next => next || onClose()}>
 			<DialogContent className="sm:max-w-120">

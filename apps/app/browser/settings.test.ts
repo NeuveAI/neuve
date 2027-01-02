@@ -9,7 +9,7 @@ import { expect, test } from "bun:test";
 import type { Page } from "./page";
 import { describeAce } from "./setup";
 
-/** What answers these requests in the page, in place of the host, and never those without an answer. `asked()` lists the requests kept from the host. */
+/** What answers these requests in the page, in place of the host, and never those without an answer. `asked()` lists the requests kept from the host, and `refuse(error)` answers the last one left waiting by `null`. */
 const answering = (answers: Record<string, unknown>) =>
 	`(() => {
 		const answers = ${JSON.stringify(answers)}, send = WebSocket.prototype.send, kept = [];
@@ -18,7 +18,9 @@ const answering = (answers: Record<string, unknown>) =>
 			const { id, op: outer, request } = JSON.parse(data), op = request?.op ?? outer;
 			if (!(op in answers)) return send.call(this, data);
 			kept.push(op);
-			if (answers[op] !== null) setTimeout(() => this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ id, ok: true, value: answers[op] }) })));
+			const answer = (reply) => this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ id, ...reply }) }));
+			if (answers[op] === null) globalThis.refuse = (error) => void answer({ ok: false, error });
+			else setTimeout(() => answer({ ok: true, value: answers[op] }));
 		};
 	})()`;
 const intercept = (page: Page, answers: Record<string, unknown>) => page.tab.evaluate(answering(answers));
@@ -221,6 +223,7 @@ describeAce("Ace's choices and questions", (use) => {
 		await page.rest();
 		const [dialog, fly] = await page.tab.evaluate<string[]>(`["[role=dialog]", "[role=dialog] [role=radio][aria-checked=true]"].map((each) => getComputedStyle(document.querySelector(each)).backgroundColor)`);
 		expect(fly).not.toBe(dialog);
+		expect(await page.tab.evaluate<boolean>(`[...document.querySelectorAll("fieldset label > [type=radio]")].every((radio) => radio.getBoundingClientRect().right <= radio.nextElementSibling.getBoundingClientRect().left)`)).toBe(true);
 		await page.motion("no-preference");
 		await focusCards();
 		expect(await held(page)).toBe(`${directory}: hosted`);
@@ -401,10 +404,44 @@ describeAce("Ace's choices and questions", (use) => {
 		await page.press("button", "Close");
 	}));
 
+	// Why: what a dialog has still to say is lost with it, and so is what was typed in one that Settings didn't open.
+	test("leaving Settings doesn't close a dialog that is working, nor does opening Settings close one opened before it", use(async (page) => {
+		await intercept(page, { "directory-serve": null });
+		await openSettings(page, "Team");
+		await page.tab.evaluate(`dispatchEvent(new Event("ace:create-directory"))`);
+		await page.press("button", "Create");
+		await page.wait("the request", async () => (await asked(page)).includes("directory-serve"));
+		await page.tab.evaluate("history.back()");
+		await page.wait("another section", () => page.tab.evaluate<boolean>(`location.hash === "#settings/general"`));
+		await page.tab.evaluate(`refuse("The made-up drive is full")`);
+		await page.text("The made-up drive is full");
+		await page.find("dialog", "Create your team’s directory");
+		await page.key("Escape");
+		await page.gone("dialog", "Create your team’s directory");
+		await page.press("button", "Close");
+
+		await page.tab.evaluate(`dispatchEvent(new Event("ace:team-setup"))`);
+		await page.find("button", "Continue");
+		await page.tab.evaluate(`document.querySelector("[type=radio][value=join]").click()`);
+		await page.press("button", "Continue");
+		await page.press("textbox", "Directory URL or invite link");
+		await page.type("https://made-up.example.test");
+		await page.tab.evaluate(`dispatchEvent(new Event("ace:settings"))`);
+		await page.wait("Settings", () => page.tab.evaluate<boolean>(`location.hash.startsWith("#settings/")`));
+		await page.rest();
+		await page.find("dialog", "Join your team");
+		expect(await page.tab.evaluate<string>(`document.querySelector("[aria-label='Directory URL or invite link']").value`)).toBe("https://made-up.example.test");
+		await page.key("Escape");
+		await page.press("button", "Close");
+	}));
+
 	// Why: where a row breaks is the browser's to decide, and it did so by widths the page reaches only in a wide window.
-	test("a row keeps its field's size in a narrow window, and its first button beside its words on a phone", use(narrow(async (page) => {
+	test("a row keeps its field's size in a narrow window, and on a phone what fits stays beside it", use(narrow(async (page) => {
 		const key = { id: "anthropic", name: "Anthropic", source: "keychain", stored: true };
-		await intercept(page, { settings: { canManageSandboxes: false, providers: [key], plugins: [], models: [] } });
+		await intercept(page, {
+			settings: { canManageSandboxes: false, providers: [key], plugins: [], models: [] },
+			diagnostics: { tools: [], web: "https://studio.example.test/ace", tailscale: { state: "running", name: "studio" }, directory: { url: "https://directory.example.test", secret: { source: "missing" }, services: {}, serving: false, shares: [] }, shell: { state: "adopted" } },
+		});
 		await openSettings(page);
 		await page.find("textbox", "Branch prefix");
 		const field = async (width: number) => {
@@ -422,6 +459,25 @@ describeAce("Ace's choices and questions", (use) => {
 		const { bottom } = await page.tab.evaluate<{ bottom: number }>(`[...document.querySelectorAll("[data-slot=value]")].find((each) => each.checkVisibility() && each.textContent === "Saved in Keychain").getBoundingClientRect().toJSON()`);
 		expect(await top("Check Anthropic connection")).toBeLessThan(bottom);
 		expect(await top("Replace Anthropic key")).toBeGreaterThanOrEqual(bottom);
+		await choose(page, "Host");
+		await page.find("button", "Copy address");
+		const code = await page.tab.evaluate<{ top: number; bottom: number }>(`document.querySelector("[aria-label^='QR code']").getBoundingClientRect().toJSON()`);
+		expect(await top("Copy address")).toBeGreaterThan(code.top);
+		expect(await top("Copy address")).toBeLessThan(code.bottom);
+		await page.press("button", "Close");
+		await page.palette();
+		await page.type("Clone from URL");
+		await page.key("Enter");
+		await page.find("dialog", "Clone from URL");
+		const folder = async (width: number) => {
+			await page.size(800, width);
+			await page.rest();
+			return page.tab.evaluate<{ width: number; bottom: number }>(`document.getElementById([...document.querySelectorAll("[role=dialog] label")].find(({ textContent }) => textContent === "Folder").htmlFor).getBoundingClientRect().toJSON()`);
+		};
+		const beside = await folder(360);
+		expect(await top("Choose another folder…")).toBeLessThan(beside.bottom);
+		// Where the button would squeeze the field, it goes under it.
+		expect((await folder(320)).width).toBeGreaterThan(beside.width);
 	})));
 
 	// Why: in a narrow window the details lie over the channel, where Settings has to close them to be reached.

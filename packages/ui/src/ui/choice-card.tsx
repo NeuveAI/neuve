@@ -43,7 +43,7 @@ function ChoiceCards<T extends string>({ label, labelHidden, compact, value, cho
 					<label
 						className={cn(
 							"flex cursor-pointer has-disabled:cursor-default touch:min-h-touch",
-							compact ? "items-start gap-2.5 px-2.5 py-2 touch:py-3" : "flex-col justify-center px-3 py-2.5",
+							compact ? "items-start gap-2.5 px-2.5 py-2 touch:py-3" : "flex-col justify-center px-3 py-2.5 forced-colors:flex-row forced-colors:justify-start forced-colors:gap-2",
 						)}
 					>
 						<input

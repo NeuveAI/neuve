@@ -79,8 +79,8 @@ export function InitGit({ path, name, empty, ignored, disabled, onInit }: {
 		? `Channels work in lanes, which are Git worktrees, and ${name} has no commit yet.`
 		: "Channels work in lanes, which are Git worktrees.";
 	return (
-		<div className="flex w-full flex-col items-center gap-2.5 rounded-[12px] border border-edge bg-card p-6 text-center">
-			<IconBranch className="size-5" aria-hidden />
+		<div className="flex w-full flex-col items-center gap-2.5 rounded-lg border border-edge bg-card p-6 text-center">
+			<IconBranch className="size-5 text-muted-foreground" aria-hidden />
 			<h2 className="text-[15px]/5.5 font-medium">
 				{empty
 					? "Make the first commit to get started"

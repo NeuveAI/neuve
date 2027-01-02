@@ -330,12 +330,6 @@ export function App() {
 	useEffect(() => {
 		if (section) keep(section);
 	}, [section]);
-	// What Team opens over Settings stays with it.
-	useEffect(() => () => {
-		setDirectoryDialog(false);
-		setTeammate(false);
-		setTeaming(false);
-	}, [section]);
 	const [draft, setDraft] = useLocalAtom<ChannelDraft | undefined>(() => undefined);
 	const [selectedChat, setSelectedChat] = useLocalAtom<{ channel: string; chat: number } | undefined>(() => undefined);
 	const [renaming, setRenaming] = useLocalAtom<{ id: string; name: string } | undefined>(() => undefined);

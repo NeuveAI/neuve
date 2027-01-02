@@ -6,7 +6,7 @@ import type { FolderListing } from "@ace/host/protocol";
 
 import { desktop } from "./desktop";
 import { host } from "./host";
-import { useSettingsSection } from "./settings-address";
+import { useClosesWithSection } from "./settings-address";
 import { Problem, TextRow } from "./settings-layout";
 
 /** A path for `name` inside `folder`, which may be the root. */
@@ -102,9 +102,8 @@ export function useFolderPicker({ title, start, onChoose, onError }: FolderChoic
 	/** Closes the list and drops an answer still to come. */
 	const close = () => setPhase(REST);
 	useEffect(() => close, []);
-	const section = useSettingsSection();
-	// An open list stays with the section of Settings it was opened in, or with the page.
-	useEffect(() => () => setPhase((last) => "listing" in last ? REST : last), [section]);
+	const listing = phase.at === "listing" || phase.at === "loading" ? phase.listing : undefined;
+	useClosesWithSection(!!listing, close);
 
 	async function choose(path: string) {
 		try {
@@ -114,12 +113,13 @@ export function useFolderPicker({ title, start, onChoose, onError }: FolderChoic
 		}
 	}
 
-	/** Lists the folder on its way, over the one in `last` when a list is already open. */
-	async function show(next: Promise<FolderListing>, last?: FolderListing) {
+	/** Lists the folder on its way, over the one in `last` when a list is already open. None opens once `from` is hidden. */
+	async function show(next: Promise<FolderListing>, last?: FolderListing, from?: Element) {
 		const asked: Phase = last ? { at: "loading", listing: last } : { at: "asking" };
 		setPhase(asked);
 		try {
-			answer(asked, { at: "listing", listing: await next });
+			const listing = await next;
+			answer(asked, from?.closest("[hidden]") ? REST : { at: "listing", listing });
 		} catch (error) {
 			if (answer(asked, REST)) onError((error as Error).message);
 		}
@@ -138,7 +138,7 @@ export function useFolderPicker({ title, start, onChoose, onError }: FolderChoic
 			if (!answer(asked, REST)) return;
 			if (path) void choose(path);
 			// A start on a missing drive still leaves the home folder to begin from.
-			else if (path === false && !from?.closest("[hidden]")) void show(list(start).catch(() => list()));
+			else if (path === false && !from?.closest("[hidden]")) void show(list(start).catch(() => list()), undefined, from);
 		} catch (error) {
 			if (answer(asked, REST)) onError((error as Error).message);
 		} finally {
@@ -146,7 +146,6 @@ export function useFolderPicker({ title, start, onChoose, onError }: FolderChoic
 		}
 	}
 
-	const listing = phase.at === "listing" || phase.at === "loading" ? phase.listing : undefined;
 	const palette = listing && (
 		<CommandPalette
 			title={title}

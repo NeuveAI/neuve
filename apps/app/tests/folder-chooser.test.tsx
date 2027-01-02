@@ -210,6 +210,15 @@ test("an answer that comes after leaving opens no list over another section and 
 	expect(at()).toBeUndefined();
 	expect(asked("folders")).toEqual([]);
 	await click("General");
+	const listing = later<void>();
+	held.set("/Users/ana/code", listing.promise);
+	picked = false;
+	await click(PROJECTS);
+	expect(asked("folders")).toHaveLength(1);
+	await click("Team");
+	await listing.release();
+	expect(at()).toBeUndefined();
+	await click("General");
 	const answer = later<string>();
 	picked = answer.promise;
 	await click(PROJECTS);

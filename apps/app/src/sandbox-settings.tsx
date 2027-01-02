@@ -29,6 +29,7 @@ import { FolderRow } from "./folder-chooser";
 import { host } from "./host";
 import { settingsVersionFact, statusFact, useHostFact } from "./host-facts";
 import { decimalNumber } from "./routing-data";
+import { useClosesWithSection } from "./settings-address";
 import { Group, Problem, Row, Status, TextRow } from "./settings-layout";
 
 const GIB = 2 ** 30;
@@ -296,7 +297,7 @@ export function StorageSettings({ settings, active, offline }: {
 
 	if (!operator) return null;
 	return (
-		<Group title="Storage" action={<Manage stores={stores} state={state} active={active} offline={offline} />}>
+		<Group title="Storage" action={<Manage stores={stores} state={state} offline={offline} />}>
 			<Row
 				id="sandboxes-label"
 				label="Run agents in sandboxes"
@@ -409,11 +410,9 @@ type Result = Cleaned & { words: Words; error?: string };
  * A failed read locks its own kind, since that list may be old. When only some storage could not be
  * measured, what was measured can still be cleaned.
  */
-function Manage({ stores, state, active, offline }: {
+function Manage({ stores, state, offline }: {
 	stores: Store[];
 	state: ReturnType<typeof storageState>;
-	/** Whether the section it is opened from shows. */
-	active: boolean;
 	offline: boolean;
 }) {
 	const [view, setView] = useAtom(state.view);
@@ -438,9 +437,7 @@ function Manage({ stores, state, active, offline }: {
 		setView((last) => ({ ...last, at: "closed" }));
 		if (cleanup.at === "done") setCleanup({ at: "rest" });
 	}
-	useEffect(() => {
-		if (!active && view.at !== "closed") close();
-	}, [active]);
+	useClosesWithSection(view.at !== "closed", close);
 
 	/** Takes the purge question away. A list that has closed stays closed. */
 	const dismiss = () => setView((last) => last.at === "confirming" ? { ...last, at: "list" } : last);

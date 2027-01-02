@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { useEffect, useEffectEvent, useSyncExternalStore } from "react";
 
 import { desktop } from "./desktop";
 import { host } from "./host";
@@ -25,6 +25,21 @@ function subscribe(listener: () => void) {
 
 /** The open section of Settings. The address holds it, so Back, a reload and a link all find it. */
 export const useSettingsSection = () => useSyncExternalStore(subscribe, read);
+
+/**
+ * Closes a dialog with the section of Settings it opened in. `close` is what Escape calls, which may
+ * refuse while the dialog works. One that opened elsewhere stays.
+ */
+export function useClosesWithSection(open: boolean, close: () => void) {
+	const leave = useEffectEvent(close);
+	useEffect(() => {
+		const from = open && read();
+		if (!from) return;
+		return subscribe(() => {
+			if (read() !== from) leave();
+		});
+	}, [open]);
+}
 
 function go(hash: string) {
 	if (window.location.hash === hash) return;
