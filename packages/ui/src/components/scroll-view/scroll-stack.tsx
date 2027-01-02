@@ -144,13 +144,16 @@ function shown(block: Element, top: number, bottom: number) {
 
 /**
  * The block being read: the one that takes up most of the area, or `before` while none has anything in it.
+ * One that has nothing to read yet counts below `before`, as it is what the person went on to.
  * With `stays` it is `before` while any of it is in view, and then no later one, nearest to it if none is in view.
  */
 function reading(content: Element, top: number, bottom: number, before?: Element, stays?: boolean): Element | undefined {
 	// None can have more than one with over half. It spares the rest from being measured, which halves the boxes read in a scroll.
 	if (before && shown(before, top, bottom) > (stays ? 0 : (bottom - top) / 2)) return before;
-	let blocks = [...content.querySelectorAll(":scope > * > :not(header, [hidden], [data-placeholder])")];
-	if (before && stays) blocks = blocks.filter(block => before.compareDocumentPosition(block) !== Node.DOCUMENT_POSITION_FOLLOWING);
+	let blocks = [...content.querySelectorAll(":scope > * > :not(header, [hidden])")].filter(block => {
+		let below = before?.compareDocumentPosition(block) === Node.DOCUMENT_POSITION_FOLLOWING;
+		return block === before || (below ? !stays : !block.matches("[data-placeholder]"));
+	});
 	let read = (stays ? blocks.at(-1) : undefined) ?? before;
 	let most = 0;
 	for (let block of blocks) {

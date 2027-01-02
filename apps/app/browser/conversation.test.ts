@@ -1185,6 +1185,40 @@ describeAce("Ace's chat", (use, ace) => {
 		await forget(page);
 	}));
 
+	// Why: an agent still loading was passed over, so the one above was still taken for what is read. As that one wrote, it pushed the agent the person had gone to out of view.
+	test.each([[800, 1280], [420, 320]])("an agent scrolled down to before it has loaded stays in view as the one above it writes, and loads its older turns, %d by %d", (height, width) => use(async (page) => {
+		const of = await openTeam(page, ace().url, undefined, "long-plan");
+		const outside = await connect(ace().url);
+		const id = await page.wait("the channel", async () => outside.channels.find((each) => each.name === "long-plan")?.id);
+		await page.tab.evaluate(`void (window.__slow = [${of.timer}], window.__held = true)`);
+		await page.press("tab", "Work log New");
+		await page.size(height, width);
+		await page.rest();
+		const log = `document.querySelector("[data-scroll-stack]")`, section = (part: string) => `document.querySelector('section[aria-label="Implementer · ${part}"]')`;
+		const loading = (part: string) => page.tab.evaluate<boolean>(`!!${section(part)}.querySelector("[data-placeholder]")`);
+		/** How far an agent's section, or its line, which stays in view, is below the log's top. */
+		const top = (part: string, line = "") => page.tab.evaluate<number>(`${section(part)}${line && ".querySelector('header')"}.getBoundingClientRect().top - ${log}.getBoundingClientRect().top`);
+		expect([await loading("worker"), await loading("timer")]).toEqual([true, true]);
+		// As the scrollbar does, in one move.
+		await page.tab.evaluate(`void ${log}.scrollBy(0, ${await top("timer")} + 10)`);
+		await page.wait("the agent above", async () => !await loading("worker"));
+		await page.rest();
+		const tall = () => page.tab.evaluate<number>(`${section("worker")}.offsetHeight`);
+		const before = await tall();
+		ace().play([{ text: Array.from({ length: 20 }, (_, part) => `- Part ${part}`).join("\n") }]);
+		const { submission } = await outside.channel<{ submission: number }>(id, { op: "ask", chat: of.worker!, author: "owner", text: "Sum up", attended: true });
+		await outside.channel(id, { op: "wait", submission });
+		await page.wait("the words above", async () => await tall() > before + 300);
+		await page.rest();
+		expect([await loading("timer"), Math.round(await top("timer"))]).toEqual([true, -10]);
+		await page.tab.evaluate("void (window.__held = false)");
+		await page.wait("the agent itself", async () => !await loading("timer"));
+		await page.rest();
+		expect([await top("timer", "line"), (await loaded(page, of.timer))[0]]).toEqual([0, 1]);
+		outside.close();
+		await forget(page);
+	})());
+
 	// Why: a section that is short beside its neighbours never takes up most of the view, and its older steps are shown nowhere else in the log.
 	test("every step of a planning chat that is short beside its agents can be reached by scrolling up the Work log", use(async (page) => {
 		await openTeam(page, ace().url, undefined, "short-plan");
