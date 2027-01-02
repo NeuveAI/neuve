@@ -15,10 +15,14 @@ const LATER = 14;
 const row = (page: Page, command: string) =>
 	page.tab.evaluate(`[...document.querySelectorAll("li > button[aria-expanded=false]")].find((each) => each.textContent.startsWith(${JSON.stringify(command)})).click()`);
 
+const LIST = "[role=tabpanel]:has(section[aria-label='Permission requests'])";
+
+const listed = (page: Page) => page.wait("the requests", () => page.tab.evaluate<boolean>(`!!document.querySelector("${LIST}")?.checkVisibility()`));
+
 const requests = async (page: Page, menu = "New tab") => {
 	await page.press("button", menu);
 	await page.press("menuitem", "Permission requests");
-	await page.find("radiogroup", "Permission requests");
+	await listed(page);
 };
 
 /** Forgets the tabs that earlier pages left open, so that a new one opens beside the chat. */
@@ -30,7 +34,7 @@ const fresh = async (page: Page) => {
 /** Whether the list is too long for its tab and at its end. */
 const atEnd = (page: Page) =>
 	page.tab.evaluate<boolean>(`(() => {
-		const { scrollHeight, scrollTop, clientHeight } = document.querySelector("[role=tabpanel]:has([role=radiogroup]) .overflow-y-auto");
+		const { scrollHeight, scrollTop, clientHeight } = document.querySelector("${LIST} .overflow-y-auto");
 		return scrollTop > 0 && scrollHeight - scrollTop - clientHeight < 1;
 	})()`);
 
@@ -75,10 +79,8 @@ describeAce("Permission requests", (use, ace) => {
 		await page.key("Enter");
 		await page.find("button", "Deny");
 		await requests(page);
-		await page.find("radio", "All 1");
-		await page.find("radio", "Denied 0");
 		await page.press("button", "Deny");
-		await page.find("radio", "Denied 1");
+		await page.gone("button", "Deny");
 		expect(await focused(page)).toStartWith("git push origin main");
 
 		await page.press("tab", "other");
@@ -91,7 +93,7 @@ describeAce("Permission requests", (use, ace) => {
 		}
 		await page.tab.send("Page.reload");
 		await page.press("tab", "Permission requests");
-		await page.find("radio", "Denied 1");
+		await listed(page);
 		await page.rest();
 		expect(await page.tab.evaluate("document.querySelector('[data-step=refused]')")).toBeNull();
 		await row(page, "git push origin main");
@@ -102,6 +104,13 @@ describeAce("Permission requests", (use, ace) => {
 		expect(await focused(page)).toBe("Details");
 		await page.key("ArrowDown");
 		expect([await on(page, "[data-row]"), await focused(page)]).toEqual([true, expect.stringContaining("Done")]);
+
+		await page.press("tab", "Permission requests");
+		await listed(page);
+		await page.tab.evaluate(`document.querySelector("${LIST} button[title='Show in chat']").focus()`);
+		await page.hold("Enter");
+		await page.wait("the keyboard on the message", () => on(page, "[data-message-id]"));
+		expect(await focused(page)).toContain("push");
 	}));
 
 	// This window hears of such a chat, as of a subagent's, only from the request it makes.
@@ -118,7 +127,9 @@ describeAce("Permission requests", (use, ace) => {
 		const { outside, ask } = await elsewhere(page, "short");
 		try {
 			await ask("Push from elsewhere");
-			await page.press("button", "Show in chat");
+			await page.find("button", "Show in work log");
+			expect(await page.tab.evaluate(`document.querySelector("${LIST} li > button[title]").title`)).toBe("Show in work log");
+			await page.press("button", "Show in work log");
 			await page.wait("the chat's line, chosen", () => page.tab.evaluate<boolean>(`!!document.querySelector("[aria-label=Agents] [aria-label=Neuve][aria-pressed=true]")`));
 			await onScreen(page, "elsewhere");
 			await page.wait("the keyboard on the step, which still waits", () => on(page, "[data-step=elsewhere]"));
@@ -131,7 +142,7 @@ describeAce("Permission requests", (use, ace) => {
 	}));
 
 	// A chat shown again is drawn as it was left until its watch has caught up, and what was loaded into that copy goes with it.
-	test("Show in chat reaches a step above what is loaded in a chat the Work log showed a moment ago", use(async (page) => {
+	test("Show in work log reaches a step above what is loaded in a chat the Work log showed a moment ago", use(async (page) => {
 		await page.size(800, 1280);
 		await fresh(page);
 		await page.press("button", "Channel short");
@@ -150,7 +161,7 @@ describeAce("Permission requests", (use, ace) => {
 			}
 			// Read again, so that the chat has only its newest turns.
 			await page.tab.send("Page.reload");
-			await page.find("radiogroup", "Permission requests");
+			await listed(page);
 			await page.rest();
 			for (const id of ["left-late", "left-early"]) {
 				await row(page, `git push origin ${id}`);
@@ -180,7 +191,7 @@ describeAce("Permission requests", (use, ace) => {
 	}));
 
 	// The chat draws no row until it has its size, and its newest rows first, so a landing asked for before then can miss.
-	test("Show in chat opens the Work log on a step late in another chat's long turn, with the keyboard on it", use(async (page) => {
+	test("Show in work log opens it on a step late in another chat's long turn, with the keyboard on it", use(async (page) => {
 		await page.press("button", "Channel other");
 		await page.find("tab", "other");
 		await requests(page);
@@ -197,11 +208,11 @@ describeAce("Permission requests", (use, ace) => {
 			await page.gone("button", "Deny");
 			for (let turn = 1; turn < 5; turn++) await ask(`Then ${turn}`);
 			await page.tab.send("Page.reload");
-			await page.find("radiogroup", "Permission requests");
+			await listed(page);
 			await page.rest();
 			expect(await page.all("tab", "Work log")).toEqual([]);
 			await row(page, "git push origin late");
-			await page.press("button", "Show in chat");
+			await page.press("button", "Show in work log");
 			await onScreen(page, "late");
 			await page.wait("the keyboard on the step", () => on(page, "[data-step=late]"));
 		} finally {
@@ -286,7 +297,7 @@ describeAce("Permission requests", (use, ace) => {
 		}
 		await requests(page);
 		await page.rest();
-		const list = "[role=tabpanel]:has([role=radiogroup])";
+		const list = LIST;
 		const opener = (last: number) => `[...document.querySelectorAll("${list} ul ul > li")].at(-${last}).querySelector(${JSON.stringify(what === "row" ? "button" : "summary")})`;
 		const top = (last: number) => page.tab.evaluate<number>(`Math.round(${opener(last)}.getBoundingClientRect().top)`);
 		const press = async (last: number) => {
@@ -320,13 +331,16 @@ describeAce("Permission requests", (use, ace) => {
 		try {
 			await arrives(`after-${what}`);
 			expect(await top(2)).toBe(before);
+			// With the keyboard elsewhere, as when another window answers, nothing but the filters' going moves the list.
+			if (what === "row") await page.focus("tab", "Permission requests");
 			await deny();
+			if (what === "row") expect(await top(2)).toBe(before);
 			// The answer takes the open Details away without a press on them, and the open row is scrolled past. Either way
 			// nothing open is in view any more, so the list follows its end again.
 			if (what === "row") {
 				await arrives("then-row");
 				await deny();
-				await page.size(300, 1280);
+				await page.size(240, 1280);
 				await page.rest();
 				await page.tab.evaluate(`document.querySelector("${list} .overflow-y-auto").scrollTo(0, 1e6)`);
 				await page.rest();
@@ -362,7 +376,7 @@ describeAce("Permission requests", (use, ace) => {
 		await page.rest();
 		const push = (id: string) => ({ tool: "bash", args: { command: `git push origin ${id}` }, id });
 		ace().play([push("unreadable"), push("readable"), { text: "Done" }, push("last"), { text: "Done" }, { text: "Done" }]);
-		const list = "[role=tabpanel]:has([role=radiogroup])";
+		const list = LIST;
 		const first = await elsewhere(page, "long");
 		const next = await elsewhere(page, "long");
 		try {
@@ -407,6 +421,51 @@ describeAce("Permission requests", (use, ace) => {
 			next.outside.close();
 			await page.tab.send("Page.removeScriptToEvaluateOnNewDocument", { identifier });
 		}
+	}));
+
+	// The filters go with the last request that waits, whoever answers it, and the browser shortens the list's scroll as they do.
+	test("another window's answer that takes the filters away leaves what is read in place, and the keyboard in the tab", use(async (page) => {
+		await page.size(800, 1280);
+		await page.press("button", "Channel long");
+		await page.find("tab", "long");
+		await requests(page);
+		await page.size(360, 1280);
+		const push = (id: string) => ({ tool: "bash", args: { command: `git push origin ${id}` }, id });
+		const first = await elsewhere(page, "long");
+		const next = await elsewhere(page, "long");
+		await use(async (other) => {
+			await other.press("button", "Channel long");
+			await listed(other);
+			const waiting = (page: Page) => page.tab.evaluate<number>(`[...document.querySelectorAll("${LIST} button")].filter((each) => each.textContent === "Deny").length`);
+			const deny = async () => {
+				const before = await waiting(other);
+				await other.tab.evaluate(`[...document.querySelectorAll("${LIST} button")].findLast((each) => each.textContent === "Deny").click()`);
+				await other.wait("the answer", async () => await waiting(other) < before);
+				await page.wait("the answer", async () => await waiting(page) < before);
+				await page.rest();
+			};
+			ace().play([push("above"), push("opened"), { text: "Done" }, { text: "Done" }]);
+			await first.ask("Push one");
+			await other.wait("the first request", async () => await waiting(other) === 1);
+			await next.ask("Push another");
+			await other.wait("the next request", async () => await waiting(other) === 2);
+			await deny();
+			await page.tab.front();
+			await row(page, "git push origin opened");
+			await page.tab.evaluate(`document.querySelector("${LIST} [role=radio][aria-checked=true]").focus()`);
+			await page.rest();
+			await page.tab.evaluate(`document.querySelector("${LIST} .overflow-y-auto").scrollTo(0, 1e6)`);
+			await page.rest();
+			expect(await atEnd(page)).toBe(true);
+			const top = () => page.tab.evaluate<number>(`Math.round([...document.querySelectorAll("li > button[aria-expanded=true]")].find((each) => each.textContent.startsWith("git push origin opened")).getBoundingClientRect().top)`);
+			const before = await top();
+			await deny();
+			expect(await page.all("radio")).toEqual([]);
+			expect({ top: await top(), on: await page.tab.evaluate<string | null>("document.activeElement.role") }).toEqual({ top: before, on: "tabpanel" });
+		})().finally(() => {
+			first.outside.close();
+			next.outside.close();
+		});
 	}));
 
 	// The landing waits for a frame, which a busy or hidden tab gives late. Whoever has moved on by then must not be pulled back.
@@ -484,7 +543,7 @@ describeAce("Permission requests", (use, ace) => {
 	}));
 
 	test("on a narrow touch screen a finger can press everything in the tab", use(async (page) => {
-		ace().play([{ tool: "bash", args: { command: "git push origin finger" }, id: "finger" }, { text: "Done" }]);
+		ace().play([...["finger", "thumb"].map((id) => ({ tool: "bash", args: { command: `git push origin ${id}` }, id })), { text: "Done" }]);
 		await page.press("textbox", "Message");
 		await page.type("push");
 		await page.key("Enter");
@@ -492,18 +551,15 @@ describeAce("Permission requests", (use, ace) => {
 		await page.touch();
 		await page.size(700, 320);
 		await requests(page, "Tabs");
-		// The filters keep to one line, which scrolls sideways.
-		expect(await page.tab.evaluate(`(() => {
-			const filters = document.querySelector("[role=radiogroup][aria-label='Permission requests']"), { scrollWidth, clientWidth } = filters.parentElement;
-			return { lines: new Set([...filters.querySelectorAll("[role=radio]")].map((each) => each.getBoundingClientRect().top)).size, scrolls: scrollWidth > clientWidth };
-		})()`)).toEqual({ lines: 1, scrolls: true });
-		expect(await page.missed("[role=tabpanel]:has([role=radiogroup])")).toEqual([]);
+		expect(await page.missed(LIST)).toEqual([]);
 		await page.press("button", "Deny");
-		await page.gone("button", "Deny");
+		await page.text("git push origin thumb");
+		await page.press("button", "Allow");
+		await page.find("radiogroup", "Permission requests");
 		await page.rest();
 		await row(page, "git push origin finger");
 		await page.find("button", "Show in chat");
-		expect(await page.missed("[role=tabpanel]:has([role=radiogroup])")).toEqual([]);
+		expect(await page.missed(LIST)).toEqual([]);
 		expect(await page.tab.evaluate("document.documentElement.scrollWidth <= innerWidth")).toBe(true);
 	}));
 }, [{ format: "ace-seed", version: 1, name: "empty", chats: [{ model: { provider: "faux", modelId: "coder" }, items: [{ author: "owner", text: "Start", at: "2026-01-01T00:00:00.000Z" }] }] }]);

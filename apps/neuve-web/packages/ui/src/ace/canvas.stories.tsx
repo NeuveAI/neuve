@@ -59,6 +59,7 @@ export const Parts: Story = {
           {
             id: "run",
             name: "Jonas",
+            agent: false,
             text: "Added an agent run at 1:40",
             time: "1:14 PM",
             current: true,
@@ -66,11 +67,18 @@ export const Parts: Story = {
           {
             id: "floor",
             name: "Neuve",
+            agent: true,
             text: "Set the floor to 24 GB",
             time: "1:11 PM",
             undoneBy: "Jonas",
           },
-          { id: "bench", name: "Neuve", text: "Built it", time: "1:10 PM" },
+          {
+            id: "bench",
+            name: "Neuve",
+            agent: true,
+            text: "Built it",
+            time: "1:10 PM",
+          },
         ]}
         onBack={back}
       />

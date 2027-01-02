@@ -9,7 +9,6 @@ import {
 	IconMerge,
 	IconPullRequest,
 	IconPullRequestClosed,
-	IconPullRequestDraft,
 	IconPush,
 	IconReview,
 } from "@ace/ui/icons";
@@ -161,7 +160,7 @@ export function useGit(channel: Listing, chat: number, user: string) {
 		actions,
 		/** Opens a pull request, or `undefined` when there is one, or nothing to open one for. */
 		create: underway?.id === "create" ? underway : open
-			? { ...make("Create PR", IconPullRequest, false), tone: "text-success", menu: [make("Create draft PR", IconPullRequestDraft, true)] }
+			? { ...make("Create PR", IconPullRequest, false), tone: "text-success", menu: [make("Create draft PR", IconPullRequest, true)] }
 			: undefined,
 		/** Has failed checks fixed; `undefined` while no one can take that. */
 		fix: underway?.id === "fix" ? () => underway : ready && pull && own && !asked

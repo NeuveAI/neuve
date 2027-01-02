@@ -37,11 +37,11 @@ test("kept means not sent, and only the person's own words are theirs", () => {
 		"me",
 		(author) => author === "me" ? "Vinicius" : "Vivienne",
 	);
-	expect(view!.messages.map(({ id, agent, kept, mine, initial }) => ({ id, agent, kept, mine, initial }))).toEqual([
-		{ id: "c1", agent: false, kept: false, mine: true, initial: "V" },
-		{ id: "a1", agent: true, kept: false, mine: false, initial: "N" },
-		{ id: "r1", agent: false, kept: true, mine: true, initial: "V" },
-		{ id: "r2", agent: false, kept: false, mine: false, initial: "V" },
+	expect(view!.messages.map(({ id, agent, kept, mine }) => ({ id, agent, kept, mine }))).toEqual([
+		{ id: "c1", agent: false, kept: false, mine: true },
+		{ id: "a1", agent: true, kept: false, mine: false },
+		{ id: "r1", agent: false, kept: true, mine: true },
+		{ id: "r2", agent: false, kept: false, mine: false },
 	]);
 });
 
