@@ -1358,6 +1358,21 @@ test("Settings keeps the open channel in the address, so signing in again still 
 	expect(window.location.href).toBe(`${ORIGIN}/?channel=${LINKED}`);
 });
 
+// Why: Back brings Settings' own older address with it, and a reload there opened the channel that one named.
+test("Back into Settings has the channel open now in the address, so a reload still opens it", async () => {
+	await open(`/?channel=${LINKED}`);
+	await act(async () => window.dispatchEvent(new window.Event("ace:settings")));
+	await settle();
+	await act(async () => button("Close")!.click());
+	await settle();
+	await act(async () => channelRow("billing").click());
+	await settle();
+	await act(async () => window.history.back());
+	await until(() => window.location.hash === "#settings/general");
+	await settle();
+	expect(window.location.href).toBe(`${ORIGIN}/?channel=00000000000000aa#settings/general`);
+});
+
 test("the command palette offers no way to another team, since this page is one", async () => {
 	await open("/");
 	await act(async () => void window.dispatchEvent(new window.KeyboardEvent("keydown", { key: "k", metaKey: true, bubbles: true, cancelable: true })));

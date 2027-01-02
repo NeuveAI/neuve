@@ -1,5 +1,5 @@
 import { atom, useAtom } from "jotai";
-import { useEffect, useEffectEvent, useMemo, useRef, useSyncExternalStore } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
 
 import {
 	Button,
@@ -108,16 +108,25 @@ function Drawers({ page, channel, project }: { page: string; channel?: string; p
 		if (phone) setOpen(page === "channels" && !channel);
 	}, [phone, page, channel, project, setOpen]);
 	// Beside the channel, its details wait under Settings; over it, they would keep Settings out of reach, so they close
-	// for as long as it is open.
+	// for as long as it is open, and give the keyboard back to what had it in them.
 	const showing = useEffectEvent(() => details);
+	const held = useRef<Element | null>(null);
 	useEffect(() => {
 		if (!covered || !showing()) return;
+		held.current = document.activeElement;
 		setRightOpen(false);
 		return () => setRightOpen(true);
 	}, [covered, setRightOpen]);
 	useEffect(() => {
-		if (page !== "settings" && (page !== "channels" || !channel)) setRightOpen(false);
+		if (page === "settings" || (page === "channels" && channel)) return;
+		held.current = null;
+		setRightOpen(false);
 	}, [page, channel, setRightOpen]);
+	useLayoutEffect(() => {
+		if (!details) return;
+		if (held.current instanceof HTMLElement) held.current.focus();
+		held.current = null;
+	}, [details]);
 	return null;
 }
 
@@ -554,8 +563,8 @@ export function App() {
 		document.title = heading ? `${heading} · Neuve` : "Neuve";
 	}, [heading]);
 	useEffect(() => {
-		if (!hosted || !loaded || initialSelection.current || section) return;
-		history.replaceState(null, "", teamLink(location.origin, shown));
+		if (!hosted || !loaded || initialSelection.current) return;
+		history.replaceState(null, "", teamLink(location.origin, shown) + (section ? location.hash : ""));
 	}, [loaded, shown, section]);
 	const { compute } = useCompute();
 	const canShare = useCanShare(allProjects || hosted ? undefined : current?.id, connected);

@@ -378,14 +378,23 @@ describeAce("Ace's choices and questions", (use) => {
 	}));
 
 	// Why: in a narrow window the details lie over the channel, where Settings has to close them to be reached.
-	test("details open over the channel are open again once Settings closes", use(narrow(async (page) => {
+	test("details open over the channel are open again once Settings closes, with the keyboard where it was in them", use(narrow(async (page) => {
 		const details = () => page.tab.evaluate<boolean>(`document.querySelector(".layout\\\\:right").checkVisibility({ visibilityProperty: true })`);
 		await page.size(800, 900);
 		await page.press("button", "Toggle details sidebar");
 		await page.wait("the details", details);
+		await page.focus("button", "Close details sidebar");
 		await page.tab.evaluate(`void dispatchEvent(new Event("ace:settings"))`);
 		await page.press("button", "Close");
 		await page.wait("the details again", details);
+		await page.focuses("button", "Close details sidebar");
+		await page.palette();
+		await page.type("Settings");
+		await page.key("Enter");
+		await page.find("main", "Settings");
+		await page.press("button", "Close");
+		await page.wait("the details again", details);
+		await page.focuses("button", "Close details sidebar");
 		await page.press("button", "Close details sidebar");
 		await page.wait("no details", async () => !(await details()));
 	})));
