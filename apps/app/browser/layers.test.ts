@@ -1682,11 +1682,11 @@ describeAce("Ace's layers", (use, ace) => {
 		await page.press("menuitem", "Settings");
 		// A tone meant for a menu's chosen row would hide which option of a control is chosen.
 		expect(await page.tab.evaluate<string[]>(`(() => {
-			const chosen = document.querySelector("[role=radiogroup] [aria-checked=true]"), page = document.createElement("i");
-			page.style.background = "var(--background)";
-			document.body.append(page);
-			return [chosen, page].map((each) => getComputedStyle(each).backgroundColor);
-		})()`).then(([chosen, page]) => chosen === page)).toBe(true);
+			const chosen = document.querySelector("[role=radiogroup] [aria-checked=true]"), card = document.createElement("i");
+			card.style.background = "var(--card)";
+			document.body.append(card);
+			return [chosen, card].map((each) => getComputedStyle(each).backgroundColor);
+		})()`).then(([chosen, card]) => chosen === card)).toBe(true);
 		await page.press("button", "Plugins");
 		await page.find("switch", "Linear");
 		await page.tab.evaluate(`${linear}.focus()`);

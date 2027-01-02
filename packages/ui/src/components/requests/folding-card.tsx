@@ -41,7 +41,7 @@ export function cardHead<T extends { label: string }>({ title, pill, words = [],
 	let titleKeeps = Math.min(KEEP, textWidth(title, 14, 500) + CARD.slack);
 	let stateRoom = cardInner(width) - CARD.icon - CARD.iconGap;
 	let wordsKeep = words.map(({ text, tone }) => Math.min(tone ? stateRoom : KEEP, textWidth(text, 13, tone ? 500 : 400) + CARD.slack));
-	let parts = [...(pill ? [textWidth(pill.label, 12, 500) + CARD.pillPadX * 2] : []), ...wordsKeep];
+	let parts = [...(pill ? [textWidth(pill.label, 12, 600) + CARD.pillPadX * 2] : []), ...wordsKeep];
 	let state = parts.reduce((sum, part) => sum + GAP + part, 0);
 	let stateLines = 1;
 	parts.reduce((used, part) => {

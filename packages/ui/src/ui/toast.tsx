@@ -15,7 +15,7 @@ import { Button } from "./button";
 import { Spinner } from "./spinner";
 
 const icons: Partial<Record<ToastType, ReactNode>> = {
-	success: <IconCircleCheck aria-hidden className="text-success" />,
+	success: <IconCircleCheck aria-hidden />,
 	error: <IconCircleAlert aria-hidden className="text-destructive" />,
 	warning: <IconTriangleAlert aria-hidden className="text-warning" />,
 	info: <IconInfo aria-hidden />,

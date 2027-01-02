@@ -340,7 +340,7 @@ function FileRow({
 function Stats({ adds, dels, className }: { adds: number; dels: number; className?: string }) {
 	return (
 		<span className={cn("shrink-0 text-xs/4.5 tabular-nums", className)}>
-			<span className="text-success">+{adds}</span> <span className="text-destructive">−{dels}</span>
+			<span className="text-accent">+{adds}</span> <span className="text-destructive">−{dels}</span>
 		</span>
 	);
 }

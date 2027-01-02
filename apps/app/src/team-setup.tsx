@@ -408,7 +408,7 @@ function Deploy({ command, back, onJoined }: {
 				{stages.map(({ label }, index) => (
 					<li key={label} className="flex items-center gap-2">
 						{index < stage
-							? <IconCheck className="size-3.5 text-success" aria-hidden />
+							? <IconCheck className="size-3.5 text-accent" aria-hidden />
 							: index === stage && busy
 							? <Spinner />
 							: index === stage
@@ -696,7 +696,7 @@ function Check({ ok, children }: { ok: boolean; children: ReactNode }) {
 	return (
 		<span className="inline-flex items-center gap-1.5">
 			{ok
-				? <IconCheck className="size-3.5 text-success" aria-hidden />
+				? <IconCheck className="size-3.5 text-accent" aria-hidden />
 				: <IconCircleAlert className="size-3.5 shrink-0 text-warning-strong" aria-hidden />}
 			{children}
 		</span>

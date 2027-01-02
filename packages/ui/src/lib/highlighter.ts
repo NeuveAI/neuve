@@ -15,8 +15,37 @@ const theme = createCSSVariablesTheme({
 	name: "ace",
 	variablePrefix: "--syntax-",
 	variableDefaults: {},
-	fontStyle: true,
+	fontStyle: false,
 });
+
+// Shiki's rules give these the keyword, constant, function and string colors.
+theme.tokenColors!.push(
+	{
+		scope: ["keyword.operator", "storage.type.function.arrow", "punctuation", "meta.brace", "punctuation.separator.key-value", "support.variable", "variable.other", "variable.other.object", "variable.object.property", "variable.parameter", "entity.other.attribute-name", "entity.name.tag"],
+		settings: { foreground: "var(--syntax-token-punctuation)" },
+	},
+	{
+		scope: ["keyword.operator.new", "keyword.operator.expression"],
+		settings: { foreground: "var(--syntax-token-keyword)" },
+	},
+	{
+		scope: ["entity.name.type", "entity.other.inherited-class", "support.type", "support.class", "variable.other.readwrite.alias"],
+		settings: { foreground: "var(--syntax-foreground)" },
+	},
+	// A name given by `const` is a name like any other. Written in capitals, it is a constant where it is used.
+	{
+		scope: "variable.other.constant",
+		settings: { foreground: "var(--syntax-token-constant)" },
+	},
+	{
+		scope: ["meta.definition.variable variable.other.constant", "meta.object-binding-pattern-variable variable.other.constant", "meta.array-binding-pattern-variable variable.other.constant"],
+		settings: { foreground: "var(--syntax-token-punctuation)" },
+	},
+	{
+		scope: "punctuation.definition.string",
+		settings: { foreground: "var(--syntax-token-string)" },
+	},
+);
 
 registerCustomTheme("ace", () => Promise.resolve(theme));
 

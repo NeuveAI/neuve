@@ -97,7 +97,7 @@ function List(listing: Partial<Listing>) {
 	const value = { ...channel, ...listing };
 	useChannelRequests(value);
 	view.offered = useRequestsOffered("c");
-	return <Requests channel={value} channels={[]} user="me" />;
+	return <div role="tabpanel" tabIndex={0}><Requests channel={value} channels={[]} chat={1} user="me" /></div>;
 }
 
 const sent = (op: string) => asked.filter((each) => each.op === op);
@@ -200,10 +200,10 @@ test.each([
 	await press("Trying again…");
 	expect(asks() - before).toBe(2);
 	await act(async () => taken.resolve());
-	await says(list(1, [request("a", open)]));
+	await says(list(1, [request("a", open), request("b", allowed), request("d", denied)]));
 	await says(live);
 	expect(document.querySelector("[role=alert]")).toBeNull();
-	expect(document.activeElement!.textContent).toBe("All 1");
+	expect(document.activeElement!.textContent).toBe("All 3");
 	await choose("Allow");
 	expect(sent("approval-answer")).toHaveLength(1);
 });
@@ -218,7 +218,8 @@ test("a list that comes back by itself takes the keyboard Try again had", async 
 	await act(async () => reconnect.forEach((listener) => listener()));
 	await says(live);
 	expect(document.querySelector("[role=alert]")).toBeNull();
-	expect(document.activeElement!.textContent).toBe("All 0");
+	// With nothing to filter there are no filters, and the tab's panel takes it.
+	expect(document.activeElement!.role).toBe("tabpanel");
 });
 
 // Why: a channel's watch ends before its listing says the host is gone or the channel is moving. Dropping the list at
@@ -237,7 +238,7 @@ test.each([
 	await act(async () => lists().at(-1)!.watcher.closed!("The channel closed"));
 	await until(() => choices("Allow")[0]!.getAttribute("aria-disabled"));
 	await show(listing);
-	expect(document.body.textContent).toContain("All 2Allowed 1");
+	expect(document.body.textContent).toContain("run aAllowed by you");
 	expect(document.body.textContent).toContain("run b");
 	await choose("Allow");
 	await until(() => document.body.textContent!.includes(why));
@@ -264,7 +265,7 @@ test("an answer goes to its request's own chat, once, whatever the filter shows 
 	const reply = Promise.withResolvers<void>();
 	answer = ({ op }) => op === "info" ? { chats: [{ id: 1 }, { id: 2 }] } : op === "approval-answer" ? reply.promise : undefined;
 	await show();
-	await says(list(1, [request("same", open, 1)]));
+	await says(list(1, [request("same", open, 1), request("d", denied, 3)]));
 	await says(list(2, [request("same", open, 2)]));
 	await says(live);
 	await choose("Allow", 1);
@@ -301,7 +302,7 @@ test("the tab is offered once the whole list has arrived, a channel with no requ
 	expect(document.body.textContent).toBe("");
 	await says(live);
 	expect(view.offered).toBe(true);
-	expect(document.body.textContent).toContain("All 1Allowed 1Denied 0Not answered 0");
+	expect(document.body.textContent).toContain("run aAllowed by you");
 });
 
 // Why: the host's release ends every watch this window has on the channel, so whichever view closes
@@ -346,15 +347,45 @@ test("each filter lists what it counts", async () => {
 	}
 });
 
+// Why: a request still open is in no filter but All, so one filter beside All can already narrow the list. One that
+// lists all there is can't.
+test("the filters are there while one of them lists fewer requests than All", async () => {
+	const filters = () => [...document.querySelectorAll("[role=radio]")].map((each) => each.textContent);
+	await show();
+	await says(list(1, [request("a", open), request("b", open)]));
+	await says(live);
+	expect(filters()).toEqual([]);
+	await says(list(1, [request("a", open), request("b", open), request("d", denied)]));
+	expect(filters()).toEqual(["All 3", "Denied 1"]);
+	await press("Denied");
+	expect([...document.querySelectorAll("ul ul > li")].map((each) => each.textContent)).toEqual([expect.stringContaining("run d")]);
+	await says(list(1, [request("a", denied), request("b", denied), request("d", denied)]));
+	expect(filters()).toEqual([]);
+});
+
+// Why: a request that waits is read before it is answered, so it opens by itself. Once answered it closes like any
+// other, and Allow goes with it, which must not leave the keyboard nowhere.
+test("a request that waits is open until it is answered, and its row then has the keyboard", async () => {
+	await show();
+	await says(list(1, [request("a", open), request("b", allowed)]));
+	await says(live);
+	const expanded = () => [button("run a"), button("run b")].map((row) => row.getAttribute("aria-expanded"));
+	expect(expanded()).toEqual(["true", "false"]);
+	choices("Allow")[0]!.focus();
+	await choose("Allow");
+	await says(list(1, [request("a", allowed), request("b", allowed)]));
+	expect([expanded(), document.activeElement]).toEqual([["false", "false"], button("run a")]);
+});
+
 // Why: in a narrow tab the filters reach past its edge, and WebKit leaves the one that takes the
 // keyboard cut off there.
 test("the filter that takes the keyboard is brought into view", async () => {
 	await show();
-	await says(list(1, [request("a", denied)]));
+	await says(list(1, [request("a", denied), request("b", allowed)]));
 	await says(live);
 	revealed.length = 0;
-	await act(async () => document.querySelectorAll<HTMLElement>("[role=radio]")[3]!.focus());
-	expect(revealed).toEqual(["Not answered 0"]);
+	await act(async () => document.querySelectorAll<HTMLElement>("[role=radio]")[2]!.focus());
+	expect(revealed).toEqual(["Denied 1"]);
 });
 
 // Why: every change sends a chat's whole list as new objects. Drawing each row again would cost a
@@ -395,12 +426,13 @@ const opened = async (result: object, state: ApprovalRequest["state"] = allowed)
 test("only an allowed step that went wrong by itself reads Failed", async () => {
 	expect(await opened({ stopped: true })).toContain("Stopped");
 	expect(document.body.textContent).not.toContain("Failed");
-	expect(document.body.textContent).toContain("Show in chat");
+	// Its chat is not the one beside the tab, so the Work log shows it.
+	expect(document.body.textContent).toContain("Show in work log");
 	await show({ chat: false, tab: false });
 	expect(await opened({})).toContain("Failed");
 	await show({ chat: false, tab: false });
 	const refused = await opened({}, denied);
-	expect(refused).toContain("Show in chat");
+	expect(refused).toContain("Show in work log");
 	expect(refused).not.toMatch(/Failed|Output/);
 });
 
@@ -428,13 +460,13 @@ test("an allowed step whose result is only an image shows the image", async () =
 });
 
 // Why: a request can outlive its step. It must still be listed and open, with no way to a step that isn't there.
-test("a request whose step is gone lists, opens and offers no Show in chat", async () => {
+test("a request whose step is gone lists, opens and offers no way to it", async () => {
 	await show();
 	await says(list(1, [request("a", closed)]));
 	await says(live);
 	await press("run a");
 	expect(document.body.textContent).toContain("Folder/repo");
-	expect(document.body.textContent).not.toContain("Show in chat");
+	expect(document.body.textContent).not.toContain("Show in");
 	expect(sent("history")).toHaveLength(0);
 });
 

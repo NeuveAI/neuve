@@ -2,7 +2,7 @@ import { type ClassValue, clsx } from "clsx";
 import { extendTailwindMerge } from "tailwind-merge";
 
 // Names the sheet's own text size and shadows, or `text-ui` reads as a colour and is dropped beside one, and `shadow-none` leaves a button's line.
-const twMerge = extendTailwindMerge({ extend: { theme: { text: ["ui"], shadow: ["modal", "button-primary", "button-neutral"] } } });
+const twMerge = extendTailwindMerge({ extend: { theme: { text: ["ui", "diff"], shadow: ["modal", "button-primary", "button-neutral", "button-outline", "button-line"] } } });
 
 /** Merge class names with Tailwind-aware deduplication */
 export function cn(...inputs: ClassValue[]) {

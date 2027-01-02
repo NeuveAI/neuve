@@ -93,7 +93,7 @@ const usage = () => Array.from({ length: 150 }, (_, at) => {
 });
 
 describeAce("Ace's choices and questions", (use) => {
-	test("an arrow changes the theme, whose chosen option is outlined without moving its neighbours", use(async (page) => {
+	test("an arrow changes the theme, whose chosen option stands out without moving its neighbours", use(async (page) => {
 		const options = () => page.tab.evaluate<{ chosen: string; boxes: string; dark: boolean }>(`(() => {
 			const all = [...document.querySelector('[role=radiogroup][aria-labelledby=theme-label]').querySelectorAll("[role=radio]")];
 			return {
@@ -102,8 +102,8 @@ describeAce("Ace's choices and questions", (use) => {
 				dark: document.documentElement.classList.contains("dark"),
 			};
 		})()`);
-		/** The options that draw a line inside themselves. */
-		const ringed = () => page.tab.evaluate<string>(`[...document.querySelectorAll('[role=radiogroup][aria-labelledby=theme-label] [role=radio]')].filter((option) => /0px 0px 0px 1px inset/.test(getComputedStyle(option).boxShadow)).map(({ textContent }) => textContent).join()`);
+		/** The options raised off the ground the rest stand on. */
+		const raised = () => page.tab.evaluate<string>(`[...document.querySelectorAll('[role=radiogroup][aria-labelledby=theme-label] [role=radio]')].filter((option) => getComputedStyle(option).backgroundColor !== "rgba(0, 0, 0, 0)").map(({ textContent }) => textContent).join()`);
 		/** The options that draw an outline where the system replaces every colour, as with high contrast. */
 		const outlined = () => page.tab.evaluate<string>(`[...document.querySelectorAll('[role=radiogroup][aria-labelledby=theme-label] [role=radio]')].filter((option) => getComputedStyle(option).outlineStyle !== "none").map(({ textContent }) => textContent).join()`);
 		await openSettings(page);
@@ -111,12 +111,12 @@ describeAce("Ace's choices and questions", (use) => {
 		await page.rest();
 		const light = await options();
 		expect(light).toMatchObject({ chosen: "Light", dark: false });
-		expect(await ringed()).toBe("Light");
+		expect(await raised()).toBe("Light");
 		await page.key("ArrowRight");
 		await page.rest();
 		expect(await held(page)).toBe("Theme: Dark");
 		expect(await options()).toEqual({ ...light, chosen: "Dark", dark: true });
-		expect(await ringed()).toBe("Dark");
+		expect(await raised()).toBe("Dark");
 		await page.key("Tab");
 		expect(await held(page)).toBeUndefined();
 		await page.tab.send("Emulation.setEmulatedMedia", { features: [{ name: "forced-colors", value: "active" }] });
@@ -434,6 +434,8 @@ describeAce("Ace's choices and questions", (use) => {
 		await page.size(568, 320);
 		await intercept(page, { routing: ROUTING, "routing-usage": { rows: usage(), gaps: [] } });
 		await openSettings(page, "Usage & routing");
+		// A bar of four on two rows reads as two choices.
+		expect(new Set(await Promise.all(["Usage", "Limits", "Routing", "Servers"].map(async (name) => (await page.find("radio", name)).top))).size).toBe(1);
 		const { bottom } = await page.find("heading", "Settings");
 		/** Scrolls the plot to this far under the title and points at it, and answers where the detail is. */
 		const point = async (room: number) => {

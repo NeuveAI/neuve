@@ -53,7 +53,7 @@ const DEFAULT_FILTER: Filter = { state: "open", search: "", limit: 50 };
 
 const ISSUE_ICONS = {
 	open: [IconIssue, "text-accent"],
-	closed: [IconCircleCheck, "text-merged"],
+	closed: [IconCircleCheck, "text-(--nv-merged)"],
 } as const;
 
 function useGithubFilter(kind: GithubKind, project: AppProject) {
@@ -120,8 +120,8 @@ export function GithubSidebar(
 export function StateIcon({ item }: { item: Pick<GithubItem, "kind" | "state"> }) {
 	const [Icon, color] = item.kind === "issues"
 		? ISSUE_ICONS[item.state === "closed" ? "closed" : "open"]
-		: item.state === "draft"
-		? [PULL_ICONS.open[0], PULL_ICONS.draft[1]]
+		: item.state === "open" || item.state === "draft"
+		? [PULL_ICONS.open[0], item.state === "open" ? ISSUE_ICONS.open[1] : PULL_ICONS.draft[1]]
 		: PULL_ICONS[item.state];
 	return <Icon className={`size-4 shrink-0 ${color}`} aria-hidden />;
 }

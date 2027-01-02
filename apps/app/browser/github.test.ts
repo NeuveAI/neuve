@@ -2,7 +2,7 @@
 // are settled by the browser's focus, layout and hit testing.
 import { expect, test } from "bun:test";
 
-import type { ChannelInfo, GithubItem } from "@ace/channel/protocol";
+import type { Changes, ChannelInfo, GithubItem } from "@ace/channel/protocol";
 import type { Listing } from "@ace/host/protocol";
 
 import { connect } from "./ace";
@@ -12,6 +12,14 @@ import { describeAce } from "./setup";
 
 /** What the keyboard is on, as a person reads it. */
 const focused = (page: Page) => page.tab.evaluate<string>("document.activeElement === document.body ? 'the page' : document.activeElement.ariaLabel || document.activeElement.textContent.trim()");
+/** A branch with changes of each group, one of them a folder too large to list. */
+const GROUPS: Partial<Changes> = {
+	behind: 12,
+	ahead: 3,
+	files: (["uncommitted", "untracked", "committed"] as const).map((state) => ({ file: `${state}.ts`, version: "1", adds: 11, dels: 6, binary: false, state })),
+	dirs: [{ dir: "shots", files: 1204 }],
+};
+
 /** Leaves the next case the layout Ace starts with. */
 const forget = (page: Page) => page.tab.evaluate("localStorage.clear()");
 
@@ -68,7 +76,7 @@ describeAce("Ace on GitHub", (use, ace) => {
 			await page.key("Tab", 8);
 			expect(await focused(page)).not.toBe("the page");
 
-			// The Diff draws its header again for each list of files, and has none once there are no files.
+			// The Diff draws its header again for each list of files, and keeps it once there are no files.
 			if (place === "the Diff") {
 				ace().play([]);
 				await tell(page, { pull: pull() });
@@ -79,8 +87,10 @@ describeAce("Ace on GitHub", (use, ace) => {
 				await page.text("other.ts");
 				await on("Merging");
 				await tell(page, { pull: pull({ state: "merged" }), changes: { files: [] } });
-				await on("No file changes");
+				await page.text("No file changes");
+				await on("Merging");
 				ace().reply(null);
+				await on("Pull request #407, merged: Stop the retries");
 			}
 		}
 	}));
@@ -136,6 +146,38 @@ describeAce("Ace on GitHub", (use, ace) => {
 			await page.find("button", "Fix");
 			await page.rest();
 			expect({ width, cut: await cut(notice), missed: await page.missed(notice) }).toEqual({ width, cut: [], missed: [] });
+		}
+		await forget(page);
+	}));
+
+	// A total that wraps reads as two, and one under a button can't be read at all.
+	test("on a phone the Diff keeps each total on one line clear of its buttons, and every action but the next one in More actions", use(async (page) => {
+		await onGithub(page, { pull: pull({ state: "draft" }), changes: GROUPS });
+		await page.press("button", "Channel other");
+		await page.press("button", "New tab");
+		await page.press("menuitem", "Diff");
+		await page.size(700, 320);
+		await page.press("button", "More actions");
+		await page.find("menuitem", "Close PR");
+		expect(await page.tab.evaluate<string[]>("[...document.querySelectorAll('[role=menu]:not([inert]) [role=menuitem]')].map((each) => each.textContent)")).toEqual(["Rebase +12", "Ready for review", "Close PR"]);
+		await page.key("Escape");
+		await page.gone("menuitem", "Close PR");
+		await page.rest();
+		/** How many totals there are, and each that a button covers or that is more than one line of text high. */
+		const totals = () => page.tab.evaluate<{ count: number; broken: string[] }>(`(() => {
+			const header = document.querySelector("section > header > div"), buttons = [...header.querySelectorAll("button, a")].map((each) => each.getBoundingClientRect());
+			const totals = [...header.querySelectorAll(".tabular-nums")].filter((each) => each.checkVisibility() && /^(Uncommitted|Untracked|Committed)/.test(each.textContent));
+			return { count: totals.length, broken: totals.filter((each) => {
+				const { right, top, bottom } = each.getBoundingClientRect();
+				return bottom - top > parseFloat(getComputedStyle(each).lineHeight) + 1 || buttons.some((button) => button.left < right && button.top < bottom && button.bottom > top);
+			}).map((each) => each.textContent) };
+		})()`);
+		expect(await totals()).toEqual({ count: 3, broken: [] });
+		await page.touch();
+		for (const size of ["1rem", "20px"]) {
+			await page.tab.evaluate(`document.documentElement.style.setProperty("--font-size", "${size}")`);
+			await page.rest();
+			expect({ size, ...await totals() }).toEqual({ size, count: 3, broken: [] });
 		}
 		await forget(page);
 	}));
