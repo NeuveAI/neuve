@@ -42,6 +42,7 @@ import { TurnSummary } from "../turn-summary/turn-summary";
 import type { Block } from "../../lib/block";
 import { iconFor } from "../../lib/tool-icon";
 import { agentColor, agentLabel } from "../../lib/agent";
+import { initials } from "../../lib/format";
 import { reviewPath, useReviewOpen } from "../../lib/review-link";
 import { recordTime } from "../../lib/time";
 import { isStep } from "../../lib/tool-summary";
@@ -1022,14 +1023,6 @@ function GroupAvatar({ props, state }: GroupRender) {
 				)}
 		</div>
 	);
-}
-
-/** Up to two initials for a sender without a photo; the byline beside it names them in full. */
-function initials(name: string) {
-	let parts = name.replace(/@.*$/, "").trim().split(/[\s._-]+/).filter(Boolean);
-	let head = parts[0]?.[0] ?? "";
-	let tail = parts.length > 1 ? parts[parts.length - 1]![0] : "";
-	return (head + tail).toUpperCase() || "?";
 }
 
 function GroupByline({ state }: { state: GroupState }) {

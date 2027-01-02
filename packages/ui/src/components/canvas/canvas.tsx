@@ -6,13 +6,14 @@ import { Button } from "../../ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "../../ui/popover";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../../ui/tooltip";
 import { SubmitButton } from "../composer/chat-composer";
-import { Facepile } from "../facepile/facepile";
+import { Face } from "../face";
 
 /** One line of a canvas's changes. */
 export type CanvasChangeView = {
 	id: string;
 	name: string;
 	avatar?: string;
+	agent: boolean;
 	text: string;
 	time: string;
 	/** Who kept it, when an agent suggested it. */
@@ -56,10 +57,13 @@ function Tip({ tip, disabled, children }: { tip: string; disabled?: boolean; chi
 	);
 }
 
+/** A button of the bar while what it opened is open. */
+const ON = "aria-expanded:bg-foreground! aria-expanded:text-background! aria-expanded:hover:bg-primary-hover! aria-pressed:bg-foreground! aria-pressed:text-background! aria-pressed:hover:bg-primary-hover!";
+
 function Step({ label, step, children }: { label: string; step?: CanvasStep; children: ReactNode }) {
 	return (
 		<Tip tip={step ? `${label}: ${step.text}` : label}>
-			<Button variant="ghost" size="icon-sm" aria-label={label} disabled={!step} onClick={step?.run}>{children}</Button>
+			<Button variant="ghost" size="icon-sm" className="size-6.5 text-muted-foreground" aria-label={label} disabled={!step} onClick={step?.run}>{children}</Button>
 		</Tip>
 	);
 }
@@ -73,7 +77,7 @@ const PointToggle = memo(function PointToggle({ on, unavailable, onToggle }: Poi
 				aria-label="Point"
 				aria-pressed={on}
 				unavailable={unavailable}
-				className="aria-pressed:bg-foreground! aria-pressed:text-background! [&_svg]:size-3.5!"
+				className={cn("h-6.5 gap-1.5 text-ui text-muted-foreground [&_svg]:size-3.5!", ON)}
 				// A press from the keyboard is a click that no pointer made.
 				onClick={({ detail }) => onToggle(!detail && !on)}
 			>
@@ -86,32 +90,33 @@ const PointToggle = memo(function PointToggle({ on, unavailable, onToggle }: Poi
 
 /** The bar over a live canvas: its title, Undo, Redo, the list of its changes, and Point. */
 export function CanvasBar({ title, undo, redo, changes, onBack, point }: CanvasBarProps) {
+	const bar = useRef<HTMLElement>(null);
 	return (
-		<header className="@container/bar touch:[--focus-offset:-2px] flex h-10 touch:h-auto shrink-0 items-center gap-1 border-b border-border pr-2 pl-4">
-			<h2 className="min-w-0 flex-1 truncate text-sm font-medium">{title}</h2>
+		<header ref={bar} className="@container/bar touch:[--focus-offset:-2px] flex min-h-11 shrink-0 items-center gap-1 border-b border-border py-1.5 pr-2.5 pl-4 touch:py-0">
+			<h2 className="min-w-0 flex-1 truncate text-sm font-medium @max-md/bar:-ml-1.5">{title}</h2>
 			<Step label="Undo" step={undo}><IconUndo aria-hidden /></Step>
 			<Step label="Redo" step={redo}><IconRedo aria-hidden /></Step>
 			<Popover>
 				<Tip tip="Changes">
-					<PopoverTrigger render={<Button variant="ghost" size="icon-sm" aria-label="Changes"><IconHistory aria-hidden /></Button>} />
+					<PopoverTrigger render={<Button variant="ghost" size="icon-sm" className={cn("size-6.5 text-muted-foreground", ON)} aria-label="Changes"><IconHistory aria-hidden /></Button>} />
 				</Tip>
-				<PopoverContent align="end" aria-label="Changes" className="max-h-80 w-72 max-w-[calc(100vw-2rem)] overflow-y-auto">
+				<PopoverContent anchor={{ getBoundingClientRect: () => bar.current!.getBoundingClientRect() }} align="end" alignOffset={10} sideOffset={8} aria-label="Changes" className="max-h-80 w-85 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-xl">
 					{changes.map((change) => (
 						<button
 							key={change.id}
 							type="button"
 							aria-current={change.current || undefined}
-							className="flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left text-sm leading-5 outline-none enabled:hover:bg-muted focus-visible:bg-muted aria-[current]:bg-muted"
+							className="flex min-h-9 w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-ui/4.5 outline-none enabled:hover:bg-muted focus-visible:bg-muted touch:min-h-touch aria-[current]:bg-(--nv-raised-2) aria-[current]:font-semibold"
 							disabled={!onBack}
 							onClick={() => onBack?.(change.id)}
 						>
-							<Facepile avatars={[{ src: change.avatar, alt: change.name }]} />
+							<Face name={change.name} src={change.avatar} agent={change.agent} />
 							<span className="min-w-0 flex-1">
 								{change.undoneBy ? <s>{change.text}</s> : change.text}
-								{change.keptBy && <span className="block text-xs leading-4">Kept by {change.keptBy}</span>}
-								{change.undoneBy && <span className="block text-xs leading-4">Undone by {change.undoneBy}</span>}
+								{change.keptBy && <span className="ml-2 font-medium">Kept by {change.keptBy}</span>}
+								{change.undoneBy && <span className="ml-2 font-medium">Undone by {change.undoneBy}</span>}
 							</span>
-							<time className="shrink-0 text-xs leading-5">{change.time}</time>
+							<time className="shrink-0 text-xs/4.5 font-normal text-muted-foreground tabular-nums">{change.time}</time>
 						</button>
 					))}
 				</PopoverContent>
@@ -127,6 +132,7 @@ type CanvasStripProps = {
 	/** Whose words these are. */
 	name: string;
 	avatar?: string;
+	agent: boolean;
 	text: string;
 	/** The words of the strip open below this one, which moves as they come, change and go. */
 	above?: string;
@@ -143,7 +149,7 @@ type CanvasStripProps = {
 const DOUBLE_CLICK = 500;
 
 /** Words under a live canvas that wait for a person's press, and take none from a pointer until longer than a double-click after they opened or moved, or after the last press they did not take. Where they are longer than there is room for, they scroll and the buttons stay in view. Key it by what it says, so that no key pressed for other words reaches these. */
-export function CanvasStrip({ label, name, avatar, text, above, error, onEscape, returnFocus, children }: CanvasStripProps) {
+export function CanvasStrip({ label, name, avatar, agent, text, above, error, onEscape, returnFocus, children }: CanvasStripProps) {
 	const strip = useRef<HTMLDivElement>(null);
 	/** When it last opened or moved, or kept a press from its buttons. */
 	const since = useRef(0);
@@ -169,15 +175,15 @@ export function CanvasStrip({ label, name, avatar, text, above, error, onEscape,
 				onEscape();
 			}}
 		>
-			<div className="flex min-w-0 flex-[999_1_14rem] items-start gap-2.5 py-2">
-				<Facepile avatars={[{ src: avatar, alt: name }]} />
+			<div className="flex min-w-0 flex-[999_1_14rem] items-start gap-2 py-2.5">
+				<Face name={name} src={avatar} agent={agent} />
 				<div className="min-w-0 flex-1">
 					<p className="font-medium text-pretty wrap-anywhere whitespace-pre-wrap">{text}</p>
 					{error && <p className="text-xs leading-4 wrap-anywhere text-destructive">{error}</p>}
 				</div>
 			</div>
 			{/* Below the words they fill the row, so that nothing scrolls past beside them. */}
-			<div className="sticky bottom-0 flex grow flex-wrap justify-end gap-2 bg-(--nv-agt-tint) py-2">{children}</div>
+			<div className="sticky bottom-0 flex grow flex-wrap justify-end gap-2 bg-(--nv-agt-tint) py-2.5">{children}</div>
 		</div>
 	);
 }
@@ -261,11 +267,13 @@ type CanvasAskProps = {
 	error?: string;
 	onSend: () => void;
 	onClose: () => void;
+	/** Hears whether the box is under the part, as it opens and whenever that changes. */
+	onUnder: (under: boolean) => void;
 	returnFocus: () => HTMLElement | null;
 };
 
 /** The box beside a part of a live canvas that asks about it. A press elsewhere does not close it, so it loses no words. */
-export function CanvasAsk({ part, pick, at, text, onText, sending, error, onSend, onClose, returnFocus }: CanvasAskProps) {
+export function CanvasAsk({ part, pick, at, text, onText, sending, error, onSend, onClose, onUnder, returnFocus }: CanvasAskProps) {
 	const box = useRef<HTMLDivElement>(null);
 	const field = useRef<HTMLTextAreaElement>(null);
 	const label = `Ask about ${part}`;
@@ -277,6 +285,13 @@ export function CanvasAsk({ part, pick, at, text, onText, sending, error, onSend
 		// Words kept from another part are written on from their end.
 		element?.setSelectionRange(element.value.length, element.value.length);
 	}, [pick]);
+	const side = useEffectEvent(() => onUnder(box.current?.dataset.side === "bottom"));
+	useEffect(() => {
+		side();
+		const changes = new MutationObserver(() => side());
+		changes.observe(box.current!, { attributeFilter: ["data-side"] });
+		return () => changes.disconnect();
+	}, []);
 	return (
 		<Popover open dismissible={false} onDismissAttempt={({ reason }) => reason === "escape-key" && onClose()}>
 			<PopoverContent
@@ -309,6 +324,7 @@ export function CanvasAsk({ part, pick, at, text, onText, sending, error, onSend
 						mode={sending ? "loading" : "send"}
 						label={sending ? "Sending" : "Send"}
 						disabled={empty || sending}
+						className="unavailable:bg-(--edge)! unavailable:text-foreground! unavailable:shadow-none! [&_svg]:size-3.5!"
 						focusableWhenDisabled
 						onClick={onSend}
 					/>
@@ -326,11 +342,11 @@ export function CanvasPointer({ name, agent, className, ...props }: ComponentPro
 			{...props}
 			className={cn("pointer-events-none absolute top-0 left-0 flex items-start", agent ? "text-foreground" : "text-accent-text", className)}
 		>
-			<IconPointer aria-hidden className="size-4 shrink-0 fill-background" />
+			<IconPointer aria-hidden className="size-4 shrink-0 fill-current stroke-white" />
 			<span
 				className={cn(
-					"mt-2 max-w-40 truncate rounded-sm px-1 text-xs leading-4 font-medium",
-					agent ? "bg-foreground text-background" : "bg-accent text-accent-foreground",
+					"mt-2 max-w-40 truncate rounded-md px-2 text-xs leading-5 font-semibold text-white dark:text-background",
+					agent ? "bg-foreground" : "bg-accent-text",
 				)}
 			>
 				{name}

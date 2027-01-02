@@ -70,7 +70,7 @@ function SplitButton({
 								size={size}
 								variant={variant}
 							>
-								<IconChevronDown className="size-3.5" aria-hidden />
+								<IconChevronDown className="size-3" aria-hidden />
 							</Button>
 						}
 					/>

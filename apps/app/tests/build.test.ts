@@ -1,6 +1,6 @@
 import { expect, mock, test } from "bun:test";
 
-import type { Build, BuildAgent, Chat, GithubPull, WorkMessage } from "@ace/channel/protocol";
+import type { Build, BuildAgent, Chat, GithubPull, Plan, WorkMessage } from "@ace/channel/protocol";
 import type { Event } from "@ace/ui";
 
 // A card measures the second line it wraps; any width that grows with the text will do.
@@ -14,7 +14,7 @@ Object.assign(globalThis, {
 
 mock.module("../src/host", () => ({ host: { channel: async () => undefined }, onOpen: () => () => {} }));
 const { apply } = await import("../src/transcript");
-const { agentAuthor, agentAuthors, buildCards, mentionable, neuveMention, readOnly, withNotes } = await import("../src/build-card");
+const { agentAuthor, agentAuthors, buildCards, mentionable, neuveMention, planDetails, readOnly, withNotes } = await import("../src/build-card");
 const { terminalText } = await import("../../../packages/harness/src/chat-runtime/failure");
 const { buildCardHeight } = await import("../../../packages/ui/src/components/requests/build");
 const { toEvents } = await import("../src/timeline");
@@ -353,4 +353,24 @@ test("a held start is not mentionable", () => {
 test("the card's height counts a held start's row as an agent's", () => {
 	const third = scoped({ agents: [...scoped().agents, agent(4, { part: "apps/web" })], held: [] });
 	expect(buildCardHeight(card(scoped()), 440, true)).toBe(buildCardHeight(card(third), 440, true));
+});
+
+// Why: the details are where a channel's plans are found again, so they say which one holds and open each.
+test("the details list the newest plan first, say what became of each, and open it", () => {
+	const plan = (id: string, state: Plan["state"]) => ({ id, state, title: `Plan ${id}`, hash: HASH, call: id, written: 0 });
+	const opened: string[] = [];
+	const rows = planDetails(
+		[build({ plan: { id: "built", hash: HASH, title: "Plan built", call: "built" } })],
+		new Map(),
+		[plan("built", "replaced"), plan("first", "replaced"), plan("second", "approved"), plan("third", "draft")],
+		(id) => opened.push(id),
+	);
+	expect(rows.map(({ title, note }) => [title, note])).toEqual([
+		["Plan third", "Not approved yet"],
+		["Plan second", undefined],
+		["Plan first", "Replaced"],
+		["Plan built", "Replaced"],
+	]);
+	for (const { open } of rows) open!();
+	expect(opened).toEqual(["third", "second", "first", "built"]);
 });

@@ -181,9 +181,9 @@ test("a hosted plan names people the service no longer lists, and draws only whe
 		act(() => publish("c1", { plans: { chat: 1, list } }));
 		const text = () => document.querySelector("section[aria-label=Plan]")!.textContent!;
 		expect(text()).toContain("Carol Reyes");
-		// Each comment starts with its author's initial: Carol's, and that of a Teammate nobody can name.
-		expect(text()).toContain("CWhy five?");
-		expect(text()).toContain("TWhy five?");
+		// Each comment starts with its author's initials: Carol's, and that of a Teammate nobody can name.
+		expect(text()).toContain("CRWhy five?");
+		expect(text()).toContain("TEWhy five?");
 		draws = 0;
 		for (let entry = 3; entry < 23; entry++) act(() => publish("c1", { items: [...said, post(entry, "agent@exports")] }));
 		expect(draws).toBe(0);

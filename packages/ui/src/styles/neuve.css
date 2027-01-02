@@ -8,8 +8,8 @@
  *
  * The `--nv-*` colours and the motion tokens are the desk's own files, imported by relative path
  * because @workspace/ui does not export them, so each value has one copy. This sheet adds the
- * colours only Ace has: its agents, its shadows, the primary button's dark hover and the text on
- * an accent fill.
+ * colours only Ace has: its agents, its shadows, the primary button's dark hover, the text on an
+ * accent fill, and a darker green and red on paper.
  */
 @import "@fontsource-variable/geist";
 @import "@fontsource-variable/geist-mono";
@@ -40,9 +40,9 @@
 	--accent: light-dark(var(--nv-agt-fg), var(--nv-agt));
 	--accent-text: var(--nv-agt-fg);
 	--accent-foreground: light-dark(#ffffff, #0a1f14);
-	--destructive: var(--nv-del-fg);
+	--destructive: light-dark(#8a2a20, var(--nv-del-fg));
 	--destructive-foreground: var(--nv-on-del);
-	--success: var(--nv-add-fg);
+	--success: light-dark(#0f5a37, var(--nv-add-fg));
 	--warning: var(--nv-warn);
 	--warning-strong: var(--nv-sug-fg);
 	--merged: var(--nv-merged);
@@ -57,6 +57,10 @@
 	--input: var(--nv-control);
 	--ring: var(--nv-focus);
 	--sidebar: var(--nv-raised);
+	/* People without a photo: each has one of these, by name. */
+	--face: light-dark(#cfe3cb, #2b3d30);
+	--face-2: light-dark(#efd3e4, #47293b);
+	--face-3: light-dark(#e6dfcf, #3b362c);
 	--sidebar-foreground: var(--nv-ink);
 	--sidebar-accent: var(--nv-surface);
 	--selection: var(--nv-lit);
@@ -73,11 +77,13 @@
 	--agent-5: light-dark(oklch(0.57 0.14 285), oklch(0.72 0.14 285));
 	--agent-6: light-dark(oklch(0.59 0.15 335), oklch(0.73 0.15 335));
 
-	--shadow-popover: var(--nv-shadow-card);
+	--shadow-popover: 0 0 0 1px rgb(28 26 22 / 0.1), 0 12px 32px -8px rgb(28 26 22 / 0.28);
 	--shadow-modal: var(--nv-shadow-dock);
 	--shadow-surface: 0 0 0 1px rgb(28 26 22 / 0.07), 0 1px 2px rgb(28 26 22 / 0.06);
 	--shadow-button-primary: 0 0 0 0.5px rgb(28 26 22 / 0.7), 0 1px 2px rgb(28 26 22 / 0.2);
 	--shadow-button-neutral: 0 0 0 1px rgb(28 26 22 / 0.08), 0 1px 2px rgb(28 26 22 / 0.06);
+	--shadow-button-outline: 0 0 0 1px rgb(28 26 22 / 0.12), 0 1px 2px rgb(28 26 22 / 0.06);
+	--shadow-button-line: 0 0 0 1px rgb(28 26 22 / 0.14);
 }
 
 /* A shadow's dark mode differs in size as well as colour, which light-dark() cannot carry. */
@@ -85,6 +91,9 @@
 	--shadow-surface: 0 0 0 1px rgb(255 255 255 / 0.08);
 	--shadow-button-primary: 0 0 0 0.5px rgb(255 255 255 / 0.2), 0 1px 2px rgb(0 0 0 / 0.3);
 	--shadow-button-neutral: 0 0 0 0.5px rgb(255 255 255 / 0.14), 0 1px 2px rgb(0 0 0 / 0.24);
+	--shadow-button-outline: var(--shadow-button-neutral);
+	--shadow-button-line: 0 0 0 0.5px rgb(255 255 255 / 0.14);
+	--shadow-popover: var(--nv-shadow-card);
 }
 
 /* A sender without a photo: initials on the raised tone, never a solid primary disc. */

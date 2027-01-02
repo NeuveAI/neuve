@@ -9,6 +9,7 @@ import {
 	type Chat,
 	type ChatId,
 	type GithubPull,
+	type Plan,
 	type WorkMessage,
 } from "@ace/channel/protocol";
 import type { AgentLineView, BuildCardView, DetailsPlan, Mention, Note, PlanCardView } from "@ace/ui";
@@ -250,21 +251,33 @@ export function buildCards(
 }
 
 /**
- * The channel's approved plans for its details, newest first: each plan's newest build, since a
- * revision of a plan is a build of its own, with its branch's pull request from `pulls`.
+ * The channel's plans for its details, newest first: those of the shown chat that have no build, then each
+ * approved plan's newest build, since a revision of a plan is a build of its own, with its branch's pull
+ * request from `pulls`. `open` shows one of the shown chat's `plans`.
  */
-export function planDetails(builds: Build[], pulls: ReadonlyMap<string, GithubPull | null>): DetailsPlan[] {
+export function planDetails(
+	builds: Build[],
+	pulls: ReadonlyMap<string, GithubPull | null>,
+	plans: Plan[] = [],
+	open?: (plan: string) => void,
+): DetailsPlan[] {
 	const newest = new Map<string, Build>();
 	for (const build of builds) {
 		const kept = newest.get(build.plan.id);
 		if (!kept || kept.approved.at < build.approved.at) newest.set(build.plan.id, build);
 	}
-	return [...newest.values()].toSorted((a, b) => b.approved.at - a.approved.at).map((build) => {
+	const row = ({ id, title, state }: Pick<Plan, "id" | "title"> & { state?: Plan["state"] }) => ({
+		id,
+		title,
+		...(state === "draft" ? { note: "Not approved yet" } : state === "replaced" ? { note: "Replaced" } : {}),
+		...(state && open ? { open: () => open(id) } : {}),
+	});
+	const waiting = plans.filter(({ id }) => !newest.has(id)).toReversed().map(row);
+	const built = [...newest.values()].toSorted((a, b) => b.approved.at - a.approved.at).map((build) => {
 		const pull = build.branch ? pulls.get(build.branch) : undefined;
 		const { review } = build;
 		return {
-			id: build.plan.id,
-			title: build.plan.title,
+			...row({ ...build.plan, state: plans.find(({ id }) => id === build.plan.id)?.state }),
 			...(build.branch ? { branch: build.branch } : {}),
 			...(pull ? { pull } : {}),
 			...(review?.phase === "finished" && review.humanRequired !== undefined
@@ -277,6 +290,7 @@ export function planDetails(builds: Build[], pulls: ReadonlyMap<string, GithubPu
 				: {}),
 		};
 	});
+	return [...waiting, ...built];
 }
 
 /** The repository and branch of every build, whose pull requests the card and the details read. */
