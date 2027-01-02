@@ -1,6 +1,9 @@
 const DEFAULT_W = 400;
-const DEFAULT_H = 300;
-const GRID_GAP = 4;
+const DEFAULT_H = 250;
+const GRID_GAP = 8;
+const GRID_W = 520;
+/** A picture's edge, drawn outside it. */
+const RING = "0 0 0 1px color-mix(in srgb, var(--foreground) 16%, transparent)";
 
 type Picture = {
 	src: string;
@@ -15,24 +18,14 @@ type Item = {
 	index: number;
 };
 
-function height(count: number, width: number, scale: number) {
+function height(count: number, width: number) {
 	if (!count) return 0;
 	let rows = Math.ceil(count / 2);
-	return rows * cell(width, scale) + (rows - 1) * GRID_GAP;
+	return rows * cell(width) + (rows - 1) * GRID_GAP;
 }
 
-function cell(width: number, scale: number) {
-	return Math.max(0, Math.round(((width - GRID_GAP) / 2) * scale));
-}
-
-function ratio(images: Picture[]) {
-	let sum = 0;
-	for (let img of images) {
-		let w = img.width || DEFAULT_W;
-		let h = img.height || DEFAULT_H;
-		sum += h / w;
-	}
-	return sum / images.length;
+function cell(width: number) {
+	return Math.max(0, Math.round(((Math.min(width, GRID_W) - GRID_GAP) / 2) * (DEFAULT_H / DEFAULT_W)));
 }
 
 function keys(images: Picture[]) {
@@ -48,4 +41,4 @@ function keys(images: Picture[]) {
 	return items;
 }
 
-export { cell, DEFAULT_H, DEFAULT_W, GRID_GAP, height, type Item, keys, type Picture, ratio };
+export { cell, DEFAULT_H, DEFAULT_W, GRID_GAP, GRID_W, height, type Item, keys, type Picture, RING };

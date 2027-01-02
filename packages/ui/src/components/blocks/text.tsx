@@ -10,7 +10,8 @@ import {
 import { useLocalAtom } from "../../hooks/use-local-atom";
 import type { Block } from "../../lib/block";
 
-import { INLINE_CODE_PADDING, LIST_INDENT, QUOTE_BORDER, QUOTE_INDENT } from "./constants";
+import { BLOCK_GAP, BOX_MARGIN, INLINE_CODE_PADDING, LIST_GAP, LIST_INDENT, QUOTE_BORDER, QUOTE_INDENT } from "./constants";
+import { face, initials } from "../../lib/format";
 import { image as imageBlock } from "./image";
 import {
 	type BlockNode,
@@ -20,23 +21,23 @@ import {
 	type Line,
 	type Mention,
 	type TableCell,
+	TABLE_FONTS,
 	type TableRow,
 } from "./parse";
 import "./blocks.css";
 
-const CELL_PAD_X = 8;
-const CELL_PAD_Y = 5;
+const CELL_PAD_X = 12;
+const CELL_PAD_Y = 6;
 const TABLE_BORDER = 1;
 const TABLE_WIDTH = 100000;
-const BLOCK_GAP = 6;
 
 /** Inline code is a size under its line, so its own line height would stretch the line past the
  *  height it was measured at; it takes none and the line keeps its own. */
 function codeStyle(fonts: FontConfig): CSSProperties {
 	return {
-		paddingInline: INLINE_CODE_PADDING,
-		borderRadius: "var(--radius-sm)",
-		background: "var(--muted)",
+		padding: `1px ${INLINE_CODE_PADDING}px`,
+		borderRadius: 5,
+		background: "color-mix(in srgb, var(--foreground) 8%, transparent)",
 		font: fonts.codeFont,
 		lineHeight: 1,
 		whiteSpace: "nowrap",
@@ -84,11 +85,21 @@ function avatarStyle(src: string): CSSProperties {
 	return { backgroundImage: `url(${JSON.stringify(src)})` };
 }
 
+function MentionChip({ node: { name, avatar, person, own } }: { node: Extract<Line["nodes"][number], { kind: "mention" }> }) {
+	return (
+		<span className="mention" data-own={own || undefined}>
+			{avatar
+				? <span className="mention-avatar" style={avatarStyle(avatar)} />
+				: person && <span className="mention-avatar" style={{ backgroundColor: face(name) }} aria-hidden>{initials(name)}</span>}
+			<span className="chip-name">{`@${name}`}</span>
+		</span>
+	);
+}
+
 function PlanReference({ prefix }: { prefix: boolean }) {
 	return (
 		<button type="button" className="document-reference" data-plan-reference="">
-			{prefix && <span className="document-reference-copy">&amp;</span>}
-			<span className="chip-name">plan.md</span>
+			<span className="chip-name">{prefix && "&"}plan.md</span>
 		</button>
 	);
 }
@@ -96,7 +107,7 @@ function PlanReference({ prefix }: { prefix: boolean }) {
 function inline(node: Line["nodes"][number], index: number): string {
 	switch (node.kind) {
 		case "mention":
-			return `${index}:mention:${node.name}:${node.avatar || ""}:${node.label || ""}`;
+			return `${index}:mention:${node.name}:${node.avatar || ""}:${node.own || ""}:${node.person || ""}`;
 		case "plan":
 			return `${index}:plan:${node.reference}`;
 		case "emoji":
@@ -306,8 +317,9 @@ function measureNode(
 			return measureLines(node.lines, width, lineHeight);
 		case "list": {
 			let inner = width - LIST_INDENT;
-			let h = 0, f = 0;
+			let h = Math.max(0, node.items.length - 1) * LIST_GAP, f = 0;
 			for (let item of node.items) {
+				h += Math.max(0, item.length - 1) * LIST_GAP;
 				for (let child of item) {
 					let m = measureNode(child, inner, lineHeight);
 					h += m.height;
@@ -327,7 +339,7 @@ function measureNode(
 			return { height: h, fit: f + QUOTE_INDENT + QUOTE_BORDER };
 		}
 		case "table":
-			return measureTable(node.rows, lineHeight);
+			return measureTable(node.rows);
 		case "image":
 			return imageBlock(node.src, 0, 0, node.alt).measure(width);
 		case "hr":
@@ -335,10 +347,11 @@ function measureNode(
 	}
 }
 
-function measureTable(rows: TableRow[], lineHeight: number): { height: number; fit: number } {
+function measureTable(rows: TableRow[]): { height: number; fit: number } {
 	let cols = rows.reduce((max, row) => Math.max(max, row.cells.length), 0);
 	let widths = Array.from({ length: cols }, () => 0);
-	let height = TABLE_BORDER * 2;
+	let { lineHeight } = TABLE_FONTS;
+	let height = BOX_MARGIN * 2 + TABLE_BORDER * (rows.length + 1);
 
 	for (let row of rows) {
 		let h = lineHeight + CELL_PAD_Y * 2;
@@ -353,9 +366,8 @@ function measureTable(rows: TableRow[], lineHeight: number): { height: number; f
 
 	let fit = widths.reduce(
 		(sum, width) => sum + Math.ceil(width) + CELL_PAD_X * 2,
-		TABLE_BORDER * 2,
+		TABLE_BORDER * (cols + 1),
 	);
-	if (cols > 1) fit += cols - 1;
 	return { height, fit };
 }
 
@@ -370,7 +382,7 @@ function measureBlocks(
 		h += m.height;
 		if (m.fit > f) f = m.fit;
 	}
-	if (blocks.length > 1) h += (blocks.length - 1) * BLOCK_GAP;
+	for (let i = 1; i < blocks.length; i++) h += blocks[i]!.kind === "list" ? LIST_GAP : BLOCK_GAP;
 	return { height: h, fit: Math.ceil(f) };
 }
 
@@ -387,15 +399,7 @@ function LineView({ line, fonts, width }: { line: Line; fonts: FontConfig; width
 				let el: ReactNode;
 				switch (node.kind) {
 					case "mention":
-						el = (
-							<span className="mention">
-								<span className="mention-copy">@</span>
-								{node.avatar && (
-									<span className="mention-avatar" style={avatarStyle(node.avatar)} />
-								)}
-								<span className="chip-name">{node.label ?? node.name}</span>
-							</span>
-						);
+						el = <MentionChip node={node} />;
 						break;
 					case "emoji":
 						el = node.src
@@ -537,13 +541,7 @@ function LineStream({ line, fonts, path, track, width }: {
 				switch (node.kind) {
 					case "mention":
 						el = animate(
-							<span className="mention">
-								<span className="mention-copy">@</span>
-								{node.avatar && (
-									<span className="mention-avatar" style={avatarStyle(node.avatar)} />
-								)}
-								<span className="chip-name">{node.label ?? node.name}</span>
-							</span>,
+							<MentionChip node={node} />,
 							key,
 							fresh(track, "@" + node.name),
 						);
@@ -687,7 +685,7 @@ function NodeStream({ node, fonts, path, track, width }: {
 				</blockquote>
 			);
 		case "table":
-			return <TableView rows={node.rows} fonts={fonts} />;
+			return <TableView rows={node.rows} />;
 		case "image":
 			return <ImageNodeView node={node} width={width} />;
 		case "hr":
@@ -815,7 +813,7 @@ function NodeView({ node, fonts, width }: { node: BlockNode; fonts: FontConfig; 
 				</blockquote>
 			);
 		case "table":
-			return <TableView rows={node.rows} fonts={fonts} />;
+			return <TableView rows={node.rows} />;
 		case "image":
 			return <ImageNodeView node={node} width={width} />;
 		case "hr":
@@ -829,12 +827,12 @@ function ImageNodeView(
 	return imageBlock(node.src, 0, 0, node.alt).render(width);
 }
 
-function TableView({ rows, fonts }: { rows: TableRow[]; fonts: FontConfig }) {
-	let height = measureTable(rows, fonts.lineHeight).height;
+function TableView({ rows }: { rows: TableRow[] }) {
+	let height = measureTable(rows).height - BOX_MARGIN * 2;
 
 	return (
-		<div data-scroller className="table-wrap" style={{ blockSize: height, boxSizing: "border-box" }}>
-			<table>
+		<div data-scroller className="table-wrap" style={{ blockSize: height, boxSizing: "border-box", marginBlock: BOX_MARGIN }}>
+			<table style={{ font: TABLE_FONTS.font, lineHeight: `${TABLE_FONTS.lineHeight}px` }}>
 				<tbody>
 					{rows.map((row, i) => (
 						<tr key={rowid(row, i)}>
@@ -850,7 +848,7 @@ function TableView({ rows, fonts }: { rows: TableRow[]; fonts: FontConfig }) {
 											key={cellid(cell, j)}
 											style={style}
 										>
-											<LinesView lines={cell.lines} fonts={fonts} />
+											<LinesView lines={cell.lines} fonts={TABLE_FONTS} />
 										</th>
 									)
 									: (
@@ -858,7 +856,7 @@ function TableView({ rows, fonts }: { rows: TableRow[]; fonts: FontConfig }) {
 											key={cellid(cell, j)}
 											style={style}
 										>
-											<LinesView lines={cell.lines} fonts={fonts} />
+											<LinesView lines={cell.lines} fonts={TABLE_FONTS} />
 										</td>
 									);
 							})}

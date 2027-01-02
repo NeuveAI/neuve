@@ -63,22 +63,23 @@ describeAce("Files in the message box", (use, ace) => {
 	}));
 
 	// Which file is which is only in its name, and removing one leaves the keyboard with nothing under it: a Space typed on another's button removes that too.
-	test("on a phone's width each waiting file shows its whole name, a press that removes one leads to the text, and the keyboard removes one after another and ends there, and many under a long draft leave Send in reach", use(async (page) => {
+	test("on a phone's width each waiting file tells its whole name, a press that removes one leads to the text, and the keyboard removes one after another and ends there, and many under a long draft leave Send in reach", use(async (page) => {
 		await page.size(800, 320);
 		const { x, y } = await page.find("textbox", "Message");
 		await drop(page, x, y, ["note.txt", LONG, "picture.png"]);
-		const cut = () => page.tab.evaluate<string[]>(`(() => {
-			const box = document.querySelector("[aria-label=Message]").closest("[data-slot=file-input-dropzone]").getBoundingClientRect();
-			return ["note.txt", ${JSON.stringify(LONG)}].filter((name) => {
-				const words = [...document.querySelectorAll("[aria-label=Attachments] span")].find((each) => each.textContent === name);
-				const { left, right, top, bottom } = words.getBoundingClientRect();
-				return words.scrollWidth > words.clientWidth || left < box.left || right > box.right || top < box.top || bottom > box.bottom;
-			});
-		})()`);
-		expect(await cut()).toEqual([]);
-		// A picture the browser can't show has its file's icon.
-		await page.wait("an icon, an icon and a picture", () => page.tab.evaluate<boolean>(`[...document.querySelectorAll("[aria-label=Attachments] li")]
-			.map((chip) => chip.querySelector("svg:not(button *)") ? "icon" : chip.querySelector("img").clientWidth > 20 ? "picture" : "nothing").join() === "icon,icon,picture"`));
+		for (const name of ["note.txt", LONG]) {
+			const remove = await page.find("button", `Remove ${name}`);
+			await page.moveTo(remove.x - 20, remove.y + 20);
+			await page.wait(`the whole name ${name}`, () => page.tab.evaluate<boolean>(`[...document.querySelectorAll("[role=tooltip]")].some((hint) => {
+				const { left, right, top } = hint.getBoundingClientRect();
+				return hint.textContent === ${JSON.stringify(name)} && hint.scrollWidth <= hint.clientWidth && left >= 0 && right <= innerWidth && top >= 0;
+			})`));
+		}
+		await page.moveTo(0, 0);
+		await page.rest();
+		// A picture the browser can't show has its file's kind.
+		await page.wait("a kind, a kind and a picture", () => page.tab.evaluate<boolean>(`[...document.querySelectorAll("[aria-label=Attachments] li")]
+			.map((tile) => tile.querySelector("img")?.clientWidth > 20 ? "picture" : tile.textContent).join() === "txt,png,picture"`));
 		// Held, Enter removes one file: the last in the row, which leads to the one before it.
 		await page.focus("button", "Remove picture.png");
 		await page.hold("Enter");
@@ -93,9 +94,15 @@ describeAce("Files in the message box", (use, ace) => {
 		await page.key("Space");
 		await page.focuses("textbox", "Message");
 		expect(await held(page, "body")).toEqual([0]);
-		// A phone's keyboard leaves about this much of the window.
-		await drop(page, x, y, Array.from({ length: 5 }, () => "note.txt"));
 		await page.touch();
+		await drop(page, x, y, [LONG, ...Array.from({ length: 5 }, () => "note.txt")]);
+		await page.rest();
+		const remove = await page.find("button", `Remove ${LONG}`);
+		await page.tap({ x: remove.x - 24, y: remove.y + 24 });
+		await page.wait("the whole name under a finger", () => page.tab.evaluate<boolean>(`[...document.querySelectorAll("[role=tooltip]")].some((hint) => hint.textContent === ${JSON.stringify(LONG)})`));
+		await page.tap(remove);
+		await page.gone("button", `Remove ${LONG}`);
+		// A phone's keyboard leaves about this much of the window.
 		await page.size(360, 320);
 		await page.type("some words that wrap ".repeat(24));
 		await page.rest();
@@ -119,7 +126,6 @@ describeAce("Files in the message box", (use, ace) => {
 		await page.press("button", "More");
 		await page.press("menuitem", "Edit");
 		await page.find("button", "Cancel edit");
-		await page.text("Editing a message");
 		const { x, y } = await page.find("textbox", "Message");
 		await drop(page, x, y);
 		await drop(page, 700, 200, ["notes", "note.txt"]);

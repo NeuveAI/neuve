@@ -3,6 +3,7 @@ import "./canvas";
 import { expect, test } from "bun:test";
 
 import { reviewCardPlan } from "../src/components/requests/review";
+import { IconCircleDot } from "../src/icons";
 import type { ReviewCardView } from "../src/types";
 
 const card = {
@@ -39,14 +40,17 @@ test("only the requesting chat's finished card offers a new review after newer c
 	expect(asks({ ...card, chat: 114 } as ReviewCardView)).toBe(false);
 });
 
-// Why: green tells a person there is nothing for them to do, which a review that left something out, or
-// that newer commits have passed, does not know.
-test("a finished review is green only when it is complete and covers the branch's newest commit", () => {
-	const tone = (patch: object) => reviewCardPlan({ ...card, newCommits: null, ...patch } as ReviewCardView, 600, true).head.pill?.tone;
+// Why: a mark that says a person is waited on, over a review nobody has to act on, sends them to read it for nothing, and
+// one without it hides the units that are theirs to decide. Newer commits have to show whichever it is.
+test("a finished review is marked for a person only while its units wait on one", () => {
+	const says = (patch: object) => {
+		const { icon, head } = reviewCardPlan({ ...card, newCommits: null, ...patch } as ReviewCardView, 600, false);
+		return [icon[0] === IconCircleDot, head.words?.[0]?.text, head.words?.[0]?.tone, head.pill?.label];
+	};
 	const finished = { ...(card as Extract<ReviewCardView, { kind: "review" }>).finished!, needJudgment: 0 };
-	expect(tone({ finished })).toBe("success");
-	expect(tone({ finished: { ...finished, complete: false } })).toBe("muted");
-	expect(tone({ finished, newCommits: { head: "h2" } })).toBe("muted");
-	expect(tone({ finished: null })).toBe("muted");
-	expect(tone({ finished: { ...finished, needJudgment: 1, complete: false } })).toBe("person");
+	const done = "Finished · nothing needs your judgment";
+	expect(says({ finished })).toEqual([false, done, undefined, undefined]);
+	expect(says({ finished, newCommits: { head: "h2" } })).toEqual([false, done, undefined, "Newer commits"]);
+	expect(says({ finished: null })).toEqual([false, "Finished", undefined, undefined]);
+	expect(says({ finished: { ...finished, needJudgment: 1, complete: false } })).toEqual([true, "1 need your judgment", "person", undefined]);
 });

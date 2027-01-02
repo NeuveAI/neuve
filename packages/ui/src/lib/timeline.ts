@@ -57,14 +57,15 @@ type Chunk =
 	| { kind: "build-card"; card: BuildCardView }
 	| { kind: "canvas-card"; card: CanvasCardView }
 	| { kind: "review-new-commits"; review: string; branch: string; head: string; label: string }
-	| { kind: "review-told"; review: string; phase: "finished" | "stopped" | null };
+	/** What happened, as a row of its own. */
+	| { kind: "note"; note: Note; text: string };
 
 /**
- * What a person opens in a turn is kept under its final reply, which stays as older steps join the
- * turn above it. A running turn has none yet and is always open.
+ * What a person opens in a turn is kept under its last message, which stays as older steps join the
+ * turn above it. A running turn is always open.
  */
 export function turnKey(group: Group, turn?: AgentTurn): string {
-	return turn?.final?.uid ?? group.id;
+	return turn && !turn.live && group.rows.at(-1)?.uid || group.id;
 }
 
 /** A visual row in the scroll view. */
@@ -130,7 +131,9 @@ type WorkingItem =
  * Separates working items (tools, intermediate text) from the final response.
  */
 type AgentTurn = {
-	/** Collapsed label for the working context once a final answer exists. */
+	/** Whether the agent still works on it. */
+	live: boolean;
+	/** Collapsed label for the working context once the work is over. */
 	summary: string;
 	/** What became of the permission requests in the working context. */
 	answers?: string;
@@ -228,7 +231,8 @@ function structure(
 					kind: "text",
 					raw: c.text,
 					...(c.parts ? { mentions: c.parts.flatMap(part => part.type === "mention" ? [part.value] : []) } : {}),
-					...(log && c.note ? { note: c.note, detail: c.detail, at: c.at } : {}),
+					...(log && c.note ? { note: c.note, detail: c.detail } : {}),
+					...(c.at === undefined ? {} : { at: c.at }),
 				});
 				break;
 			case "image":
@@ -262,6 +266,7 @@ function merge(chunks: Chunk[]): Chunk[] {
 		if (prev && prev.kind === "text" && chunk.kind === "text" && !prev.note && !chunk.note) {
 			prev.raw += "\n\n" + chunk.raw;
 			prev.mentions = prev.mentions && chunk.mentions && [...prev.mentions, ...chunk.mentions];
+			prev.at = chunk.at ?? prev.at;
 		} // Adjacent tool chunks merge into one group.
 		else if (prev && prev.kind === "tool-group" && chunk.kind === "tool-group") {
 			prev.tools.push(...chunk.tools);
@@ -356,8 +361,12 @@ function eventToRow(event: Event, log: boolean): Row | null {
 			return {
 				...base,
 				role: "system",
-				chunks: [{ kind: "review-told", review: event.review, phase: event.phase }],
+				chunks: [{ kind: "note", note: "info", text: `Neuve told the agent the review ${event.phase ?? "ended"}.` }],
 			};
+
+		// Neuve: what happened in the chat that no one wrote.
+		case "neuve:note":
+			return { ...base, role: "system", chunks: [{ kind: "note", note: event.note, text: event.text }] };
 
 		default:
 			return null;
@@ -434,7 +443,7 @@ function collectArtifacts(rows: Row[], items: WorkingItem[]): Artifact[] {
 			let path = repoPath(chunk.name);
 			add({
 				kind: "document",
-				title: basename(path ?? chunk.name),
+				title: path ?? basename(chunk.name),
 				meta: "Created document",
 				path,
 				url: chunk.url,
@@ -451,7 +460,7 @@ function collectArtifacts(rows: Row[], items: WorkingItem[]): Artifact[] {
 			if (createsFile(tool) && path && isDocument(path) && !isPlan(path)) {
 				add({
 					kind: "document",
-					title: basename(path),
+					title: path,
 					meta: "Created document",
 					path,
 				});
@@ -749,28 +758,26 @@ function resultSucceeded(text: string): boolean {
  *
  * Splits rows into:
  * - working items: intermediate text and tool calls shown in a collapsible section
- * - final message: the last text-only row, shown outside the collapsible
+ * - final message: what the last row says after its last tool call, shown outside the collapsible
  *
- * The last row is "final" only if it has text content, no tool calls, and the
- * agent is no longer working. Live deltas stay in the working context because
- * the backend does not distinguish interim narration from final-answer text.
+ * There is one only once the agent is no longer working. Live deltas stay in the working context because
+ * the backend does not distinguish interim narration from final-answer text. In a `log`, a last row
+ * with tool calls stays whole, as its words have a place of their own there.
  */
-function buildTurn(group: Group, working: boolean): AgentTurn {
+function buildTurn(group: Group, working: boolean, log = false): AgentTurn {
 	let items: WorkingItem[] = [];
 	let final: Row | undefined;
 
-	// Separate the final text-only response from working items.
-	// The final row is the last one with text but no tools — only when agent is done.
-	let last = group.rows[group.rows.length - 1];
-	let hasTools = last && last.chunks.some(c => c.kind === "tool-group");
-	let hasText = last && last.chunks.some(c => c.kind === "text");
+	// Separate the final response from working items, only when the agent is done.
+	let last = group.rows.at(-1);
+	let tools = last?.chunks.findLastIndex(c => c.kind === "tool-group") ?? -1;
+	let said = last?.chunks.slice(tools + 1) ?? [];
 
-	let rows: Row[];
-	if (!working && !hasTools && hasText) {
-		final = { ...last, streaming: false };
+	let rows = group.rows;
+	if (last && !working && said.some(c => c.kind === "text") && (tools < 0 || !log)) {
+		final = { ...last, chunks: said, streaming: false };
 		rows = group.rows.slice(0, -1);
-	} else {
-		rows = group.rows;
+		if (tools >= 0) rows.push({ ...last, chunks: last.chunks.slice(0, tools + 1), reactions: undefined });
 	}
 
 	// Build working items from intermediate rows.
@@ -860,12 +867,13 @@ function buildTurn(group: Group, working: boolean): AgentTurn {
 	let files = final ? collectFiles(items) : [];
 	let artifacts = final ? collectArtifacts(group.rows, items) : [];
 	let start = rows[0]?.ts ?? group.ts;
-	let end = final?.ts ?? rows.at(-1)?.ts ?? group.ts;
+	let ended = final?.chunks.findLast(c => c.kind === "text" && c.at !== undefined);
+	let end = Math.max(final?.ts ?? rows.at(-1)?.ts ?? group.ts, ended?.kind === "text" && ended.at || 0);
 
-	let tools = items.flatMap(item => item.type === "tools" ? item.tools : []);
-	let summary = items.length ? summarizeWorkingTools(tools, start, end) : "No working context";
-	let recap = tools.find(tool => tool.recap)?.recap;
-	return { summary, answers: summarizeAnswers(tools), ...(recap ? { recap } : {}), working: items, final, files, artifacts };
+	let calls = items.flatMap(item => item.type === "tools" ? item.tools : []);
+	let summary = items.length ? summarizeWorkingTools(calls, start, end) : "No working context";
+	let recap = calls.find(tool => tool.recap)?.recap;
+	return { live: working, summary, answers: summarizeAnswers(calls), ...(recap ? { recap } : {}), working: items, final, files, artifacts };
 }
 
 // -- Main reducer --
@@ -902,7 +910,7 @@ function compile(
 		if (!current) return;
 		let { group } = current;
 		// Agent groups get the full turn analysis (intent, working/final split, file pills).
-		let turn = group.role === "assistant" ? buildTurn(group, active) : undefined;
+		let turn = group.role === "assistant" ? buildTurn(group, active, !!log) : undefined;
 		items.push({ kind: "group", group, turn });
 		current = null;
 	};
@@ -971,7 +979,7 @@ function compile(
 			items.push({
 				kind: "group",
 				group,
-				turn: { summary: "No working context", working: [], files: [], artifacts: [] },
+				turn: { live: true, summary: "No working context", working: [], files: [], artifacts: [] },
 			});
 		}
 	}
@@ -988,7 +996,12 @@ type Log = "all" | "steps";
  */
 function toLog(items: TimelineItem[], working: boolean, log: Log): TimelineItem[] {
 	let rows = items.flatMap((item, index): TimelineItem[] => {
-		if (item.kind === "event") return [item];
+		if (item.kind === "event") {
+			let { uid, ts, chunks: [chunk] } = item.row;
+			return chunk?.kind === "note"
+				? [{ kind: "step", step: { type: "text", id: uid, uid, note: chunk.note, chunks: [{ kind: "text", raw: chunk.text, mentions: [] }] }, ts, live: false }]
+				: [item];
+		}
 		if (item.kind !== "group" || !item.turn) return [];
 		let { group, turn } = item;
 		let { final } = turn;

@@ -13,7 +13,7 @@ import {
   wakeNote,
   withCards,
 } from "../apps/app/src/review-card";
-import { toEvents } from "../apps/app/src/timeline";
+import { toEvents, withdrawal } from "../apps/app/src/timeline";
 import type { Item, Tool } from "../apps/app/src/transcript";
 
 const RANGE = {
@@ -284,6 +284,10 @@ function events(
     "t",
     !!draft,
     true,
+    undefined,
+    undefined,
+    undefined,
+    (messages) => withdrawal(messages, {}, new Map(), new Map()),
   );
 }
 
@@ -496,7 +500,7 @@ test("a withdrawn wake is Neuve's note, never returned to a person", () => {
     ],
     {},
   );
-  const text = JSON.stringify(list[1]);
+  const text = JSON.stringify(list[2]);
   expect(text).toContain(
     "Withdrew Neuve's note telling the agent the review ended.",
   );

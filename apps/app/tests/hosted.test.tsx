@@ -1102,7 +1102,7 @@ test("an edit accepted after it was cancelled leaves the next edit open with its
 	root = createRoot(element);
 	const done = mock(() => {});
 	const edit = (entry: number, text: string) =>
-		act(async () => root!.render(<EditMessage key={entry} channel={LINKED} chat={1} user={ana.user} entry={entry} text={text} onDone={done} />));
+		act(async () => root!.render(<EditMessage key={entry} channel={LINKED} chat={1} user={ana.user} entry={entry} text={text} agents members={[]} builds={[]} onDone={done} />));
 	await edit(1, "first");
 	await paste("changed ");
 	withheld = "channel";
@@ -1118,6 +1118,28 @@ test("an edit accepted after it was cancelled leaves the next edit open with its
 	expect(done).not.toHaveBeenCalled();
 	expect(document.querySelector(".ProseMirror")!.textContent).toContain("second");
 	expect(kept(`/channels/${LINKED}/1/edit`)).toBe(next);
+});
+
+// Why: the box reads stored text and writes it back in its own form, with names as mentions. Saving a message nobody changed must not rewrite it, and a real edit leaves the names the person didn't touch.
+test.each([
+	["alpha (@ines) knows", "alpha (@ines) knows now", 0],
+	["**@neuve beta @ines knows it**", "**@neuve beta @ines knows it now**", 1],
+	["__alpha__ knows", "**alpha** knows now", 0],
+])("an edit of %p is sent only once the person changes it, with its names as they were", async (text, kept, mentions) => {
+	await until(() => host.status === "open");
+	const element = document.createElement("div");
+	document.body.append(element);
+	root = createRoot(element);
+	const done = mock(() => {});
+	await act(async () => root!.render(<EditMessage channel={LINKED} chat={1} user={ana.user} entry={1} text={text} agents members={[{ name: "ines" }]} builds={[]} onDone={done} />));
+	expect(document.querySelectorAll("[data-mention-name=ines]")).toHaveLength(mentions);
+	await act(async () => button("Save edit")!.click());
+	expect(done).toHaveBeenCalledTimes(1);
+	expect(sent("edit")).toBeUndefined();
+	await paste(" now");
+	await act(async () => button("Save edit")!.click());
+	await until(() => sent("edit"));
+	expect(sent("edit")!.request.text).toBe(kept);
 });
 
 test("words that don't say whose they are, from any earlier version, are never taken up", async () => {
@@ -1688,7 +1710,7 @@ test("an absent sender goes by the name saved with their message, and a current 
 	];
 	const people = { "oidc-77c1": "Ben" };
 	expect(senders(history, people)).toEqual([
-		["oidc-dead", "Carol Reyes"], ["oidc-77c1", "Ben"], ["oidc-old", "Teammate"], ["oidc-blank", "Teammate"], ["agent@exports", "agent@exports"],
+		["oidc-dead", "Carol Reyes"], ["oidc-77c1", "Ben"], ["oidc-old", "Teammate"], ["oidc-blank", "Teammate"], ["agent@exports", "#exports"],
 	]);
 	expect(people).toEqual({ "oidc-77c1": "Ben" });
 	// Once they are back, their current name takes over, and one person never goes by two names.

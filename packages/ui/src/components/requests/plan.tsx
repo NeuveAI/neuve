@@ -75,12 +75,14 @@ export function PlanCard({ view, width, fold }: { view: PlanCardView; width: num
 	let actions = use(PlanActionsContext);
 	let [approving, setApproving] = useLocalAtom(() => false);
 	let allowed = !!actions?.mayApprove;
+	let size = fold.open ? undefined : "sm" as const;
 	let control = ({ name, label, quiet }: PlanButton) =>
 		name === "open"
-			? <Button key={name} variant={quiet ? "ghost" : "outline"} onClick={() => actions?.open(view.plan)}>{label}</Button>
+			? <Button key={name} size={size} variant={quiet ? "ghost" : "outline"} onClick={() => actions?.open(view.plan)}>{label}</Button>
 			: (
 			<Button
 				key={name}
+				size={size}
 				unavailable={allowed ? null : NOT_ALLOWED_TO_APPROVE}
 				disabled={approving}
 				focusableWhenDisabled
@@ -99,7 +101,7 @@ export function PlanCard({ view, width, fold }: { view: PlanCardView; width: num
 			fold={fold}
 			width={width}
 			height={planCardHeight(view, width, fold.open)}
-			icon={IconTasks}
+			icon={[IconTasks, "text-muted-foreground"]}
 			head={planHead(view, fold.open)}
 			pin={control}
 		>

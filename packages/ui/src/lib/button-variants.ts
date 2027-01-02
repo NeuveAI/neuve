@@ -14,7 +14,7 @@ export const buttonVariants = cva(
 				secondary:
 					"bg-secondary text-secondary-foreground shadow-button-neutral hover:bg-secondary/80 aria-expanded:bg-secondary aria-expanded:text-secondary-foreground",
 				ghost:
-					"unavailable:shadow-none! hover:bg-muted hover:text-foreground aria-expanded:bg-muted aria-expanded:text-foreground aria-pressed:bg-muted aria-pressed:text-foreground dark:hover:bg-muted/50",
+					"hover:bg-muted hover:text-foreground aria-expanded:bg-(--nv-sta-fill) aria-expanded:text-foreground aria-pressed:bg-(--nv-sta-fill) aria-pressed:text-foreground aria-pressed:hover:bg-[light-dark(#ddd6c6,#38342f)] dark:hover:bg-muted/50 unavailable:text-(--nv-ink-2)! unavailable:shadow-none!",
 				destructive:
 					"bg-destructive/10 text-destructive hover:bg-destructive/20 dark:bg-destructive/20 dark:hover:bg-destructive/30",
 				link: "unavailable:shadow-none! text-primary underline-offset-4 hover:underline",

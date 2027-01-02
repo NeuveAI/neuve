@@ -29,6 +29,8 @@ export function AgentAsks({ channel, chat, name, user, mayAnswer }: {
 		chat,
 		channel.state === "offline",
 		channel.moving ? `${placement} → ${channel.moving}` : placement,
+		true,
+		false,
 	);
 	const people = useSyncExternalStore(host.subscribe, () => host.people);
 	const question = pendingQuestion(transcript);

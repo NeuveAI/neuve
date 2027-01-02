@@ -21,7 +21,7 @@ function MessageToolbarButton({ className, icon, label, ...props }: MessageToolb
 					<ToolbarButton
 						{...props}
 						aria-label={label}
-						render={<Button variant="ghost" size="icon-sm" className={cn("text-muted-foreground", className)} />}
+						render={<Button variant="ghost" size="icon-sm" className={cn("rounded-sm text-muted-foreground hover:bg-border aria-expanded:bg-border", className)} />}
 					/>
 				}
 			>

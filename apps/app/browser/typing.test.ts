@@ -334,6 +334,8 @@ describeAce("Lists while typing", (use) => {
 		await page.type("@");
 		const list = await motion("trigger-menu-content");
 		await page.press("button", "New tab");
-		expect(list).toEqual(await motion("menu-content"));
+		// The list is over its line, where the menu is under its button, so each comes from its own side.
+		const sideways = (motions: unknown) => JSON.parse(JSON.stringify(motions).replaceAll("0px, -4px, 0px", "0px, 4px, 0px"));
+		expect(sideways(list)).toEqual(sideways(await motion("menu-content")));
 	}));
 });

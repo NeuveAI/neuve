@@ -1448,7 +1448,7 @@ describeAce("A live canvas", (use, ace) => {
 		await makeCanvas(page, ace(), undefined, "Cache");
 		expect(await shown()).toEqual(["short", "Cache"]);
 		await page.focuses("textbox", "Message");
-		await page.press("button", "Open Floor");
+		await page.press("button", "Open panel Floor");
 		await page.focuses("tab", "Floor");
 		expect(await shown()).toEqual(["short", "Floor"]);
 		// A look at what was there ends as its tab is left.

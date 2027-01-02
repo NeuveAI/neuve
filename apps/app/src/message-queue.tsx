@@ -1,10 +1,26 @@
 import type { AgentName, QueuedMessage } from "@ace/channel/protocol";
 import type { Listing } from "@ace/host/protocol";
+import { IconFileText } from "@ace/ui/icons";
 
 import { AGENT_ALIAS } from "./agent-mention";
 import { commentWords, type Said } from "./plan-comments";
 import { reviewNotice } from "./review-card";
 import { authorName } from "./timeline";
+
+/** Ends the list at the last message that fits whole in its 192px, and again when a message changes height. A first message too tall for them scrolls. */
+function whole(list: HTMLOListElement | null) {
+	if (!list) return;
+	const rows = [...list.children];
+	const fit = () => {
+		const top = list.getBoundingClientRect().top - list.scrollTop;
+		const end = rows.map((row) => row.getBoundingClientRect().bottom - top).findLast((bottom) => bottom <= 192);
+		list.style.maxBlockSize = end ? `${end}px` : "";
+	};
+	fit();
+	const heights = new ResizeObserver(fit);
+	for (const row of rows) heights.observe(row);
+	return () => heights.disconnect();
+}
 
 /** Authors are named as the timeline names them. */
 export function MessageQueue({ messages, said, people, channels, agents, locked }: {
@@ -22,15 +38,15 @@ export function MessageQueue({ messages, said, people, channels, agents, locked 
 	return (
 		<section
 			aria-label="Queued messages"
-			className="mb-2 overflow-hidden rounded-lg border border-border/60 bg-muted/40 text-xs"
+			className="mb-2 overflow-hidden rounded-lg border border-border bg-(--nv-expand) text-xs/4.5"
 		>
-			<div className="flex items-center justify-between gap-3 border-b border-border/60 px-3 py-2 text-muted-foreground">
+			<div className="flex items-center justify-between gap-3 border-b border-border px-3 py-2 text-muted-foreground">
 				<p role="status">
 					{messages.length} queued {messages.length === 1 ? "message" : "messages"}
 				</p>
 				<span>Waiting for the agent</span>
 			</div>
-			<ol className="max-h-48 overflow-y-auto overscroll-contain divide-y divide-border/60">
+			<ol ref={(list) => whole(list)} className="max-h-48 overflow-y-auto overscroll-contain divide-y divide-border">
 				{messages.map((message) => {
 					// The host's review wake waits here too; it is Neuve's note to the agent, not a person's.
 					if (reviewNotice(message)) {
@@ -56,22 +72,23 @@ export function MessageQueue({ messages, said, people, channels, agents, locked 
 									{said.has(message.submission) ? commentWords(said.get(message.submission)!.said) : message.text}
 								</p>
 							)}
-							{message.images && (
+							{(message.images || message.files) && (
 								<div className="mt-2 flex flex-wrap gap-2">
-									{message.images.map((image, index) => (
+									{message.images?.map((image, index) => (
 										<img
 											key={index}
 											src={`data:${image.mimeType};base64,${image.data}`}
 											alt={`Queued attachment ${index + 1}`}
-											className="size-12 rounded-md object-cover"
+											className="size-12 rounded-sm object-cover ring-1 ring-foreground/10"
 										/>
 									))}
+									{message.files?.map((file, index) => (
+										<span key={index} className="flex h-12 max-w-60 items-center gap-1.5 rounded-sm bg-card pr-3 pl-2.5 ring-1 ring-foreground/10">
+											<IconFileText className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+											<span className="truncate">{file.name}</span>
+										</span>
+									))}
 								</div>
-							)}
-							{message.files && (
-								<p className="mt-1 truncate text-muted-foreground">
-									{message.files.map((file) => file.name).join(", ")}
-								</p>
 							)}
 						</li>
 					);

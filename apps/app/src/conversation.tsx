@@ -46,7 +46,7 @@ import { commentSends, commentWords } from "./plan-comments";
 import { mergePlan, readAgain, usePulls } from "./pull";
 import { pendingQuestion, Question } from "./question";
 import { newestReview, reviewActions, reviewTab, finishedReviews, wakeNote, withCards } from "./review-card";
-import { AGENT, chatNames, credit, linkedFile, panelAuthor, sources, toEvents } from "./timeline";
+import { AGENT, chatNames, credit, linkedFile, panelAuthor, sources, toEvents, withdrawal } from "./timeline";
 import { transition, type TurnRetry, useTranscript } from "./transcript";
 import { Usage } from "./usage";
 
@@ -102,7 +102,6 @@ type Props = {
 export function StopAgent({ channel, chat, user, mayAsk }: { channel: string; chat: number; user: string; mayAsk: boolean }) {
 	return (
 		<Button
-			size="sm"
 			variant="outline"
 			disabled={!mayAsk}
 			onClick={() =>
@@ -333,6 +332,7 @@ export const Conversation = memo(function Conversation(
 				builds,
 				canvases,
 				transcript.turn,
+				(messages) => withdrawal(messages, names, senders, agents),
 			),
 		[
 			drawn,
@@ -511,23 +511,32 @@ export const Conversation = memo(function Conversation(
 		() => ({ ...avatars, [AGENT]: agentAvatar }),
 		[avatars, agentAvatar],
 	);
+	// Another channel's agent is Neuve too.
+	const others = useMemo(
+		() =>
+			Object.fromEntries(
+				transcript.items.flatMap((item) => item.kind === "message" && item.author.startsWith("agent@") ? [[item.author, agentAvatar]] : []),
+			),
+		[transcript.items, agentAvatar],
+	);
 	// A name saved with a message can match someone else's login, so a hosted sender's picture goes by ID.
 	const senderAvatars = useMemo(
 		() =>
 			hosted
-				? Object.fromEntries(Object.entries(timelineAvatars).filter(([key]) => key === AGENT || people[key]))
-				: timelineAvatars,
-		[timelineAvatars, people],
+				? Object.fromEntries(Object.entries({ ...timelineAvatars, ...others }).filter(([key]) => key === AGENT || key in others || people[key]))
+				: { ...timelineAvatars, ...others },
+		[timelineAvatars, others, people],
 	);
 	const roles = useMemo(
 		() => Object.fromEntries([...agents].map(([author, agent]) => [author, agent.role])),
 		[agents],
 	);
 	const mentions = useMemo(() => [
-		...Object.entries(timelineAvatars).map(([name, avatar]) => ({ name, avatar })),
-		...(githubNames ? [] : Object.values(people).filter(mentionable).map((name) => ({ name }))),
-		...[...agents.values()].map((agent) => ({ name: mentionName(agent), label: agentName(agent, [...agents.values()]) })),
-	], [timelineAvatars, agents, people]);
+		...Object.entries(timelineAvatars).map(([name, avatar]) => ({ name, avatar, own: name.toLowerCase() === self })),
+		{ name: AGENT_ALIAS.name, avatar: agentAvatar },
+		...(githubNames ? [] : Object.values(people).filter(mentionable).map((name) => ({ name, person: true, own: name.toLowerCase() === self }))),
+		...[...agents.values()].map((agent) => ({ name: mentionName(agent) })),
+	], [timelineAvatars, agentAvatar, agents, people, self]);
 	const chats = useDetail(thread ? channel.id : "", "info")?.chats;
 	const neuve = useMemo(
 		() => thread ? neuveMention(transcript.builds, chats ?? [], agentAvatar) : undefined,
@@ -783,9 +792,9 @@ export const Conversation = memo(function Conversation(
 				 * A card that asks for an answer always keeps some height, and the failed checks' notice a line. Where that
 				 * leaves the box too little they scroll together, with room under the line being written for Send, and over the
 				 * first thing for its focus ring. None of it depends on where the keyboard is: a press moves it, and must move
-				 * nothing else. The files waiting to be sent scroll in a row of their own, which gives up no height.
+				 * nothing else. The files waiting to be sent rise over the chat, and so does the light of a recording; the chat keeps the pointer around them.
 				 */}
-				<div className="-mt-1 grid min-h-0 [anchor-name:--message-box] scroll-pt-1 scroll-pb-29 grid-cols-1 grid-rows-[minmax(var(--least,0px),max-content)_max-content_auto_1fr_auto] overflow-y-auto px-3 pt-1 pb-3 has-[[data-slot=request-card]]:[--least:--spacing(30)] not-has-[[data-slot=request-card]]:has-[[data-slot=checks]]:[--least:--spacing(11.5)]">
+				<div className="-mt-1 grid min-h-0 [anchor-name:--message-box] scroll-pt-1 scroll-pb-29 grid-cols-1 grid-rows-[minmax(var(--least,0px),max-content)_max-content_auto_1fr_auto] overflow-y-auto px-3 pt-1 pb-3 has-[[aria-label=Attachments],.is-recording]:pointer-events-none has-[[aria-label=Attachments],.is-recording]:-mt-9 has-[[aria-label=Attachments],.is-recording]:pt-9 has-[.is-recording]:-mx-5 has-[.is-recording]:px-8 *:pointer-events-auto has-[[data-slot=request-card]]:[--least:--spacing(30)] not-has-[[data-slot=request-card]]:has-[[data-slot=checks]]:[--least:--spacing(11.5)]">
 					{/* Scrolls only once the message's text is down to its smallest. */}
 					<div className="overflow-y-auto">
 						{status && !log && <p className="pb-2 text-center text-xs text-muted-foreground" role="status">{status}</p>}
@@ -854,6 +863,13 @@ export const Conversation = memo(function Conversation(
 							user={user}
 							entry={edited.entry!}
 							text={edited.text}
+							chatMode={chat && (chat.mode ?? "ace")}
+							accessory={usage}
+							agents={channel.owner === user || transcript.shared === true}
+							members={members}
+							builds={transcript.builds}
+							thread={thread}
+							neuve={neuve}
 							onDone={() => setEditing(undefined)}
 						/>
 					)}

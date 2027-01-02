@@ -85,7 +85,7 @@ const nodes = base.spec.nodes.update("hard_break", {
 			class: "document-reference",
 			"data-plan-reference": "",
 		},
-		["span", { class: "document-reference-copy" }, "&"],
+		["span", { class: "text-muted-foreground" }, "&"],
 		"plan.md",
 	],
 	parseDOM: [{ tag: "span[data-plan-reference]" }],

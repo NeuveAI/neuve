@@ -64,13 +64,13 @@ function SuggestionMenu({ editor, suggestions }: { editor: TextEditor; suggestio
 			<TriggerMenuStatus className="sr-only" />
 			<TriggerMenuContent
 				container={menuLayer()}
-				side="bottom"
+				side="top"
 				align="start"
 				sideOffset={4}
 				className={cn(
-					"min-inline-40 origin-(--transform-origin) rounded-lg bg-popover p-1 text-popover-foreground shadow-popover outline-none",
+					"max-h-[min(--spacing(66),var(--available-height))] max-w-(--available-width) origin-(--transform-origin) overflow-y-auto rounded-xl border border-border bg-popover p-1 text-popover-foreground shadow-(--shadow-suggest) outline-none",
 					motion,
-					suggestions.some(item => item.agent) && "w-80 max-w-(--available-width)",
+					suggestions.some(item => typeof item.insert !== "string" && item.insert.type === "mention") ? "w-80" : "w-56",
 				)}
 			>
 				<TriggerMenuList>
@@ -80,14 +80,14 @@ function SuggestionMenu({ editor, suggestions }: { editor: TextEditor; suggestio
 							value={item.key}
 							label={item.label}
 							onSelect={(_, details) => details.insert(item.insert)}
-							className="flex min-h-7 touch:min-h-touch w-full items-center gap-2 rounded-md px-2 py-1 text-left text-xs/relaxed text-popover-foreground outline-hidden select-none data-highlighted:bg-accent data-highlighted:text-accent-foreground"
+							className="flex min-h-7.5 touch:min-h-touch w-full items-center gap-2 rounded-md px-2 py-1 text-left text-ui/4.5 text-popover-foreground outline-hidden select-none data-highlighted:bg-(--nv-raised-2)!"
 						>
 							{item.agent ? <AgentLine agent={item.agent} plain /> : (
 								<>
 									{item.avatar && (
 										<img className="size-5 shrink-0 rounded-full object-cover" src={item.avatar} alt="" />
 									)}
-									<span className="min-w-0 flex-1 truncate font-medium">{item.label}</span>
+									<span className="min-w-0 flex-1 truncate">{item.label}</span>
 								</>
 							)}
 						</TriggerMenuItem>

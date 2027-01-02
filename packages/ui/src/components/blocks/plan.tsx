@@ -1,6 +1,5 @@
 import type { Block } from "../../lib/block";
 import type { PlanCardView } from "../../types";
-import { cardWidth } from "../requests/card";
 import type { Fold } from "../requests/folding-card";
 import { PlanCard, planCardHeight } from "../requests/plan";
 
@@ -8,7 +7,7 @@ import { PlanCard, planCardHeight } from "../requests/plan";
 function planCard(view: PlanCardView, fold: Fold): Block {
 	return {
 		key: fold.key,
-		measure: (width) => ({ height: planCardHeight(view, width, fold.open), fit: cardWidth(width) }),
+		measure: (width) => ({ height: planCardHeight(view, width, fold.open), fit: width }),
 		render: (width) => <PlanCard view={view} width={width} fold={fold} />,
 	};
 }

@@ -1,5 +1,5 @@
 import { layout, measureNaturalWidth, prepare, prepareWithSegments } from "@chenglou/pretext";
-import { type ComponentPropsWithRef, type ComponentType, type CSSProperties, Fragment, type ReactNode } from "react";
+import { type ComponentPropsWithRef, type CSSProperties, Fragment, type ReactNode } from "react";
 
 import { IconChevronRight } from "../../icons";
 import { controlHeight } from "../../lib/control-height";
@@ -16,11 +16,13 @@ export const CARD = {
 	icon: 16,
 	iconGap: 10,
 	headPadY: 10,
-	metaLine: 18,
+	metaLine: 16,
 	pillPadX: 7,
 	bodyPadY: 14,
 	footPadY: 10,
 	button: 28,
+	/** A folded card's pinned button. */
+	pin: 24,
 	buttonGap: 8,
 	buttonPadX: 8,
 	/** Room for rounding and an outline's shadow, so that what is counted to fit does. */
@@ -29,16 +31,9 @@ export const CARD = {
 	detailsGap: 4,
 } as const;
 
-const MAX_WIDTH = 600;
-
-/** The width a card in the timeline takes of what is `available`. */
-export function cardWidth(available: number) {
-	return Math.min(available, MAX_WIDTH);
-}
-
-/** The width a card in the timeline has inside its padding. */
-export function cardInner(available: number) {
-	return cardWidth(available) - CARD.border * 2 - CARD.padX * 2;
+/** The width a card of `width` has inside its padding. */
+export function cardInner(width: number) {
+	return width - CARD.border * 2 - CARD.padX * 2;
 }
 
 /** The height of a footer that holds `content` px, with its divider. */
@@ -62,7 +57,7 @@ export function textWidth(text: string, size: number, weight?: number) {
  * Buttons in order, in as many rows as keep each whole at `inner` px, with the widest row's width
  * and the height `ButtonRows` takes. One wider than that has a row of its own and truncates its label.
  */
-export function buttonRows<T extends { label: string }>(buttons: T[], inner: number) {
+export function buttonRows<T extends { label: string }>(buttons: T[], inner: number, size: number = CARD.button) {
 	let rows: T[][] = [];
 	let used = 0;
 	let width = 0;
@@ -78,7 +73,7 @@ export function buttonRows<T extends { label: string }>(buttons: T[], inner: num
 		}
 		width = Math.max(width, used);
 	}
-	return { rows, width, height: rows.length * controlHeight(CARD.button) + Math.max(0, rows.length - 1) * CARD.buttonGap };
+	return { rows, width, height: rows.length * controlHeight(size) + Math.max(0, rows.length - 1) * CARD.buttonGap };
 }
 
 /** The height `WrappedText` takes in lines of `line` px. */
@@ -118,30 +113,25 @@ export function RequestCard(
 		<section
 			data-slot="request-card"
 			{...props}
-			className={cn("rounded-xl border border-edge bg-card text-ui", counted && "overflow-hidden", className)}
+			className={cn("rounded-xl border border-edge bg-card text-ui shadow-request", counted && "overflow-hidden", className)}
 			style={counted ? { ...COUNTED, inlineSize: counted.width, blockSize: counted.height, ...style } : style}
 		/>
 	);
 }
 
-/** The card's icon, its title, the line under it, and anything kept at its end. */
+/** The card's title, the line under it, and anything kept at its end. */
 export function RequestCardHead(
-	{ icon: Icon, title, meta, aside }: {
-		icon?: ComponentType<{ className?: string; "aria-hidden"?: boolean }>;
+	{ title, meta, aside }: {
 		title: ReactNode;
 		meta?: ReactNode;
 		aside?: ReactNode;
 	},
 ) {
 	return (
-		<header
-			className="flex items-center"
-			style={{ paddingInline: CARD.padX, paddingBlock: CARD.headPadY, gap: CARD.iconGap }}
-		>
-			{Icon && <Icon className="size-4 shrink-0" aria-hidden />}
+		<header className="flex items-center gap-3 px-3 py-2.5">
 			<div className="min-w-0 flex-1">
-				<p className="flex min-w-0 items-center gap-2 text-sm/5.5 font-medium">{title}</p>
-				{meta !== undefined && <p className="text-xs/4.5 text-muted-foreground">{meta}</p>}
+				<p className="flex min-w-0 items-center gap-2 text-sm/5 font-medium">{title}</p>
+				{meta !== undefined && <p className="mt-0.5 text-xs/4 text-muted-foreground">{meta}</p>}
 			</div>
 			{aside}
 		</header>
@@ -150,14 +140,12 @@ export function RequestCardHead(
 
 const PILL = {
 	success: "bg-[light-dark(#dcefe3,var(--nv-agt-tint))] text-(--nv-agt-ink)",
-	destructive: "bg-(--nv-del-bg) text-destructive",
-	person: "bg-(--nv-req-tint) text-person",
 	muted: "bg-muted text-muted-foreground",
 } as const;
 
 /** The state of what a card shows, beside its title. It stays whole while the title truncates, unless it is wider than the line. */
 export function StatePill({ tone, children }: { tone: keyof typeof PILL; children: ReactNode }) {
-	return <span data-slot="state-pill" className={cn("max-w-full shrink-0 truncate rounded-full px-[7px] text-xs/4 font-semibold", PILL[tone])}>{children}</span>;
+	return <span data-slot="state-pill" className={cn("max-w-full shrink-0 truncate rounded-full px-1.75 text-xs/4 font-semibold", PILL[tone])}>{children}</span>;
 }
 
 /** A part of the card under its head; `bare` leaves out the padding. */
@@ -225,7 +213,7 @@ export function RequestAnswerFooter({ words, error, children }: { words?: string
 					{words}
 				</p>
 			)}
-			<div className="ml-auto flex flex-wrap justify-end gap-2">{children}</div>
+			<div className="ml-auto flex flex-wrap justify-end gap-1.5">{children}</div>
 		</RequestCardFooter>
 	);
 }

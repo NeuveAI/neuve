@@ -1,4 +1,4 @@
-import { Fragment, type ReactNode, useEffect } from "react";
+import { type ReactNode, useEffect } from "react";
 import { useLocalAtom } from "../../hooks/use-local-atom";
 import type { Block } from "../../lib/block";
 import { cached, highlight } from "../../lib/highlighter";
@@ -8,23 +8,18 @@ import { cn } from "../../lib/utils";
 import { Button } from "../../ui/button";
 import { RequestDetails } from "../requests/card";
 import { Spinner } from "../../ui/spinner";
-import { SMALL_FONT, SMALL_LINE_HEIGHT } from "./constants";
+import { SMALL_CODE_FONT, SMALL_LINE_HEIGHT } from "./constants";
 import { useToolContext } from "./tool-context";
 import {
 	agentPreview,
 	language,
 	isSubagent,
 	mark,
-	NAME_INDENT,
 	record,
 	recordHeight,
-	RESULT_INSET,
-	RESULT_PAD_X,
-	RESULT_PAD_Y,
-	ROW_GAP,
-	ROW_PAD_X,
+	RESULT_BORDER,
 	rowHeight,
-	STEP_TEXT,
+	stepStyle,
 	titleFor,
 	type ToolData,
 } from "./tool-layout";
@@ -43,12 +38,13 @@ function ToolView(
 	},
 ) {
 	let target = useToolContext()?.target;
+	let inner = width - RESULT_BORDER * 2;
 	return (
 		<div
 			data-step={data.id}
 			className={cn(
-				"overflow-hidden rounded-md [--focus-offset:-2px]",
-				parts.length > 0 && "bg-muted",
+				"overflow-hidden [--focus-offset:-2px]",
+				data.log ? "rounded-sm" : "rounded-md",
 				target !== undefined && isStep(data, target) && "outline-2 outline-ring -outline-offset-2",
 			)}
 			style={{ blockSize: height }}
@@ -56,10 +52,14 @@ function ToolView(
 			<ToolHeader data={data} expanded={expanded} below={recordHeight(data, width)} />
 			{parts.length > 0 && (
 				<div
-					className="tool-result-expand-in flex flex-col"
-					style={{ paddingInline: RESULT_INSET, gap: RESULT_INSET }}
+					className={cn(
+						"tool-result-expand-in flex flex-col overflow-hidden border border-t-0",
+						data.log ? "rounded-b-sm border-edge bg-card" : "rounded-b-md border-border bg-muted",
+					)}
 				>
-					{parts.map((part, index) => <Fragment key={index}>{part.render(width - RESULT_INSET * 2)}</Fragment>)}
+					{parts.map((part, index) => (
+						<div key={index} className="border-inherit" style={{ borderBlockStartWidth: index && RESULT_BORDER }}>{part.render(inner)}</div>
+					))}
 				</div>
 			)}
 		</div>
@@ -70,37 +70,30 @@ function ToolLabel({ data, expanded, interactive, below }: { data: ToolData; exp
 	let Icon = iconFor(isSubagent(data) ? "subagent" : data.name);
 	let state = mark(data);
 	let said = record(data);
+	let { gap, icon } = stepStyle(data);
+	let denied = data.requests?.some(({ answer }) => answer.startsWith("Denied"));
+	let words = cn("font-sans text-xs/4.5 font-medium", denied ? "text-destructive" : "text-foreground");
+	let chevron = interactive && (
+		<IconChevronRightMicro
+			className={cn(
+				"size-3 shrink-0 transition-[rotate] duration-200 ease-out motion-reduce:transition-none",
+				expanded && "rotate-90",
+			)}
+		/>
+	);
 	return (
 		<>
-			<span className="flex w-full items-center" style={{ blockSize: rowHeight(), gap: ROW_GAP }}>
-				<Icon className="size-3.5 shrink-0" />
-				<span className="min-w-0 flex-1 truncate">{titleFor(data)}</span>
-				{said && !below && <span className="shrink-0 font-sans text-xs leading-4.5 text-muted-foreground">{said}</span>}
-				{state === "Running" && <Spinner />}
-				{state === "Failed" && <IconCircleX className="size-3.5 shrink-0 text-destructive" aria-hidden />}
-				<span className="size-3 shrink-0">
-					{interactive && (
-						<IconChevronRightMicro
-							className={cn(
-								"size-3 transition-[rotate] duration-200 ease-out motion-reduce:transition-none",
-								expanded && "rotate-90",
-							)}
-						/>
-					)}
+			<span className="flex w-full items-center" style={{ blockSize: rowHeight(data) - RESULT_BORDER, gap }}>
+				<span className="flex shrink-0" style={{ inlineSize: icon }}>
+					{state === "Running" ? <Spinner className="size-full" /> : <Icon className="size-full" />}
 				</span>
+				<span className="min-w-0 truncate">{titleFor(data)}</span>
+				{data.log ? <span className="ml-auto" /> : chevron}
+				{said && !below && <span className={cn(words, "shrink-0", data.requests?.length && !data.log && "ml-auto")}>{said}</span>}
+				{state === "Failed" && <IconCircleX className="size-3.5 shrink-0" aria-hidden />}
+				{data.log && chevron}
 			</span>
-			{below > 0 && (
-				<span
-					className="text-muted-foreground"
-					style={{
-						font: SMALL_FONT,
-						lineHeight: `${SMALL_LINE_HEIGHT}px`,
-						marginInlineStart: NAME_INDENT - ROW_PAD_X,
-					}}
-				>
-					{said}
-				</span>
-			)}
+			{below > 0 && <span className={words} style={{ marginInlineStart: icon + gap }}>{said}</span>}
 		</>
 	);
 }
@@ -110,16 +103,26 @@ function ToolHeader({ data, expanded, below }: { data: ToolData; expanded: boole
 	let interactive = Boolean(
 		(data.result || agentPreview(data) || data.images?.length || data.requests?.length) && toggle,
 	);
-	let words = [titleFor(data, ", "), mark(data), record(data)].filter(Boolean).join(", ");
+	let state = mark(data);
+	let words = [titleFor(data, ", "), state, record(data)].filter(Boolean).join(", ");
+	let { padX, font, line } = stepStyle(data);
+	let ended = data.at && !data.unrun
+		? `${state === "Failed" ? "Failed" : data.status === "stopped" ? "Stopped" : "Finished"}, ${data.at}`
+		: undefined;
 	let box = {
-		className: "flex w-full flex-col text-left text-foreground contain-strict",
-		style: { blockSize: rowHeight() + below, paddingInline: ROW_PAD_X, ...STEP_TEXT },
+		className: cn(
+			"flex w-full flex-col border border-b-0 border-transparent text-left contain-strict",
+			data.log ? "rounded-sm" : "rounded-md",
+			state === "Failed" ? "text-destructive" : data.log || state === "Running" ? "text-foreground" : "text-muted-foreground",
+		),
+		style: { blockSize: rowHeight(data) + below, paddingInline: padX - RESULT_BORDER, font, lineHeight: `${line}px` },
+		title: ended,
 	};
 	let label = <ToolLabel data={data} expanded={expanded} interactive={interactive} below={below} />;
 	if (!interactive) {
 		return (
 			<div {...box}>
-				{mark(data) && <span className="sr-only">{mark(data)}</span>}
+				{state && <span className="sr-only">{state}</span>}
 				{label}
 			</div>
 		);
@@ -131,7 +134,15 @@ function ToolHeader({ data, expanded, below }: { data: ToolData; expanded: boole
 			onClick={() => toggle?.(data.id)}
 			aria-expanded={expanded}
 			aria-label={words}
-			className={cn(box.className, "rounded-md transition-colors duration-150 ease-out", !expanded && "hover:bg-muted")}
+			className={cn(
+				box.className,
+				"transition-colors duration-150 ease-out",
+				!expanded
+					? state === "Failed" ? "hover:bg-muted" : "hover:bg-muted hover:text-foreground"
+					: data.log
+					? "rounded-b-none bg-border"
+					: "rounded-b-none border-border bg-muted",
+			)}
 		>
 			{label}
 		</button>
@@ -162,6 +173,7 @@ function ToolResult({ data, height, clipped }: { data: ToolData; height: number;
 	let lang = language(data);
 	let context = useToolContext();
 	let title = titleFor(data);
+	let { resultX, resultY } = stepStyle(data);
 	let [state, setState] = useLocalAtom<HighlightState | null>(() => {
 		let html = cached(source, lang);
 		return html ? { source, lang, html } : null;
@@ -193,14 +205,14 @@ function ToolResult({ data, height, clipped }: { data: ToolData; height: number;
 
 	return (
 		<div
-			className="relative tab-4 overflow-hidden rounded-md bg-card text-foreground contain-content"
-			style={{ blockSize: height, ...STEP_TEXT }}
+			className="relative tab-4 overflow-hidden text-foreground contain-content"
+			style={{ blockSize: height, font: SMALL_CODE_FONT, lineHeight: `${SMALL_LINE_HEIGHT}px` }}
 		>
 			<div
 				data-scroller
 				className="box-border h-full overflow-x-auto overflow-y-hidden select-text [&_*]:select-text [&_.shiki]:!m-0 [&_.shiki]:!bg-transparent [&_.shiki]:!p-0 [&_.shiki]:!font-[inherit]"
 				style={{
-					padding: `${RESULT_PAD_Y}px ${RESULT_PAD_X}px`,
+					padding: `${resultY}px ${resultX}px`,
 					whiteSpace: "pre",
 				}}
 			>

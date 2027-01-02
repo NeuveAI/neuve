@@ -6,7 +6,6 @@ import {
 	SelectEmpty,
 	SelectInput,
 	SelectItem,
-	SelectItemIndicator,
 	SelectList,
 	SelectTrigger,
 } from "@ui-sdk/react/select";
@@ -14,7 +13,7 @@ import { ToolbarButton } from "@ui-sdk/react/toolbar";
 import * as fuzzysort from "fuzzysort";
 import { type ReactElement, useMemo, useRef } from "react";
 
-import { IconCheck, IconChevronDownMicro, IconSearch, IconX } from "../../icons";
+import { IconChevronDownMicro, IconSearch, IconX } from "../../icons";
 import { cn } from "../../lib/utils";
 import { Button } from "../../ui/button";
 import { Input } from "../../ui/input";
@@ -48,7 +47,7 @@ function text(model: Model) {
 	return [model.name, model.id, model.vendor].filter(Boolean).join(" ");
 }
 
-const TRIGGER = { composer: "", line: "h-6 px-1 text-xs" };
+const TRIGGER = { composer: "touch-inset-y", line: "h-6.5 px-2 text-xs text-foreground" };
 
 /** The one model and effort picker: the composer's, and an agent's line's. */
 export function ModelPicker(
@@ -60,7 +59,7 @@ export function ModelPicker(
 	let wrap = (button: ReactElement) => toolbar ? <ToolbarButton render={button} /> : button;
 	if (!onModelChange) {
 		return (
-			<span className={cn("flex min-w-0 items-center gap-1 text-muted-foreground", className)}>
+			<span className={cn("flex min-w-0 items-center gap-1 px-2 text-xs/4 font-medium text-muted-foreground", className)}>
 				<span className="truncate">{selected?.name}</span>
 				{level && <span className="shrink-0">· {level.name}</span>}
 			</span>
@@ -71,11 +70,12 @@ export function ModelPicker(
 			<ModelMenu models={models} selected={selected} onChange={onModelChange} finalFocus={finalFocus} wrap={wrap} trigger={trigger} />
 			{level && onEffortChange && (
 				<ChoiceMenu
-					className="min-w-36"
+					className="min-inline-40"
 					label="Reasoning effort"
 					value={effort}
 					onChoose={onEffortChange}
 					finalFocus={finalFocus}
+					hint="Reasoning effort"
 					trigger={wrap(
 						<Button
 							variant="ghost"
@@ -157,7 +157,7 @@ function ModelMenu(
 				render={wrap(
 					<Button
 						variant="ghost"
-						className={cn("-ml-0.5 min-w-0 shrink text-muted-foreground", trigger)}
+						className={cn("min-w-0 shrink text-muted-foreground", trigger)}
 					/>,
 				)}
 			>
@@ -174,14 +174,13 @@ function ModelMenu(
 					return finalFocus?.();
 				}}
 				align="start"
-				alignOffset={2}
-				sideOffset={6}
+				sideOffset={4}
 				className={cn(
-					"max-h-(--available-height) w-[18rem] max-w-[calc(100vw-2rem)] origin-(--transform-origin) overflow-hidden rounded-lg bg-popover text-popover-foreground shadow-md ring-1 ring-foreground/10 outline-none [--list-height:var(--available-height)]",
+					"max-h-(--available-height) w-[18rem] max-w-[calc(100vw-2rem)] origin-(--transform-origin) overflow-hidden rounded-lg bg-popover p-1.5 text-popover-foreground shadow-popover outline-none [--list-height:var(--available-height)]",
 					motion,
 				)}
 			>
-				<div className="m-1 mb-0 flex h-7 touch:h-touch items-center rounded-md border border-input bg-card outline-ring -outline-offset-2 has-[input[data-ring]:focus]:outline-2">
+				<div className="mb-1.5 flex h-8 touch:h-touch items-center rounded-md border border-input bg-card outline-ring -outline-offset-1 has-[input:focus]:border-foreground has-[input[data-ring]:focus]:outline-2">
 					<IconSearch aria-hidden className="ms-2 size-3.5 shrink-0 text-muted-foreground" />
 					<SelectInput
 						ref={search}
@@ -193,34 +192,31 @@ function ModelMenu(
 						// Focus the keyboard brought is ringed. The menu's modality turns to keyboard at the first letter typed.
 						onFocus={({ currentTarget }) =>
 							currentTarget.toggleAttribute("data-ring", !!currentTarget.closest("[data-modality=keyboard]"))}
-						render={<Input className="h-full flex-1 rounded-none border-0 bg-transparent pr-1.5 shadow-none outline-none" />}
+						render={<Input className="h-full flex-1 rounded-none border-0 bg-transparent px-1.5 shadow-none outline-none" />}
 					/>
 					<Button
 						variant="ghost"
 						size="icon-sm"
 						aria-label="Clear search"
-						className="me-0.5 text-muted-foreground"
+						className="me-0.5 text-muted-foreground [input:placeholder-shown~&]:hidden"
 						onClick={() => {
 							menu.setQuery("");
 							search.current?.focus();
 						}}
 					>
-						<IconX />
+						<IconX className="size-3" />
 					</Button>
 				</div>
-				<SelectEmpty className="text-center not-empty:py-2 text-xs/relaxed text-muted-foreground">No models found</SelectEmpty>
-				<SelectList className="max-h-[min(--spacing(56),calc(var(--list-height)---spacing(9)))] touch:max-h-[min(--spacing(56),calc(var(--list-height)-var(--spacing-touch)---spacing(2)))] scroll-py-1 overflow-y-auto overscroll-contain p-1 empty:p-0">
+				<SelectEmpty className="text-center not-empty:py-4 text-xs/4 text-muted-foreground not-empty:h-56">No models found</SelectEmpty>
+				<SelectList className="h-56 max-h-[calc(var(--list-height)---spacing(12.5))] touch:max-h-[calc(var(--list-height)-var(--spacing-touch)---spacing(4.5))] overflow-y-auto overscroll-contain empty:hidden">
 					{({ items }) => (items as ListItem[]).map(item => (
 						<SelectItem
 							key={item.value}
 							value={item.value}
 							label={item.label}
-							className="relative flex min-h-7 w-full cursor-default items-center rounded-sm py-1 pr-7 pl-2 text-xs/relaxed outline-hidden select-none touch:min-h-touch data-selected:font-medium"
+							className="flex min-h-7.5 w-full cursor-default items-center rounded-[7px] px-2.5 text-ui outline-hidden select-none not-first:mt-px touch:min-h-touch data-highlighted:bg-(--nv-raised-2)! aria-selected:bg-foreground! aria-selected:text-background! aria-selected:data-highlighted:bg-(--nv-dock-hover)! dark:aria-selected:data-highlighted:bg-white!"
 						>
 							<span className="min-w-0 flex-1 truncate">{item.label}</span>
-							<SelectItemIndicator className="pointer-events-none absolute right-2 flex">
-								<IconCheck className="size-3.5" />
-							</SelectItemIndicator>
 						</SelectItem>
 					))}
 				</SelectList>

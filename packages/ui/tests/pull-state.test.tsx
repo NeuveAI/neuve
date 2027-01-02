@@ -19,7 +19,7 @@ const PLACES = {
 	"the build card": (state: PullState) => <BuildCard view={{ status: "Working", agents: [], pull: pull(state) } as never} width={400} fold={{ key: "b", open: true }} />,
 };
 function link(html: string) {
-	const [, name, icon] = html.match(/<a [^>]*aria-label="(Pull request[^"]*)"[^>]*>(<svg.*?<\/svg>)/)!;
+	const [, name, icon] = html.match(/<a [^>]*aria-label="(Pull request[^"]*)"[^>]*>.*?(<svg.*?<\/svg>)/)!;
 	return { name, shape: icon!.replace(/ class="[^"]*"/, ""), color: icon!.match(/text-[a-z-]+/)![0] };
 }
 

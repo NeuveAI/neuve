@@ -1249,17 +1249,17 @@ describeAce("Ace's layers", (use, ace) => {
 			await page.tab.evaluate("document.activeElement.blur()");
 			await open();
 			await page.find("dialog", "Link");
-			expect(await page.all("button", "Remove")).toHaveLength(0);
+			expect(await page.all("button", "Remove")).toHaveLength(1);
 			await leave();
 			await page.focuses("textbox", "Message");
 		}
 		await open();
 		await page.type("https://example.com");
-		await page.focus("textbox", "Text");
+		await page.focus("textbox", "Name");
 		await page.type("docs");
 		await page.tab.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 229 });
 		await page.rest();
-		await page.focuses("textbox", "Text");
+		await page.focuses("textbox", "Name");
 		await page.type("\r");
 		await page.focuses("textbox", "Message");
 		await page.find("link", "docs");
@@ -1305,7 +1305,8 @@ describeAce("Ace's layers", (use, ace) => {
 			await page.key("Enter");
 			await page.gone("combobox", "Command Palette");
 			await page.find(role, command);
-			await page.press("button", "Close");
+			if (role === "main") await page.press("button", "Close");
+			else await page.key("Escape");
 			await page.gone(role, command);
 			await page.focuses("button", "New tab");
 		}
@@ -1732,16 +1733,18 @@ describeAce("Ace's layers", (use, ace) => {
 		await change(false);
 	}));
 
+	/** The rows that lead to the newest turn's step that printed the most. */
+	const COUNTING = ["Worked for less than a second, ran 31 tool calls", "Ran 1 command", "bash seq 90"];
+
 	// The chat follows its end, so what opens under a row would carry it, and the focus, out of sight.
 	test("a step opened in the newest turn stays in view", use(async (page) => {
 		await page.press("button", "Channel other");
 		await page.text("Edited them");
 		await page.size(HEIGHT);
-		await page.press("button", "Worked for less than a second, ran 31 steps");
-		await page.press("button", "seq 90");
+		for (const row of COUNTING) await page.press("button", row);
 		await page.text("89");
 		await page.rest();
-		const { top, bottom } = await page.find("button", "seq 90");
+		const { top, bottom } = await page.find("button", COUNTING.at(-1)!);
 		expect(top).toBeGreaterThan(48);
 		expect(bottom).toBeLessThan(HEIGHT);
 	}));
@@ -1770,7 +1773,7 @@ describeAce("Ace's layers", (use, ace) => {
 		const lines = (word: string) => Array.from({ length: 60 }, (_, line) => `${word}${line + 1}\n\n`).join("");
 		await page.press("button", "Channel other");
 		await page.text("Edited them");
-		for (const row of ["Worked for less than a second, ran 31 steps", "seq 90"]) await page.press("button", row);
+		for (const row of COUNTING) await page.press("button", row);
 		await page.rest();
 
 		await write("mine");

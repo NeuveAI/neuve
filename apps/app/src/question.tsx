@@ -114,7 +114,8 @@ export function Question({ channel, chat, call, user, mayAnswer, requester = "th
 				...(mayAnswer ? {} : { status: "Only the channel owner can answer here" }),
 				actions: (
 					<Button
-						variant="ghost"
+						size="sm"
+						variant="secondary"
 						disabled={!mayAnswer || submitting}
 						onClick={() => void send({ op: "skip" })}
 					>

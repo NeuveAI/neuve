@@ -16,6 +16,7 @@ import {
 	CircleCheck,
 	CircleDashed,
 	CircleDot,
+	CircleStop,
 	CircleX,
 	Cloud,
 	Code,
@@ -118,9 +119,9 @@ function outline(Icon: LucideIcon) {
 	return (props: IconProps) => <Icon size={18} {...props} />;
 }
 
-// Compact glyphs (composer, timeline disclosure) were a heavier 20px set with a 2/20 stroke.
+// Compact glyphs (composer, timeline disclosure).
 function micro(Icon: LucideIcon) {
-	return (props: IconProps) => <Icon size={20} strokeWidth={2.4} {...props} />;
+	return (props: IconProps) => <Icon size={20} {...props} />;
 }
 
 export const IconArchive = outline(Archive);
@@ -140,6 +141,8 @@ export const IconChevronRight = outline(ChevronRight);
 export const IconCircleAlert = outline(CircleAlert);
 export const IconCircleCheck = outline(CircleCheck);
 export const IconCircleDashed = outline(CircleDashed);
+export const IconCircleDot = outline(CircleDot);
+export const IconCircleStop = outline(CircleStop);
 export const IconCircleX = outline(CircleX);
 export const IconCloud = outline(Cloud);
 export const IconCode = outline(Code);
@@ -219,7 +222,6 @@ export const IconUndo = outline(Undo2);
 export const IconWrench = outline(Wrench);
 export const IconX = outline(X);
 
-export const IconArrowDownToLineMicro = micro(ArrowDownToLine);
 export const IconArrowUpMicro = micro(ArrowUp);
 export const IconAttachMicro = micro(Paperclip);
 export const IconBoldMicro = micro(Bold);
@@ -238,9 +240,6 @@ export const IconMicMicro = micro(Mic);
 export const IconOrderedListMicro = micro(ListOrdered);
 export const IconQuoteMicro = micro(TextQuote);
 export const IconSparkleMicro = micro(Sparkles);
-export const IconStopFilledMicro = (props: IconProps) => (
-	<Square size={20} strokeWidth={2.4} fill="currentColor" {...props} />
-);
 export const IconStrikeMicro = micro(Strikethrough);
 export const IconTextMicro = micro(Type);
 export const IconUnderlineMicro = micro(Underline);

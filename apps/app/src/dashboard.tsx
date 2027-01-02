@@ -80,7 +80,7 @@ function adopt(project: AppProject): string {
 	return scope;
 }
 
-const MODES = [{ id: "ace", name: AGENT_ALIAS.label, placeholder: "Start a new channel" }];
+const MODES = [{ id: "ace", placeholder: "Start a new channel" }];
 
 /** Where a new channel's agent works, offered while the cloud compute beta is on. */
 const PLACES = [
@@ -545,7 +545,7 @@ export function Dashboard(
 				<div className="mt-8">
 					<ChatComposer
 						ref={composer}
-						className="[--accent:color-mix(in_srgb,var(--foreground)_10%,transparent)] hover:[--accent:color-mix(in_srgb,var(--foreground)_22%,transparent)] [&_.ProseMirror]:min-h-15! [&_.ProseMirror]:pt-3! [&_.ProseMirror]:pb-1! [&_.ProseMirror]:leading-5.5!"
+						className="[--accent:transparent] [&_.ProseMirror]:min-h-15! [&_.ProseMirror]:pt-3! [&_.ProseMirror]:pb-1! [&_.ProseMirror]:leading-5.5!"
 						scope={scope}
 						modes={MODES}
 						mentions={mentions}

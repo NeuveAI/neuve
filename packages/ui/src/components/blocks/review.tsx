@@ -8,7 +8,10 @@ function reviewCard(view: ReviewCardView, fold: Fold): Block {
 	return {
 		// One component per start call, so its live status region announces each change.
 		key: fold.key,
-		measure: (width) => ({ height: reviewCardPlan(view, width, fold.open).height, fit: width }),
+		measure: (available) => {
+			const { height, width } = reviewCardPlan(view, available, fold.open);
+			return { height, fit: width };
+		},
 		render: (width) => <ReviewCard view={view} width={width} fold={fold} />,
 	};
 }

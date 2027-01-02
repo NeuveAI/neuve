@@ -52,6 +52,11 @@ test("a draft rebuilt from text gets back people's mentions and none of an agent
 	expect(draft("@reviewer hold it, @vivienne")).toEqual(["vivienne"]);
 });
 
+// Why: both message boxes read stored text and write it back. A name that lost its bold there would come back as plain words between two bold halves.
+test("a mention read from text keeps its formatting when it is written back", () => {
+	for (const text of ["**@vivienne beta @vivienne knows it**", "*ask @vivienne*", "~~@vivienne~~"]) expect(serialize(parse(text, [{ name: "vivienne" }]))).toBe(text);
+});
+
 const drawn = (named?: string[]) =>
 	fallback("@reviewer hold it, @vivienne", undefined, undefined, false, named).flatMap((block) =>
 		block.kind === "paragraph"

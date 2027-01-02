@@ -87,7 +87,7 @@ export const Parts: Story = {
   play: async ({ canvasElement }) => {
     const page = within(canvasElement)
     await userEvent.click(
-      page.getByRole("button", { name: "Open Build queue bench" })
+      page.getByRole("button", { name: "Open panel Build queue bench" })
     )
     await expect(open).toHaveBeenCalledWith("bench")
     await userEvent.click(page.getByRole("button", { name: "Undo" }))

@@ -16,12 +16,12 @@ type Props = {
 };
 
 const TONES = [
-	{ emoji: "👋", label: "Default skin tone" },
-	{ emoji: "👋🏻", label: "Light skin tone" },
-	{ emoji: "👋🏼", label: "Medium-light skin tone" },
-	{ emoji: "👋🏽", label: "Medium skin tone" },
-	{ emoji: "👋🏾", label: "Medium-dark skin tone" },
-	{ emoji: "👋🏿", label: "Dark skin tone" },
+	{ emoji: "✋", label: "Default skin tone" },
+	{ emoji: "✋🏻", label: "Light skin tone" },
+	{ emoji: "✋🏼", label: "Medium-light skin tone" },
+	{ emoji: "✋🏽", label: "Medium skin tone" },
+	{ emoji: "✋🏾", label: "Medium-dark skin tone" },
+	{ emoji: "✋🏿", label: "Dark skin tone" },
 ] as const;
 
 /** An opaque CSS color as the "R, G, B" triplet emoji-mart's --rgb-* vars take. */
@@ -43,7 +43,6 @@ function resolveVars(el: HTMLElement) {
 		"--color-border": color("--border"),
 		"--color-border-over": color("--border"),
 		"--font-size": "12px",
-		"--padding": "8px",
 		"--padding-small": "4px",
 		"--border-radius": "0px",
 	})) as Record<string, string>;
@@ -59,23 +58,36 @@ const ICONS: Record<string, { svg: string }> = {
 	ace: { svg: ACE_SVG },
 };
 
-const HOVER_BG = "color-mix(in oklch, var(--accent) 15%, transparent)";
+// The list is drawn 34px a row, so a wider button only changes what each of its six columns holds.
+const ROW = 34;
 
-function shadowCSS() {
-	return `
-	#nav { padding: 6px 8px; }
-	#nav .bar { bottom: -6px; }
-	#nav > .flex { gap: 2px; }
-	#nav button { flex-grow: 0; padding: 2px 4px; color: var(--muted-foreground); }
-	#nav button[aria-selected="true"] { color: var(--accent); }
+const SHADOW_CSS = `
+	:host { width: 100%; height: auto; min-height: 0; }
+	#root { width: 100% !important; gap: 6px; }
+	#root, input, button { -webkit-font-smoothing: auto; }
+	.padding-lr { padding: 0; }
+	.spacer { display: none; }
+	#nav { order: 1; padding: 0; }
+	#nav .bar { bottom: -3px; background-color: var(--foreground); }
+	#nav button { color: var(--muted-foreground); }
+	#nav button[aria-selected="true"] { color: var(--foreground); }
 	#nav svg { fill: none; }
-	#nav svg, #nav img { width: 20px; height: 20px; }
-	#root .search input { border-radius: 8px; padding-block: 4px; font-size: 13px; }
-	#root .search { margin-block-end: 4px; }
-	.category .sticky { font-size: 13px; padding-block: 4px; }
-	.category button .background { background-color: ${HOVER_BG}; }
+	#nav svg, #nav img { width: 16px; height: 16px; }
+	.search input[type="search"] { height: 32px; border: 1px solid var(--input); border-radius: 8px; padding: 0 28px; background-color: var(--card); font-size: 13px; transition: none; }
+	.search input[type="search"]:focus { border-color: var(--foreground); background-color: var(--card); box-shadow: none; outline: 2px solid var(--ring); outline-offset: -1px; }
+	.search input[type="search"]::placeholder { color: var(--muted-foreground); opacity: 1; }
+	.search .icon { color: var(--muted-foreground); }
+	.search .loupe { left: 9px; }
+	.scroll { order: 2; flex: 0 1 216px; scrollbar-width: none; }
+	.scroll > div { width: 100% !important; }
+	.category .sticky { padding: 4px 2px; background-color: var(--popover); backdrop-filter: none; font-size: 12px; line-height: 16px; }
+	.category .row { width: 100%; }
+	.category button { width: calc(100% / 6) !important; }
+	.category button .background { inset: 1px calc(50% - 18px); border-radius: 8px !important; background-color: var(--muted) !important; }
+	.category:has(.padding-small:not(.sticky):empty) .sticky { display: none; }
+	.category .padding-small:not(.sticky):empty { padding-block: 24px; text-align: center; color: var(--muted-foreground); }
+	.category .padding-small:not(.sticky):empty::after { content: "No emoji found."; }
 `;
-}
 
 /** Emoji picker styled to match the design system. In a column with less room than it needs, its list scrolls. */
 function EmojiPicker({ onSelect, theme }: Props) {
@@ -97,14 +109,12 @@ function EmojiPicker({ onSelect, theme }: Props) {
 			ref: { current: el },
 			...initial(),
 			perLine: 6,
-			emojiSize: 18,
-			emojiButtonSize: 28,
-			emojiButtonRadius: "6px",
+			emojiSize: 20,
+			emojiButtonSize: ROW,
 			previewPosition: "none",
 			skinTonePosition: "none",
 			maxFrequentRows: 1,
 			set: "native",
-			dynamicWidth: true,
 			categoryIcons: ICONS,
 			custom: CUSTOM,
 			onEmojiSelect: (e: Emoji) => select(e),
@@ -113,7 +123,7 @@ function EmojiPicker({ onSelect, theme }: Props) {
 		let host = el.querySelector("em-emoji-picker");
 		if (host?.shadowRoot) {
 			let s = document.createElement("style");
-			s.textContent = shadowCSS();
+			s.textContent = SHADOW_CSS;
 			host.shadowRoot.appendChild(s);
 		}
 		// emoji-mart's autoFocus runs before the popover can take focus, so focus search a frame later.
@@ -144,11 +154,11 @@ function EmojiPicker({ onSelect, theme }: Props) {
 	return (
 		<div
 			ref={root}
-			className="flex min-h-0 flex-col bg-popover [&_em-emoji-picker]:min-h-0 [&_em-emoji-picker]:rounded-none [&_em-emoji-picker]:border-none [&_em-emoji-picker]:shadow-none [&_em-emoji-picker]:bg-transparent"
+			className="flex w-66 max-w-(--available-width) min-h-0 flex-col gap-1.5 p-2 [&_em-emoji-picker]:min-h-0 [&_em-emoji-picker]:rounded-none [&_em-emoji-picker]:border-none [&_em-emoji-picker]:shadow-none [&_em-emoji-picker]:bg-transparent"
 		>
 			<div ref={mount} className="flex min-h-0 flex-col" />
-			<div className="flex shrink-0 items-center gap-0.5 bg-popover px-2 py-1.5 text-popover-foreground">
-				<span className="mr-1 text-xs text-muted-foreground">Skin Tone</span>
+			<div className="flex shrink-0 items-center gap-px border-t border-border pt-1.5">
+				<span className="grow text-xs">Skin Tone</span>
 				{TONES.map((tone, i) => (
 					<button
 						key={tone.emoji}
@@ -156,10 +166,7 @@ function EmojiPicker({ onSelect, theme }: Props) {
 						aria-label={tone.label}
 						aria-pressed={skin === i + 1}
 						onClick={() => setSkin(i + 1)}
-						className={`flex size-7 cursor-pointer items-center justify-center rounded-sm text-base leading-none ${
-							skin === i + 1 ? "bg-[var(--hover-bg)]" : "hover:bg-[var(--hover-bg)]"
-						}`}
-						style={{ "--hover-bg": HOVER_BG } as React.CSSProperties}
+						className="grid size-6 touch:size-7 cursor-pointer place-items-center rounded-[7px] text-sm leading-none hover:bg-muted aria-pressed:bg-(--nv-sta-fill)"
 					>
 						{tone.emoji}
 					</button>

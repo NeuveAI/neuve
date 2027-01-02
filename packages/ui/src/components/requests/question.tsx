@@ -14,7 +14,7 @@ import { cn } from "../../lib/utils";
 
 import { RequestAnswerFooter, RequestCard, RequestCardBody, RequestCardHead } from "./card";
 
-import { OPTION } from "./question-input";
+import { CHOICE, OPTION } from "./question-input";
 import { isAnswered } from "./question-state";
 
 export type QuestionItem = {
@@ -211,7 +211,7 @@ export function QuestionView(
 							id={tabs ? panelId() : undefined}
 							aria-labelledby={tabs ? tabId(question.id) : undefined}
 						>
-							<QuestionAnswer form={form} question={question} item={id} />
+							<QuestionAnswer form={form} question={question} item={id} number={tabs ? index + 1 : undefined} />
 						</div>
 					)}
 				</div>
@@ -241,6 +241,7 @@ function QuestionFooter(
 			{form.actions}
 			{error && retry && (
 				<Button
+					size="sm"
 					variant="outline"
 					onClick={retry}
 				>
@@ -249,6 +250,7 @@ function QuestionFooter(
 			)}
 			{tabs && index > 0 && (
 				<Button
+					size="sm"
 					variant="outline"
 					disabled={submitting}
 					onClick={() => select(index - 1)}
@@ -259,6 +261,7 @@ function QuestionFooter(
 			{tabs && !last
 				? (
 					<Button
+						size="sm"
 						disabled={submitting}
 						onClick={() => select(index + 1)}
 					>
@@ -267,6 +270,7 @@ function QuestionFooter(
 				)
 				: (
 					<Button
+						size="sm"
 						disabled={disabled}
 						onKeyDown={pressOnce}
 						onClick={() => void submit()}
@@ -283,10 +287,12 @@ function QuestionFooter(
 }
 
 function QuestionAnswer(
-	{ form, question, item }: {
+	{ form, question, item, number }: {
 		form: QuestionForm;
 		question: QuestionItem;
 		item: string;
+		/** Which of several it is. */
+		number?: number;
 	},
 ) {
 	let { disabled, view, focus, blur, choose } = form;
@@ -294,7 +300,8 @@ function QuestionAnswer(
 	let presence = form.presence?.(question.id);
 	return (
 		<fieldset disabled={disabled} className="min-w-0">
-			<legend className="min-w-0 font-medium">
+			<legend className="min-w-0 text-sm/5.5 font-medium">
+				{number !== undefined && <span className="mr-1.5 font-normal text-muted-foreground">{number}.</span>}
 				{question.header}
 			</legend>
 			{presence && (
@@ -302,7 +309,7 @@ function QuestionAnswer(
 					{presence.content}
 				</div>
 			)}
-			<p className="mb-2 text-ui">
+			<p className="mt-0.5 mb-2 text-xs/4 text-pretty text-muted-foreground">
 				{question.question}
 			</p>
 			<div className="flex flex-col gap-0.5">
@@ -311,7 +318,7 @@ function QuestionAnswer(
 						? !!answer.options?.[option.id]
 						: answer.choice === option.id);
 					return (
-						<label key={option.id} className={OPTION}>
+						<label key={option.id} className={cn(OPTION, "px-1.5")}>
 							<input
 								type={question.multiple ? "checkbox" : "radio"}
 								name={question.multiple ? undefined : `question-${item}-${question.id}`}
@@ -327,12 +334,12 @@ function QuestionAnswer(
 										event.currentTarget.checked,
 									);
 								}}
-								className="mt-0.75 size-3.5 shrink-0 accent-primary"
+								className={CHOICE}
 							/>
 							<span className="min-w-0">
-								<span className="block">{option.label}</span>
+								<span className="block text-sm/5.5 font-medium">{option.label}</span>
 								{option.description && (
-									<span className="block text-xs/4.5 text-muted-foreground">
+									<span className="block text-xs/4 text-muted-foreground">
 										{option.description}
 									</span>
 								)}
@@ -360,7 +367,7 @@ function QuestionTabs({ questions, index, view, presence, tabId, panelId, select
 			bare
 			role="tablist"
 			aria-label="Questions"
-			className="flex min-w-0 overflow-x-auto"
+			className="flex min-w-0 overflow-x-auto bg-[light-dark(#f8f5ee,var(--nv-raised))]"
 		>
 			{questions.map((item, tab) => {
 				let selected = tab === index;
@@ -381,11 +388,11 @@ function QuestionTabs({ questions, index, view, presence, tabId, panelId, select
 						tabIndex={selected ? 0 : -1}
 						data-active={selected || undefined}
 						onClick={() => select(tab)}
-						className="group flex h-9 min-w-28 max-w-44 shrink-0 items-center gap-1.5 border-r border-border px-3 text-left text-xs text-muted-foreground transition-colors hover:bg-muted data-[active]:bg-muted data-[active]:font-medium data-[active]:text-foreground touch:h-touch -outline-offset-2"
+						className="group flex h-9 min-w-28 max-w-44 shrink-0 items-center gap-1.5 border-r border-border px-2.5 text-left text-xs/4 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground data-[active]:bg-card data-[active]:font-medium data-[active]:text-foreground touch:h-touch -outline-offset-2"
 					>
 						<span
 							data-complete={complete || undefined}
-							className="flex size-4 shrink-0 items-center justify-center rounded-full border border-border text-2xs font-medium group-data-[active]:border-foreground data-[complete]:border-primary data-[complete]:bg-primary data-[complete]:text-primary-foreground"
+							className="flex size-4 shrink-0 items-center justify-center rounded-full border border-input text-2xs font-medium data-[complete]:border-primary data-[complete]:bg-primary data-[complete]:text-primary-foreground"
 						>
 							{tab + 1}
 						</span>

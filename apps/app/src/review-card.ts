@@ -428,6 +428,7 @@ export function reviewTool(
  * plan's card at the call that last wrote it right after the run that made it, so it reads under its call without splitting the agent's turn and
  * above anything that came later, such as a new-commit row. `events` holds one event per item,
  * then the streamed draft when there is one. `plans` holds each plan's card by its writing call.
+ * Who approved a plan follows its card, and what `withdrawal` says of the messages a stop withdrew follows the run.
  */
 export function withCards(
 	events: Event[],
@@ -440,6 +441,7 @@ export function withCards(
 	builds: ReadonlyMap<string, BuildCardView> = new Map(),
 	canvases: ReadonlyMap<string, CanvasCardView> = new Map(),
 	turn?: number,
+	withdrawal: (messages: QueuedMessage[]) => string = () => "",
 ): Event[] {
 	const out: Event[] = [];
 	let pending: Event[] = [];
@@ -467,6 +469,17 @@ export function withCards(
 					created_at: Math.floor(item.at / 1000),
 					card: plan,
 				});
+				if (plan.approver) {
+					pending.push({
+						id: `${topic}::plan:${plan.plan}:approved`,
+						uid: `plan:${plan.plan}:approved`,
+						type: "neuve:note",
+						topic,
+						created_at: Math.floor(item.at / 1000),
+						note: "approved",
+						text: `${capital(plan.approver)} approved the plan.`,
+					});
+				}
 			}
 			const build = builds.get(tool.call);
 			if (build) {
@@ -505,6 +518,17 @@ export function withCards(
 		}
 		// Later replies in the same run move the card down with them, stamped at their time.
 		pending = pending.map((value) => ({ ...value, created_at: Math.floor(item.at / 1000) }));
+		if (item.withdrawn) {
+			pending.push({
+				id: `${topic}::${item.key}:withdrawn`,
+				uid: `${item.key}:withdrawn`,
+				type: "neuve:note",
+				topic,
+				created_at: Math.floor((item.stoppedAt ?? item.at) / 1000),
+				note: "stopped",
+				text: withdrawal(item.withdrawn),
+			});
+		}
 	});
 	const draft = events[items.length];
 	if (draft) out.push(draft);

@@ -37,6 +37,10 @@
 	box-shadow: var(--shadow-button-line);
 }
 
+@utility shadow-request {
+	box-shadow: var(--shadow-request);
+}
+
 @keyframes text-shimmer {
 	0% {
 		background-position: 100% 0;
@@ -287,41 +291,75 @@
 	}
 }
 
-@keyframes glow-loop {
-	to {
-		offset-distance: 100%;
+@property --notch {
+	syntax: "<length>";
+	inherits: false;
+	initial-value: 30px;
+}
+
+/* A round button tucked behind Send, with room left around Send's own edge, which slides out for a pointer or the
+   keyboard. A touch screen has neither, so there it stands clear of Send. */
+@utility tucked {
+	@apply relative grid place-items-center rounded-full;
+
+	@variant touch {
+		block-size: var(--spacing-touch);
+		inline-size: var(--spacing-touch);
+		border: 10px solid transparent;
+		background-clip: padding-box;
+	}
+
+	@media not (pointer: coarse) {
+		position: absolute;
+		inset-block-start: 2px;
+		inset-inline-start: -16px;
+		block-size: 24px;
+		inline-size: 24px;
+		mask: radial-gradient(circle 16px at var(--notch) 50%, transparent 15px, #000 16px);
+
+		& > * {
+			translate: -5px;
+		}
+
+		&:focus-visible,
+		:hover > & {
+			--notch: 40px;
+			z-index: 2;
+			translate: -10px;
+
+			& > * {
+				translate: none;
+			}
+		}
+
+		@media (prefers-reduced-motion: no-preference) {
+			transition:
+				translate 200ms cubic-bezier(0.2, 0, 0, 1),
+				--notch 200ms cubic-bezier(0.2, 0, 0, 1),
+				background-color 120ms ease-out;
+
+			& > * {
+				transition: translate 200ms cubic-bezier(0.2, 0, 0, 1);
+			}
+		}
 	}
 }
 
-.composer\:glow-border {
-	position: relative;
-	border-radius: var(--radius-xl);
-	border: 2px solid transparent;
-	mask:
-		linear-gradient(transparent, transparent),
-		linear-gradient(#fff, #fff);
-	mask-clip: padding-box, border-box;
-	mask-composite: intersect;
-	-webkit-mask-composite: source-in;
-	pointer-events: none;
-
-	&::before,
-	&::after {
-		content: "";
-		block-size: 150px;
-		aspect-ratio: 1;
-		background: radial-gradient(circle at center, currentColor 20%, transparent 60%);
-		offset-path: rect(0 100% 100% 0 round 14px);
-		position: absolute;
-		animation: glow-loop 3s linear infinite;
+/* Paints a button 28px inside the 44px a touch screen gives it. */
+@utility touch-inset {
+	@variant touch {
+		border: 8px solid transparent;
+		border-radius: 14px;
+		background-clip: padding-box;
 	}
+}
 
-	&::before {
-		animation-delay: -1.5s;
-	}
-
-	@media (prefers-reduced-motion: reduce) {
-		display: none;
+/* The same for a button of words, which keeps its own width. */
+@utility touch-inset-y {
+	@variant touch {
+		border-block: 8px solid transparent;
+		border-radius: 8px / 16px;
+		background-clip: padding-box;
 	}
 }
 

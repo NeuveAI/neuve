@@ -17,6 +17,7 @@ import {
 import { IconCheckMicro } from "../icons";
 import { cn } from "../lib/utils";
 import { keptOnLeave, motion } from "./popup";
+import { Tooltip, TooltipContent, TooltipTrigger } from "./tooltip";
 
 /**
  * Root dropdown menu container. A press outside only closes it: nothing beneath gets any part of the press,
@@ -143,12 +144,14 @@ const CHEVRON = "size-3 transition-transform duration-150 motion-reduce:transiti
  * A menu of choices, of which the row for `value` is checked. Choosing a row closes the menu and runs `onChoose`, for the
  * checked row too, which the library's radio group doesn't report. `trigger` is the menu's button.
  */
-function ChoiceMenu({ value, onChoose, finalFocus, trigger, label, align = "start", className, children }: {
+function ChoiceMenu({ value, onChoose, finalFocus, trigger, hint, label, align = "start", className, children }: {
 	value?: string;
 	onChoose: (value: string) => void;
 	/** What a choice gives the keyboard to, instead of the button. */
 	finalFocus?: () => HTMLElement | null | undefined;
 	trigger: ReactElement;
+	/** What a pointer resting on the button reads. */
+	hint?: string;
 	/** A heading over the choices, which also names them. */
 	label?: string;
 	align?: "start" | "end";
@@ -163,15 +166,22 @@ function ChoiceMenu({ value, onChoose, finalFocus, trigger, label, align = "star
 				else if (reason === "item-press" && (chosen.current ??= value) !== undefined) onChoose(chosen.current);
 			}}
 		>
-			<DropdownMenuTrigger render={trigger} />
+			{hint
+				? (
+					<Tooltip>
+						<TooltipTrigger render={<DropdownMenuTrigger render={trigger} />} />
+						<TooltipContent>{hint}</TooltipContent>
+					</Tooltip>
+				)
+				: <DropdownMenuTrigger render={trigger} />}
 			<DropdownMenuContent
 				align={align}
-				sideOffset={6}
+				sideOffset={4}
 				className={className}
 				finalFocus={() => chosen.current === undefined ? null : finalFocus?.()}
 			>
 				<MenuRadioGroup value={value} onValueChange={(next) => void (chosen.current = next)}>
-					{label && <DropdownMenuLabel>{label}</DropdownMenuLabel>}
+					{label && <DropdownMenuLabel className="px-2.5 py-1.5 font-normal">{label}</DropdownMenuLabel>}
 					{children}
 				</MenuRadioGroup>
 			</DropdownMenuContent>

@@ -1,17 +1,5 @@
-import bash from "@shikijs/langs/bash";
-import css from "@shikijs/langs/css";
-import html from "@shikijs/langs/html";
-import javascript from "@shikijs/langs/javascript";
-import json from "@shikijs/langs/json";
-import jsx from "@shikijs/langs/jsx";
-import markdown from "@shikijs/langs/markdown";
-import rust from "@shikijs/langs/rust";
-import shellscript from "@shikijs/langs/shellscript";
-import typescript from "@shikijs/langs/typescript";
-import tsx from "@shikijs/langs/tsx";
 import { type ComarkElement, type ComarkNode, createParse, defineComarkPlugin } from "comark";
 import breaks from "comark/plugins/breaks";
-import highlight from "comark/plugins/highlight";
 import security from "comark/plugins/security";
 import {
 	type PreparedRichInline,
@@ -20,7 +8,6 @@ import {
 } from "@chenglou/pretext/rich-inline";
 
 import { customEmojiSrc } from "../../lib/emoji";
-import { theme } from "../../lib/highlighter";
 import {
 	DOCUMENT_LITERAL,
 	DOCUMENT_LITERAL_DOT,
@@ -34,33 +21,42 @@ import {
 } from "../rich-text/references";
 
 import {
-	CODE_FONT,
 	EMOJI_SIZE,
 	FONT,
+	INLINE_CODE_FONT,
 	INLINE_CODE_PADDING,
 	LINE_HEIGHT,
+	MONO,
 	SANS,
+	UI_FONT,
+	UI_LINE_HEIGHT,
 } from "./constants";
 
 type FontConfig = { font: string; codeFont: string; lineHeight: number; emojiSize: number };
 
 // Timeline text parse/cache version, included in layout.ts parse keys.
-const VERSION = 9;
+const VERSION = 11;
 const MENTION_FONT = `600 12px ${SANS}`;
-const MENTION_PAD_START = 1;
-const MENTION_PAD_END = 6;
+const MENTION_PAD_X = 6;
+/** The avatar sits 3px into the chip's padding and keeps as much from the name, so it takes only its own width. */
 const MENTION_AVATAR = 14;
-const MENTION_GAP = 3;
 // Avoid shrink-wrapping exactly onto a fractional browser line-break boundary.
 const MENTION_WRAP_GUARD = 1;
 const DOCUMENT_FONT = MENTION_FONT;
-const DOCUMENT_PAD_X = 6;
+const DOCUMENT_PAD_X = MENTION_PAD_X;
 const DOCUMENT_WRAP_GUARD = 1;
 const DEFAULT_FONTS: FontConfig = {
 	font: FONT,
-	codeFont: CODE_FONT,
+	codeFont: INLINE_CODE_FONT,
 	lineHeight: LINE_HEIGHT,
 	emojiSize: EMOJI_SIZE,
+};
+/** What a table's cells are in, whatever is around it. */
+const TABLE_FONTS: FontConfig = {
+	font: UI_FONT,
+	codeFont: `11.7px ${MONO}`,
+	lineHeight: UI_LINE_HEIGHT,
+	emojiSize: 16,
 };
 
 type Link = { lastIndex: number; raw: string; text: string; url: string };
@@ -119,24 +115,6 @@ let parser = createParse({
 	plugins: [
 		chat(),
 		security(),
-		highlight({
-			languages: [
-				bash,
-				css,
-				html,
-				javascript,
-				json,
-				jsx,
-				markdown,
-				rust,
-				shellscript,
-				typescript,
-				tsx,
-			],
-			registerDefaultLanguages: false,
-			registerDefaultThemes: false,
-			themes: { light: theme },
-		}),
 		breaks(),
 	],
 });
@@ -145,16 +123,15 @@ type InlineNode =
 	| { kind: "text"; text: string; bold?: true; italic?: true; strike?: true; underline?: true }
 	| { kind: "code"; text: string }
 	| { kind: "link"; text: string; href: string }
-	| { kind: "mention"; name: string; avatar?: string; label?: string }
+	| { kind: "mention"; name: string; avatar?: string; person?: boolean; own?: boolean }
 	| { kind: "plan"; reference: string }
 	| { kind: "emoji"; name: string; src?: string };
 
-type Mention = { name: string; avatar?: string; label?: string };
+/** Someone a message can name after @: a `person` without a picture is drawn by their initials, and `own` is who reads it. */
+type Mention = { name: string; avatar?: string; person?: boolean; own?: boolean };
 
 type References = {
-	avatars: Map<string, string> | null;
-	/** What a mention's chip reads where it differs from its name, such as an agent's. */
-	labels?: Map<string, string>;
+	mentions: Map<string, Mention>;
 	plan: boolean;
 	/** Where given, the only names after @ drawn as mentions; any other is words. */
 	named?: Set<string>;
@@ -192,7 +169,7 @@ type BlockNode =
 
 type Segment =
 	| { kind: "text"; raw: string; blocks: BlockNode[] }
-	| { kind: "code"; source: string; language?: string; nodes?: ComarkNode[] }
+	| { kind: "code"; source: string; language?: string }
 	| { kind: "diff"; patch: string };
 
 type Marks = {
@@ -211,8 +188,8 @@ function fonts(): FontConfig {
 /** The font of marked text. Bold replaces the weight `base` begins with, as a font has one. */
 function font(mark: Marks, base: string): string {
 	if (mark.bold) base = base.replace(/^\d+ /, "");
-	if (mark.bold && mark.italic) return `italic bold ${base}`;
-	if (mark.bold) return `bold ${base}`;
+	if (mark.bold && mark.italic) return `italic 600 ${base}`;
+	if (mark.bold) return `600 ${base}`;
 	if (mark.italic) return `italic ${base}`;
 	return base;
 }
@@ -243,15 +220,8 @@ function references(
 	plan = false,
 	named?: readonly string[],
 ): References {
-	let map = new Map<string, string>();
-	let labels = new Map<string, string>();
-	for (let m of mentions || []) {
-		if (m.avatar) map.set(m.name.toLowerCase(), m.avatar);
-		if (m.label) labels.set(m.name.toLowerCase(), m.label);
-	}
 	return {
-		avatars: map.size ? map : null,
-		...(labels.size ? { labels } : {}),
+		mentions: new Map(mentions?.map(mention => [mention.name.toLowerCase(), mention])),
 		plan,
 		...(named ? { named: new Set(named.map(name => name.toLowerCase())) } : {}),
 	};
@@ -319,7 +289,7 @@ function inline(
 			if (start > last) push(text.slice(last, start));
 			let source = amp >= 0 ? `&${reference}` : restore(tok.slice(plan, plan + PLAN_NAME.length));
 			items.push({
-				text: PLAN_NAME,
+				text: source.startsWith("&") ? `&${PLAN_NAME}` : PLAN_NAME,
 				font: DOCUMENT_FONT,
 				break: "never",
 				extraWidth: DOCUMENT_PAD_X * 2 + DOCUMENT_WRAP_GUARD,
@@ -341,12 +311,10 @@ function inline(
 			let name = tok.slice(at + 1);
 			if (refs.named && !refs.named.has(name.toLowerCase())) continue;
 			if (start > last) push(text.slice(last, start));
-			let avatar = refs.avatars?.get(name.toLowerCase());
-			let label = refs.labels?.get(name.toLowerCase());
-			let extra = MENTION_PAD_START + MENTION_PAD_END + MENTION_WRAP_GUARD
-				+ (avatar ? MENTION_AVATAR + MENTION_GAP : 0);
-			items.push({ text: label ?? name, font: MENTION_FONT, break: "never", extraWidth: extra });
-			nodes.push({ kind: "mention", name, avatar, ...(label ? { label } : {}) });
+			let { avatar, person, own } = refs.mentions.get(name.toLowerCase()) ?? {};
+			let extra = MENTION_PAD_X * 2 + MENTION_WRAP_GUARD + (avatar || person ? MENTION_AVATAR : 0);
+			items.push({ text: `@${name}`, font: MENTION_FONT, break: "never", extraWidth: extra });
+			nodes.push({ kind: "mention", name, avatar, person, own });
 			last = match.index + tok.length;
 			continue;
 		}
@@ -491,7 +459,7 @@ function convert(
 	if (tag === "blockquote") {
 		return [{ kind: "blockquote", children: blocks(kids(node), refs, cfg) }];
 	}
-	if (tag === "table") return [{ kind: "table", rows: table(node, refs, cfg) }];
+	if (tag === "table") return [{ kind: "table", rows: table(node, refs) }];
 	if (tag === "hr") return [{ kind: "hr" }];
 	if (tag === "pre") return [];
 	return [{ kind: "paragraph", lines: lines(kids(node), refs, cfg) }];
@@ -528,12 +496,12 @@ function align(node: ComarkElement): TableCell["align"] {
 	return undefined;
 }
 
-function row(node: ComarkElement, refs: References, cfg: FontConfig): TableRow {
+function row(node: ComarkElement, refs: References): TableRow {
 	let cells: TableCell[] = [];
 	for (let child of kids(node)) {
 		if (elem(child) && (child[0] === "td" || child[0] === "th")) {
 			cells.push({
-				lines: lines(kids(child), refs, cfg),
+				lines: lines(kids(child), refs, TABLE_FONTS, child[0] === "th"),
 				align: align(child),
 				header: child[0] === "th",
 			});
@@ -542,10 +510,10 @@ function row(node: ComarkElement, refs: References, cfg: FontConfig): TableRow {
 	return { cells };
 }
 
-function table(node: ComarkElement, refs: References, cfg: FontConfig): TableRow[] {
+function table(node: ComarkElement, refs: References): TableRow[] {
 	let rows: TableRow[] = [];
 	function walk(node: ComarkElement) {
-		if (node[0] === "tr") rows.push(row(node, refs, cfg));
+		if (node[0] === "tr") rows.push(row(node, refs));
 		else for (let child of kids(node)) if (elem(child)) walk(child);
 	}
 	walk(node);
@@ -703,7 +671,7 @@ async function parseSegments(
 			if (!source.trim()) continue;
 			let language = typeof node[1].language === "string" ? node[1].language : undefined;
 			if (language === "diff") out.push({ kind: "diff", patch: source });
-			else out.push({ kind: "code", source, language, nodes: code ? kids(code) : kids(node) });
+			else out.push({ kind: "code", source, language });
 		} else {
 			run.push(node);
 		}
@@ -713,7 +681,7 @@ async function parseSegments(
 	return out;
 }
 
-export { fallback, fonts, parseSegments, VERSION };
+export { fallback, fonts, parseSegments, TABLE_FONTS, VERSION };
 export type {
 	BlockNode,
 	FontConfig,

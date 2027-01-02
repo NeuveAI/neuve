@@ -244,8 +244,10 @@ test("the agent thread names each message's sender and whom it was to", () => {
 // Why: a question for Neuve goes to the chat whose plan was approved last, as the channel expects.
 test("the agent thread's Neuve is the chat whose plan was approved last, with that chat's state", () => {
 	const later = build({ id: `5:${HASH}`, chat: 5, approved: { by: "me", at: 9 } });
+	const over = { ...later, agents: [agent(6, { state: "done" })] };
 	const chats = [{ id: 1, busy: true }, { id: 5, busy: false }] as Chat[];
-	expect(neuveMention([build(), later], chats, "")).toMatchObject({ name: "neuve", id: "5", agent: { state: "done" } });
+	expect(neuveMention([build(), later], chats, "")).toMatchObject({ name: "neuve", id: "5", agent: { state: "awaiting" } });
+	expect(neuveMention([build(), over], chats, "")).toMatchObject({ id: "5", agent: { state: "done" } });
 	expect(neuveMention([build()], chats, "")).toMatchObject({ id: "1", agent: { state: "running" } });
 	expect(neuveMention([], chats, "")).toBeUndefined();
 });
@@ -318,21 +320,21 @@ test("a plan that cannot start says why on its card", () => {
 // height before drawing it, so the wrapped line must be counted, and only on the card that wraps.
 test("only the reason a plan has not started wraps on a narrow card", () => {
 	const reason = card(build({ state: { kind: "unavailable", reason: "shared" }, agents: [] }));
-	// Too narrow for the words, and wide enough for the card's buttons beside each other.
-	const grown = (view: typeof reason) => buildCardHeight(view, 340, true) - buildCardHeight(view, 560, true);
+	// Without agents, whose models and buttons go under each other on a narrow card.
+	const grown = (view: typeof reason, narrow = 240) => buildCardHeight(view, narrow, true) - buildCardHeight(view, 560, true);
 	expect(grown(reason)).toBeGreaterThan(0);
 	expect(grown({ ...reason, wrap: false })).toBe(0);
-	expect(grown(card(build({ state: { kind: "paused", reason: "shared" } })))).toBe(0);
-	expect(grown(card(build({ state: { kind: "stopped", by: "a teammate with a long name", at: 0 } })))).toBe(0);
+	expect(grown(card(build({ state: { kind: "paused", reason: "shared" }, agents: [] })))).toBe(0);
+	expect(grown(card(build({ state: { kind: "stopped", by: "a teammate with a long name", at: 0 }, agents: [] })), 340)).toBe(0);
 });
 
 // Why: a held start has no chat yet, and without its row a person cannot see that the plan still
-// has work to start, nor why it has not; the agents keep their own rows and captions ahead of it.
-test("a held start is a row after the agents that names what it needs", () => {
+// has work to start, nor why it has not; the agents keep their own rows and captions.
+test("a held start is a row before the reviewer's that names what it needs", () => {
 	expect(card(scoped()).agents.map(({ chat, name, caption, state }) => ({ chat, name, caption, state }))).toEqual([
 		{ chat: 2, name: "Implementer · api", caption: "Editing retry.ts", state: "running" },
-		{ chat: 3, name: "Reviewer", caption: undefined, state: "running" },
 		{ chat: undefined, name: "Implementer · web", caption: "Needs api", state: "held" },
+		{ chat: 3, name: "Reviewer", caption: undefined, state: "running" },
 	]);
 });
 
@@ -349,10 +351,12 @@ test("a held start is not mentionable", () => {
 	expect(mentionable([scoped()]).map((mention) => mention.id)).toEqual(["2", "3"]);
 });
 
-// Why: the timeline reserves the card's height before drawing it, so a row it left out would overlap.
-test("the card's height counts a held start's row as an agent's", () => {
+// Why: the timeline reserves the card's height before drawing it, so a row it left out would overlap. A held start has no
+// model to put under its name on a narrow card.
+test("the card's height counts a held start's row as an agent's, without a model's line", () => {
 	const third = scoped({ agents: [...scoped().agents, agent(4, { part: "apps/web" })], held: [] });
-	expect(buildCardHeight(card(scoped()), 440, true)).toBe(buildCardHeight(card(third), 440, true));
+	expect(buildCardHeight(card(scoped()), 560, true)).toBe(buildCardHeight(card(third), 560, true));
+	expect(buildCardHeight(card(scoped()), 440, true)).toBeLessThan(buildCardHeight(card(third), 440, true));
 });
 
 // Why: the details are where a channel's plans are found again, so they say which one holds and open each.

@@ -1,10 +1,12 @@
-import { type ComponentPropsWithRef, useEffect, useEffectEvent, useRef } from "react";
+import { type ComponentPropsWithRef, type RefObject, useEffect, useEffectEvent, useLayoutEffect, useRef } from "react";
+import { createPortal } from "react-dom";
 import { FileInput, type FileInputController, FileInputDropzone } from "@ui-sdk/react/file-input";
 import { toast } from "@ui-sdk/react/toast";
+import { useLocalAtom } from "../../hooks/use-local-atom";
 import { refuseLink } from "../../lib/refuse-link";
 import { cn } from "../../lib/utils";
 
-import { IconArrowDownToLineMicro } from "../../icons";
+import { IconArrowDownToLine } from "../../icons";
 
 type DivProps = ComponentPropsWithRef<"div">;
 
@@ -13,7 +15,7 @@ function Input({ className, ref, ...props }: DivProps) {
 	return (
 		<div
 			ref={ref}
-			className={cn("composer:input row-start-3 flex min-h-13 flex-col contain-content", className)}
+			className={cn("composer:input row-start-2 flex min-h-13 flex-col contain-content", className)}
 			data-slot="input"
 			{...props}
 		/>
@@ -26,7 +28,7 @@ function Footer({ className, ref, ...props }: DivProps) {
 		<div
 			ref={ref}
 			className={cn(
-				"composer:footer row-start-4 flex flex-wrap items-center gap-0.5 px-2 pt-1 pb-2",
+				"composer:footer row-start-3 flex flex-wrap items-center gap-0.5 px-2 pt-1 pb-2 touch:p-0",
 				className,
 			)}
 			{...props}
@@ -45,14 +47,14 @@ function Header({ className, ref, open = true, children, ...props }: HeaderProps
 		<div
 			ref={ref}
 			className={cn(
-				"composer:header row-start-2 grid transition-[grid-template-rows] duration-100 ease-out motion-reduce:transition-none",
+				"composer:header row-start-1 grid transition-[grid-template-rows] duration-100 ease-out motion-reduce:transition-none",
 				open ? "grid-rows-[1fr]" : "grid-rows-[0fr]",
 			)}
 			inert={open ? undefined : true}
 			{...props}
 		>
 			<div className="min-h-0 overflow-hidden">
-				<div className={cn("px-2 pt-1.5", className)}>{children}</div>
+				<div className={cn("px-2 pt-[8.5px] pb-[2.5px] touch:px-0 touch:pt-1 touch:pb-0", className)}>{children}</div>
 			</div>
 		</div>
 	);
@@ -67,6 +69,21 @@ type BodyProps = Omit<DivProps, "ref"> & {
 
 /** The picked files live in the caller's attachments, so the file input itself holds none. */
 const NO_FILES: File[] = [];
+
+/** Covers the panel that holds the message box while files are held over the page, or the box where there is no panel. */
+function DropCover({ beside }: { beside: RefObject<HTMLDivElement | null> }) {
+	let [panel, setPanel] = useLocalAtom<Element | null>(() => null);
+	useLayoutEffect(() => setPanel(beside.current?.closest("main") ?? beside.current), []);
+	return panel && createPortal(
+		<div className="pointer-events-none absolute inset-0 z-50 grid place-items-center bg-background/86">
+			<div className="flex flex-col items-center gap-2 rounded-2xl border-[1.5px] border-dashed border-muted-foreground bg-card px-10 py-7 text-center text-[15px]/5.5 font-medium">
+				<IconArrowDownToLine className="size-6" />
+				Drop your files here.
+			</div>
+		</div>,
+		panel,
+	);
+}
 
 /** Bordered wrapper grouping Header, Input, and Footer that takes files. */
 function Body({ className, picker, onFiles, children, ...props }: BodyProps) {
@@ -87,9 +104,12 @@ function Body({ className, picker, onFiles, children, ...props }: BodyProps) {
 		if (files.length) onFiles(files);
 	});
 
+	let keyed = useRef(false);
 	useEffect(() => {
 		let page = new AbortController();
 		let { signal } = page;
+		document.addEventListener("keydown", () => void (keyed.current = true), { capture: true, signal });
+		document.addEventListener("pointerdown", () => void (keyed.current = false), { capture: true, signal });
 		document.addEventListener("dragover", refuseLink, { signal });
 		document.addEventListener("drop", event => refuseFolders(event), { capture: true, signal });
 		return () => page.abort();
@@ -107,27 +127,20 @@ function Body({ className, picker, onFiles, children, ...props }: BodyProps) {
 			<FileInputDropzone
 				ref={body}
 				className={cn(
-					"composer:body peer grid min-w-0 grid-cols-1 grid-rows-subgrid overflow-clip rounded-xl border border-edge bg-card transition-colors duration-300 [grid-area:1/1/span_4]",
+					"composer:body relative z-1 grid [--focus-offset:-1px] min-w-0 grid-cols-1 grid-rows-subgrid rounded-xl border border-transparent bg-card shadow-(--shadow-composer) transition-[border-color,box-shadow] duration-160 ease-out focus-within:shadow-(--shadow-composer-focus) [grid-area:2/1/span_3] data-ring:outline-2 -outline-offset-1 outline-ring",
 					className,
 				)}
+				// Text the keyboard reached is ringed, with its whole box.
+				onFocus={({ target, currentTarget }) =>
+					currentTarget.toggleAttribute("data-ring", keyed.current && target.matches("[contenteditable=true]"))}
+				onBlur={({ currentTarget }) => currentTarget.removeAttribute("data-ring")}
 				{...props}
 			>
 				{children}
 			</FileInputDropzone>
 			{/* Beside the body, as a drop inside nested zones belongs to neither. */}
-			<FileInputDropzone
-				target="document"
-				className="pointer-events-none z-20 hidden [grid-area:1/1/span_4] *:[grid-area:1/1] data-dragging:grid"
-			>
-				{({ dragging }) => dragging && (
-					<>
-						<div className="flex items-center justify-center gap-2 rounded-xl bg-background/80 text-sm text-muted-foreground backdrop-blur-sm">
-							<IconArrowDownToLineMicro className="size-4" />
-							Drop your files here.
-						</div>
-						<div className="composer:glow-border text-accent opacity-0 transition-opacity duration-300 [.peer[data-dragging]~*>&]:opacity-50" />
-					</>
-				)}
+			<FileInputDropzone target="document" className="contents">
+				{({ dragging }) => dragging && <DropCover beside={body} />}
 			</FileInputDropzone>
 		</FileInput>
 	);

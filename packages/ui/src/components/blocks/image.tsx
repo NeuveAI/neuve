@@ -1,7 +1,9 @@
 import type { Block } from "../../lib/block";
 
-import { DEFAULT_H, DEFAULT_W, height, keys, type Picture, ratio } from "./image-layout";
+import { DEFAULT_H, DEFAULT_W, GRID_W, height, keys, type Picture } from "./image-layout";
 import { ImageGrid, ImageView } from "./image-view";
+
+const PICTURE_PAD = [6, 5] as const;
 
 /** Image block with known dimensions. Scales to fit width while preserving aspect ratio. */
 function image(
@@ -17,6 +19,7 @@ function image(
 		h = DEFAULT_H;
 	}
 	return {
+		pad: PICTURE_PAD,
 		measure(width) {
 			let scale = Math.min(1, width / w);
 			return { height: Math.round(h * scale), fit: Math.round(w * scale) };
@@ -33,20 +36,19 @@ function stepImage(src: string, step: string): Block {
 }
 
 function grid(images: Picture[]): Block {
-	let scale = images.length ? ratio(images) : 0;
 	let items = keys(images);
 
 	return {
+		pad: PICTURE_PAD,
 		measure(width) {
-			return { height: height(images.length, width, scale), fit: width };
+			return { height: height(images.length, width), fit: Math.min(width, GRID_W) };
 		},
 		render(width) {
 			return (
 				<ImageGrid
 					count={images.length}
-					height={height(images.length, width, scale)}
+					height={height(images.length, width)}
 					items={items}
-					scale={scale}
 					width={width}
 				/>
 			);

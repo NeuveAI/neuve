@@ -5,32 +5,36 @@ import { languages, patchFile } from "../../lib/highlighter";
 import { controlHeight } from "../../lib/control-height";
 import { isLoading, kind, stepTitle } from "../../lib/tool-summary";
 import { width as textWidth } from "../../lib/truncate";
-import { CODE_LINE_HEIGHT, SMALL_CODE_FONT, SMALL_FONT, SMALL_LINE_HEIGHT } from "./constants";
+import { visible } from "../../lib/visible";
+import { FONT, LINE_HEIGHT, MONO, SMALL_FONT, SMALL_LINE_HEIGHT } from "./constants";
 import { diff as diffBlock } from "./diff";
 
-const ROW_PAD_X = 8;
-const ROW_GAP = 8;
-const ICON = 14;
+/** A step's measures in px: its row, and the space round its output. */
+const CHAT = { row: 26, padX: 7, gap: 6, icon: 16, font: FONT, line: LINE_HEIGHT, resultX: 16, resultY: 10 };
+/** The same under a group's row in a log, whose steps are set in the code font. */
+const LOG: typeof CHAT = { row: 26, padX: 8, gap: 8, icon: 14, font: `12.5px ${MONO}`, line: SMALL_LINE_HEIGHT, resultX: 12, resultY: 8 };
+/** The same of each row of a log: a group's, what is written, and a step that stands alone. */
+const LOG_ROW: typeof CHAT = { ...LOG, row: 34, padX: 10, gap: 10, icon: 16 };
 const CHEVRON = 12;
-/** Where a step's name starts: the row's end, its icon and their gap. */
-const NAME_INDENT = ROW_PAD_X + ICON + ROW_GAP;
-/** What a row holds after its name: the chevron with its gap, and the row's end. */
-const NAME_END = ROW_GAP + CHEVRON + ROW_PAD_X;
-/** The mark of a step that is under way or failed, with its gap. */
-const MARK = ROW_GAP + ICON;
+/** The mark of a step that failed. */
+const MARK = 14;
 const ANSWER_PAD_END = 6;
-/** The space an open step leaves round and between what it shows. */
-const RESULT_INSET = 8;
-const RESULT_PAD_X = 12;
-const RESULT_PAD_Y = 8;
+/** The line round what an open step shows, and between its parts. */
+const RESULT_BORDER = 1;
 const RESULT_MAX_HEIGHT = 320;
 const AGENT_PREVIEW_MAX_LINES = 8;
-const STEP_FONT = SMALL_CODE_FONT;
-const STEP_TEXT = { font: STEP_FONT, lineHeight: `${CODE_LINE_HEIGHT}px` };
 
-/** The height of one step's row, or of the row over a group of them. */
-function rowHeight(): number {
-	return controlHeight(28);
+const stepStyle = (data: Pick<ToolData, "log">) => data.log === "row" ? LOG_ROW : data.log ? LOG : CHAT;
+
+/** Where a step's name starts: the row's end, its icon and their gap. */
+function nameIndent(data: Pick<ToolData, "log">): number {
+	let { padX, gap, icon } = stepStyle(data);
+	return padX + icon + gap;
+}
+
+/** The height of one step's row. */
+function rowHeight(data: Pick<ToolData, "log">): number {
+	return controlHeight(stepStyle(data).row);
 }
 
 type Status = Tool["status"] | "running";
@@ -47,6 +51,8 @@ type ToolData = {
 	at?: string;
 	/** Nothing ran: it was refused or cut off before it began, or it is only a permission request. */
 	unrun?: boolean;
+	/** In a log, whether it is a row by itself or a step under a group's row. */
+	log?: "row" | "step";
 	/** `open` is whether the request's raw input shows. */
 	requests?: (Tool.Request & { open: boolean })[];
 };
@@ -54,9 +60,10 @@ type ToolData = {
 /** The id a request's raw input opens and closes by. */
 const detailsId = (tool: string, index: number) => `${tool}:details:${index}`;
 
-/** The row's record: what became of its permission requests, each different answer once, and whether it never ran or was stopped. A refusal says by itself that nothing ran. */
+/** The row's record: what became of its permission requests, each different answer once, and whether it never ran or was stopped. A refusal says by itself that nothing ran, and its group says that one waits. */
 function record(data: ToolData): string {
 	let words = (data.requests ?? [])
+		.filter(({ waiting }) => !waiting)
 		.map(({ answer, why, at }) => [why ? `${answer}: ${why}` : answer, at].filter(Boolean).join(", "));
 	if (data.status === "stopped") words.push(data.unrun ? "Not run" : "Stopped");
 	else if (data.unrun && data.status !== "success" && (data.requests ?? []).every(({ allowed }) => allowed)) words.push("Not run");
@@ -70,30 +77,22 @@ function mark(data: ToolData): "Running" | "Failed" | undefined {
 	return isLoading(data.status) || data.agent?.status === "pending" || data.agent?.status === "running" ? "Running" : undefined;
 }
 
-/**
- * The height `text` adds below a row's name, or 0 when it fits beside it. The name keeps at least half
- * of the space the two share. `marks` is how many marks of its state the row ends in,
- * and `whole` puts the text below wherever it would cut the name short.
- */
-function belowHeight(text: string, name: string, font: string, width: number, marks: number, whole = false): number {
-	if (!text) return 0;
-	let room = width - NAME_INDENT - NAME_END - marks * MARK;
-	// A name this long fills its half of any row, so the rest of it needs no measuring.
-	let named = textWidth(name.slice(0, 200), font);
-	if (textWidth(text, SMALL_FONT) + ROW_GAP <= room - (whole ? named : Math.min(named, room / 2))) return 0;
-	let below = width - NAME_INDENT - ROW_PAD_X;
-	return layout(prepare(text, SMALL_FONT), below, SMALL_LINE_HEIGHT).height + ANSWER_PAD_END;
-}
-
-/** The height a step's record adds below its name. */
+/** The height a step's record adds below its name, or 0 where it fits beside it. The name keeps at least half of the space the two share. */
 function recordHeight(data: ToolData, width: number): number {
-	return belowHeight(record(data), titleFor(data), STEP_FONT, width, mark(data) ? 1 : 0);
+	let text = record(data);
+	if (!text) return 0;
+	let { padX, gap, font } = stepStyle(data);
+	let room = width - nameIndent(data) - gap - CHEVRON - padX - (mark(data) === "Failed" ? gap + MARK : 0);
+	// A name this long fills its half of any row, so the rest of it needs no measuring.
+	let named = textWidth(titleFor(data).slice(0, 200), font);
+	if (textWidth(text, `500 ${SMALL_FONT}`) + gap <= room - Math.min(named, room / 2)) return 0;
+	return layout(prepare(text, `500 ${SMALL_FONT}`), width - nameIndent(data) - padX, SMALL_LINE_HEIGHT).height + ANSWER_PAD_END;
 }
 
 /** What an open step shows of its output: its height, whether the rest of it is cut off, and its diff. */
 function resultFrame(data: ToolData, resultExpanded: boolean, width: number) {
 	let preview = agentPreview(data);
-	let text = (value: string) => value.split("\n").length * CODE_LINE_HEIGHT + RESULT_PAD_Y * 2;
+	let text = (value: string) => value.split("\n").length * SMALL_LINE_HEIGHT + stepStyle(data).resultY * 2;
 	if (preview) return { clipped: false, height: text(preview) };
 	let result = data.result ?? "";
 	let file = patchFile(result);
@@ -106,13 +105,13 @@ function resultFrame(data: ToolData, resultExpanded: boolean, width: number) {
 	return { clipped, height: clipped ? RESULT_MAX_HEIGHT : full };
 }
 
-/** A step's name on one line, with `lineBreak` where the text it was given breaks. */
+/** A step's name on one line, with its hidden characters made visible and `lineBreak` where the text it was given breaks. */
 function titleFor(data: ToolData, lineBreak = " ↵ "): string {
 	if (isSubagent(data)) {
-		return `Sub-agent: ${data.agent?.display ?? data.agent?.name ?? data.args ?? "sub-agent"}`;
+		return visible(`Sub-agent: ${data.agent?.display ?? data.agent?.name ?? data.args ?? "sub-agent"}`);
 	}
 	let args = data.args?.trim().replaceAll("\n", lineBreak);
-	return stepTitle(data, args && isRead(data) ? basename(args) : args);
+	return visible(stepTitle(data, args && isRead(data) ? basename(args) : args));
 }
 
 function basename(path: string): string {
@@ -147,22 +146,18 @@ function agentPreview(data: ToolData) {
 
 export {
 	agentPreview,
-	belowHeight,
 	detailsId,
 	isSubagent,
 	language,
+	LOG_ROW,
 	mark,
-	NAME_INDENT,
+	nameIndent,
 	record,
 	recordHeight,
-	RESULT_INSET,
-	RESULT_PAD_X,
-	RESULT_PAD_Y,
+	RESULT_BORDER,
 	resultFrame,
-	ROW_GAP,
-	ROW_PAD_X,
 	rowHeight,
-	STEP_TEXT,
+	stepStyle,
 	titleFor,
 	type ToolData,
 };
