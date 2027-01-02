@@ -482,8 +482,8 @@ export function App() {
 			if (Number.isSafeInteger(chat) && chat >= 0) setSelectedChat({ channel: wanted.id, chat });
 		}
 		const target = githubReturnTarget(url);
-		// A team link names only the channel, so there it also opens the page the channel is on.
-		const page = url.hash.slice(1) || (target?.status === "item" ? target.kind : hosted && wanted ? "channels" : "");
+		// A team link names only the channel, and Settings is no page of its own, so there it also opens the page the channel is on.
+		const page = (!url.hash.startsWith("#settings") && url.hash.slice(1)) || (target?.status === "item" ? target.kind : hosted && wanted ? "channels" : "");
 		if (page === "dashboard" || page === "channels" || page === "issues" || page === "prs") setPage(page);
 		setAll(false);
 		setLink(undefined);

@@ -1358,6 +1358,17 @@ test("Settings keeps the open channel in the address, so signing in again still 
 	expect(window.location.href).toBe(`${ORIGIN}/?channel=${LINKED}`);
 });
 
+// Why: a new browser remembers no page, so only the address can say that Close goes to its channel.
+test("a link to Settings over a channel opens that channel behind it, also where no page is remembered", async () => {
+	await open("/?channel=00000000000000aa#settings/general");
+	await until(() => sent("watch"));
+	expect(sent("watch")!.channel).toBe("00000000000000aa");
+	expect(window.location.href).toBe(`${ORIGIN}/?channel=00000000000000aa#settings/general`);
+	await act(async () => button("Close")!.click());
+	await settle();
+	expect(window.location.href).toBe(`${ORIGIN}/?channel=00000000000000aa`);
+});
+
 // Why: Back brings Settings' own older address with it, and a reload there opened the channel that one named.
 test("Back into Settings has the channel open now in the address, so a reload still opens it", async () => {
 	await open(`/?channel=${LINKED}`);
