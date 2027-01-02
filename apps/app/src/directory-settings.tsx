@@ -1,8 +1,8 @@
 import { atom, useAtom } from "jotai";
-import { type ReactNode, useMemo } from "react";
+import { useMemo } from "react";
 
 import { Button, Input } from "@ace/ui";
-import { recordTime } from "@ace/ui/time";
+import { shortTime } from "@ace/ui/time";
 import { type Diagnostics, type Share, TEAM } from "@ace/host/protocol";
 import { useLocalAtom } from "@ace/ui/local-atom";
 
@@ -12,14 +12,14 @@ import { host } from "./host";
 import { useDiagnostics } from "./host-settings";
 import { parse } from "./invite";
 import { CREATE_DIRECTORY, People, useRoster } from "./onboarding";
-import { Confirm, Group, Page, Problem, Row, Status, Value } from "./settings-layout";
+import { Confirm, Group, LINK, Link, Page, Problem, Row, Status, Value } from "./settings-layout";
 import { DirectoryHosts, OpenTeamLink, TEAM_SETUP } from "./team-setup";
 
 const SETUP = "https://github.com/githubnext/ace/blob/main/docs/setup.md#team-directory";
 
 /** What each service the directory can name offers, since an unnamed one leaves no trace elsewhere. */
 const services = [
-	{ key: "hosted", label: "Hosted channels", offers: "Move to cloud in a channel's menu" },
+	{ key: "hosted", label: "Hosted channels", offers: "Move to cloud in a channel’s menu" },
 	{ key: "app", label: "Web app", offers: "Neuve in a browser on other devices" },
 	{ key: "compute", label: "Cloud compute", offers: "Run in cloud for new channels" },
 ] as const;
@@ -35,11 +35,10 @@ const tailnet = {
 	missing: "Not installed",
 	offline: "Disconnected",
 	running: "Connected",
-	error: "Couldn't check",
+	error: "Couldn’t check",
 };
 
-export function TeamSettings({ active }: { active: boolean }) {
-	const checks = useDiagnostics(active);
+export function TeamSettings({ checks }: { checks: ReturnType<typeof useDiagnostics> }) {
 	const checked = checks.value;
 	const [restart, setRestart] = useLocalAtom<{ busy?: boolean; error?: string }>(() => ({}));
 
@@ -57,68 +56,51 @@ export function TeamSettings({ active }: { active: boolean }) {
 
 	return (
 		<Page>
-			<Group>
-				<OpenTeamLink />
-			</Group>
-			<Group
-				title="On your tailnet"
-				action={
-					<Button
-						variant="ghost"
-						size="sm"
-						disabled={!checks.open}
-						onClick={() => checks.refresh(true)}
+			{checked && (
+				<Group>
+					<Row
+						label="Tailscale"
+						description={checked.tailscale.loopback
+							? "Loopback only, so teammates can’t reach this host"
+							: checked.tailscale.restart
+							? `${checked.tailscale.name}. Neuve Helper started before this tailnet was connected; restart it to use the tailnet.`
+							: checked.tailscale.name}
+						footer={
+							<>
+								{checked.tailscale.error && <Problem>{checked.tailscale.error}</Problem>}
+								{restart.busy && <Status>Restarting Neuve Helper…</Status>}
+								{restart.error && <Problem>{restart.error}</Problem>}
+							</>
+						}
 					>
-						Refresh
-					</Button>
-				}
-			>
-				{checked && (
-					<>
-						<Row
-							label="Tailscale"
-							description={checked.tailscale.loopback
-								? "Loopback only, so teammates can't reach this host"
-								: checked.tailscale.restart
-								? `${checked.tailscale.name}. Neuve Helper started before this tailnet was connected; restart it to use the tailnet.`
-								: checked.tailscale.name}
-							footer={
-								<>
-									{checked.tailscale.error && <Problem>{checked.tailscale.error}</Problem>}
-									{restart.busy && <Status>Restarting Neuve Helper…</Status>}
-									{restart.error && <Problem>{restart.error}</Problem>}
-								</>
-							}
-						>
-							<Value>
-								{checked.tailscale.restart ? "Restart needed" : tailnet[checked.tailscale.state]}
-							</Value>
-							{checked.tailscale.restart && desktop && (
-								<Button
-									variant="outline"
-									disabled={restart.busy}
-									onClick={() => void restartHelper()}
-								>
-									Restart
-								</Button>
-							)}
-						</Row>
-						<TeamDirectory directory={checked.directory} onChange={() => checks.refresh()} />
-						<Row
-							label="Team setup"
-							description="Ask a teammate's host to let you in, or deploy a directory to Cloudflare or Fly.io."
-						>
+						<Value>
+							{checked.tailscale.restart ? "Restart needed" : tailnet[checked.tailscale.state]}
+						</Value>
+						{checked.tailscale.restart && desktop && (
 							<Button
 								variant="outline"
-								onClick={() =>
-									window.dispatchEvent(new CustomEvent(TEAM_SETUP, { detail: "team" }))}
+								disabled={restart.busy}
+								onClick={() => void restartHelper()}
 							>
-								Set up…
+								Restart
 							</Button>
-						</Row>
-					</>
-				)}
-			</Group>
+						)}
+					</Row>
+					<TeamDirectory directory={checked.directory} onChange={() => checks.refresh()} />
+					<Row
+						label="Team setup"
+						description="Ask a teammate’s host to let you in, or deploy a directory to Cloudflare or Fly.io."
+					>
+						<Button
+							variant="outline"
+							onClick={() =>
+								window.dispatchEvent(new Event(TEAM_SETUP))}
+						>
+							Set up…
+						</Button>
+					</Row>
+				</Group>
+			)}
 			{checked?.directory.url && (
 				<Group title="In the directory">
 					<DirectoryHosts directory={checked.directory} self={checked.tailscale.name} />
@@ -132,20 +114,10 @@ export function TeamSettings({ active }: { active: boolean }) {
 				? <Status>Waiting for Neuve Helper…</Status>
 				: !checked && !checks.error && <Status>Checking…</Status>}
 			{checks.error && checks.open && <Problem>{checks.error}</Problem>}
+			<Group>
+				<OpenTeamLink />
+			</Group>
 		</Page>
-	);
-}
-
-function Setup({ children }: { children: ReactNode }) {
-	return (
-		<a
-			href={SETUP}
-			target="_blank"
-			rel="noopener noreferrer"
-			className="rounded-sm underline hover:text-foreground"
-		>
-			{children}
-		</a>
 	);
 }
 
@@ -159,11 +131,9 @@ function TeamServices({ services: named }: { services: Diagnostics["directory"][
 				</Row>
 			))}
 			{services.some(({ key }) => !named[key]) && (
-				<div className="py-3">
-					<Status>
-						Whoever deployed the directory can add the rest. <Setup>Set up team services</Setup>
-					</Status>
-				</div>
+				<p className="py-2.5 text-ui/5 text-(--nv-ink-2)">
+					Whoever deployed the directory can add the rest. <Link href={SETUP}>Set up team services</Link>
+				</p>
 			)}
 		</Group>
 	);
@@ -185,9 +155,7 @@ function TeamPeople() {
 				</Button>
 			}
 		>
-			<div className="py-3">
-				<People roster={roster} className="-mx-3.5 -my-3" />
-			</div>
+			<People roster={roster} className="divide-y divide-[light-dark(#f0ebe0,var(--nv-line-2))] px-0! *:px-3.5 *:py-2.5" large />
 		</Group>
 	);
 }
@@ -308,13 +276,24 @@ function TeamDirectory(
 					// `ace directory off` leaves the directory this Mac still serves.
 					? directory.url
 						? `Served by this Mac at ${directory.url}`
-						: "Served by this Mac, which isn't in it"
-					: directory.url || "None yet. Teammates see channels only while their Mac is online."}
+						: "Served by this Mac, which isn’t in it"
+					: directory.url || (
+						<>
+							None yet. Teammates see channels only while their Mac is online.{" "}
+							<button
+								type="button"
+								className={`relative touch:before:absolute touch:before:inset-x-0 touch:before:top-1/2 touch:before:h-touch touch:before:-translate-y-1/2 ${LINK}`}
+								onClick={() => window.dispatchEvent(new Event(CREATE_DIRECTORY))}
+							>
+								Create directory
+							</button>
+						</>
+					)}
 				footer={
 					<>
 						{editing && (
 							<form
-								className="flex flex-col gap-2"
+								className="flex flex-col gap-2.5"
 								onSubmit={(event) => {
 									event.preventDefault();
 									void run(
@@ -331,13 +310,11 @@ function TeamDirectory(
 									);
 								}}
 								onKeyDown={(event) => {
-									if (event.key !== "Escape" || action.busy) return;
-									// Escape cancels the form before it reaches the dialog.
-									event.stopPropagation();
-									close();
+									if (event.key === "Escape" && !action.busy) close();
 								}}
 							>
 								<Input
+									tall
 									autoFocus
 									type="url"
 									spellCheck={false}
@@ -352,6 +329,7 @@ function TeamDirectory(
 									}}
 								/>
 								<Input
+									tall
 									type="password"
 									autoComplete="new-password"
 									spellCheck={false}
@@ -364,15 +342,15 @@ function TeamDirectory(
 									disabled={!!action.busy}
 									onChange={(event) => setSecret(event.target.value)}
 								/>
-								<div className="flex justify-end gap-2">
-									<Button type="button" variant="ghost" disabled={!!action.busy} onClick={close}>
-										Cancel
-									</Button>
+								<div className="flex gap-1.5">
 									<Button
 										type="submit"
 										disabled={!!action.busy || !url.trim()}
 									>
 										Check and join
+									</Button>
+									<Button type="button" variant="ghost" disabled={!!action.busy} onClick={close}>
+										Cancel
 									</Button>
 								</div>
 							</form>
@@ -432,12 +410,12 @@ function TeamDirectory(
 									)}
 								onCancel={() => setConfirm(undefined)}
 							>
-								Leave the directory? Teammates stop seeing this host's channels while it's offline.
+								Leave the directory? Teammates stop seeing this host’s channels while it’s offline.
 							</Confirm>
 						)}
 						{directory.error && (
 							<Problem>
-								{directory.failed ? `Sync failed on ${recordTime(directory.failed)}: ` : ""}
+								{directory.failed ? `Sync failed at ${shortTime(directory.failed)}: ` : ""}
 								{directory.error}
 							</Problem>
 						)}
@@ -449,7 +427,7 @@ function TeamDirectory(
 				{directory.url && (
 					<Value>
 						{directory.synced
-							? `Synced ${recordTime(directory.synced)}`
+							? `Synced ${shortTime(directory.synced, true)}`
 							: directory.error
 							? "Not synced"
 							: "Syncing…"}
@@ -462,11 +440,6 @@ function TeamDirectory(
 						onClick={() => window.dispatchEvent(new Event("ace:team-invite"))}
 					>
 						Invite…
-					</Button>
-				)}
-				{!directory.url && !directory.serving && (
-					<Button variant="outline" onClick={() => window.dispatchEvent(new Event(CREATE_DIRECTORY))}>
-						Create directory
 					</Button>
 				)}
 				{!editing && !directory.serving && (
@@ -485,6 +458,7 @@ function TeamDirectory(
 				{directory.serving && confirm !== stop && (
 					<Button
 						variant="ghost"
+						className="-mr-2"
 						disabled={!!action.busy}
 						onClick={() => setConfirm(stop)}
 					>
@@ -494,6 +468,7 @@ function TeamDirectory(
 				{directory.url && !directory.serving && confirm !== "leave" && (
 					<Button
 						variant="ghost"
+						className="-mr-2"
 						disabled={!!action.busy}
 						onClick={() => {
 							close();
@@ -555,6 +530,7 @@ function TeamDirectory(
 					{directory.secret.stored && confirm !== "forget" && (
 						<Button
 							variant="ghost"
+							className="-mr-2"
 							disabled={!!action.busy}
 							onClick={() => {
 								close();

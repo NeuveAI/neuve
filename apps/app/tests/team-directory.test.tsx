@@ -93,6 +93,12 @@ const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { CreateDirectory } = await import("../src/onboarding");
 const { TeamSettings } = await import("../src/directory-settings");
+const { useDiagnostics } = await import("../src/host-settings");
+/** The section with the Refresh that stands beside its title. */
+function Team() {
+	const checks = useDiagnostics(true);
+	return <><button onClick={() => checks.refresh()}>Refresh</button><TeamSettings checks={checks} /></>;
+}
 
 let root: ReturnType<typeof createRoot> | undefined;
 beforeEach(() => {
@@ -139,14 +145,14 @@ const field = () => document.querySelector<HTMLInputElement>("input[aria-label='
 const create = (onClose = () => {}) => show(<CreateDirectory onAdd={() => {}} onClose={onClose} />);
 const settings = (state: Record<string, unknown>) => {
 	directory = state;
-	return show(<TeamSettings active />);
+	return show(<Team />);
 };
 
 test("creating without choosing a folder asks for none", async () => {
 	await create();
 	await click("Create");
 	expect(changes()).toStrictEqual([{ op: "directory-serve", serve: true }]);
-	expect(text()).toContain("Your team's directory is running");
+	expect(text()).toContain("Your team’s directory is running");
 });
 
 test("a chosen folder is used once Create is pressed, and not before", async () => {
@@ -306,7 +312,7 @@ test.each([
 	["on this host", true],
 	["that this host can't open", false],
 ])("a missing drive for a directory %s is reported once", async (_, serving) => {
-	const storageError = `${DRIVE} isn't connected`;
+	const storageError = `${DRIVE} isn’t connected`;
 	await settings({ serving, storageFolder: DRIVE, storageError });
 	expect(alerts()).toEqual([storageError]);
 });
@@ -330,7 +336,7 @@ test("stopping a directory whose drive is present warns that its shares are dele
 	expect(text()).toContain(DELETED);
 	expect(text()).not.toContain(LEFT);
 	expect(changes()).toEqual([]);
-	expect([...find("Stop serving")!.parentElement!.children].map(({ textContent }) => textContent)).toEqual(["Cancel", "Stop serving"]);
+	expect([...find("Stop serving")!.parentElement!.children].map(({ textContent }) => textContent)).toEqual(["Stop serving", "Cancel"]);
 	await click("Stop serving");
 	expect(changes()).toStrictEqual([STOP]);
 	expect(text()).toContain("Stopped serving the directory.");

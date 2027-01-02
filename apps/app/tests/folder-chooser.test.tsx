@@ -82,6 +82,8 @@ const { createRoot } = await import("react-dom/client");
 const { ThemeProvider } = await import("@ace/ui");
 const { FolderRow } = await import("../src/folder-chooser");
 const { Settings } = await import("../src/settings");
+const { useSettingsSection } = await import("../src/settings-address");
+const Opened = () => <Settings section={useSettingsSection() ?? "general"} onClose={() => {}} />;
 const { SetupProject } = await import("../src/setup-project");
 
 let root: ReturnType<typeof createRoot> | undefined;
@@ -94,6 +96,7 @@ function reset() {
 	refusal = undefined;
 	unreachable = false;
 	useDesktop();
+	window.location.hash = "";
 }
 reset();
 afterEach(async () => {
@@ -147,10 +150,10 @@ const saves = () => sent.filter(({ op }) => op === "preferences");
 const asked = (op: string) => sent.filter((request) => request.op === op);
 const alert = () => document.querySelector("[role=alert]")?.textContent;
 const dialogs = () => [...document.querySelectorAll("[role=dialog]")].filter((value) => !value.hasAttribute("data-closed")).length;
-const settings = () => show(<ThemeProvider><Settings initialSection="general" onClose={() => {}} /></ThemeProvider>);
+const settings = () => show(<ThemeProvider><Opened /></ThemeProvider>);
 
 const PROJECTS = "Choose projects folder…";
-const LANES = "Choose work lanes folder…";
+const LANES = "Choose lanes folder…";
 const USE = "Current: Use this folder";
 
 test("a browser asks the host for its system dialog, and only a chosen folder is saved", async () => {
@@ -166,7 +169,7 @@ test("a browser asks the host for its system dialog, and only a chosen folder is
 	await click(PROJECTS);
 	expect(alert()).toBe("Not a folder");
 	expect(asked("folders")).toEqual([]);
-	expect(dialogs()).toBe(1);
+	expect(dialogs()).toBe(0);
 });
 
 test("the desktop's own dialog is used where there is one", async () => {
@@ -207,6 +210,15 @@ test("an answer that comes after leaving opens no list over another section and 
 	expect(at()).toBeUndefined();
 	expect(asked("folders")).toEqual([]);
 	await click("General");
+	const listing = later<void>();
+	held.set("/Users/ana/code", listing.promise);
+	picked = false;
+	await click(PROJECTS);
+	expect(asked("folders")).toHaveLength(1);
+	await click("Team");
+	await listing.release();
+	expect(at()).toBeUndefined();
+	await click("General");
 	const answer = later<string>();
 	picked = answer.promise;
 	await click(PROJECTS);
@@ -239,7 +251,7 @@ test("a host with no display lists its folders, saves the one used and never nee
 	expect(saves()).toEqual([]);
 	await press("Enter");
 	expect(saves()).toEqual([{ op: "preferences", folder: "/Volumes/LaCie Blu" }]);
-	expect(dialogs()).toBe(1);
+	expect(dialogs()).toBe(0);
 });
 
 test("Escape closes only the list, and a folder still loading can't be mistaken for the last one", async () => {
@@ -254,7 +266,8 @@ test("Escape closes only the list, and a folder still loading can't be mistaken 
 	await press("Escape");
 	await ace.release();
 	expect(at()).toBeUndefined();
-	expect(dialogs()).toBe(1);
+	expect(dialogs()).toBe(0);
+	expect(find(PROJECTS)).toBeDefined();
 	expect(saves()).toEqual([]);
 });
 
@@ -271,9 +284,9 @@ test("a missing folder starts from home, and a host that can't list says why", a
 	expect(saves()).toEqual([]);
 });
 
-test("clearing Work lanes folder still returns it to the default", async () => {
+test("clearing Lanes folder still returns it to the default", async () => {
 	await settings();
-	await type(document.querySelector<HTMLInputElement>("input[aria-label='Work lanes folder']")!, "");
+	await type(document.querySelector<HTMLInputElement>("input[aria-label='Lanes folder']")!, "");
 	await click("Save");
 	expect(saves()).toEqual([{ op: "preferences", lanesFolder: "" }]);
 });

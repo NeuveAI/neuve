@@ -143,7 +143,7 @@ const CHEVRON = "size-3 transition-transform duration-150 motion-reduce:transiti
  * A menu of choices, of which the row for `value` is checked. Choosing a row closes the menu and runs `onChoose`, for the
  * checked row too, which the library's radio group doesn't report. `trigger` is the menu's button.
  */
-function ChoiceMenu({ value, onChoose, finalFocus, trigger, label, className, children }: {
+function ChoiceMenu({ value, onChoose, finalFocus, trigger, label, align = "start", className, children }: {
 	value?: string;
 	onChoose: (value: string) => void;
 	/** What a choice gives the keyboard to, instead of the button. */
@@ -151,6 +151,7 @@ function ChoiceMenu({ value, onChoose, finalFocus, trigger, label, className, ch
 	trigger: ReactElement;
 	/** A heading over the choices, which also names them. */
 	label?: string;
+	align?: "start" | "end";
 	className?: string;
 	children: ReactNode;
 }) {
@@ -164,7 +165,7 @@ function ChoiceMenu({ value, onChoose, finalFocus, trigger, label, className, ch
 		>
 			<DropdownMenuTrigger render={trigger} />
 			<DropdownMenuContent
-				align="start"
+				align={align}
 				sideOffset={6}
 				className={className}
 				finalFocus={() => chosen.current === undefined ? null : finalFocus?.()}
@@ -179,11 +180,11 @@ function ChoiceMenu({ value, onChoose, finalFocus, trigger, label, className, ch
 }
 
 /** One row of a `ChoiceMenu`, with a check at its end while it is the chosen one. */
-function ChoiceItem({ children, ...props }: Pick<ComponentProps<typeof MenuRadioItem>, "value"> & { children: ReactNode }) {
+function ChoiceItem({ children, ...props }: Pick<ComponentProps<typeof MenuRadioItem>, "value" | "disabled"> & { children: ReactNode }) {
 	return (
 		<MenuRadioItem closeOnSelect className={ROW} {...props}>
 			{children}
-			<MenuItemIndicator className="flex"><IconCheckMicro className="size-3.5 text-foreground" /></MenuItemIndicator>
+			<MenuItemIndicator className="ml-auto flex"><IconCheckMicro className="size-3.5 text-foreground" /></MenuItemIndicator>
 		</MenuRadioItem>
 	);
 }

@@ -1,7 +1,7 @@
 import { atom, useAtom } from "jotai";
-import { useEffect, useId, useMemo, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useSyncExternalStore } from "react";
 
-import { Button, ChoiceCards, CopyField, Dialog, DialogContent, Input, LIST, Segmented, Spinner, Tooltip, TooltipContent, TooltipTrigger } from "@ace/ui";
+import { Button, ChoiceCards, CopyField, Dialog, DialogContent, Input, LIST, Segmented, Spinner, StatePill, Tooltip, TooltipContent, TooltipTrigger } from "@ace/ui";
 import { IconCheck, IconDatabase, IconLaptop, IconX } from "@ace/ui/icons";
 import type { Diagnostics, Member, ProviderId, Settings } from "@ace/host/protocol";
 import { useLocalAtom } from "@ace/ui/local-atom";
@@ -10,8 +10,9 @@ import { here } from "./desktop";
 import { ChooseFolder } from "./folder-chooser";
 import { host } from "./host";
 import { hosted } from "./hosted";
-import { holdEnter, Link, Row } from "./settings-layout";
-import { Checks, Footer, Header, OpenTeamLink, Pill } from "./team-setup";
+import { useClosesWithSection } from "./settings-address";
+import { DIALOG_LIST, holdEnter, Link, Person, Row } from "./settings-layout";
+import { Checks, Footer, Header, OpenTeamLink, STEPS_LIST } from "./team-setup";
 
 const DOWNLOAD = "https://ace.githubnext.com";
 const TAILSCALE_USERS = "https://login.tailscale.com/admin/users";
@@ -67,51 +68,28 @@ export function useRoster(): Member[] | undefined {
 	return roster;
 }
 
-function Person({ member }: { member: Member }) {
-	return (
-		<span className="relative size-7 shrink-0">
-			{member.github
-				? (
-					<img
-						src={`https://github.com/${member.github}.png?size=56`}
-						alt=""
-						className="size-7 rounded-full bg-muted"
-					/>
-				)
-				: (
-					<span className="grid size-7 place-items-center rounded-full bg-muted text-xs font-medium uppercase">
-						{member.login[0]}
-					</span>
-				)}
-			<span
-				className={`absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full border-2 border-background ${
-					member.online ? "bg-primary" : "bg-(--nv-muted)/50"
-				}`}
-			/>
-		</span>
-	);
-}
-
 function name(member: Member): string {
 	return member.github || member.login.split("@")[0]!;
 }
 
-export function People({ roster, status, className = "rounded-lg border bg-card" }: {
+/** Everyone on the team and whether their Mac is there. `large` sets the rows as Settings does. */
+export function People({ roster, status, large, className = DIALOG_LIST }: {
 	roster: Member[] | undefined;
 	className?: string;
+	large?: boolean;
 	status?: (member: Member) => string;
 }) {
 	if (!roster) return <p className="text-xs text-muted-foreground">Looking for your team…</p>;
 	return (
-		<ul className={`flex flex-col divide-y divide-border ${className}`}>
+		<ul className={className}>
 			{roster.map(member => (
-				<li key={member.host} className="flex items-center gap-3 px-3.5 py-2.5">
-					<Person member={member} />
-					<div className="flex min-w-0 flex-1 flex-col">
-						<span className="truncate text-sm font-medium">{name(member)}</span>
-						<span className="text-xs wrap-anywhere text-muted-foreground">{member.host}</span>
+				<li key={member.host} className={`flex items-center ${large ? "gap-2" : "gap-2.5"}`}>
+					<Person name={name(member)} github={member.github} away={!member.online && !member.self} />
+					<div className={`flex min-w-0 flex-1 flex-col ${large ? "gap-px" : ""}`}>
+						<span className={`truncate font-medium ${large ? "text-sm" : "text-ui"}`}>{name(member)}</span>
+						<span className={`wrap-anywhere text-(--nv-ink-2) ${large ? "text-xs/4.5" : "text-xs"}`}>{member.host}</span>
 					</div>
-					<span className="text-xs text-muted-foreground">
+					<span className={`text-(--nv-ink-2) ${large ? "text-xs/4.5" : "text-xs"}`}>
 						{status?.(member) || (member.self ? "This Mac" : member.online ? "Online" : "Offline")}
 					</span>
 				</li>
@@ -129,7 +107,7 @@ const PROVIDERS: { value: ProviderId; label: string; placeholder: string }[] = [
  * First run: a hosted team's link, which needs nothing set up here, or this host's own model key and
  * checks, then the team the tailnet already is.
  */
-export function Welcome({ github, onClose }: { github?: string; onClose: () => void }) {
+export function Welcome({ github, open = true, onClose }: { github?: string; open?: boolean; onClose: () => void }) {
 	const [step, setStep] = useLocalAtom<"key" | "team">(() => "key");
 	const [provider, setProvider] = useLocalAtom<ProviderId>(() => "anthropic");
 	const [value, setValue] = useLocalAtom(() => "");
@@ -140,7 +118,6 @@ export function Welcome({ github, onClose }: { github?: string; onClose: () => v
 		environment?: boolean;
 	}>(() => ({}));
 	const roster = useRoster();
-	const personal = useId();
 
 	useEffect(() => {
 		host.request<Settings>({ op: "settings" }).then((settings) => {
@@ -164,70 +141,62 @@ export function Welcome({ github, onClose }: { github?: string; onClose: () => v
 
 	const label = (id: ProviderId) => PROVIDERS.find(({ value }) => value === id)!.label;
 	return (
-		<Dialog open onOpenChange={next => next || onClose()}>
-			<DialogContent className="gap-4 sm:max-w-[34rem]">
+		<Dialog open={open} onOpenChange={next => next || onClose()}>
+			<DialogContent keepMounted className="sm:max-w-135">
 				{step === "key" && (
 					<>
 						<Header
 							title="Welcome to Neuve"
-							description={`Open your hosted team from its link, or run agents on ${here} with your own model key.`}
+							description={`Agents in your channels run on ${here} with your own model key.`}
 						/>
+						<Checks github={github} />
+						<form
+							className="flex flex-col gap-2.5 rounded-lg border border-edge p-3"
+							onSubmit={(event) => {
+								event.preventDefault();
+								void save();
+							}}
+						>
+							<Segmented
+								apart
+								aria-label="Provider"
+								value={provider}
+								options={PROVIDERS}
+								onKeyDownCapture={holdEnter}
+								onValueChange={setProvider}
+							/>
+							<div className="flex gap-2">
+								<Input
+									tall
+									type="password"
+									autoComplete="new-password"
+									spellCheck={false}
+									aria-label={`${label(provider)} API key`}
+									placeholder={saving.saved
+										? `${label(saving.saved)} key saved. Paste another to replace it`
+										: PROVIDERS.find(({ value }) => value === provider)!.placeholder}
+									value={value}
+									disabled={saving.busy}
+									onChange={(event) => setValue(event.target.value)}
+								/>
+								<Button type="submit" size="lg" variant="outline" className="self-center" disabled={saving.busy || !value.trim()}>
+									{saving.busy ? "Checking…" : "Save"}
+								</Button>
+							</div>
+							{saving.error && (
+								<p role="alert" className="text-xs/4.5 text-destructive">{saving.error}</p>
+							)}
+							{saving.saved && !saving.error && (
+								<span className="inline-flex items-center gap-1.5 text-xs/4.5 text-muted-foreground">
+									<IconCheck className="size-3.5 text-accent" aria-hidden />
+									{saving.environment
+										? `Using the ${label(saving.saved)} key from Neuve Helper’s environment.`
+										: `${label(saving.saved)} key works. Saved in Keychain.`}
+								</span>
+							)}
+						</form>
 						<div className={LIST}>
 							<OpenTeamLink />
-						</div>
-						<div className={LIST}>
-							<Row
-								id={personal}
-								label={`Run agents on ${here}`}
-								description="Channels here use your own model key. You can add it later in Settings."
-								footer={
-									<form
-										aria-labelledby={personal}
-										className="flex flex-col gap-2"
-										onSubmit={(event) => {
-											event.preventDefault();
-											void save();
-										}}
-									>
-										<Checks github={github} />
-										<Segmented
-											aria-label="Provider"
-											value={provider}
-											options={PROVIDERS}
-											onKeyDownCapture={holdEnter}
-											onValueChange={setProvider}
-										/>
-										<div className="flex gap-2">
-											<Input
-												type="password"
-												autoComplete="new-password"
-												spellCheck={false}
-												aria-label={`${label(provider)} API key`}
-												placeholder={saving.saved
-													? `${label(saving.saved)} key saved. Paste another to replace it`
-													: PROVIDERS.find(({ value }) => value === provider)!.placeholder}
-												value={value}
-												disabled={saving.busy}
-												onChange={(event) => setValue(event.target.value)}
-											/>
-											<Button type="submit" variant="outline" disabled={saving.busy || !value.trim()}>
-												{saving.busy ? "Checking…" : "Save"}
-											</Button>
-										</div>
-										{saving.error && (
-											<p role="alert" className="text-xs text-destructive">{saving.error}</p>
-										)}
-										{saving.saved && !saving.error && (
-											<span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-												<IconCheck className="size-3.5 text-accent" aria-hidden />
-												{saving.environment
-													? `Using the ${label(saving.saved)} key from Neuve Helper's environment.`
-													: `${label(saving.saved)} key works. Saved in Keychain.`}
-											</span>
-										)}
-									</form>
-								}
-							/>
 						</div>
 						<Footer
 							back={!saving.saved && (
@@ -242,11 +211,11 @@ export function Welcome({ github, onClose }: { github?: string; onClose: () => v
 				{step === "team" && (
 					<>
 						<Header
-							title="Teammates on your tailnet"
-							description="Anyone on your tailnet who runs Neuve shows up here. A hosted team opens from its link instead."
+							title="Your team is your tailnet"
+							description="Everyone on your tailnet who runs Neuve is on your team. There’s nothing to join."
 						/>
 						<People roster={roster} />
-						<p className="text-xs leading-5 text-muted-foreground">
+						<p className="text-ui/5 text-pretty text-(--nv-ink-2)">
 							Add people in the{" "}
 							<Link href={TAILSCALE_USERS}>Tailscale admin console</Link>, and they show up here
 							when they open Neuve.
@@ -316,16 +285,16 @@ export function DirectoryCard(
 	}
 
 	return (
-		<div className="m-2 flex shrink-0 flex-col gap-2 rounded-lg border bg-card p-3">
+		<div className="mx-0.5 mt-5.5 mb-2 flex shrink-0 flex-col gap-2 rounded-lg border border-edge bg-background p-3">
 			<div className="flex items-center gap-2">
-				<IconDatabase className="size-3.5 shrink-0 text-primary" aria-hidden />
+				<IconDatabase className="size-3.5 shrink-0" aria-hidden />
 				<span className="flex-1 text-xs font-medium">Team directory</span>
 				<Button
 					type="button"
 					variant="ghost"
 					size="icon-sm"
 					aria-label="Dismiss"
-					className="-my-1 -mr-1 text-muted-foreground"
+					className="-my-1 -mr-1 touch:mr-0.5 text-muted-foreground"
 					onClick={onDismiss}
 				>
 					<IconX aria-hidden />
@@ -335,43 +304,39 @@ export function DirectoryCard(
 			{serving || offered
 				? (
 					<>
-						<p className="text-xs leading-5 text-muted-foreground">
+						<p className="text-xs/4.5 text-pretty">
 							{serving
-								? "This Mac serves your team's directory but isn't in it"
-								: `${offered?.host} serves your team's directory. This Mac isn't in it`}, so its
-							channels aren't listed while it's offline.
+								? "This Mac serves your team’s directory but isn’t in it"
+								: `${offered?.host} serves your team’s directory. This Mac isn’t in it`}, so its
+							channels aren’t listed while it’s offline.
 						</p>
 						{error && <Reason text={error} />}
 						<div className="flex gap-2">
 							<Button
-								size="sm"
-								variant="outline"
-								className="flex-1 border"
-								disabled={joining}
-								onClick={onChange}
-							>
-								Change…
-							</Button>
-							<Button
-								size="sm"
 								className="flex-1"
 								disabled={joining}
 								onClick={() => void join(serving ? undefined : offered?.url)}
 							>
 								{joining ? "Joining…" : "Join"}
 							</Button>
+							<Button
+								variant="outline"
+								className="flex-1"
+								disabled={joining}
+								onClick={onChange}
+							>
+								Change…
+							</Button>
 						</div>
 					</>
 				)
 				: (
 					<>
-						<p className="text-xs leading-5 text-muted-foreground">
+						<p className="text-xs/4.5 text-pretty">
 							Keep channels listed while Macs are offline, and share projects.
 						</p>
 						<Button
-							size="sm"
 							variant="outline"
-							className="border"
 							onClick={() => window.dispatchEvent(new Event(CREATE_DIRECTORY))}
 						>
 							Create directory
@@ -387,21 +352,21 @@ export function OfflineHost({ name, host: machine }: { name: string; host: strin
 	const directory = useDirectory();
 	return (
 		<div
-			className="grid h-full place-content-center justify-items-center gap-5 px-6 text-center"
+			className="grid h-full place-content-center justify-items-center gap-5 px-8 text-center"
 			role="status"
 		>
 			<div className="flex flex-col items-center gap-2">
 				<IconLaptop className="size-6 text-muted-foreground" aria-hidden />
-				<p className="text-base font-medium">{machine} is offline</p>
+				<p className="text-base/5.5 font-medium">{machine} is offline</p>
 				<p className="max-w-sm text-sm/5.5 text-muted-foreground">
-					{name} runs on that Mac. Its chat opens here when the Mac is back.
+					#{name} runs on that Mac. Its chat opens here when the Mac is back.
 				</p>
 			</div>
 			{directory && !directory.url && !directory.offered && (
 				<div className="flex max-w-sm flex-col gap-3 rounded-lg border bg-card p-4 text-left">
 					<div className="flex items-start gap-2.5">
 						<IconDatabase className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden />
-						<p className="text-xs leading-5 text-muted-foreground">
+						<p className="text-xs/4.5 text-pretty">
 							<span className="font-medium text-foreground">Your team has no directory.</span>{" "}
 							Neuve only knows channels it saw while their Mac was online. A directory keeps every
 							channel listed while Macs are offline.
@@ -429,6 +394,9 @@ export function CreateDirectory({ onAdd, onClose }: { onAdd: () => void; onClose
 	const placed = useDirectory()?.serving;
 	const roster = useRoster();
 
+	const close = () => busy || onClose();
+	useClosesWithSection(true, close);
+
 	function place(path?: string) {
 		setFolder(path);
 		setError("");
@@ -454,16 +422,16 @@ export function CreateDirectory({ onAdd, onClose }: { onAdd: () => void; onClose
 	}
 
 	return (
-		<Dialog open onOpenChange={next => next || busy || onClose()}>
-			<DialogContent className="gap-4 sm:max-w-[34rem]">
+		<Dialog open onOpenChange={next => next || close()}>
+			<DialogContent className="sm:max-w-135">
 				{step === "where" && (
 					<>
 						<Header
-							title="Create your team's directory"
-							description="It lists every channel, shares projects, and shows who's around. It runs on your tailnet, so only your team can reach it."
+							title="Create your team’s directory"
+							description="It lists every channel, shares projects, and shows who’s around. It runs on your tailnet, so only your team can reach it."
 						/>
 						<ChoiceCards
-							label="Create your team's directory"
+							label="Create your team’s directory"
 							labelHidden
 							value={where}
 							onValueChange={setWhere}
@@ -471,17 +439,18 @@ export function CreateDirectory({ onAdd, onClose }: { onAdd: () => void; onClose
 								{ value: "here", title: "This Mac", detail: "Nothing to deploy. Pauses while this Mac is offline." },
 								{
 									value: "machine",
-									title: <>A machine that stays on <Pill recommended>Best for teams</Pill></>,
+									title: <>A machine that stays on <StatePill tone="success">Best for teams</StatePill></>,
 									detail: "A Mac mini or server on your tailnet that runs Neuve.",
 								},
 							]}
 						/>
 						{where === "here" && !placed && (
-							<div className="@container rounded-lg border bg-card px-3.5">
+							<div className="@container rounded-lg border border-edge bg-card px-3.5">
 								<Row label="Storage folder" description={folder ?? "Default"}>
 									<ChooseFolder
 										title="Storage folder"
 										aria-label="Choose storage folder…"
+										size="lg"
 										start={folder}
 										disabled={busy}
 										onChoose={place}
@@ -493,7 +462,7 @@ export function CreateDirectory({ onAdd, onClose }: { onAdd: () => void; onClose
 								</Row>
 							</div>
 						)}
-						{error && <p role="alert" className="text-xs text-destructive">{error}</p>}
+						{error && <p role="alert" className="text-xs/4.5 text-destructive">{error}</p>}
 						<Footer
 							back={<Button variant="outline" disabled={busy} onClick={onClose}>Cancel</Button>}
 							next={
@@ -501,9 +470,8 @@ export function CreateDirectory({ onAdd, onClose }: { onAdd: () => void; onClose
 									disabled={busy}
 									onClick={() => where === "here" ? void serve() : setStep("machine")}
 								>
-									{busy
-										? <Spinner />
-										: where === "here"
+									{busy && <Spinner />}
+									{where === "here"
 										? "Create"
 										: "Continue"}
 								</Button>
@@ -517,7 +485,7 @@ export function CreateDirectory({ onAdd, onClose }: { onAdd: () => void; onClose
 							title="Run it on a machine that stays on"
 							description="Any Mac on your tailnet can serve the directory for everyone."
 						/>
-						<ol className="flex list-decimal flex-col gap-3 pl-5 text-sm marker:text-muted-foreground">
+						<ol className={STEPS_LIST}>
 							<li>
 								<div>
 									Install Ace on that machine and sign it in to your tailnet
@@ -528,7 +496,7 @@ export function CreateDirectory({ onAdd, onClose }: { onAdd: () => void; onClose
 							</li>
 							<li>On it, open Ace and choose Create directory → This Mac</li>
 						</ol>
-						<p className="text-xs leading-5 text-muted-foreground">
+						<p className="text-ui/5 text-pretty text-(--nv-ink-2)">
 							This Mac joins it on its own once that machine is on the tailnet.
 						</p>
 						<Footer
@@ -540,8 +508,8 @@ export function CreateDirectory({ onAdd, onClose }: { onAdd: () => void; onClose
 				{step === "done" && (
 					<>
 						<Header
-							title="Your team's directory is running"
-							description="Teammates' Macs find it on the tailnet. There's nothing to send."
+							title="Your team’s directory is running"
+							description="Teammates’ Macs find it on the tailnet. There’s nothing to send."
 						/>
 						<CopyField value={url} />
 						<People
@@ -562,14 +530,15 @@ export function CreateDirectory({ onAdd, onClose }: { onAdd: () => void; onClose
 
 /** Getting someone onto the team is getting them onto the tailnet. */
 export function AddTeammate({ onClose }: { onClose: () => void }) {
+	useClosesWithSection(true, onClose);
 	return (
 		<Dialog open onOpenChange={next => next || onClose()}>
-			<DialogContent className="gap-4 sm:max-w-[30rem]">
+			<DialogContent className="sm:max-w-120">
 				<Header
 					title="Add a teammate"
 					description="Anyone on your tailnet who runs Neuve is on your team."
 				/>
-				<ol className="flex list-decimal flex-col gap-3 pl-5 text-sm marker:text-muted-foreground">
+				<ol className={STEPS_LIST}>
 					<li>
 						Add them in the <Link href={TAILSCALE_USERS}>Tailscale admin console</Link>
 					</li>
@@ -582,7 +551,7 @@ export function AddTeammate({ onClose }: { onClose: () => void }) {
 						</div>
 					</li>
 				</ol>
-				<p className="text-xs leading-5 text-muted-foreground">
+				<p className="text-ui/5 text-pretty text-(--nv-ink-2)">
 					They add their own model key, and Neuve finds the team when they open it.
 				</p>
 				<Footer next={<Button onClick={onClose}>Done</Button>} />

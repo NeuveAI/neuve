@@ -1,12 +1,13 @@
 import { useEffect, useId } from "react";
 
-import { type Listing, type Person, type ProjectAccess, TEAM } from "@ace/host/protocol";
+import { type Listing, type Person as Teammate, type ProjectAccess, TEAM } from "@ace/host/protocol";
 import {
 	Button,
 	ConfirmDialog,
 	Dialog,
 	DialogContent,
 	DialogDescription,
+	DialogFooter,
 	DialogHeader,
 	DialogTitle,
 	Switch,
@@ -15,7 +16,7 @@ import {
 import { useLocalAtom } from "@ace/ui/local-atom";
 
 import { host } from "./host";
-import { Status } from "./settings-layout";
+import { DIALOG_LIST, Person, Status } from "./settings-layout";
 
 /** Whether this host's owner can share `project`, which only direct access allows. */
 export function useCanShare(project: string | undefined, connected: boolean): boolean {
@@ -34,7 +35,7 @@ export function useCanShare(project: string | undefined, connected: boolean): bo
 	return direct?.project === project && direct?.direct === true;
 }
 
-const VIA: Record<NonNullable<Person["via"]>, string> = {
+const VIA: Record<NonNullable<Teammate["via"]>, string> = {
 	github: "Reads it on GitHub",
 	folder: "Their folder",
 	team: "Shared with the team",
@@ -107,7 +108,7 @@ export function ShareProject({ project, name, user, channels, onClose }: Props) 
 		const owners = new Set(channels.map((channel) => channel.owner));
 		owners.delete(person);
 		const names = [...owners].filter((owner) => owner !== user).map((owner) =>
-			`${github(owner)}'s`
+			`${github(owner)}’s`
 		);
 		if (owners.has(user)) names.unshift("yours");
 		return names.length ? `, including ${list(names)},` : "";
@@ -115,24 +116,27 @@ export function ShareProject({ project, name, user, channels, onClose }: Props) 
 
 	return (
 		<Dialog open onOpenChange={(next) => next || busy ? undefined : onClose()}>
-			<DialogContent className="gap-4 sm:max-w-md">
+			{/* What it asks takes its place, and gives it back. */}
+			<DialogContent
+				className={`sm:max-w-110 ${pending ? "opacity-0" : ""}`}
+			>
 				<DialogHeader>
 					<DialogTitle className="break-all">Share {name}</DialogTitle>
 					<DialogDescription>
-						People with access see every channel in this project, everyone's, and can post in them.
+						People with access see every channel in this project, everyone’s, and can post in them.
 						People who can read it on GitHub always have access.
 					</DialogDescription>
 				</DialogHeader>
 				{!access
-					? <p className="text-sm text-muted-foreground">Checking who can see it…</p>
+					? <p className="text-xs/4.5 text-muted-foreground">Checking who can see it…</p>
 					: (
-						<div className="flex min-w-0 flex-col gap-3 text-sm">
+						<div className="flex min-w-0 flex-col gap-3.5 text-sm/5.5">
 							{!access.direct && (
-								<p className="text-muted-foreground">
+								<p className="text-ui/5 text-pretty text-(--nv-ink-2)">
 									Only people who can read it on GitHub, or whose folder it is, can share it.
 								</p>
 							)}
-							<div className="flex items-center gap-3">
+							<div className="flex min-h-6 items-center gap-3">
 								<label htmlFor={everyone} className="flex-1">Everyone on the team</label>
 								{busy === TEAM && <Status>Saving…</Status>}
 								<Switch
@@ -146,17 +150,13 @@ export function ShareProject({ project, name, user, channels, onClose }: Props) 
 											: void change(TEAM, false)}
 								/>
 							</div>
-							<ul className="flex flex-col gap-2">
+							<ul className={`${DIALOG_LIST} empty:hidden`}>
 								{others.map((value) => {
 									const login = value.github || value.person;
 									return (
-										<li key={value.person} className="flex items-center gap-2">
-											<img
-												src={`https://github.com/${value.github || "ghost"}.png?size=40`}
-												alt=""
-												className="size-5 rounded-full"
-											/>
-											<span className="min-w-0 flex-1 truncate">{login}</span>
+										<li key={value.person}>
+											<Person name={login.split("@")[0]!} github={value.github} />
+											<span className="min-w-0 flex-1 truncate font-medium">{login}</span>
 											<span className="text-xs text-muted-foreground">
 												{value.via ? VIA[value.via] : "No access"}
 											</span>
@@ -179,23 +179,24 @@ export function ShareProject({ project, name, user, channels, onClose }: Props) 
 								})}
 							</ul>
 							{!others.length && (
-								<p className="text-muted-foreground">
+								<p className="text-ui/5 text-pretty text-(--nv-ink-2)">
 									No teammates found yet. They appear once their Neuve is running on the tailnet.
 								</p>
 							)}
 						</div>
 					)}
+				<DialogFooter showCloseButton />
 				{/* Inside this dialog, so the keyboard returns to what asked, and then to what opened this. */}
 				{pending && (
 					<ConfirmDialog
-						className="sm:max-w-96"
+						className="w-100"
 						title={`Share ${name} with ${pending.person === TEAM ? "the whole team" : pending.name}?`}
 						description={
 							<>
 								{pending.person === TEAM ? "Everyone on the team" : pending.name} will see every channel in it
 								{exposed(pending.person)}{" "}
-								and any created later, and can post in them. Whether they can invoke a channel's agent
-								stays that channel's agent access setting.
+								and any created later, and can post in them. Whether they can invoke a channel’s agent
+								stays that channel’s agent access setting.
 							</>
 						}
 						action="Share"

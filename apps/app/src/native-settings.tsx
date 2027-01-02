@@ -113,7 +113,7 @@ export function NativeStatus(
 							: value
 							? states[value.state]
 							: result.error
-							? "Couldn't check"
+							? "Couldn’t check"
 							: "Checking…"}
 					</Value>
 				</Row>
@@ -125,8 +125,8 @@ export function NativeStatus(
 							? <Value>Not checked</Value>
 							: value[key]
 							? (
-								<span className="flex items-center gap-1 text-xs text-muted-foreground">
-									<IconCheck className="size-3.5" aria-hidden />
+								<span className="flex items-center gap-1 text-xs/4.5 text-(--nv-ink-2)">
+									<IconCheck className="size-3.5 text-accent" aria-hidden />
 									Granted
 								</span>
 							)

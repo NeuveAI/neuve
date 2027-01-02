@@ -71,7 +71,7 @@ export function Accounts({
   return (
     <Group title={accountsCopy.title}>
       {loading && accounts === undefined ? (
-        <p className="text-xs/relaxed text-muted-foreground">
+        <p className="text-xs/4.5 text-(--nv-ink-2)">
           {accountsCopy.loading}
         </p>
       ) : (
@@ -97,8 +97,8 @@ export function Accounts({
                         data-slot="value"
                         className={
                           window.status === "rejected"
-                            ? "text-xs/relaxed break-words text-destructive"
-                            : "text-xs/relaxed text-muted-foreground"
+                            ? "text-xs/4.5 break-words text-destructive"
+                            : "text-xs/4.5 text-(--nv-ink-2)"
                         }
                       >
                         {limitDescription(window)}
@@ -115,7 +115,7 @@ export function Accounts({
                     );
                   })}
                   {showsCheckTime(account.signIn) && (
-                    <p className="text-xs text-muted-foreground">
+                    <p className="text-xs/4.5 text-(--nv-ink-2)">
                       {accountsCopy.checked}{" "}
                       <time dateTime={account.checkedAt}>
                         {accountTime(account.checkedAt)}
@@ -123,12 +123,13 @@ export function Accounts({
                     </p>
                   )}
                   {hint?.kind === "settings" && (
-                    <p className="text-xs text-muted-foreground">
+                    <p className="text-xs/4.5 text-(--nv-ink-2)">
                       Add a key in Settings
                     </p>
                   )}
                   {command && (
                     <CopyField
+                      word
                       value={command}
                       name={`${accountsCopy.copy} ${label}`}
                       refused={accountsCopy.copyFailed}

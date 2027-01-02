@@ -625,10 +625,16 @@ describeAce("Ace's layers", (use, ace) => {
 		await page.tab.navigate(ace().url);
 		await page.wait("the line", () => page.tab.evaluate<boolean>("[...document.querySelectorAll('[role=status]')].some((line) => line.textContent.startsWith('Connecting') && line.checkVisibility({ visibilityProperty: true }))"));
 		expect(await page.tab.evaluate("__first")).toBe(false);
+		// Settings has it too, above the page, which starts below it.
+		await page.tab.evaluate(`void (location.hash = "#settings/general")`);
+		await page.wait("the line above Settings", () => page.tab.evaluate<boolean>(`(() => {
+			const settings = document.querySelector("main[aria-label=Settings]"), line = settings?.querySelector("[role=status]");
+			return !!line?.textContent.startsWith("Connecting") && line.checkVisibility({ visibilityProperty: true }) && line.getBoundingClientRect().bottom <= settings.querySelector("h1").getBoundingClientRect().top;
+		})()`));
 	}));
 
 	// The line takes its own room, so it covers neither the tabs nor the chat, and what a person is about to press stays.
-	test("losing the host says so above the chat, and leaves the chat's end and the message box where they were", use(async (page) => {
+	test("losing the host says so above the page, which gives it the room and covers nothing", use(async (page) => {
 		await page.tab.send("Page.addScriptToEvaluateOnNewDocument", { source: `globalThis.WebSocket = class extends WebSocket {
 			constructor(...address) {
 				if (globalThis.__away) throw new Error("away");
@@ -641,11 +647,16 @@ describeAce("Ace's layers", (use, ace) => {
 		await page.press("button", "Channel other");
 		await page.text("Edited them");
 		await page.rest();
-		const chat = () => page.tab.evaluate("[...[...document.querySelectorAll('[data-slot=scroll-view] *')].filter((each) => !each.childElementCount && each.textContent.includes('Edited them')), document.querySelector('[role=textbox][aria-label=Message]')].map((each) => each.getBoundingClientRect().bottom)");
+		const chat = () => page.tab.evaluate<{ top: number; bottom: number; ends: number[] }>(`(() => {
+			const view = document.querySelector("[data-slot=scroll-view]"), { top, bottom } = view.getBoundingClientRect();
+			const words = [...view.querySelectorAll("*")].filter((each) => !each.childElementCount && each.textContent.includes("Edited them"));
+			return { top, bottom, ends: [...words, document.querySelector("[role=textbox][aria-label=Message]")].map((each) => each.getBoundingClientRect().bottom) };
+		})()`);
 		const before = await chat();
 		await page.tab.evaluate("void (globalThis.__away = true, __socket.close())");
 		await page.text("Disconnected from your host. Reconnecting…");
-		expect(await chat()).toEqual(before);
+		const notice = await page.tab.evaluate<number>("[...document.querySelectorAll('[role=status]')].find(({ textContent }) => textContent.startsWith('Disconnected')).getBoundingClientRect().height");
+		expect(await chat()).toEqual({ ...before, top: before.top + notice });
 	}));
 
 	// Beside the tabs of the narrowest window there is room for one button, and none for a tooltip's hover.
@@ -1050,7 +1061,7 @@ describeAce("Ace's layers", (use, ace) => {
 		expect(await page.all("dialog", "Command Palette")).toHaveLength(1);
 		await page.key("Enter");
 		await page.gone("dialog", "Command Palette");
-		await page.find("dialog", "Settings");
+		await page.find("main", "Settings");
 	}));
 
 	test("the rail and the command palette show the keys of the person's own system", use(async (page) => {
@@ -1096,7 +1107,7 @@ describeAce("Ace's layers", (use, ace) => {
 		expect(await heard()).toContain("2 results");
 		await page.type(" ");
 		await page.key("Enter");
-		await page.find("dialog", "Settings");
+		await page.find("main", "Settings");
 		expect(await heard()).not.toContain("No results");
 	}));
 
@@ -1106,9 +1117,9 @@ describeAce("Ace's layers", (use, ace) => {
 		for (let press = 0; press < 4; press++) await page.key("ArrowDown");
 		await page.type("settings");
 		await page.key("Enter");
-		await page.find("dialog", "Settings");
-		await page.key("Escape");
-		await page.gone("dialog", "Settings");
+		await page.find("main", "Settings");
+		await page.press("button", "Close");
+		await page.gone("main", "Settings");
 		// "Toggle channels sidebar" comes first in the list, and is the weaker match.
 		await page.palette();
 		await page.focuses("combobox", "Command Palette");
@@ -1133,7 +1144,7 @@ describeAce("Ace's layers", (use, ace) => {
 				await page.rest();
 				expect(await selected(page)).toContain("Team settings");
 				await page.key("Enter");
-				await page.find("dialog", "Settings");
+				await page.find("main", "Settings");
 			} finally {
 				await rename("other");
 			}
@@ -1284,17 +1295,18 @@ describeAce("Ace's layers", (use, ace) => {
 		for (const _ of "kept words") await page.key("Backspace");
 	}));
 
-	test("a dialog opened from the command palette gives focus back to where the palette was opened", use(async (page) => {
+	test("Settings and a dialog opened from the command palette give focus back to where the palette was opened", use(async (page) => {
 		for (const command of ["Settings", "Clone from URL"]) {
+			const role = command === "Settings" ? "main" : "dialog";
 			await page.focus("button", "New tab");
 			await page.palette();
 			await page.focuses("combobox", "Command Palette");
 			await page.type(command);
 			await page.key("Enter");
 			await page.gone("combobox", "Command Palette");
-			await page.find("dialog");
-			await page.key("Escape");
-			await page.gone("dialog");
+			await page.find(role, command);
+			await page.press("button", "Close");
+			await page.gone(role, command);
 			await page.focuses("button", "New tab");
 		}
 	}));

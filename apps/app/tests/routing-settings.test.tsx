@@ -354,7 +354,7 @@ test("a pasted host with no scheme lists as HTTPS with no name, and its one mode
 		version: "v1",
 		createOnly: true,
 	});
-	expect(element.textContent).toContain("Saved models. Choose primary · models as an agent's model.");
+	expect(element.textContent).toContain("Saved models. Choose primary · models as an agent’s model.");
 });
 
 test("each list moves what it filled to the new report, drops a withdrawn model and keeps a typed one", async () => {
@@ -398,7 +398,7 @@ test("a reported output ceiling lowers the suggested cap, and a model with no re
 	expect(element.textContent).not.toContain("Not reported.");
 	await choose("gw/bare");
 	expect(limits()).toEqual(["gw/bare", "", "1024"]);
-	expect(element.textContent).toContain("Not reported. Enter the server's limit per request.");
+	expect(element.textContent).toContain("Not reported. Enter the server’s limit per request.");
 	await type(field("Context window"), "65536");
 	expect(element.textContent).not.toContain("Not reported.");
 	await click("Test and save");
@@ -593,7 +593,7 @@ test("another model from a saved server takes its URL, key choice and location, 
 		version: "v1",
 		createOnly: true,
 	});
-	expect(element.textContent).toContain("Saved studio-2. Choose qwen · studio-2 as an agent's model.");
+	expect(element.textContent).toContain("Saved studio-2. Choose qwen · studio-2 as an agent’s model.");
 	expect(button("Edit studio-2").disabled).toBe(false);
 });
 

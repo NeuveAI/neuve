@@ -21,13 +21,13 @@ const UNAVAILABLE: Record<
   Extract<SignInState, { state: "runtime-unavailable" }>["reason"],
   string
 > = {
-  "not-installed": "isn't installed",
-  "not-registered": "isn't set up for Neuve",
+  "not-installed": "isn’t installed",
+  "not-registered": "isn’t set up for Neuve",
   "unsupported-version": "needs a newer version",
-  "start-failed": "couldn't start",
-  "sign-out-failed": "couldn't sign out",
+  "start-failed": "couldn’t start",
+  "sign-out-failed": "couldn’t sign out",
   "unrecognized-program":
-    "was looked for, and the file found didn't answer as it",
+    "was looked for, and the file found didn’t answer as it",
 };
 
 /**

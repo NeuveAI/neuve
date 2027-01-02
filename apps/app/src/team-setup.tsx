@@ -16,11 +16,12 @@ import {
 	Input,
 	LIST,
 	Segmented,
+	StatePill,
 	toast,
 	Spinner,
 } from "@ace/ui";
-import { IconArrowUpRight, IconCheck, IconCircleAlert, IconCircleDashed, IconUsers } from "@ace/ui/icons";
-import { recordTime } from "@ace/ui/time";
+import { IconCheck, IconCircleAlert, IconCircleDashed, IconUsers } from "@ace/ui/icons";
+import { shortTime } from "@ace/ui/time";
 import { type Diagnostics, TEAM_ASK_EXPIRES, type TeamPeer } from "@ace/host/protocol";
 import { useLocalAtom } from "@ace/ui/local-atom";
 
@@ -28,7 +29,8 @@ import { here } from "./desktop";
 import { host } from "./host";
 import { useDiagnostics } from "./host-settings";
 import { type Invite as Team, link, page, parse } from "./invite";
-import { Link, Row, Status, Value } from "./settings-layout";
+import { useClosesWithSection } from "./settings-address";
+import { DIALOG_LIST, LINK, Link, Person, Row, Status, Value } from "./settings-layout";
 import { parseTeamLink } from "./team-link";
 
 const DOCS = "https://github.com/githubnext/ace/blob/main/docs/setup.md";
@@ -90,6 +92,7 @@ export function TeamSetup({ github, invite, inviting, onClose }: {
 	// Someone on the tailnet is already in a team, so this person isn't the first.
 	const team = !!checked?.directory.offered || peers.length > 0;
 	const starting = chosen ?? !team;
+	useClosesWithSection(true, onClose);
 
 	useEffect(() => {
 		if (!inviting) return;
@@ -101,68 +104,71 @@ export function TeamSetup({ github, invite, inviting, onClose }: {
 
 	return (
 		<Dialog open onOpenChange={next => next || onClose()}>
-			<DialogContent className="gap-4 sm:max-w-[34rem]">
+			<DialogContent className="sm:max-w-135">
 				{step === "fork" && (
 					<>
 						<Header
 							title={directory ? "Your team" : "Set up Neuve for your team"}
 							description={!directory
-								? "Open your hosted team, or share channels between Macs on your tailnet."
+								? "Everyone on your tailnet is your team. Start with how they’ll find each other’s channels."
 								: directory.serving
-								? "This Mac serves your team's directory. Teammates on the tailnet join it on their own."
-								: `This Mac is in your team's directory at ${new URL(directory.url!).host}.`}
+								? "This Mac serves your team’s directory. Teammates on the tailnet join it on their own."
+								: `This Mac is in your team’s directory at ${new URL(directory.url!).host}.`}
 						/>
+						<Checks github={github} />
+						{directory && (
+							<>
+								<Joined directory={directory} self={checked?.tailscale.name} />
+								<Nearby peers={peers} onJoined={onClose} team={new URL(directory.url!).host} />
+							</>
+						)}
+						{!pending && !directory && (
+							<>
+								<Nearby peers={peers} onJoined={onClose} />
+								<ChoiceCards
+									label="Set up Neuve for your team"
+									labelHidden
+									value={starting ? "start" : "join"}
+									onValueChange={(value) => setStarting(value === "start")}
+									choices={[
+										{
+											value: "start",
+											title: team ? "Set up a separate directory" : "Get your team started",
+											detail: team
+												? "Your tailnet already has a team. Only list your channels apart from theirs if you mean to."
+												: "You’re the first on this tailnet. Pick where the team’s channels are listed. You can change it later.",
+										},
+										{
+											value: "join",
+											title: "Join your team",
+											detail: "Someone already set Neuve up. Ask them to let you in, or use the directory URL they sent you.",
+										},
+									]}
+								/>
+							</>
+						)}
+						{/* Needs nothing from this host, so it is here before the host answers, and keeps what is typed in it. */}
 						<div className={LIST}>
 							<OpenTeamLink />
 						</div>
-						<Checks github={github} />
-					</>
-				)}
-				{step === "fork" && directory && (
-					<>
-						<div className={LIST}>
-							<DirectoryHosts directory={directory} self={checked?.tailscale.name} />
-						</div>
-						<Nearby peers={peers} onJoined={onClose} team={new URL(directory.url!).host} />
-						<Footer
-							back={
-								<Button variant="outline" onClick={() => setStep("directory")}>
-									List channels elsewhere…
-								</Button>
-							}
-							next={<Button onClick={onClose}>Done</Button>}
-						/>
-					</>
-				)}
-				{step === "fork" && !pending && !directory && (
-					<>
-						<Nearby peers={peers} onJoined={onClose} />
-						<ChoiceCards
-							label="Set up Neuve for your team"
-							labelHidden
-							value={starting ? "start" : "join"}
-							onValueChange={(value) => setStarting(value === "start")}
-							choices={[
-								{
-									value: "start",
-									title: team ? "Set up a separate directory" : "Get your team started",
-									detail: team
-										? "Your tailnet already has a team. Only list your channels apart from theirs if you mean to."
-										: "You're the first on this tailnet. Pick where the team's channels are listed. You can change it later.",
-								},
-								{
-									value: "join",
-									title: "Join your team",
-									detail: "Someone already set Neuve up. Ask them to let you in, or use the directory URL they sent you.",
-								},
-							]}
-						/>
-						<Footer
-							back={<Button variant="outline" onClick={onClose}>Just me for now</Button>}
-							next={
-								<Button onClick={() => setStep(starting ? "directory" : "join")}>Continue</Button>
-							}
-						/>
+						{directory && (
+							<Footer
+								back={
+									<Button variant="outline" onClick={() => setStep("directory")}>
+										List channels elsewhere…
+									</Button>
+								}
+								next={<Button onClick={onClose}>Done</Button>}
+							/>
+						)}
+						{!pending && !directory && (
+							<Footer
+								back={<Button variant="outline" onClick={onClose}>Just me for now</Button>}
+								next={
+									<Button onClick={() => setStep(starting ? "directory" : "join")}>Continue</Button>
+								}
+							/>
+						)}
 					</>
 				)}
 				{step === "join" && (
@@ -181,21 +187,22 @@ export function TeamSetup({ github, invite, inviting, onClose }: {
 					<>
 						<Header
 							step="directory"
-							title="Where should your team's channels be listed?"
-							description="A directory lists every channel, so they stay visible while their Mac sleeps, and lets you share projects and see who's here."
+							title="Where should your team’s channels be listed?"
+							description="A directory lists every channel, so they stay visible while their Mac sleeps, and lets you share projects and see who’s here."
 						/>
 						<ChoiceCards
-							label="Where should your team's channels be listed?"
+							label="Where should your team’s channels be listed?"
 							labelHidden
 							value={listed}
 							onValueChange={setListed}
 							choices={[
 								{
 									value: "hosted",
-									title: <>Hosted directory <Pill recommended>Recommended</Pill></>,
+									title: <>Hosted directory <StatePill tone="success">Recommended</StatePill></>,
 									detail: "Runs in your own cloud account.",
 									children: (
 										<Segmented
+											apart
 											aria-label="Provider"
 											value={listed === "hosted" ? provider : null}
 											options={PROVIDERS}
@@ -214,9 +221,7 @@ export function TeamSetup({ github, invite, inviting, onClose }: {
 							]}
 						/>
 						<p className="flex text-ui touch:-my-3 touch:*:py-3">
-							<Link href={`${DOCS}#on-celld`}>
-								Host myself <IconArrowUpRight className="inline size-3" aria-hidden />
-							</Link>
+							<Link href={`${DOCS}#on-celld`}>Host myself</Link>
 						</p>
 						<Footer
 							back={<Button variant="outline" onClick={() => setStep("fork")}>Back</Button>}
@@ -248,8 +253,8 @@ export function TeamSetup({ github, invite, inviting, onClose }: {
 						{joined
 							? <Members team={joined} />
 							: error
-							? <p role="alert" className="text-xs text-destructive">{error}</p>
-							: <p className="text-xs text-muted-foreground">Reading the invite…</p>}
+							? <p role="alert" className="text-xs/4.5 text-destructive">{error}</p>
+							: <p className="text-xs/4.5 text-muted-foreground">Reading the invite…</p>}
 						<Footer next={<Button onClick={onClose}>Done</Button>} />
 					</>
 				)}
@@ -257,7 +262,7 @@ export function TeamSetup({ github, invite, inviting, onClose }: {
 					<>
 						<Header
 							title="Your team is ready"
-							description="Teammates just need to be on your tailnet and run Neuve. They'll see your channels while your Mac is awake."
+							description="Teammates just need to be on your tailnet and run Neuve. They’ll see your channels while your Mac is awake."
 						/>
 						<Invite>
 							<li>
@@ -298,19 +303,19 @@ export function OpenTeamLink() {
 			description={
 				<span id={`${id}-note`}>
 					Sign in there with the account your team added, from GitHub or your company. Work there uses
-					the team's models, so you need no key; your own sign-ins stay on {here}.
+					the team’s models, so you need no key; your own sign-ins stay on {here}.
 				</span>
 			}
 			footer={
 				<form
-					className="flex flex-col gap-2"
+					className="flex flex-col gap-2.5"
 					onSubmit={(event) => {
 						event.preventDefault();
 						if (link) window.open(link, "_blank", "noopener,noreferrer");
 					}}
 				>
-					<div className="flex gap-2">
 						<Input
+							tall
 							{...RAW}
 							id={id}
 							inputMode="url"
@@ -320,8 +325,7 @@ export function OpenTeamLink() {
 							value={text}
 							onChange={(event) => setText(event.target.value)}
 						/>
-						<Button type="submit" variant="outline" disabled={!link}>Open</Button>
-					</div>
+						<Button type="submit" variant="outline" className="self-start" disabled={!link}>Open</Button>
 					{text.trim() && (
 						<Status>
 							{link
@@ -348,7 +352,7 @@ function Setup({ provider, back, onJoined }: {
 	return (
 		<>
 			<Header step="setup" title="Deploy to Fly.io" />
-			<DialogDescription>
+			<DialogDescription className="text-ui/5 text-pretty text-(--nv-ink-2)">
 				Neuve deploys to Cloudflare for you. For Fly.io, run this from an Ace checkout signed in
 				to <CodeChip>fly</CodeChip>, then enter what it prints.
 			</DialogDescription>
@@ -396,15 +400,13 @@ function Deploy({ command, back, onJoined }: {
 	return (
 		<>
 			<Header step="setup" title="Deploy to Cloudflare" />
-			<DialogDescription>
-				Neuve deploys your tailnet's services to your Cloudflare account, makes a new team secret,
-				and joins this Mac. You'll sign in to Cloudflare in your browser if you haven't before.
+			<DialogDescription className="text-ui/5 text-pretty text-(--nv-ink-2)">
+				Neuve deploys your tailnet’s services to your Cloudflare account, makes a new team secret,
+				and joins this Mac. You’ll sign in to Cloudflare in your browser if you haven’t before.
 				{" "}
-				<Link href={`${DOCS}#from-the-app`}>
-					What this creates <IconArrowUpRight className="inline size-3" aria-hidden />
-				</Link>
+				<Link href={`${DOCS}#from-the-app`}>What this creates</Link>
 			</DialogDescription>
-			<ol className="flex flex-col gap-1.5 text-sm">
+			<ol className="flex flex-col gap-1.5 text-ui/5">
 				{stages.map(({ label }, index) => (
 					<li key={label} className="flex items-center gap-2">
 						{index < stage
@@ -413,7 +415,7 @@ function Deploy({ command, back, onJoined }: {
 							? <Spinner />
 							: index === stage
 							? <IconCircleAlert className="size-3.5 text-destructive" aria-hidden />
-							: <IconCircleDashed className="size-3.5" aria-hidden />}
+							: <IconCircleDashed className="size-3.5 text-(--nv-ink-2)" aria-hidden />}
 						<span>
 							{index === stage && waiting || label}
 							{index === stage && error && <span className="text-destructive">{" "}Failed</span>}
@@ -421,7 +423,7 @@ function Deploy({ command, back, onJoined }: {
 					</li>
 				))}
 			</ol>
-			{error && <p role="alert" className="text-xs text-destructive">{error}</p>}
+			{error && <p role="alert" className="text-xs/4.5 text-destructive">{error}</p>}
 			{commands && <CopyField value={command} />}
 			<Footer
 				back={
@@ -434,6 +436,7 @@ function Deploy({ command, back, onJoined }: {
 				}
 				next={
 					<Button disabled={busy} onClick={() => void deploy()}>
+						{busy && <Spinner />}
 						{busy ? "Deploying…" : error ? "Try again" : "Deploy"}
 					</Button>
 				}
@@ -457,7 +460,7 @@ function Members({ team }: { team: Team }) {
 				</li>
 				<li>
 					Open the invite link, or paste it into Join your team
-					<div className="mt-2 flex flex-col gap-1.5">
+					<div className="mt-2 grid gap-2">
 						<CopyField
 							value={link(team)}
 							name="Copy invite link"
@@ -466,23 +469,21 @@ function Members({ team }: { team: Team }) {
 						{separate && (
 							<>
 								<CopyField value={team.url} />
-								<CopyField value={team.secret} name="Copy team secret" shown={"•".repeat(12)} />
+								<CopyField value={team.secret} name="Copy team secret" shown={"•".repeat(24)} />
 							</>
 						)}
 					</div>
-					<Button
-						variant="link"
-						size="sm"
-						className="h-auto shrink px-0 text-left text-xs whitespace-normal"
+					<button
+						type="button"
+						className={`relative mt-2.75 mb-0.75 block text-left text-xs/4.5 touch:before:absolute touch:before:-inset-y-3 touch:before:inset-x-0 ${LINK}`}
 						onClick={() => setSeparate(!separate)}
 					>
 						{separate ? "Hide the URL and secret" : "Copy the URL and secret separately"}
-					</Button>
+					</button>
 				</li>
 			</Invite>
-			<p className="rounded-md bg-muted px-3 py-2 text-xs leading-5">
-				<b className="font-medium">Send it privately.</b>{" "}
-				The link holds the team secret: anyone with it can read every channel's name and summary.
+			<p className="rounded-md bg-muted px-3 py-2 text-ui/5 text-pretty">
+				Send it privately. The link holds the team secret: anyone with it can read every channel’s name and summary.
 			</p>
 		</>
 	);
@@ -530,7 +531,7 @@ function Nearby({ peers: all, onJoined, team }: {
 			// Joining closes Team setup, and the asker is often at their teammate's screen while they
 			// approve, so the news waits outside it until dismissed.
 			toast.success(`${who} let you in`, {
-				description: "You're in your team's directory now.",
+				description: "You’re in your team’s directory now.",
 				duration: Infinity,
 			});
 			onJoined();
@@ -542,39 +543,33 @@ function Nearby({ peers: all, onJoined, team }: {
 	}
 
 	return (
-		<div className="flex flex-col gap-2">
-			{peers.map((peer) => (
-				<div
-					key={peer.host}
-					className="flex items-center justify-between gap-3 rounded-lg border bg-card px-3.5 py-2 text-sm"
-				>
-					<span className="min-w-0 wrap-anywhere">
-						<span className="font-medium">{peer.github || peer.login}</span>
-						<span className="text-muted-foreground">
-							{" "}on {peer.host} is in a team.
+		<div className="flex flex-col gap-3.5">
+			<ul className={DIALOG_LIST}>
+				{peers.map((peer) => (
+					<li key={peer.host}>
+						<span className="min-w-0 flex-1 wrap-anywhere">
+							<span className="font-medium">{peer.github || peer.login}</span> on {peer.host} is in a team.
 						</span>
-					</span>
-					<Button
-						size="sm"
-						variant="outline"
-						disabled={!!asking}
-						onClick={() => void ask(peer)}
-					>
-						{asking?.host === peer.host && (
-							<Spinner />
-						)}
-						{asking?.host === peer.host ? "Waiting…" : "Ask to join"}
-					</Button>
-				</div>
-			))}
+						<Button
+							size="sm"
+							variant="outline"
+							disabled={!!asking}
+							onClick={() => void ask(peer)}
+						>
+							{asking?.host === peer.host && <Spinner className="size-3" />}
+							{asking?.host === peer.host ? "Waiting…" : "Ask to join"}
+						</Button>
+					</li>
+				))}
+			</ul>
 			{asking && (
-				<p className="text-xs text-muted-foreground">
+				<p className="text-xs/4.5 text-pretty text-muted-foreground">
 					Asked {asking.who}{" "}
-					to approve it in their Neuve. You join as soon as they do; the request lapses on{" "}
-					{recordTime(asking.lapses)} if nobody answers.
+					to approve it in their Neuve. You join as soon as they do; the request lapses at{" "}
+					{shortTime(asking.lapses)} if nobody answers.
 				</p>
 			)}
-			{error && <p role="alert" className="text-xs text-destructive">{error}</p>}
+			{error && <p role="alert" className="text-xs/4.5 text-destructive">{error}</p>}
 		</div>
 	);
 }
@@ -613,13 +608,14 @@ function Join({ initial, deployed, onJoined, back }: {
 		<>
 			<form
 				id={id}
-				className="flex flex-col gap-2"
+				className="flex flex-col gap-2.5"
 				onSubmit={(event) => {
 					event.preventDefault();
 					void join();
 				}}
 			>
 				<Input
+					tall
 					{...RAW}
 					type="url"
 					aria-label="Directory URL or invite link"
@@ -633,6 +629,7 @@ function Join({ initial, deployed, onJoined, back }: {
 					}}
 				/>
 				<Input
+					tall
 					{...RAW}
 					type="password"
 					autoComplete="new-password"
@@ -642,7 +639,7 @@ function Join({ initial, deployed, onJoined, back }: {
 					disabled={busy}
 					onChange={(event) => setSecret(event.target.value)}
 				/>
-				{error && <p role="alert" className="text-xs text-destructive">{error}</p>}
+				{error && <p role="alert" className="mt-1 text-xs/4.5 text-destructive">{error}</p>}
 			</form>
 			<Footer
 				back={<Button variant="outline" disabled={busy} onClick={back}>Back</Button>}
@@ -652,6 +649,7 @@ function Join({ initial, deployed, onJoined, back }: {
 						form={id}
 						disabled={busy || !url.trim() || (deployed && !secret.trim())}
 					>
+						{busy && <Spinner />}
 						{busy ? "Checking…" : "Check and join"}
 					</Button>
 				}
@@ -672,7 +670,7 @@ export function Checks({ github }: { github?: string }) {
 				Tailscale {tailscale?.state === "running"
 					? `· ${tailscale.name}`
 					: tailscale
-					? "isn't connected"
+					? "isn’t connected"
 					: "…"}
 			</Check>
 			<Check ok={!!login}>
@@ -713,7 +711,7 @@ function Steps({ current }: { current: Step }) {
 						step === current ? "font-semibold text-foreground" : ""
 					}`}
 				>
-					{index > 0 && <span className="h-px w-3 bg-border" aria-hidden />}
+					{index > 0 && <span className="h-px w-3 bg-input" aria-hidden />}
 					{label}
 				</li>
 			))}
@@ -743,33 +741,40 @@ export function Footer({ back, next }: { back?: ReactNode; next: ReactNode }) {
 	);
 }
 
-export function Pill({ recommended, children }: { recommended?: boolean; children: ReactNode }) {
-	return (
-		<span
-			className={`rounded-full px-2 text-xs font-medium leading-5 ${
-				recommended ? "bg-primary/15 text-primary" : "border text-muted-foreground"
-			}`}
-		>
-			{children}
-		</span>
-	);
-}
+/** What to do, in order. */
+export const STEPS_LIST = "flex list-decimal flex-col gap-3 pl-5 text-sm/5.5";
 
 function Invite({ children }: { children: ReactNode }) {
 	return (
-		<ol className="flex list-decimal flex-col gap-2 pl-5 text-sm marker:text-muted-foreground">
-			{children}
-		</ol>
+		<ol className={STEPS_LIST}>{children}</ol>
+	);
+}
+
+/** The same hosts as a list in a dialog. */
+function Joined({ directory, self }: { directory: Diagnostics["directory"]; self?: string | undefined }) {
+	if (!directory.hosts?.length) return <div className={LIST}><DirectoryHosts directory={directory} self={self} /></div>;
+	return (
+		<ul className={DIALOG_LIST}>
+			{directory.hosts.map((host) => (
+				<li key={host.name}>
+					<span className="flex min-w-0 flex-1 flex-col wrap-anywhere">
+						<span className="font-medium">{host.name === self ? `${host.name} (this Mac)` : host.name}</span>
+						<span className="text-xs text-(--nv-ink-2)">{host.github || host.login}</span>
+					</span>
+					<span className="text-xs text-(--nv-ink-2)">Synced {shortTime(host.seen, true)}</span>
+				</li>
+			))}
+		</ul>
 	);
 }
 
 /** Hosts that have joined the directory, and when each last published its channels there. */
 export function DirectoryHosts(
-	{ directory, self }: { directory: Diagnostics["directory"]; self?: string },
+	{ directory, self }: { directory: Diagnostics["directory"]; self?: string | undefined },
 ) {
 	if (!directory.hosts?.length) {
 		return (
-			<div className="py-3">
+			<div className="py-2.5">
 				<Status>
 					{directory.synced ? "No hosts have joined yet." : "Waiting for the directory…"}
 				</Status>
@@ -784,7 +789,7 @@ export function DirectoryHosts(
 					label={host.name === self ? `${host.name} (this Mac)` : host.name}
 					description={host.github || host.login}
 				>
-					<Value>Synced {recordTime(host.seen)}</Value>
+					<Value>Synced {shortTime(host.seen, true)}</Value>
 				</Row>
 			))}
 		</>

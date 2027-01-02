@@ -44,11 +44,11 @@ function reach(
 ): { agents: string; confirm: string; desktop: boolean; desktopTools: string } {
 	const place = placement(channel);
 	if (place.kind === "workspace") {
-		const runs = `run commands on ${place.host} with the team's model account`;
+		const runs = `run commands on ${place.host} with the team’s model account`;
 		return {
 			agents: owner
-				? `Let teammates invoke this channel's agents, which ${runs}. Turning this off leaves chat available and active runs continue.`
-				: `Teammates can invoke this channel's agents, which ${runs}.`,
+				? `Let teammates invoke this channel’s agents, which ${runs}. Turning this off leaves chat available and active runs continue.`
+				: `Teammates can invoke this channel’s agents, which ${runs}.`,
 			confirm: `Teammates can ${runs}.`,
 			desktop: false,
 			desktopTools: "",
@@ -57,35 +57,35 @@ function reach(
 	if (place.kind === "cloud") {
 		return {
 			agents:
-				`Let teammates invoke this channel's agents, which run commands in this channel's cloud container on ${place.service}, with its GitHub access to the repository. No macOS permissions apply. Turning this off leaves chat available and active runs continue.`,
+				`Let teammates invoke this channel’s agents, which run commands in this channel’s cloud container on ${place.service}, with its GitHub access to the repository. No macOS permissions apply. Turning this off leaves chat available and active runs continue.`,
 			confirm:
-				"Teammates can run commands in this channel's cloud container, with its GitHub access to the repository. No macOS permissions apply.",
+				"Teammates can run commands in this channel’s cloud container, with its GitHub access to the repository. No macOS permissions apply.",
 			desktop: false,
 			desktopTools: "",
 		};
 	}
 	const name = people[channel.owner] || channel.owner.split("@")[0];
 	const machine = place.kind === "local" ? place.host : place.workspace;
-	const mac = owner ? "your Mac" : `${name}'s Mac`;
+	const mac = owner ? "your Mac" : `${name}’s Mac`;
 	if (isolated) {
 		return {
 			agents: owner
-				? "Let teammates invoke this channel's agents, whose commands run inside this channel's sandbox. Desktop tools, when on and available, operate your Mac. Turning this off leaves chat available and active runs continue."
-				: `Teammates can invoke this channel's agents, whose commands run inside this channel's sandbox, with ${name}'s model keys. Desktop tools, when on and available, operate ${mac}.`,
-			confirm: "Teammates can run commands inside this channel's sandbox.",
+				? "Let teammates invoke this channel’s agents, whose commands run inside this channel’s sandbox. Desktop tools, when on and available, operate your Mac. Turning this off leaves chat available and active runs continue."
+				: `Teammates can invoke this channel’s agents, whose commands run inside this channel’s sandbox, with ${name}’s model keys. Desktop tools, when on and available, operate ${mac}.`,
+			confirm: "Teammates can run commands inside this channel’s sandbox.",
 			desktop: true,
 			desktopTools:
-				`Allow native computer use in this channel, including the owner's and teammates' runs. It operates ${mac}, outside the sandbox. Turning this off refuses new desktop calls only.`,
+				`Allow native computer use in this channel, including the owner’s and teammates’ runs. It operates ${mac}, outside the sandbox. Turning this off refuses new desktop calls only.`,
 		};
 	}
 	return {
 		desktopTools:
-			"Allow native computer use in this channel, including the owner's and teammates' runs. Turning this off refuses new desktop calls only. Shell commands keep Neuve's macOS permissions, such as Screen Recording, so this isn't a security boundary.",
+			"Allow native computer use in this channel, including the owner’s and teammates’ runs. Turning this off refuses new desktop calls only. Shell commands keep Neuve’s macOS permissions, such as Screen Recording, so this isn’t a security boundary.",
 		agents: owner
-			? "Let teammates invoke this channel's agents, which run commands as you on this machine with Neuve's macOS permissions, such as Screen Recording. Turning this off leaves chat available and active runs continue."
-			: `Teammates can invoke this channel's agents, which run commands as ${name} on ${machine}, with ${name}'s model keys and Neuve's macOS permissions there, such as Screen Recording.`,
+			? "Let teammates invoke this channel’s agents, which run commands as you on this machine with Neuve’s macOS permissions, such as Screen Recording. Turning this off leaves chat available and active runs continue."
+			: `Teammates can invoke this channel’s agents, which run commands as ${name} on ${machine}, with ${name}’s model keys and Neuve’s macOS permissions there, such as Screen Recording.`,
 		confirm:
-			"Teammates can run commands as you on this machine, with Neuve's macOS permissions such as Screen Recording.",
+			"Teammates can run commands as you on this machine, with Neuve’s macOS permissions such as Screen Recording.",
 		desktop: true,
 	};
 }
@@ -97,8 +97,8 @@ const TURNING_OFF = "Paused work may resume, and plans you approved may start.";
 function guestAgents(shared: boolean | undefined, on: string): string {
 	if (shared) return on;
 	return shared === false
-		? "Only the channel owner can invoke this channel's agents. Chat stays available."
-		: "Whether teammates can invoke this channel's agents isn't known yet.";
+		? "Only the channel owner can invoke this channel’s agents. Chat stays available."
+		: "Whether teammates can invoke this channel’s agents isn’t known yet.";
 }
 
 /** Where the channel runs: a cloud unless that is a person's own host. */
@@ -189,7 +189,7 @@ const MODE_NAMES = { default: "Default", ask: ASK_FIRST, "full-access": "Full ac
 /** Copies the channel's team link; whoever opens it signs in, so it carries no secret. */
 const copyLink = (channel: string) =>
 	void navigator.clipboard.writeText(teamLink(location.origin, channel)).then(
-		() => toast.success("Copied the channel's link", {
+		() => toast.success("Copied the channel’s link", {
 			description: `Your team signs in with ${githubNames ? "GitHub" : "a company account"} to open it.`,
 		}),
 		(error: Error) => toast.error("Could not copy the link", { description: error.message }),
@@ -469,7 +469,7 @@ export function ChannelAccess({ channel, user, tight }: { channel: Listing; user
 				>
 					{shareStale && (
 						<p role="alert" className="text-xs text-destructive">
-							This channel's access changed. Cancel and check it before turning this on.
+							This channel’s access changed. Cancel and check it before turning this on.
 						</p>
 					)}
 				</ConfirmDialog>

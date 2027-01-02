@@ -29,6 +29,7 @@ import { FolderRow } from "./folder-chooser";
 import { host } from "./host";
 import { settingsVersionFact, statusFact, useHostFact } from "./host-facts";
 import { decimalNumber } from "./routing-data";
+import { useClosesWithSection } from "./settings-address";
 import { Group, Problem, Row, Status, TextRow } from "./settings-layout";
 
 const GIB = 2 ** 30;
@@ -69,14 +70,14 @@ const sandboxes: Words = {
 	title: "Sandboxes",
 	one: "sandbox",
 	many: "sandboxes",
-	purge: "Drafts and commits in sandboxes are saved in the project first. Each chat restores them when it next runs, or says where they are if its branch has moved on. A sandbox whose work can't be saved is kept. Ignored files, caches and everything else in them are lost.",
+	purge: "Drafts and commits in sandboxes are saved in the project first. Each chat restores them when it next runs, or says where they are if its branch has moved on. A sandbox whose work can’t be saved is kept. Ignored files, caches and everything else in them are lost.",
 };
 
 const worktrees: Words = {
 	title: "Worktrees",
 	one: "worktree",
 	many: "worktrees",
-	purge: "Uncommitted changes in worktrees are saved in the project first. They return when a chat next uses that worktree, unless its branch has moved on. A worktree is kept if its changes can't be saved, and may be kept if it holds another Git repository, such as a downloaded dependency. Branches stay. Ignored files and caches are lost.",
+	purge: "Uncommitted changes in worktrees are saved in the project first. They return when a chat next uses that worktree, unless its branch has moved on. A worktree is kept if its changes can’t be saved, and may be kept if it holds another Git repository, such as a downloaded dependency. Branches stay. Ignored files and caches are lost.",
 };
 
 const count = (value: number, { one, many }: Words) => `${value} ${value === 1 ? one : many}`;
@@ -90,8 +91,8 @@ function budgetOf(text: string) {
 }
 
 /** Where `agents` run when the host has no runtime for sandboxes. */
-export const unsandboxed = (agents: "agents" | "this channel's agents") =>
-	`Sandboxes aren't available, so ${agents} run directly on ${here}, with your permissions.`;
+export const unsandboxed = (agents: "agents" | "this channel’s agents") =>
+	`Sandboxes aren’t available, so ${agents} run directly on ${here}, with your permissions.`;
 
 /** Where agents run, and what turning sandboxes off does. */
 function effect({ available, enabled, hosted }: VmStorage) {
@@ -105,7 +106,7 @@ function effect({ available, enabled, hosted }: VmStorage) {
 
 const locations: Record<VmStorage["runtime"], string> = {
 	apple: "For new channels, on an APFS volume",
-	kata: "For new channels' work and caches. Docker keeps its images where they are.",
+	kata: "For new channels’ work and caches. Docker keeps its images where they are.",
 	kvm: "For new channels",
 };
 
@@ -229,10 +230,7 @@ function useStorage<T extends VmStorage | WorktreeStorage>(
 	};
 }
 
-/**
- * Where new channels keep their worktrees and sandboxes, and the one list of what every channel
- * already keeps. Only the host's own operator gets more than the lanes folder.
- */
+/** Where new channels keep their sandboxes, and the one list of what every channel already keeps, for the host's own operator. */
 export function StorageSettings({ settings, active, offline }: {
 	settings?: Settings;
 	active: boolean;
@@ -297,92 +295,76 @@ export function StorageSettings({ settings, active, offline }: {
 		},
 	];
 
+	if (!operator) return null;
 	return (
-		<Group
-			title="Storage"
-			action={operator && <Manage stores={stores} state={state} offline={offline} />}
-		>
+		<Group title="Storage" action={<Manage stores={stores} state={state} offline={offline} />}>
+			<Row
+				id="sandboxes-label"
+				label="Run agents in sandboxes"
+				description={storage && effect(storage)}
+				busy={toggled.at === "saving" && "Saving…"}
+				footer={toggled.at === "refused" && <Problem>{toggled.error}</Problem>}
+			>
+				<Switch
+					aria-labelledby="sandboxes-label"
+					checked={!!storage?.enabled}
+					// Without a runtime the host refuses on, but always accepts off.
+					disabled={!storage || offline || (!storage.available && !storage.enabled)}
+					readOnly={toggled.at === "saving"}
+					onCheckedChange={(enabled) => void toggle(enabled)}
+				/>
+			</Row>
 			<FolderRow
-				label="Work lanes folder"
-				description="Where new channels keep their worktrees. Existing ones stay where they are."
-				placeholder="Default"
-				saved={settings?.lanesFolder}
+				label="Sandbox folder"
+				description={storage && locations[storage.runtime]}
+				placeholder={folder !== undefined ? "Default" : error ? "Unknown" : "Loading…"}
+				reset
+				saved={folder ?? ""}
+				readOnly={folder === undefined}
 				disabled={offline}
 				onSave={async (value) => {
-					await host.request({ op: "preferences", lanesFolder: value });
+					// Enter submits a read-only field too, and an unknown folder is not the default.
+					if (!value && folder === undefined) return;
+					await configure({ folder: value || null });
+					setSavedFolder(value || null);
 				}}
 			/>
-			{operator && (
-				<>
-					<Row
-						id="sandboxes-label"
-						label="Run agents in sandboxes"
-						description={storage && effect(storage)}
-						busy={toggled.at === "saving" && "Saving…"}
-						footer={toggled.at === "refused" && <Problem>{toggled.error}</Problem>}
-					>
-						<Switch
-							aria-labelledby="sandboxes-label"
-							checked={!!storage?.enabled}
-							// Without a runtime the host refuses on, but always accepts off.
-							disabled={!storage || offline || (!storage.available && !storage.enabled)}
-							readOnly={toggled.at === "saving"}
-							onCheckedChange={(enabled) => void toggle(enabled)}
-						/>
-					</Row>
-					<FolderRow
-						label="Sandbox folder"
-						description={storage && locations[storage.runtime]}
-						placeholder={folder !== undefined ? "Default" : error ? "Unknown" : "Loading…"}
-						reset
-						saved={folder ?? ""}
-						readOnly={folder === undefined}
-						disabled={offline}
-						onSave={async (value) => {
-							// Enter submits a read-only field too, and an unknown folder is not the default.
-							if (!value && folder === undefined) return;
-							await configure({ folder: value || null });
-							setSavedFolder(value || null);
-						}}
-					/>
-					<TextRow
-						label="Sandbox budget (GiB)"
-						description="Worktrees don't count. Once it is full, no new or stopped sandbox starts. Running ones continue."
-						placeholder="No limit"
-						inputMode="decimal"
-						className="w-24 tabular-nums"
-						saved={storage && (budget === null ? "" : String(Number((budget / GIB).toPrecision(6))))}
-						disabled={offline}
-						onSave={async (value) => configure({ budgetBytes: budgetOf(value) })}
-					/>
-					<Row
-						label="Sandbox storage used"
-						description={storage && [
-							storage.bytes === null
-								? "Size unknown"
-								: `${size(storage.bytes)}${budget === null ? "" : ` of ${size(budget)}`}`,
-							storage.guests.length ? count(storage.guests.length, sandboxes) : !storage.problem && "No sandboxes",
-							starting > 0 && `${starting} starting`,
-							running > 0 && `${running} running`,
-							kept > 0 && `${kept} with files kept`,
-						].filter(Boolean).join(" · ")}
-						footer={
-							<>
-								{storage && storage.bytes !== null && budget !== null && storage.bytes >= budget && (
-									<p className="text-xs/relaxed text-warning-strong">The budget is full.</p>
-								)}
-								{!storage && reading && !offline && <Status>Loading…</Status>}
-								{storage?.available && storage.problem && <Problem>{storage.problem}</Problem>}
-								{error && !offline && <Problem>{error}</Problem>}
-							</>
-						}
-					>
-						{!offline && (error || storage?.problem) && (
-							<Button variant="outline" onClick={vm.refresh}>{reading ? "Measuring…" : "Try again"}</Button>
+			<TextRow
+				label="Sandbox budget (GiB)"
+				description="Worktrees don’t count. Once it is full, no new or stopped sandbox starts. Running ones continue."
+				placeholder="No limit"
+				inputMode="decimal"
+				className="w-24 tabular-nums"
+				saved={storage && (budget === null ? "" : String(Number((budget / GIB).toPrecision(6))))}
+				disabled={offline}
+				onSave={async (value) => configure({ budgetBytes: budgetOf(value) })}
+			/>
+			<Row
+				label="Sandbox storage used"
+				description={storage && [
+					storage.bytes === null
+						? "Size unknown"
+						: `${size(storage.bytes)}${budget === null ? "" : ` of ${size(budget)}`}`,
+					storage.guests.length ? count(storage.guests.length, sandboxes) : !storage.problem && "No sandboxes",
+					starting > 0 && `${starting} starting`,
+					running > 0 && `${running} running`,
+					kept > 0 && `${kept} with files kept`,
+				].filter(Boolean).join(" · ")}
+				footer={
+					<>
+						{storage && storage.bytes !== null && budget !== null && storage.bytes >= budget && (
+							<p className="text-xs/relaxed text-warning-strong">The budget is full.</p>
 						)}
-					</Row>
-				</>
-			)}
+						{!storage && reading && !offline && <Status>Loading…</Status>}
+						{storage?.available && storage.problem && <Problem>{storage.problem}</Problem>}
+						{error && !offline && <Problem>{error}</Problem>}
+					</>
+				}
+			>
+				{!offline && (error || storage?.problem) && (
+					<Button variant="outline" onClick={vm.refresh}>{reading ? "Measuring…" : "Try again"}</Button>
+				)}
+			</Row>
 		</Group>
 	);
 }
@@ -455,6 +437,7 @@ function Manage({ stores, state, offline }: {
 		setView((last) => ({ ...last, at: "closed" }));
 		if (cleanup.at === "done") setCleanup({ at: "rest" });
 	}
+	useClosesWithSection(view.at !== "closed", close);
 
 	/** Takes the purge question away. A list that has closed stays closed. */
 	const dismiss = () => setView((last) => last.at === "confirming" ? { ...last, at: "list" } : last);
@@ -499,13 +482,13 @@ function Manage({ stores, state, offline }: {
 			<Button variant="outline" onClick={show}>Manage storage…</Button>
 			<Dialog open={view.at !== "closed"} onOpenChange={(open) => open || close()}>
 				{/* The list gives up its height first, so the buttons stay in view. Below its minimum the dialog scrolls. */}
-				<DialogContent className="flex flex-col gap-3 sm:max-w-lg">
+				<DialogContent className="flex flex-col sm:max-w-lg">
 					<DialogHeader>
 						<DialogTitle>Manage storage</DialogTitle>
 						<DialogDescription>
 							Prune removes only items with no unsaved changes or commits. Purge saves those in the project
 							first, then removes the items too. Branches stay. Both delete ignored files and caches, and
-							a sandbox's files outside the project. A worktree that holds another Git repository may be kept.
+							a sandbox’s files outside the project. A worktree that holds another Git repository may be kept.
 						</DialogDescription>
 					</DialogHeader>
 					<div className="flex max-h-96 min-h-32 flex-col gap-3 overflow-y-auto rounded-md border border-border p-1">

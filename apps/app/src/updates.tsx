@@ -1,7 +1,7 @@
 import { useEffect, useEffectEvent, useSyncExternalStore } from "react";
 
 import { Button, Progress, Switch, toast } from "@ace/ui";
-import { recordTime } from "@ace/ui/time";
+import { shortTime } from "@ace/ui/time";
 import type { UpdateAction, UpdateState } from "@ace/desktop/protocol";
 import { useLocalAtom } from "@ace/ui/local-atom";
 
@@ -109,7 +109,7 @@ export function UpdateSettings() {
 									? labels[update.phase]
 									: undefined,
 								channel,
-								update.checked && `Checked ${recordTime(update.checked)}`,
+								update.checked && `Checked ${shortTime(update.checked)}`,
 							].filter(Boolean).join(" · ")}
 						</span>
 					}

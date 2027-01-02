@@ -7,7 +7,7 @@ export const accountsCopy = {
   empty: "No accounts",
   copy: "Copy",
   copied: "Copied",
-  copyFailed: "Couldn't copy the command",
+  copyFailed: "Couldn’t copy the command",
   checked: "Checked",
   resets: "resets",
   reached: "reached",
@@ -43,7 +43,7 @@ export function accountDescription(
           : "Signed in through a credential from the environment, not a Claude Code login";
       return [
         signIn.email ? `Signed in as ${signIn.email}` : "Signed in",
-        signIn.plan,
+        signIn.plan && signIn.plan[0]?.toUpperCase() + signIn.plan.slice(1),
       ]
         .filter(Boolean)
         .join(" · ");
@@ -56,7 +56,7 @@ export function accountDescription(
     case "unknown":
       return signIn.reason === "not-checked"
         ? "Not checked yet"
-        : "Couldn't check this account";
+        : "Couldn’t check this account";
   }
 }
 

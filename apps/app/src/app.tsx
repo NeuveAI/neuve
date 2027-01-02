@@ -1,5 +1,5 @@
 import { atom, useAtom } from "jotai";
-import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
 
 import {
 	Button,
@@ -44,6 +44,7 @@ import { chosen, deployed, gateway, remember } from "./address";
 import { useAttention } from "./attention";
 import { ArchiveChannel } from "./archive-channel";
 import { Channel, ChannelDetails, type ChannelDraft } from "./channel";
+import { NOTICE } from "./connect";
 import { lastModel, modelRef, openingModel } from "./composer";
 import { useCompute } from "./compute";
 import { Dashboard } from "./dashboard";
@@ -72,7 +73,8 @@ import { type AppProject, label, projects, title } from "./projects";
 import { RemoveProject } from "./remove-project";
 import { row } from "./row";
 import { unsandboxed } from "./sandbox-settings";
-import { type Section, Settings } from "./settings";
+import { Settings } from "./settings";
+import { leaveSettings, openSettings, type Section, useSettingsSection } from "./settings-address";
 import { SetupProject } from "./setup-project";
 import { ShareProject, useCanShare } from "./share-project";
 import { TeamAsks } from "./team-asks";
@@ -98,15 +100,33 @@ localStorage.removeItem(`ace:github-targets:${host.url}`);
  */
 function Drawers({ page, channel, project }: { page: string; channel?: string; project?: string }) {
 	const left = useLayoutLeft();
-	const { setOpen: setRightOpen } = useLayoutRight();
+	const { open: details, setOpen: setRightOpen } = useLayoutRight();
 	const phone = useMedia("(width < 40rem)");
+	const covered = useMedia("(width < 64rem)") && page === "settings";
 	const { setOpen } = left;
 	useEffect(() => {
 		if (phone) setOpen(page === "channels" && !channel);
 	}, [phone, page, channel, project, setOpen]);
+	// Beside the channel, its details wait under Settings; over it, they would keep Settings out of reach, so they close
+	// for as long as it is open, and give the keyboard back to what had it in them.
+	const showing = useEffectEvent(() => details);
+	const held = useRef<Element | null>(null);
 	useEffect(() => {
-		if (page !== "channels" || !channel) setRightOpen(false);
+		if (!covered || !showing()) return;
+		held.current = document.activeElement;
+		setRightOpen(false);
+		return () => setRightOpen(true);
+	}, [covered, setRightOpen]);
+	useEffect(() => {
+		if (page === "settings" || (page === "channels" && channel)) return;
+		held.current = null;
+		setRightOpen(false);
 	}, [page, channel, setRightOpen]);
+	useLayoutEffect(() => {
+		if (!details) return;
+		if (held.current instanceof HTMLElement) held.current.focus();
+		held.current = null;
+	}, [details]);
 	return null;
 }
 
@@ -177,7 +197,7 @@ function Disconnected() {
 	if (refusal) {
 		return (
 			<>
-				This browser isn't signed in to your host. Run <code>{refusal.command} open</code>{" "}
+				This browser isn’t signed in to your host. Run <code>{refusal.command} open</code>{" "}
 				on that host, or open its sign-in link again.
 			</>
 		);
@@ -193,7 +213,7 @@ function Disconnected() {
 						<code>ace web {location.origin}</code>, then reload.
 					</>
 				)
-				: <>Can't reach {chosen}. Check that Tailscale is on.</>}{" "}
+				: <>Can’t reach {chosen}. Check that Tailscale is on.</>}{" "}
 			<button
 				type="button"
 				className="underline underline-offset-2"
@@ -304,7 +324,12 @@ export function App() {
 		project?: AppProject & { repo: string };
 		start?: { text?: string; onCreated?: () => void; items?: GitHubExternalRef[] };
 	} | undefined>(() => undefined);
-	const [settings, setSettings] = useLocalAtom<boolean | Section>(() => false);
+	const section = useSettingsSection();
+	// Settings left by going elsewhere keeps what was typed in it; its Close drops that.
+	const [kept, keep] = useLocalAtom<Section | undefined>(() => undefined);
+	useEffect(() => {
+		if (section) keep(section);
+	}, [section]);
 	const [draft, setDraft] = useLocalAtom<ChannelDraft | undefined>(() => undefined);
 	const [selectedChat, setSelectedChat] = useLocalAtom<{ channel: string; chat: number } | undefined>(() => undefined);
 	const [renaming, setRenaming] = useLocalAtom<{ id: string; name: string } | undefined>(() => undefined);
@@ -322,7 +347,6 @@ export function App() {
 	const [welcoming, setWelcoming] = useAtom(useMemo(() => atom(false), []));
 	// Joining or inviting to a deployed directory, which needs the team secret.
 	const [teaming, setTeaming] = useLocalAtom<boolean | "inviting" | Invite>(() => false);
-	const [returning, setReturning] = useLocalAtom<Section | undefined>(() => undefined);
 	const [directoryDialog, setDirectoryDialog] = useLocalAtom(() => false);
 	const [teammate, setTeammate] = useLocalAtom(() => false);
 	const [dismissed, setDismissed] = useLocalStorage("ace:directory-card", false);
@@ -343,7 +367,7 @@ export function App() {
 	useEffect(() => {
 		const sections = { updates: "updates", helper: "host" } as const;
 		const listeners = Object.entries(sections).map(([name, section]) => {
-			const open = () => setSettings(section);
+			const open = () => openSettings(section);
 			window.addEventListener(`ace:${name}`, open);
 			if (location.hash === `#${name}`) {
 				history.replaceState(null, "", location.pathname + location.search);
@@ -354,29 +378,16 @@ export function App() {
 		return () => listeners.forEach((remove) => remove());
 	}, []);
 	useEffect(() => {
-		// Opened from a Settings section, closing Team setup returns there.
-		const open = (event: Event) => {
-			setSettings(false);
-			setTeaming(true);
-			setReturning((event as CustomEvent<Section | undefined>).detail);
-		};
-		const invite = () => {
-			setSettings(false);
-			setTeaming("inviting");
-		};
+		const open = () => setTeaming(true);
+		const invite = () => setTeaming("inviting");
 		// The desktop app hands over an invite link it was opened with, as an event or, for a new
 		// window, in the hash.
 		const join = (link: string) => {
 			const invite = parse(link);
-			if (!invite) return;
-			setSettings(false);
-			setTeaming(invite);
+			if (invite) setTeaming(invite);
 		};
 		const joining = (event: Event) => join((event as CustomEvent<string>).detail);
-		const create = () => {
-			setSettings(false);
-			setDirectoryDialog(true);
-		};
+		const create = () => setDirectoryDialog(true);
 		const add = () => setTeammate(true);
 		window.addEventListener(CREATE_DIRECTORY, create);
 		window.addEventListener("ace:add-teammate", add);
@@ -410,7 +421,7 @@ export function App() {
 	useEffect(() => {
 		host.onUnsandboxed = (moved) => {
 			if (moved.host !== hello.host) return;
-			toast.warning(unsandboxed("this channel's agents"), { id: `unsandboxed-${moved.id}`, description: moved.name, ...UNSANDBOXED });
+			toast.warning(unsandboxed("this channel’s agents"), { id: `unsandboxed-${moved.id}`, description: moved.name, ...UNSANDBOXED });
 		};
 		return () => void (host.onUnsandboxed = undefined);
 	}, [hello.host]);
@@ -471,8 +482,8 @@ export function App() {
 			if (Number.isSafeInteger(chat) && chat >= 0) setSelectedChat({ channel: wanted.id, chat });
 		}
 		const target = githubReturnTarget(url);
-		// A team link names only the channel, so there it also opens the page the channel is on.
-		const page = url.hash.slice(1) || (target?.status === "item" ? target.kind : hosted && wanted ? "channels" : "");
+		// A team link names only the channel, and Settings is no page of its own, so there it also opens the page the channel is on.
+		const page = (!url.hash.startsWith("#settings") && url.hash.slice(1)) || (target?.status === "item" ? target.kind : hosted && wanted ? "channels" : "");
 		if (page === "dashboard" || page === "channels" || page === "issues" || page === "prs") setPage(page);
 		setAll(false);
 		setLink(undefined);
@@ -503,18 +514,22 @@ export function App() {
 		initialSelection.current = undefined;
 		setLink(undefined);
 	}
+	function turn(next: Page) {
+		leaveSettings();
+		setPage(next);
+	}
 	function go(next: Page, origin: PageNavigationOrigin = "user") {
-		if (origin === "startup" && githubTarget) return setPage(next);
+		if (origin === "startup" && githubTarget) return turn(next);
 		if (origin === "user") {
 			setGithubTarget(undefined);
 			leaveLink();
 		}
-		if (linked || (next !== "issues" && next !== "prs")) return setPage(next);
+		if (linked || (next !== "issues" && next !== "prs")) return turn(next);
 		// ⌘3, ⌘4, and the menu reach Issues and PRs even where the rail hides them.
 		const what = next === "issues" ? "Issues" : "PRs";
 		if (!current) return void toast(`${what} need a project on GitHub`);
 		if (repo.value === null) {
-			toast(`${label(current, hello.host)} isn't on GitHub`, {
+			toast(`${label(current, hello.host)} isn’t on GitHub`, {
 				description: `${what} need a project with a GitHub remote.`,
 			});
 		}
@@ -534,8 +549,8 @@ export function App() {
 	);
 	const connected = status === "open" && !!hello.host;
 	// Welcome waits for Settings and the dialogs it leads to. One already open stays mounted beneath
-	// them, since its fields hold unsaved input.
-	const covered = !!settings || !!teaming || directoryDialog || teammate;
+	// them, or hidden while Settings is open, since its fields hold unsaved input.
+	const covered = !!section || !!teaming || directoryDialog || teammate;
 	const welcome = !hosted && !offered && connected && !current && (welcoming || !covered);
 	useEffect(() => setWelcoming(welcome), [welcome, setWelcoming]);
 	const teamModels = useTeamModels(connected);
@@ -543,14 +558,14 @@ export function App() {
 	const startable = connected && (!hosted || !!teamModels.models?.length);
 	// On a hosted service the address names the open channel, so signing in again returns to it.
 	const shown = page === "channels" ? channel?.id : undefined;
-	const heading = (shown && channel?.name) || (current && RAIL.find(({ to }) => to === page)?.label);
+	const heading = section ? "Settings" : (shown && channel?.name) || (current && RAIL.find(({ to }) => to === page)?.label);
 	useEffect(() => {
 		document.title = heading ? `${heading} · Neuve` : "Neuve";
 	}, [heading]);
 	useEffect(() => {
 		if (!hosted || !loaded || initialSelection.current) return;
-		history.replaceState(null, "", teamLink(location.origin, shown));
-	}, [loaded, shown]);
+		history.replaceState(null, "", teamLink(location.origin, shown) + (section ? location.hash : ""));
+	}, [loaded, shown, section]);
 	const { compute } = useCompute();
 	const canShare = useCanShare(allProjects || hosted ? undefined : current?.id, connected);
 	const local = current?.host === hello.host;
@@ -579,12 +594,12 @@ export function App() {
 		channels,
 		hello.user,
 		names,
-		page === "channels" ? channel?.id : undefined,
+		page === "channels" && !section ? channel?.id : undefined,
 		people,
 	);
 	// A window that never chose a project, such as one a sign-in link opened, starts at a run that
 	// needs you instead of the first project's Dashboard. One an address sent to a channel doesn't.
-	const landed = useRef(!!link);
+	const landed = useRef(!!link || !!section);
 	useEffect(() => {
 		if (landed.current || project !== undefined || !hello.host) return;
 		const waiting = channels.find((value) => {
@@ -676,7 +691,8 @@ export function App() {
 		setGithubTarget(undefined);
 		leaveLink();
 		setAll(id === ALL_PROJECTS);
-		if (id === ALL_PROJECTS) return setPage("channels");
+		if (id === ALL_PROJECTS) return turn("channels");
+		leaveSettings();
 		setProject(id);
 	}
 
@@ -689,7 +705,7 @@ export function App() {
 		setProject(id);
 		if (!allProjects) setAll(false);
 		setSelected((previous) => ({ ...previous, [id]: value.id }));
-		setPage("channels");
+		turn("channels");
 	}
 
 	async function open(path: string) {
@@ -754,9 +770,9 @@ export function App() {
 
 	/** Opening and cloning go through the host, so a shortcut while disconnected says why it can't. */
 	function disconnected(action: string) {
-		toast.error(`Can't ${action} while disconnected`, {
+		toast.error(`Can’t ${action} while disconnected`, {
 			description: desktop
-				? "Neuve Helper isn't connected. Open Settings → This Mac to start it."
+				? "Neuve Helper isn’t connected. Open Settings → This Mac to start it."
 				: "Neuve is reconnecting to your host.",
 		});
 	}
@@ -771,7 +787,7 @@ export function App() {
 		try {
 			await host.request<Project>({ op: "project-init", path });
 			toast.success(empty ? "Made the first commit" : "Initialized Git", {
-				description: "Committed the folder's files as Initial commit. Channels can start here now.",
+				description: "Committed the folder’s files as Initial commit. Channels can start here now.",
 			});
 		} catch (error) {
 			toast.error(empty ? "Could not make the first commit" : "Could not initialize Git", {
@@ -838,7 +854,7 @@ export function App() {
 						: text || items?.length ? lastModel() : await openingModel(),
 				}),
 			});
-			if (value.unsandboxed) toast.warning(unsandboxed("this channel's agents"), { id: "unsandboxed", ...UNSANDBOXED });
+			if (value.unsandboxed) toast.warning(unsandboxed("this channel’s agents"), { id: "unsandboxed", ...UNSANDBOXED });
 			if (cloud) {
 				onCreated?.();
 				select({ ...value, host: hello.host, root: target.path, repo: target.repo });
@@ -854,7 +870,7 @@ export function App() {
 						...refusal(value.id, 1),
 						description: agentError(message),
 						// Only a missing key is fixed in Providers.
-						...(!hosted && /provider key/i.test(message) ? { action: { label: "Providers", onAction: () => setSettings("providers") } } : {}),
+						...(!hosted && /provider key/i.test(message) ? { action: { label: "Providers", onAction: () => openSettings("providers") } } : {}),
 					});
 				}
 			}
@@ -867,7 +883,7 @@ export function App() {
 				description: agentError((error as Error).message),
 				...(hosted
 					? {}
-					: { action: { label: "Settings", onAction: () => setSettings(cloud ? "beta" : true) } }),
+					: { action: { label: "Settings", onAction: () => openSettings(cloud ? "beta" : undefined) } }),
 			});
 		} finally {
 			creating.current = false;
@@ -903,14 +919,14 @@ export function App() {
 	}
 
 	async function stopCompute(channel: Pick<Listing, "id" | "name">) {
-		const id = toast.loading(`Stopping ${channel.name}'s cloud workspace…`, {
+		const id = toast.loading(`Stopping ${channel.name}’s cloud workspace…`, {
 			description: "Saving a checkpoint first",
 		});
 		try {
 			await host.request({ op: "compute-stop", channel: channel.id });
-			toast.success(`${channel.name}'s cloud workspace stopped`, { id, description: undefined });
+			toast.success(`${channel.name}’s cloud workspace stopped`, { id, description: undefined });
 		} catch (error) {
-			toast.error(`Could not stop ${channel.name}'s cloud workspace`, {
+			toast.error(`Could not stop ${channel.name}’s cloud workspace`, {
 				id,
 				description: (error as Error).message,
 			});
@@ -925,7 +941,7 @@ export function App() {
 				channel: source.id,
 			});
 			const forked = `Forked ${source.name} into ${value.name}`;
-			if (value.unsandboxed) toast.warning(unsandboxed("this channel's agents"), { id, description: forked, ...UNSANDBOXED });
+			if (value.unsandboxed) toast.warning(unsandboxed("this channel’s agents"), { id, description: forked, ...UNSANDBOXED });
 			else toast.success(forked, { id });
 			select({ ...value, host: source.host, root: source.root, repo: source.repo });
 		} catch (error) {
@@ -1030,6 +1046,12 @@ export function App() {
 		setRenaming(undefined);
 	}
 
+	/** Stays in view over a page that scrolls. */
+	const notice = status !== "open" && (
+		<p role="status" className={`sticky top-0 z-10 rounded-none! ${NOTICE} ${status === "connecting" ? "appear-late" : ""}`}>
+			{status === "connecting" ? <Connecting /> : <Disconnected />}
+		</p>
+	);
 	return (
 		<ThemeProvider storageKey="ace-theme">
 			<Layout
@@ -1043,23 +1065,23 @@ export function App() {
 				onDoubleClick={titlebar}
 				nav={
 					<Navigation
-						page={page}
+						page={section ? undefined : page}
 						user={githubNames ? hello.user : name || hello.user && unnamed(hello.user)}
 						github={githubNames ? name : null}
 						repo={linked || page === "issues" || page === "prs"}
 						onPage={go}
-						onSettings={() => setSettings(true)}
+						onSettings={() => openSettings()}
 						channel={shown}
 						needy={countNeedingPerson(channels.map(rowOf), shown)}
 						onSignOut={hosted ? () => void leave() : undefined}
 					/>
 				}
 			>
-				<Drawers page={page} channel={channel?.id} project={current?.id} />
+				<Drawers page={section ? "settings" : page} channel={channel?.id} project={current?.id} />
 				<WindowControls
 					onOpen={() => void choose()}
 					onClone={cloneUrl}
-					onSettings={() => setSettings(true)}
+					onSettings={() => openSettings()}
 					onPage={go}
 					connected={connected}
 				/>
@@ -1142,7 +1164,7 @@ export function App() {
 											{allProjects
 												? "No recent channels across your projects."
 												: "No channels in this project yet."}
-											{modelless && ` ${NO_TEAM_MODEL} New channels can't start until they are.`}
+											{modelless && ` ${NO_TEAM_MODEL} New channels can’t start until they are.`}
 										</p>
 									}
 								/>
@@ -1165,7 +1187,7 @@ export function App() {
 								serving={directory.serving}
 								offered={directory.offered}
 								onDismiss={() => setDismissed(true)}
-								onChange={() => setSettings("team")}
+								onChange={() => openSettings("team")}
 							/>
 						)}
 						{!hosted && <TeamSetupItem />}
@@ -1183,11 +1205,7 @@ export function App() {
 						? "overflow-hidden bg-background"
 						: "overflow-y-auto bg-background *:shrink-0"}
 				>
-					{status !== "open" && (
-						<p role="status" className={`shrink-0 rounded-none! border-b bg-(--nv-expand) px-4 py-2 text-xs/4.5 ${status === "connecting" ? "appear-late" : ""}`}>
-							{status === "connecting" ? <Connecting /> : <Disconnected />}
-						</p>
-					)}
+					{notice}
 					{!current && (!connected || !loaded)
 						? null
 						: !current && hosted
@@ -1231,7 +1249,7 @@ export function App() {
 								onClone={hosted ? undefined : cloneUrl}
 								onChannel={select}
 								onCreate={(text, onCreated, cloud, items, pick) => create(text, onCreated, current, cloud, items, pick)}
-								onProviders={hosted ? undefined : () => setSettings("providers")}
+								onProviders={hosted ? undefined : () => openSettings("providers")}
 								team={teamModels}
 								cloud={local && !!current.repo && !!compute?.enabled}
 							/>
@@ -1266,7 +1284,7 @@ export function App() {
 								seen={seen(channel)}
 								draft={draft}
 								onDraftLoaded={() => setDraft(undefined)}
-								onProviders={hosted ? undefined : () => setSettings("providers")}
+								onProviders={hosted ? undefined : () => openSettings("providers")}
 								onOpen={select}
 							/>
 						)
@@ -1276,9 +1294,9 @@ export function App() {
 								<IconHash className="size-6 text-muted-foreground" aria-hidden />
 								<h1 className="text-base/6 font-medium text-balance" role={link && "alert"}>
 									{link === "invalid"
-										? "This channel link isn't valid"
+										? "This channel link isn’t valid"
 										: link
-										? "This channel isn't available"
+										? "This channel isn’t available"
 										: allProjects
 										? "Choose a channel from any project"
 										: `Choose a channel in ${current.label}`}
@@ -1286,14 +1304,14 @@ export function App() {
 								{link && (
 									<p className="max-w-[34rem] text-sm/5.5 text-muted-foreground">
 										{link === "invalid"
-											? "It's cut short or names more than one channel. Ask whoever sent it for the whole link, or choose a"
-											: "It was deleted, or it isn't shared with your account. Choose another"}{" "}
+											? "It’s cut short or names more than one channel. Ask whoever sent it for the whole link, or choose a"
+											: "It was deleted, or it isn’t shared with your account. Choose another"}{" "}
 										channel{startable && ", or start a new one"}.
 									</p>
 								)}
 								{modelless && (
 									<p role="status" className="max-w-[34rem] text-sm/5.5 text-muted-foreground">
-										{NO_TEAM_MODEL} New channels can't start until they are, and you can still chat in
+										{NO_TEAM_MODEL} New channels can’t start until they are, and you can still chat in
 										existing ones.
 									</p>
 								)}
@@ -1304,7 +1322,7 @@ export function App() {
 								)}
 								{!allProjects && !local && (
 									<p className="max-w-[34rem] text-sm/5.5 text-muted-foreground">
-										{current.label} isn't on {here} yet. {current.repo
+										{current.label} isn’t on {here} yet. {current.repo
 											? "Set it up to start channels here."
 											: `Open a checkout of it on ${here} to start channels here.`}
 									</p>
@@ -1345,6 +1363,17 @@ export function App() {
 							</div>
 						)}
 				</Main>
+				{(section ?? kept) && (
+					<Settings
+						notice={notice}
+						section={(section ?? kept)!}
+						open={!!section}
+						onClose={() => {
+							leaveSettings();
+							keep(undefined);
+						}}
+					/>
+				)}
 				{page === "channels" && channel && <ChannelDetails channel={channel} user={hello.user} chat={selectedChat?.channel === channel.id ? selectedChat.chat : 1} />}
 			</Layout>
 			<Palette
@@ -1358,11 +1387,7 @@ export function App() {
 				onCreate={current && creatable && startable
 					? { name: current.label, run: () => void create() }
 					: undefined}
-				onTeam={hosted ? undefined : () => {
-					// Settings sections hold unsaved input, so an open dialog must not be remounted.
-					setSettings((open) => open || "team");
-					window.dispatchEvent(new Event("ace:team"));
-				}}
+				onTeam={hosted ? undefined : () => openSettings("team")}
 			/>
 			{folders.palette}
 			{setup && (
@@ -1442,15 +1467,9 @@ export function App() {
 					onCancel={() => setMoving(undefined)}
 				/>
 			)}
-			{settings && (
-				<Settings
-					key={String(settings)}
-					initialSection={settings === true ? undefined : settings}
-					onClose={() => setSettings(false)}
-				/>
-			)}
 			{welcome && (
 				<Welcome
+					open={!section}
 					github={hello.github}
 					onClose={() => setOffered(true)}
 				/>
@@ -1474,7 +1493,6 @@ export function App() {
 					onClose={() => {
 						setOffered(true);
 						setTeaming(false);
-						if (returning) setSettings(returning);
 					}}
 				/>
 			)}

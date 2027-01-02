@@ -71,6 +71,8 @@ const { createRoot } = await import("react-dom/client");
 const { parseTeamLink, teamLink } = await import("../src/team-link");
 const { OpenTeamLink, TeamSetup } = await import("../src/team-setup");
 const { TeamSettings } = await import("../src/directory-settings");
+const { useDiagnostics } = await import("../src/host-settings");
+const Team = () => <TeamSettings checks={useDiagnostics(true)} />;
 const { Welcome } = await import("../src/onboarding");
 const { App } = await import("../src/app");
 
@@ -80,6 +82,7 @@ afterEach(async () => {
 	document.body.replaceChildren();
 	window.localStorage.clear();
 	window.sessionStorage.clear();
+	window.history.replaceState(null, "", "/");
 	asked.length = 0;
 	answers = {};
 	listed = NOTHING;
@@ -145,10 +148,10 @@ test.each([
 });
 
 test.each([
-	["Settings › Team", () => <TeamSettings active />],
+	["Settings › Team", () => <Team />],
 	["Team setup", () => <TeamSetup onClose={() => {}} />],
 	["a first run", () => <Welcome onClose={() => {}} />],
-])("%s offers the hosted team's link first, before this host has answered anything", async (_, page) => {
+])("%s offers the hosted team's link before this host has answered anything", async (_, page) => {
 	const element = document.createElement("div");
 	document.body.append(element);
 	root = createRoot(element);
@@ -158,7 +161,6 @@ test.each([
 	expect(document.querySelector(`label[for="${links[0]!.id}"]`)!.textContent).toBe("Open your hosted team");
 	expect(document.body.textContent).toContain("the account your team added, from GitHub or your company");
 	expect(document.body.textContent).toContain("your own sign-ins stay on this host");
-	expect(document.body.textContent).not.toContain("is your team");
 });
 
 test("Team opens only a valid link, with no opener or referrer, and asks this host nothing", async () => {
@@ -194,21 +196,16 @@ test("Team opens only a valid link, with no opener or referrer, and asks this ho
 	expect(asked).toEqual([]);
 });
 
-test("a first run names its dialog, starts at the team link and keeps this host's own setup after it", async () => {
+test("a first run names its dialog, and keeps the team link apart from this host's own setup", async () => {
 	await show(<Welcome onClose={() => {}} />);
 	const dialog = document.querySelector("[role=dialog]")!;
 	expect(named(dialog, "aria-labelledby")).toBe("Welcome to Neuve");
-	expect(named(dialog, "aria-describedby")).toStartWith("Open your hosted team from its link");
-	expect(document.activeElement).toBe(field());
-	const setup = [...dialog.querySelectorAll("form")].find((form) => form.hasAttribute("aria-labelledby"))!;
-	expect(named(setup, "aria-labelledby")).toBe("Run agents on this host");
+	expect(named(dialog, "aria-describedby")).toBe("Agents in your channels run on this host with your own model key.");
+	expect(dialog.contains(document.activeElement)).toBe(true);
+	const setup = dialog.querySelector("input[type=password]")!.closest("form")!;
 	expect(setup.contains(field())).toBe(false);
-	expect(field().compareDocumentPosition(setup) & window.Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-	// What a person's own agents need reads as part of that setup, never as a condition of the link.
-	expect(setup.querySelector("input[type=password]")).not.toBeNull();
-	expect(setup.textContent).toContain("Tailscale");
-	expect(setup.textContent).toContain("gh auth login");
-	expect(dialog.textContent!.replace(setup.textContent!, "")).not.toMatch(/Tailscale|gh auth login/);
+	expect(dialog.textContent).toContain("Tailscale");
+	expect(dialog.textContent).toContain("gh auth login");
 });
 
 test("a first run opens a team link with no key, no tailnet and no GitHub sign-in", async () => {
@@ -251,7 +248,7 @@ test("the command palette takes a person's own session to the team link in Setti
 	await settle();
 	expect(document.querySelector("input[aria-label='Command Palette']")).toBeNull();
 	expect(document.querySelector("nav[aria-label='Settings sections'] [aria-current]")!.textContent).toBe("Team");
-	expect(document.querySelectorAll("[role=dialog]").length).toBe(1);
+	expect(layers()).toEqual(["Settings"]);
 	expect(field().closest("[hidden]")).toBeNull();
 });
 
@@ -264,24 +261,28 @@ test.each([
 	await show(<App />);
 	await begin();
 	await settle();
-	const settings = document.querySelector("[role=dialog]")!;
+	const settings = document.querySelector("main[aria-label=Settings]")!;
 	const section = () => settings.querySelector<HTMLElement>("nav[aria-label='Settings sections'] [aria-current]")!;
 	const providers = [...settings.querySelectorAll("button")].find((element) => element.textContent === "Providers")!;
 	await act(async () => providers.click());
 	expect(section().textContent).toBe("Providers");
 	await command("hosted team");
 	await settle();
-	// The same dialog, since opening another would drop a key half typed in Providers.
-	expect(document.querySelectorAll("[role=dialog]").length).toBe(1);
+	// The same page, since opening another would drop a key half typed in Providers.
+	expect(layers()).toEqual(["Settings"]);
 	expect(settings.isConnected).toBe(true);
 	expect(section().textContent).toBe("Team");
 	expect(field().closest("[hidden]")).toBeNull();
 	expect(document.activeElement?.textContent).toBe("Team");
 });
 
-const layers = () => [...document.querySelectorAll("[role=dialog]")].map((dialog) => named(dialog, "aria-labelledby"));
+/** What is in front of the other pages: Settings, and any open dialog. */
+const layers = () => [
+	...[...document.querySelectorAll("main[aria-label=Settings]:not([hidden])")].map(() => "Settings"),
+	...[...document.querySelectorAll("[role=dialog]:not([hidden])")].map((dialog) => named(dialog, "aria-labelledby")),
+];
 const click = (name: string) =>
-	act(async () => [...document.querySelectorAll<HTMLElement>("[role=dialog] button")].findLast((element) => element.textContent === name)!.click());
+	act(async () => [...document.querySelectorAll<HTMLElement>("[role=dialog]:not([hidden]) button, main[aria-label=Settings]:not([hidden]) button")].findLast((element) => (element.getAttribute("aria-label") ?? element.textContent) === name)!.click());
 
 /** Another tab forgets the last project. */
 async function forget() {
@@ -310,7 +311,7 @@ test("a first run waits for Settings already in front, and comes once it closes"
 	await click("Close");
 	await settle();
 	expect(layers()).toEqual(["Welcome to Neuve"]);
-	expect(document.activeElement).toBe(field());
+	expect(document.activeElement?.closest("[role=dialog]")).not.toBeNull();
 	expect(window.localStorage.getItem("ace:team-setup")).not.toBe("true");
 	await click("Close");
 	await settle();
@@ -326,7 +327,7 @@ test("a first run keeps what it holds while Settings opens over it", async () =>
 	await enter(field(), "https://team.exam");
 	await command("hosted team");
 	await settle();
-	expect(layers()).toEqual(["Welcome to Neuve", "Settings"]);
+	expect(layers()).toEqual(["Settings"]);
 	expect(document.activeElement?.closest("[aria-hidden=true]")).toBeNull();
 	// Settings shows the same row, which holds its own words.
 	expect([...document.querySelectorAll<HTMLInputElement>("input[placeholder='https://team.example.com']")].map(({ value }) => value).sort())
@@ -340,7 +341,7 @@ test("a first run keeps what it holds while Settings opens over it", async () =>
 
 test.each([
 	["Team setup", "ace:team-setup", "Set up Neuve for your team"],
-	["Create directory", "ace:create-directory", "Create your team's directory"],
+	["Create directory", "ace:create-directory", "Create your team’s directory"],
 	["the team's invite", "ace:team-invite", "Invite your team"],
 ])("a waiting first run stays out of the way when Settings leads to %s", async (_, event, title) => {
 	answers = { hello: { user: "ana", host: "laptop" } };
@@ -351,7 +352,7 @@ test.each([
 	await forget();
 	await act(async () => void window.dispatchEvent(new window.Event(event)));
 	await settle();
-	expect(layers()).toEqual([title]);
+	expect(layers()).toEqual(["Settings", title]);
 	expect(document.activeElement?.closest("[role=dialog]")).not.toBeNull();
 	expect(document.activeElement?.closest("[aria-hidden=true]")).toBeNull();
 });

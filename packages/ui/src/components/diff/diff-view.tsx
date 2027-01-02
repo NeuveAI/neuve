@@ -767,7 +767,7 @@ function DiffViewContent(props: DiffViewProps & { kept: Kept; keyboard: ReturnTy
 				</div>
 				{files.length > 0 && (
 					<div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5 touch:gap-y-1 touch:py-1 @max-[560px]/diff:gap-x-2 @min-[980px]/diff:gap-x-4 @min-[980px]/diff:px-8 @min-[980px]/diff:py-3">
-						<Segmented aria-label="Diff layout" value={view} options={LAYOUTS} onValueChange={setView} className="@max-[560px]/diff:[&_svg]:hidden" />
+						<Segmented aria-label="Diff layout" value={view} options={LAYOUTS} onValueChange={setView} className="gap-0 @max-[560px]/diff:[&_svg]:hidden" />
 						<Button
 							type="button"
 							variant="ghost"

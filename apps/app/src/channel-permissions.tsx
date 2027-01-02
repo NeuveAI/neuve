@@ -57,14 +57,14 @@ export function fullAccessReach(
 	owner: boolean,
 	people: People,
 ): string {
-	if (isolated) return "inside this channel's sandbox";
+	if (isolated) return "inside this channel’s sandbox";
 	const place = placement(channel);
 	if (place.kind === "workspace") return `on ${place.host}, which your team shares`;
-	if (place.kind === "cloud") return `in this channel's cloud container on ${place.service}`;
+	if (place.kind === "cloud") return `in this channel’s cloud container on ${place.service}`;
 	if (owner) return "on this machine as you, with your files, credentials and network";
 	const name = people[channel.owner] || channel.owner.split("@")[0];
 	const machine = place.kind === "local" ? place.host : place.workspace;
-	return `on ${machine} as ${name}, with ${name}'s files, credentials and network`;
+	return `on ${machine} as ${name}, with ${name}’s files, credentials and network`;
 }
 
 /**
@@ -123,26 +123,27 @@ export function PermissionsDialog({ channel, user, owner, access, people, onClos
 
 	const staleNotice = (
 		<p role="alert" className="text-xs text-destructive">
-			This channel's access changed since you opened Permissions. Reopen to edit the current settings.
+			This channel’s access changed since you opened Permissions. Reopen to edit the current settings.
 		</p>
 	);
 
 	return (
 		<Dialog open onOpenChange={(value) => value || saving || onClose()}>
-			<DialogContent className="scroll-pb-20 gap-3 sm:max-w-md" initialFocus={owner ? undefined : "content"}>
+			<DialogContent className="scroll-pb-20 sm:max-w-md" initialFocus={owner ? undefined : "content"}>
 				<DialogHeader>
 					<DialogTitle>Permissions</DialogTitle>
 					{!owner && <DialogDescription>Only the channel owner can change this.</DialogDescription>}
 				</DialogHeader>
 				<form
 					id={id}
-					className="flex min-w-0 flex-col gap-3"
+					className="flex min-w-0 flex-col gap-3.5"
 					onSubmit={(event) => {
 						event.preventDefault();
 						if (ready) save();
 					}}
 				>
 					<ChoiceCards
+						compact
 						label="Mode"
 						value={mode}
 						disabled={!owner || saving}
@@ -151,7 +152,7 @@ export function PermissionsDialog({ channel, user, owner, access, people, onClos
 							{
 								value: "default",
 								title: "Default",
-								detail: "Run routine work within each runtime's usual limits. Ask before actions like discarding changes.",
+								detail: "Run routine work within each runtime’s usual limits. Ask before actions like discarding changes.",
 							},
 							{ value: "ask", title: ASK_FIRST },
 							{
@@ -192,7 +193,7 @@ export function PermissionsDialog({ channel, user, owner, access, people, onClos
 				</form>
 				{owner && stale && staleNotice}
 				{/* Stays in view while the rules scroll under it, clear of the outline high contrast draws inside the dialog. */}
-				<DialogFooter className="sticky -bottom-4 bg-popover forced-colors:[clip-path:inset(0_1px_1px_round_0_0_13px_13px)]">
+				<DialogFooter className="sticky -bottom-5.5 bg-popover forced-colors:[clip-path:inset(0_1px_1px_round_0_0_13px_13px)]">
 					{!owner
 						? <Button type="button" variant="outline" onClick={onClose}>Close</Button>
 						: (
@@ -216,7 +217,7 @@ export function PermissionsDialog({ channel, user, owner, access, people, onClos
 					description={
 						<>
 							Agents in this channel will run commands and change files without asking, {reach}, except where Ask and Deny rules apply.
-							{opened.shared && " Teammates' runs in this channel get the same access."}
+							{opened.shared && " Teammates’ runs in this channel get the same access."}
 						</>
 					}
 					action="Turn on Full access"

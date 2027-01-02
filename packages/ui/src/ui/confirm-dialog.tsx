@@ -29,7 +29,7 @@ type Props = {
 function ConfirmDialog({ open = true, title, description, children, action, variant, disabled, busy, className, onConfirm, onCancel }: Props) {
 	return (
 		<Dialog open={open} onOpenChange={(next) => next || busy || onCancel()}>
-			<DialogContent className={cn("gap-3 sm:max-w-80", className)} showCloseButton={false}>
+			<DialogContent className={cn("w-80 sm:max-w-[calc(100%-2rem)]", className)} showCloseButton={false}>
 				<DialogHeader>
 					<DialogTitle>{title}</DialogTitle>
 					<DialogDescription>{description}</DialogDescription>
@@ -43,7 +43,7 @@ function ConfirmDialog({ open = true, title, description, children, action, vari
 							disabled={disabled || !!busy}
 							// Long enough to name what it does to how many, so it may need a second line.
 							className={cn(
-								"h-auto min-h-7 min-w-0 shrink whitespace-normal",
+								"min-w-0 shrink whitespace-normal",
 								variant === "destructive" && DESTRUCTIVE_ACTION,
 							)}
 							onClick={onConfirm}
