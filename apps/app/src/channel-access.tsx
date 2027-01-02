@@ -311,7 +311,7 @@ function AccessMenu({ here, channel, link, toggles, mode, onPermissions }: {
 							onClick={toggle.onClick}
 						>
 							{toggle.icon}
-							<span className="min-w-0">
+							<span className="min-w-0 grow">
 								{toggle.label}: {stateOf(toggle)}
 								{toggle.refusal && <span className="block w-0 min-w-full font-normal">{toggle.refusal}</span>}
 							</span>
