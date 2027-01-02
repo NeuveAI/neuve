@@ -23,7 +23,9 @@ const useScrollStack = () => use(StackContext);
 /**
  * One area that scrolls several views as one. Its child holds sections, each a header and then blocks,
  * of which one marked `data-placeholder` has nothing to read yet. Whatever changes, the block that
- * the person sees most of stays where it is on screen, and at the end they stay at the end.
+ * the person reads stays where it is on screen, and at the end they stay at the end. They read what
+ * they saw most of when they last scrolled, or what they last opened or closed: only they change it.
+ * Once it goes or leaves the view, they read what came before it, never what comes after.
  */
 function ScrollStack({ children, ...props }: Omit<ComponentPropsWithoutRef<"div">, "style">) {
 	let area = useRef<HTMLDivElement>(null);
@@ -63,6 +65,8 @@ function ScrollStack({ children, ...props }: Omit<ComponentPropsWithoutRef<"div"
 /** Moves the area only by as much as its content moved what is kept, and takes any other move for the person's. */
 function keeper(area: () => HTMLElement | null) {
 	let followed: Element | undefined;
+	// What the person went to the end of, which they then read. Content that got shorter can bring the end to them too.
+	let asked: Element | undefined;
 	let read: { block: Element; top: number } | undefined;
 	let last = 0;
 	let opened = true;
@@ -80,7 +84,7 @@ function keeper(area: () => HTMLElement | null) {
 		last = Math.min(last, max);
 		let scrolled = now - last;
 		if (Math.abs(scrolled) >= 1) {
-			followed = undefined;
+			followed = asked = undefined;
 			opened = false;
 		}
 		let box = el.getBoundingClientRect();
@@ -92,20 +96,26 @@ function keeper(area: () => HTMLElement | null) {
 			off = read.block.getBoundingClientRect().top - box.top - (read.top - scrolled);
 			if (view && read.block.contains(view)) off += moved;
 		}
-		// A scroll that starts slowly adds up to a pixel before it lets go.
-		if (followed && Math.abs(off) < 1) return;
+		let bottom = box.top + el.clientHeight;
+		let stays = Math.abs(scrolled) < 1;
+		// A scroll that starts slowly adds up to a pixel before it counts.
+		if (stays && Math.abs(off) < 1 && (followed || read && max - last >= 1 && shown(read.block, box.top, bottom) > 0)) return;
 		if (Math.abs(off) >= 1) el.scrollTop = now + off;
 		last = at();
 		// An empty area has no end to be at.
-		if (!followed && max - last < 1 && content.childElementCount > 0) followed = content;
-		let block = opened ? content.firstElementChild : reading(content, box.top, box.top + el.clientHeight, read?.block);
+		if (!followed && max - last < 1 && content.childElementCount > 0) {
+			followed = content;
+			// They can scroll to nothing in one that fits.
+			if (!stays || max < 1) asked = content;
+		}
+		let block = opened ? content.firstElementChild : reading(content, box.top, bottom, read?.block, stays && !asked);
 		read = block ? { block, top: block.getBoundingClientRect().top - box.top } : undefined;
 	};
 	return {
 		settle,
 		follow(section?: HTMLElement) {
 			last = area()!.scrollTop;
-			followed = section;
+			followed = asked = section;
 			if (!section) return;
 			opened = false;
 			settle();
@@ -120,24 +130,31 @@ function keeper(area: () => HTMLElement | null) {
 			read?.block.parentElement!.querySelector("header")?.focus({ preventScroll: true });
 		},
 		reads(view: Element) {
-			let at = followed ?? read?.block;
+			let at = asked ?? read?.block;
 			return !!at && at.compareDocumentPosition(view) !== Node.DOCUMENT_POSITION_FOLLOWING;
 		},
 	};
 }
 
-/** The block being read: the one that takes up most of the area, or `before` while none has anything in it. */
-function reading(content: Element, top: number, bottom: number, before?: Element): Element | undefined {
-	let seen = (block: Element) => {
-		let box = block.getBoundingClientRect();
-		return Math.min(box.bottom, bottom) - Math.max(box.top, top);
-	};
+/** How much of the block is in view, and nothing or less for one that is out of it. */
+function shown(block: Element, top: number, bottom: number) {
+	let box = block.getBoundingClientRect();
+	return Math.min(box.bottom, bottom) - Math.max(box.top, top);
+}
+
+/**
+ * The block being read: the one that takes up most of the area, or `before` while none has anything in it.
+ * With `stays` it is `before` while any of it is in view, and then no later one, nearest to it if none is in view.
+ */
+function reading(content: Element, top: number, bottom: number, before?: Element, stays?: boolean): Element | undefined {
 	// None can have more than one with over half. It spares the rest from being measured, which halves the boxes read in a scroll.
-	if (before && seen(before) > (bottom - top) / 2) return before;
-	let read = before;
+	if (before && shown(before, top, bottom) > (stays ? 0 : (bottom - top) / 2)) return before;
+	let blocks = [...content.querySelectorAll(":scope > * > :not(header, [hidden], [data-placeholder])")];
+	if (before && stays) blocks = blocks.filter(block => before.compareDocumentPosition(block) !== Node.DOCUMENT_POSITION_FOLLOWING);
+	let read = (stays ? blocks.at(-1) : undefined) ?? before;
 	let most = 0;
-	for (let block of content.querySelectorAll(":scope > * > :not(header, [data-placeholder])")) {
-		let size = seen(block);
+	for (let block of blocks) {
+		let size = shown(block, top, bottom);
 		if (size <= most) continue;
 		read = block;
 		most = size;

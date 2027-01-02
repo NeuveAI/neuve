@@ -138,3 +138,27 @@ test("a scroll up from the end that starts with half a pixel a frame is not take
 	for (let frame = 0; frame < 10; frame++) scroll(-0.5);
 	expect(area.scrollTop).toBe(745);
 });
+
+// Why: moves under a pixel did not count as the person's, so a slow scroll into the next part of the
+// log left the part before it held still. A screen with two pixels to the point gives such moves.
+test("a scroll by half a pixel a frame reads on into the next section, which then stays where it is", async () => {
+	const element = document.body.appendChild(document.createElement("div"));
+	await act(async () => createRoot(element).render(<ScrollStack><div><section><p /></section><section><p /></section></div></ScrollStack>));
+	const area = element.firstElementChild as HTMLElement;
+	const [first, second] = area.querySelectorAll("p");
+	let above = 600;
+	Object.defineProperty(area, "scrollHeight", { get: () => above + 600 });
+	area.getBoundingClientRect = () => new view.DOMRect(0, 0, 800, 250);
+	first!.getBoundingClientRect = () => new view.DOMRect(0, -area.scrollTop, 800, above);
+	second!.getBoundingClientRect = () => new view.DOMRect(0, above - area.scrollTop, 800, 600);
+	const scroll = (by: number) => {
+		area.scrollTop += by;
+		area.dispatchEvent(new view.Event("scroll"));
+	};
+	scroll(300);
+	for (let frame = 0; frame < 400; frame++) scroll(0.5);
+	expect(area.scrollTop).toBe(500);
+	above += 100;
+	scroll(0);
+	expect(area.scrollTop).toBe(600);
+});

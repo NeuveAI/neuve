@@ -34,7 +34,7 @@ const NEAR = "300px 0px";
 /**
  * An agent's line over its own work, which is watched while it is near the view. The line stays in
  * view as the work scrolls by. The section asked for is followed at its end, where the newest work
- * and any request are. One whose step was asked for is left to its chat, which finds the step.
+ * and any request are. Where a step was asked for, its chat goes on to the step once it has loaded.
  */
 function Section(
 	{ line, sought, onShown, main, active, mayAsk, channel, channels, user, onOpen }:
@@ -60,8 +60,7 @@ function Section(
 		const frame = requestAnimationFrame(() => {
 			// A chat that has loaded has found the step by now, and given it the keyboard.
 			if (!step || document.activeElement?.closest<HTMLElement>("[data-step]")?.dataset.step !== step) {
-				if (step) section.current!.scrollIntoView();
-				else stack.follow(section.current!);
+				stack.follow(section.current!);
 				section.current!.querySelector("header")!.focus({ preventScroll: true });
 			}
 			onShown();

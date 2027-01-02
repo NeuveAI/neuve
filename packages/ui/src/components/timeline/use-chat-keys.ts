@@ -153,8 +153,8 @@ export function useChatKeys({ view, keep, onMove }: Options) {
 			if (edge && !by) return;
 			let element = nearest();
 			if (element) return edge ? go(element) : focus(element);
-			// The rows that take the place of those that went are drawn by the next frame.
-			if (by && !edge) requestAnimationFrame(() => {
+			// The rows that take the place of those that went are drawn before this task ends.
+			if (by && !edge) queueMicrotask(() => {
 				if (document.activeElement !== document.body) return;
 				let row = nearest();
 				if (!row) active.current = false;
