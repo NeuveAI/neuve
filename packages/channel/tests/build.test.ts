@@ -24,7 +24,7 @@ import { LanesDoc } from "../src/lanes";
 import { PlansDoc } from "../src/plan";
 import { text as messageText } from "../src/room";
 import { ReviewCardsDoc, type ReviewCard } from "../src/review-cards";
-import type { AgentStartArgs, Build, Changes, Plan, Request, RunEnd, Said } from "../src/protocol";
+import type { AgentStartArgs, Build, Changes, HistoryPage, MessagePosted, Plan, Request, RunEnd, Said } from "../src/protocol";
 import { Fixture, git, MODEL, OWNER, scratchEnv, until, type Watch } from "./helpers";
 
 const context = BACKGROUND_CONTEXT;
@@ -153,6 +153,16 @@ async function setup(options: {
 async function buildAt(watch: Watch, index: number, kind: Build["state"]["kind"]): Promise<Build> {
 	const event = await watch.until("builds", event => event.builds[index]?.state.kind === kind);
 	return event.builds[index]!;
+}
+
+function watchAgentThread(run: Awaited<ReturnType<typeof setup>>) {
+	const chat = run.watch.of("builds").at(-1)?.agentThread;
+	if (chat === undefined) throw new Error("Missing agent thread");
+	return run.fixture.watch({ op: "watch", chat });
+}
+
+function sentMessage(from: number, to: number, text: string) {
+	return expect.objectContaining({ author: `agent@${from}`, to: `agent@${to}`, at: expect.any(Number), text });
 }
 
 // The planning chat's binding remains independent from the new implementer's task rule.
@@ -298,7 +308,7 @@ test("approval starts one ownerless implementer with the marked brief and write 
 		] });
 		expect(info.chats[1]).not.toHaveProperty("parent");
 		expect(watch.of("builds").map(event => event.builds[0]?.state.kind)).toEqual([undefined, "starting", "starting", "starting", "started"]);
-		expect(agent.of("builds")).toEqual([{ kind: "builds", chat, builds: [build], messages: [] }]);
+	expect(agent.of("builds")).toEqual([{ kind: "builds", chat, builds: [build], messages: [], agentThread: expect.any(Number) }]);
 		expect(agent.of("message")).toEqual([brief]);
 		expect(agent.of("approval-requests").flatMap(event => event.requests)).toEqual([]);
 		expect(agent.of("tool").map(event => event.name)).toEqual(["write"]);
@@ -671,12 +681,20 @@ test("approval steers a live implementer and a later plan starts a new one after
 	run.fixture.script(tool("bash", { command: "while [ ! -e continue-build ]; do sleep .02; done" }, "wait-for-revision"));
 	await run.approve(first);
 	const build = await buildAt(run.watch, 0, "started");
+	const thread = run.watch.of("builds").at(-1)?.agentThread;
+	expect(thread).toBeNumber();
+	const conversation = await run.fixture.watch({ op: "watch", chat: thread });
 	const agent = await run.fixture.watch({ op: "watch", chat: build.agents[0]!.chat });
 	await agent.until("tool", event => event.call === "wait-for-revision");
 	const revision = await run.draft(revisedText);
 	await run.approve(revision);
 	expect(await buildAt(run.watch, 1, "delivered")).toMatchObject({ state: { kind: "delivered", to: build.id } });
 	await agent.until("queue", event => event.messages.some(message => message.text === revisedText));
+	await conversation.until("message", event => event.text === revisedText);
+	expect(conversation.of("message").map(({ author, to, invoked }) => ({ author, to, invoked }))).toEqual([
+		{ author: "agent@1", to: `agent@${build.agents[0]!.chat}`, invoked: false },
+		{ author: "agent@1", to: `agent@${build.agents[0]!.chat}`, invoked: false },
+	]);
 	expect(agent.of("result").some(event => event.call === "wait-for-revision")).toBe(false);
 	run.fixture.script(fauxAssistantMessage("Revision read."));
 	await writeFile(join(run.worktrees[0]!.path, "continue-build"), "");
@@ -688,9 +706,52 @@ test("approval steers a live implementer and a later plan starts a new one after
 	run.fixture.script(fauxAssistantMessage("New plan read."));
 	await run.approve(later);
 	const started = await buildAt(run.watch, 2, "started");
+	expect(run.watch.of("builds").at(-1)?.agentThread).toBe(thread);
 	expect(started.agents).toMatchObject([{ role: "implementer" }]);
 	expect(started.agents[0]!.chat).not.toBe(build.agents[0]!.chat);
 	expect(run.worktrees).toHaveLength(2);
+});
+
+test("reopening keeps a revision brief whose receipt committed before the revision was cleared", async () => {
+	const starting = Promise.withResolvers<void>();
+	const release = Promise.withResolvers<void>();
+	const failed = Promise.withResolvers<void>();
+	let interrupted = false;
+	const run = await setup({
+		async beforeWorktree() {
+			starting.resolve();
+			await release.promise;
+		},
+		onStep(step) {
+			if (step === "build.revision.submitted" && !interrupted) {
+				interrupted = true;
+				const write = spyOn(run.harness, "commit").mockImplementationOnce(async () => {
+					write.mockRestore();
+					throw new Error("Revision cleanup interrupted.");
+				});
+			}
+			if (step === "build.revision.failed") failed.resolve();
+		},
+	});
+	const { fixture, watch } = run;
+	try {
+		await run.approve(await run.draft(planText));
+		await starting.promise;
+		await run.approve(await run.draft(revisedText));
+		const revision = await buildAt(watch, 1, "delivered");
+		fixture.script(fauxAssistantMessage("Brief read."), fauxAssistantMessage("Revision read."));
+		release.resolve();
+		await failed.promise;
+		await until(() => fixture.channel.isIdle());
+		expect((await run.harness.snapshot(BuildsDoc, context))?.records[revision.id]?.revision).toBeDefined();
+		await fixture.restart();
+		await until(async () => !(await run.harness.snapshot(BuildsDoc, context))?.records[revision.id]?.revision);
+		const chat = watch.of("builds").at(-1)!.agentThread!;
+		const thread = await fixture.watch({ op: "watch", chat });
+		expect(thread.of("message").filter(event => event.text === revisedText)).toHaveLength(1);
+	} finally {
+		release.resolve();
+	}
 });
 
 // Direct channel routes also check request IDs when the parser is bypassed.
@@ -1456,6 +1517,9 @@ test("the first implementer ends its turn done on the plan's branch", async () =
 	expect(build).toMatchObject({ branch: lane.branch, agents: [{ chat, role: "implementer", state: "done" }] });
 	expect(git(lane.path, "rev-parse", `refs/heads/${lane.branch}`).trim()).toBe(head);
 	expect(ended.messages).toEqual([]);
+	expect((await watchAgentThread(run)).of("message")).toEqual([
+		expect.objectContaining({ author: "agent@1", to: `agent@${chat}` }),
+	]);
 });
 
 async function startPathScope(run: Awaited<ReturnType<typeof setup>>) {
@@ -1660,10 +1724,12 @@ test("an empty path-scope turn stops and tells the planning chat once", async ()
 	expect(ended.builds[0]?.agents[1]).toMatchObject({ chat: scoped, state: "stopped" });
 	expect(git(lane.path, "rev-parse", "HEAD")).toBe(git(plan.path, "rev-parse", "HEAD"));
 	const text = `The turn for path scope "README.md" ended on branch "${lane.branch}". Its work has not landed on the plan's branch.`;
-	await run.watch.until("builds", event => event.messages.some(message => message.text === text));
+	const thread = await watchAgentThread(run);
+	await thread.until("message", event => event.text === text);
 	await run.watch.until("message", message => message.text === text);
-	const log = run.watch.of("builds").at(-1)!;
-	expect(log.messages).toEqual([{ build, from: scoped, to: log.chat, at: expect.any(Number), text }]);
+	expect(run.watch.of("builds").at(-1)?.messages).toEqual([]);
+	expect(thread.of("message").slice(2)).toEqual([sentMessage(scoped, ROOT_CONVERSATION_ID, text)]);
+	expect((await run.harness.snapshot(BuildsDoc, context))?.messages.map(row => row.message.build)).toEqual([build]);
 	expect(run.watch.of("message").filter(message => message.author === `agent@${scoped}`).map(message => message.text)).toEqual([text]);
 });
 
@@ -1689,11 +1755,12 @@ test("an unlanded path scope tells the planning chat once per turn", async () =>
 		await watch.until("reply", reply => reply.text === "Planning heard the notice.");
 		await replayed.promise;
 		await until(() => fixture.channel.isIdle());
-		await watch.until("builds", event => event.messages.length === 2);
-		const log = watch.of("builds").at(-1)!;
-		expect(log.builds[0]?.agents[1]?.state).toBe("stopped");
-		const notice = { build, from: scoped, to: log.chat, at: expect.any(Number), text };
-		expect(log.messages).toEqual([notice, notice]);
+		const thread = await watchAgentThread(run);
+		expect(watch.of("builds").at(-1)?.builds[0]?.agents[1]?.state).toBe("stopped");
+		expect(watch.of("builds").at(-1)?.messages).toEqual([]);
+		const notice = sentMessage(scoped, ROOT_CONVERSATION_ID, text);
+		expect(thread.of("message").slice(2)).toEqual([notice, notice]);
+		expect((await run.harness.snapshot(BuildsDoc, context))?.messages.map(row => row.message.build)).toEqual([build, build]);
 		expect(watch.of("message").filter(message => message.author === `agent@${scoped}`).map(message => message.text)).toEqual([text, text]);
 		expect(implementer.of("message").filter(message => message.author === `agent@${scoped}`)).toEqual([]);
 		expect(git(plan.path, "rev-parse", "HEAD").trim()).toBe(tip);
@@ -2220,9 +2287,13 @@ test("agent_land keeps a landing when origin refuses the push and tells the plan
 	expect(await land("push-refused-again")).toMatchObject({ error: false, text: result.text });
 	const log = watch.of("builds").at(-1)!;
 	expect(log.builds[0]?.agents[1]).toMatchObject({ landed: { head }, state: "done" });
-	expect(log.messages.filter(message => message.text.startsWith(notice))).toEqual([
-		{ build, from: scoped, to: log.chat, at: expect.any(Number), text: delivered.text },
+	const thread = await watchAgentThread(run);
+	await thread.until("message", message => message.text.startsWith(notice));
+	expect(thread.of("message").filter(message => message.text.startsWith(notice))).toEqual([
+		sentMessage(scoped, log.chat, delivered.text),
 	]);
+	const stored = (await run.harness.snapshot(BuildsDoc, context))?.messages ?? [];
+	expect(stored.filter(row => row.message.text.startsWith(notice)).map(row => row.message.build)).toEqual([build]);
 	expect(watch.of("message").filter(message => message.text.startsWith(notice))).toEqual([delivered]);
 	expect(git(plan.path, "rev-parse", ref).trim()).toBe(head);
 	expect(git(origin, "rev-parse", ref).trim()).toBe(remoteHead);
@@ -2749,9 +2820,12 @@ test("with isolates, stopping a plan tears down each agent's isolate, and the pl
 	await run.fixture.channel.resumeBuilds();
 	await until(() => run.fixture.channel.isIdle());
 	expect(run.fixture.faux.state.callCount).toBeGreaterThan(calls);
-	const { chat: planning, messages } = await run.watch.until("builds", event => event.messages.some(message => message.text === notice));
-	expect(messages.filter(message => message.text === notice)).toEqual([{ build, from: scoped, to: planning, at: expect.any(Number), text: notice }]);
-	expect(messages.filter(message => message.text.endsWith(doors.keep!)).map(message => message.from).toSorted()).toEqual([planner, scoped].toSorted());
+	const messages = (await watchAgentThread(run)).of("message");
+	expect(messages.filter(message => message.text === notice)).toEqual([sentMessage(scoped, ROOT_CONVERSATION_ID, notice)]);
+	expect(messages.filter(message => message.text.endsWith(doors.keep!)).map(message => message.author).toSorted())
+		.toEqual([`agent@${planner}`, `agent@${scoped}`].toSorted());
+	const stored = (await run.harness.snapshot(BuildsDoc, context))?.messages ?? [];
+	expect(stored.filter(row => row.message.text === notice).map(row => row.message.build)).toEqual([build]);
 });
 
 async function finishLaneReview(run: Awaited<ReturnType<typeof setup>>, reviewer: number, branch: string, base: string, head: string) {
@@ -2820,7 +2894,12 @@ test("agent_land refuses to land on or push a branch this channel did not make",
 
 test("agent_land refuses a divergent lane until its implementer merges the plan branch", async () => {
 	const run = await setup();
-	const { plan, lane, origin, land } = await startPathScope(run);
+	const { scoped, plan, lane, origin, land } = await startPathScope(run);
+	const thread = await watchAgentThread(run);
+	const previous = thread.of("message");
+	const notice = `The turn for path scope "README.md" ended on branch "${lane.branch}". Its work has not landed on the plan's branch.`;
+	expect(previous).toHaveLength(3);
+	expect(previous.at(-1)).toEqual(sentMessage(scoped, ROOT_CONVERSATION_ID, notice));
 	const ref = `refs/heads/${plan.branch}`;
 	const remoteHead = git(origin, "rev-parse", ref).trim();
 	const head = await commitFile(lane.path, "README.md", "Child change\n");
@@ -2829,7 +2908,10 @@ test("agent_land refuses a divergent lane until its implementer merges the plan 
 	expect(git(plan.path, "rev-parse", "HEAD").trim()).toBe(tip);
 	expect(git(origin, "rev-parse", ref).trim()).toBe(remoteHead);
 	expect(await readFile(join(plan.path, "README.md"), "utf8")).toBe("hello\n");
-	const stopped = await run.watch.until("builds", event => event.messages.length === 2);
+	await until(() => run.fixture.channel.isIdle());
+	expect((await watchAgentThread(run)).of("message")).toEqual([...previous, sentMessage(scoped, ROOT_CONVERSATION_ID, notice)]);
+	const stopped = run.watch.of("builds").at(-1)!;
+	expect(stopped.messages).toEqual([]);
 	expect(stopped.builds[0]?.agents[1]?.state).toBe("stopped");
 	expect(stopped.builds[0]?.agents[1]?.landed).toBeUndefined();
 	git(lane.path, "merge", "--no-edit", plan.branch);
@@ -3594,6 +3676,8 @@ test("build failure handoff ignores a person's Stop and runtime cancellation", a
 	const run = await setup();
 	const { fixture, watch } = run;
 	const { chat, agent, reviewer } = await startPair(run);
+	const thread = await watchAgentThread(run);
+	const previous = thread.of("message");
 	const release = Promise.withResolvers<void>();
 	const entered = Promise.withResolvers<void>();
 	fixture.script(async () => {
@@ -3623,6 +3707,7 @@ test("build failure handoff ignores a person's Stop and runtime cancellation", a
 		expect(await fixture.request({ op: "wait", submission: cancelled })).toBe("unanswered");
 		await until(() => fixture.channel.isIdle());
 		expect(watch.of("builds").at(-1)?.messages).toEqual([]);
+		expect((await watchAgentThread(run)).of("message")).toEqual(previous);
 		const reviewerWatch = await fixture.watch({ op: "watch", chat: reviewer });
 		expect(reviewerWatch.of("message").map(message => message.system?.kind)).toEqual(["neuve:build:brief"]);
 	} finally {
@@ -3634,7 +3719,11 @@ test("build failure handoff ignores a person's Stop and runtime cancellation", a
 test("build failure clears on the agent's later success and remains in the log", async () => {
 	const run = await setup();
 	const { fixture, watch } = run;
-	const { reviewer } = await startPair(run);
+	const { chat, reviewer } = await startPair(run);
+	const text = "The exports are ready.";
+	fixture.script(messageTool(text, "ready-for-review"), fauxAssistantMessage("Sent."), fauxAssistantMessage("Received."));
+	expect(await fixture.request({ op: "wait", submission: await wake(run, "Tell the reviewer.", chat) })).toBe("done");
+	await until(() => fixture.channel.isIdle());
 	fixture.script(failedResponse(), fauxAssistantMessage("Planning heard the failure."), fauxAssistantMessage("Implementation heard the failure."));
 	const failed = await wake(run, "Review the export queue.", reviewer);
 	expect(await fixture.request({ op: "wait", submission: failed })).toBe("unanswered");
@@ -3642,6 +3731,11 @@ test("build failure clears on the agent's later success and remains in the log",
 		message.kind === "agent-failure" && message.deliveries.every(delivery => delivery.status === "sent")));
 	expect(notice.builds[0]?.agents[1]?.failure).toMatchObject({ role: "reviewer", part: "exports", attempts: 1 });
 	await until(() => fixture.channel.isIdle());
+	expect(notice.agentThread).toBeNumber();
+	const thread = await fixture.watch({ op: "watch", chat: notice.agentThread });
+	expect(thread.of("message")).toHaveLength(3);
+	expect(thread.of("message").at(-1)).toEqual(sentMessage(chat, reviewer, text));
+	expect(notice.messages).toEqual([expect.objectContaining({ kind: "agent-failure", from: reviewer })]);
 	const cursor = watch.events.length;
 	fixture.script(fauxAssistantMessage("The review is complete."));
 	const successful = await wake(run, "Continue the review.", reviewer);
@@ -3652,10 +3746,11 @@ test("build failure clears on the agent's later success and remains in the log",
 });
 
 // Only the agent chat's queue and transcript show whether duplicate targets turn into extra steers.
-test("a say mention steers each distinct plan agent as the person without announcing it again", async () => {
+test.each([["main chat", false], ["agent thread", true]] as const)("a say mention from the %s steers each distinct plan agent once", async (_name, inAgentThread) => {
 	const run = await setup();
 	const { fixture } = run;
 	const { chat, agent, reviewer } = await startPair(run);
+	const thread = inAgentThread ? run.watch.of("builds").at(-1)!.agentThread! : ROOT_CONVERSATION_ID;
 	const target = await fixture.watch({ op: "watch", chat: reviewer });
 	const folder = run.worktrees[1]!.path;
 	fixture.script(tool("bash", { command: "until test -f release-mention; do sleep .02; done" }, "mention-shell"));
@@ -3663,7 +3758,7 @@ test("a say mention steers each distinct plan agent as the person without announ
 	await target.until("tool", event => event.call === "mention-shell");
 	const text = "Hold the final review for @teammate.";
 	const request = {
-		op: "say" as const, author: OWNER, text, agents: [reviewer, chat, reviewer], requestId: "mention:hold",
+		op: "say" as const, chat: thread, author: OWNER, text, agents: [reviewer, chat, reviewer], requestId: "mention:hold",
 		files: [{ name: "thread-only.txt", text: "The attachment belongs in the thread." }],
 	};
 	const before = run.runs.filter(value => value.chat === chat).length;
@@ -3678,7 +3773,7 @@ test("a say mention steers each distinct plan agent as the person without announ
 	await target.until("reply", event => event.text === "I will hold.");
 	for (const [recipient, transcript] of [[reviewer, target], [chat, agent]] as const) {
 		const delivered = await run.harness.commit(
-			tx => tx.submissionByRequest(recipient as ConversationId, `neuve.build:mention:1:mention:hold:${recipient}`), context,
+			tx => tx.submissionByRequest(recipient as ConversationId, `neuve.build:mention:${thread}:mention:hold:${recipient}`), context,
 		);
 		const messages = transcript.of("message").filter(message => message.text === text);
 		expect(messages).toEqual([{
@@ -3693,6 +3788,181 @@ test("a say mention steers each distinct plan agent as the person without announ
 	expect(run.said.filter(value => value.chat === reviewer).map(value => value.author)).toEqual([OWNER]);
 	expect(run.said.filter(value => value.chat === chat).some(value => value.mentions?.includes("teammate"))).toBe(false);
 	expect(run.runs.filter(value => value.chat === chat)).toHaveLength(before);
+});
+
+test("the agent thread posts plain asks and only steers the planner when selected", async () => {
+	const run = await setup({ people: () => ({ [OWNER]: "Ines", teammate: "Casey" }) });
+	const { fixture, watch, said } = run;
+	const { chat } = await startBuild(run);
+	const thread = watch.of("builds").at(-1)!.agentThread!;
+	expect(thread).toBeNumber();
+	await until(() => fixture.channel.isIdle());
+	const transcript = await fixture.watch({ op: "watch", chat: thread });
+	expect(transcript.of("message")).toEqual([expect.objectContaining({ to: `agent@${chat}`, author: "agent@1", invoked: false })]);
+	expect(said.some(event => event.chat === thread)).toBe(false);
+	const plain = { op: "ask", chat: thread, author: "teammate", mode: "plan", text: "Plain @neuve text." } as const;
+	const { entry } = await fixture.request<MessagePosted>(plain);
+	expect(await transcript.until("message", event => event.entry === entry)).toMatchObject({ invoked: false });
+	expect(transcript.of("run")).toEqual([]);
+	expect((await fixture.channel.info()).chats.map(chat => chat.id)).toEqual([ROOT_CONVERSATION_ID, chat]);
+	expect((await fixture.channel.export()).chats).toHaveLength(2);
+	await fixture.request({ op: "edit", chat: thread, author: plain.author, entry: entry!, text: "Edited." });
+	await fixture.request({ op: "react", chat: thread, author: OWNER, entry: entry!, emoji: "👍" });
+	await transcript.until("reactions", event => event.reactions[entry!]?.length === 1);
+	const page = await fixture.request<HistoryPage>({ op: "history", chat: thread, through: entry!, turns: 2, actions: true });
+	expect(page.events).toEqual([
+		expect.objectContaining({ kind: "message", to: `agent@${chat}` }),
+		expect.objectContaining({ kind: "message", entry, text: "Edited.", edited: expect.any(Number) }),
+	]);
+	await fixture.request({ op: "delete", chat: thread, author: plain.author, entry: entry! });
+	await transcript.until("deleted", event => event.entry === entry);
+
+	const mention = { ...plain, agents: [ROOT_CONVERSATION_ID], text: "Check the plan.", requestId: "ask-planner" };
+	await expect(fixture.request(mention)).rejects.toThrow("Agent access is off");
+	await expect(fixture.request({ op: "say", author: OWNER, text: mention.text, agents: mention.agents }))
+		.rejects.toThrow("Mention only agents of this channel's plans.");
+	await fixture.request({ op: "share", author: OWNER, shared: true });
+	const release = Promise.withResolvers<void>();
+	fixture.script(async () => {
+		await release.promise;
+		return tool("bash", { command: "true" }, "first-planner-check");
+	}, tool("bash", { command: "true" }, "second-planner-check"), fauxAssistantMessage("The planning chat checked."));
+	await wake(run, "Review the plan.", ROOT_CONVERSATION_ID);
+	const request = { ...mention, author: OWNER };
+	try {
+		await Promise.all([fixture.request(request), fixture.request(request)]);
+		await watch.until("queue", event => event.messages.some(message => message.text === request.text));
+		const second = { ...mention, text: "Check the plan's details.", requestId: "ask-planner-again" };
+		await fixture.request(second);
+		await watch.until("queue", event => event.messages.some(message => message.text === second.text));
+	} finally {
+		release.resolve();
+	}
+	await watch.until("reply", event => event.text === "The planning chat checked.");
+	const answer = await transcript.until("message", event => event.text === "The planning chat checked.");
+	expect(answer).toMatchObject({ author: "agent@1", to: OWNER });
+	await until(() => fixture.channel.isIdle());
+	expect(transcript.of("message").filter(event => event.text === answer.text)).toHaveLength(1);
+	expect(watch.of("message").filter(event => event.text === mention.text)).toHaveLength(1);
+	expect(transcript.of("message").filter(event => event.text === mention.text)).toEqual([
+		expect.objectContaining({ author: OWNER, agents: [ROOT_CONVERSATION_ID], invoked: false }),
+	]);
+	expect(said.filter(event => event.chat === thread).map(event => event.author)).toEqual(["teammate", OWNER, "teammate", "agent@1"]);
+	expect((await run.harness.snapshot(LanesDoc, context))?.lanes[`chat-${thread}`]).toBeUndefined();
+});
+
+test("a planner mentioned in the agent thread reports the run to its author", async () => {
+	const run = await setup();
+	const { fixture, watch, runs } = run;
+	await startBuild(run);
+	const thread = watch.of("builds").at(-1)!.agentThread!;
+	const chat = ROOT_CONVERSATION_ID;
+	const author = "teammate";
+	await fixture.request({ op: "share", author: OWNER, shared: true });
+
+	for (const request of [{ op: "ask" as const, chat }, { op: "say" as const, chat: thread, agents: [chat] }]) {
+		const offset = runs.length;
+		const events = watch.of("run").length;
+		const reported = (outcome: RunEnd["outcome"]) =>
+			until(() => runs.at(-1)?.outcome === outcome, undefined, `the ${request.op} request's ${outcome} report`);
+		const call = `${request.op}-question`;
+		const finish = Promise.withResolvers<void>();
+		fixture.script(question(call), async () => {
+			await finish.promise;
+			return fauxAssistantMessage("Checked.");
+		});
+		try {
+			await fixture.request({ ...request, author, text: "Check the plan." });
+			await watch.until("tool", event => event.call === call);
+			await reported("question");
+			expect(watch.of("run").slice(events)).toEqual([{ kind: "run", chat, state: "start" }]);
+			await fixture.request({ op: "answer", author, chat, call, answers: [{ choices: [0] }] });
+			await reported("answered");
+			expect((await fixture.channel.info()).chats.find(value => value.id === chat)?.busy).toBe(true);
+		} finally {
+			finish.resolve();
+		}
+		await reported("done");
+
+		fixture.script(failedResponse());
+		await fixture.request({ ...request, author, text: "Check the failure." });
+		await reported("failed");
+
+		fixture.script(question(`${request.op}-stop-question`));
+		await fixture.request({ ...request, author, text: "Ask before changing the plan." });
+		await reported("question");
+		await fixture.request({ op: "stop", author, chat });
+		await reported("stopped");
+		expect(runs.slice(offset)).toEqual(["question", "answered", "done", "failed", "question", "stopped"]
+			.map(outcome => ({ chat, at: expect.any(Number), outcome, author })));
+	}
+});
+
+test("an export excludes the agent thread created while it is starting", async () => {
+	const worktree = Promise.withResolvers<void>();
+	const run = await setup({ beforeWorktree: () => worktree.promise });
+	const { fixture, watch, draft, approve, harness } = run;
+	const plan = await draft(planText);
+	const listing = Promise.withResolvers<void>();
+	const release = Promise.withResolvers<void>();
+	const commit = harness.commit.bind(harness);
+	const pause = spyOn(harness, "commit").mockImplementationOnce(async (read, scope) => {
+		pause.mockRestore();
+		listing.resolve();
+		await release.promise;
+		return commit(read, scope);
+	});
+
+	const exported = fixture.channel.export();
+	try {
+		await listing.promise;
+		fixture.script(fauxAssistantMessage("Ready."));
+		await approve(plan);
+		await watch.until("builds", event => event.agentThread !== undefined);
+		release.resolve();
+		const { chats } = await exported;
+		expect(chats).toHaveLength(1);
+		expect(chats[0]?.items).toContainEqual(expect.objectContaining({ text: "Write the plan." }));
+	} finally {
+		release.resolve();
+		worktree.resolve();
+	}
+});
+
+test("opening older builds imports their delivered messages once without replaying delivery", async () => {
+	const run = await setup({ hosted: true });
+	const { fixture } = run;
+	const plan = await run.draft(planText);
+	await run.harness.commit(async tx => {
+		const document = await tx.doc(BuildsDoc);
+		const approved = { by: OWNER, at: 1 };
+		const states: Build["state"][] = [{ kind: "started" }, { kind: "started" }, { kind: "started" }, { kind: "stopped", by: OWNER, at: 2 }];
+		for (const [index, state] of states.entries()) {
+			const id = String(index);
+			document.records[id] = { starts: {}, build: {
+				id, chat: ROOT_CONVERSATION_ID, plan, approved, state, agents: [],
+				...(index === 2 ? { merged: { number: 12, at: 2 } } : {}),
+			} };
+			document.messages.unshift({
+				requestId: `legacy-${id}`, submission: (index + 10) as SubmissionId,
+				message: { build: id, from: ROOT_CONVERSATION_ID, to: (index + 20) as ConversationId, at: index + 10, text: id },
+			});
+		}
+	}, context);
+	const opens: number[] = [];
+	for (let count = 0; count < 2; count++) {
+		await fixture.restart();
+		const builds = (await fixture.watch({ op: "watch", builds: true })).of("builds")[0]!;
+		expect(builds.agentThread).toBeNumber();
+		opens.push(builds.agentThread!);
+		const thread = await fixture.watch({ op: "watch", chat: builds.agentThread });
+		expect(thread.of("message").map(({ to, text }) => [to, text])).toEqual([
+			["agent@20", "0"], ["agent@21", "1"], ["agent@22", "2"], ["agent@23", "3"],
+		]);
+		expect(thread.of("run")).toEqual([]);
+	}
+	expect(opens[0]).toBe(opens[1]);
+	expect(run.said.filter(event => event.chat === opens[0])).toEqual([]);
 });
 
 // Only messages posted to the thread should replace the channel's latest announcement.
@@ -3930,48 +4200,53 @@ test.each([{ legacy: false }, { legacy: true }])("hosted interrupted plan stop n
 });
 
 // The thread can post while the worker is closing, before the mention is linked or delivered.
-test("reopening finds a posted mention that the closing worker did not deliver", async () => {
+test.each([false, true])("reopening delivers a posted mention once when agent thread is %s", async (inAgentThread) => {
 	const closing = Promise.withResolvers<Promise<void>>();
 	const run = await setup({ onStep(step) {
 		if (step === "build.mention.recorded") closing.resolve(run.fixture.channel.close());
 	} });
 	const { fixture } = run;
 	const { chat } = await startBuild(run);
+	const thread = inAgentThread ? run.watch.of("builds").at(-1)!.agentThread! : ROOT_CONVERSATION_ID;
 	const text = "Pick up after reopening.";
-	await fixture.request({ op: "say", author: OWNER, text, agents: [chat] });
+	await fixture.request({ op: "say", chat: thread, author: OWNER, text, agents: [chat] });
 	await closing.promise;
 	fixture.script(fauxAssistantMessage("Picked up."));
 	await fixture.restart();
-	const replay = await fixture.watch();
+	const replay = await fixture.watch({ op: "watch", chat: thread });
 	expect(replay.of("message").find(event => event.text === text)).toMatchObject({ agents: [chat] });
-	await replay.until("message", event => event.text === "Picked up." && event.author === `agent@${chat}`);
+	const reply = await replay.until("message", event => event.text === "Picked up." && event.author === `agent@${chat}`);
+	expect(reply.to).toBe(inAgentThread ? OWNER : undefined);
 	const agent = await fixture.watch({ op: "watch", chat });
 	expect(agent.of("message").filter(event => event.text === text)).toHaveLength(1);
 });
 
 // A run can settle durably even when its reply write fails.
-test("reopening posts a settled mention's missed reply exactly once", async () => {
+test.each([false, true])("reopening keeps one reply after its receipt is lost when agent thread is %s", async (inAgentThread) => {
 	const failed = Promise.withResolvers<void>();
 	const run = await setup({ onStep(step) {
 		if (step === "build.mention.reply.failed") failed.resolve();
 	} });
 	const { fixture, watch } = run;
 	const { chat } = await startBuild(run);
+	const threadId = (inAgentThread ? watch.of("builds").at(-1)!.agentThread! : ROOT_CONVERSATION_ID) as ConversationId;
 	const conversation = run.harness.conversation.bind(run.harness);
-	const thread = (await conversation(ROOT_CONVERSATION_ID, context))!;
+	const thread = (await conversation(threadId, context))!;
+	const threadWatch = await fixture.watch({ op: "watch", chat: threadId });
 	const submit = thread.submit.bind(thread);
 	const lookup = spyOn(run.harness, "conversation").mockImplementation((id, scope) =>
-		id === ROOT_CONVERSATION_ID ? Promise.resolve(thread) : conversation(id, scope));
+		id === threadId ? Promise.resolve(thread) : conversation(id, scope));
 	const write = spyOn(thread, "submit").mockImplementation(async (draft, scope) => {
+		const posted = await submit(draft, scope);
 		if (draft.requestId?.startsWith("neuve.build:reply:")) throw new Error("Thread write failed.");
-		return submit(draft, scope);
+		return posted;
 	});
 	const text = "Check the retry.";
 	try {
 		fixture.script(fauxAssistantMessage("Retry verified."));
-		await fixture.request({ op: "say", author: OWNER, text, agents: [chat] });
+		await fixture.request({ op: "say", chat: threadId, author: OWNER, text, agents: [chat] });
 		await failed.promise;
-		expect(watch.of("message").some(event => event.author === `agent@${chat}`)).toBe(false);
+		await threadWatch.until("message", event => event.text === "Retry verified.");
 		await fixture.channel.close();
 	} finally {
 		write.mockRestore();
@@ -3979,9 +4254,10 @@ test("reopening posts a settled mention's missed reply exactly once", async () =
 	}
 	for (let restart = 0; restart < 2; restart++) {
 		await fixture.restart();
-		const replay = await fixture.watch();
+		const replay = await fixture.watch({ op: "watch", chat: threadId });
 		const original = await replay.until("message", event => event.text === text);
-		await replay.until("message", event => event.author === `agent@${chat}`);
+		const reply = await replay.until("message", event => event.author === `agent@${chat}`);
+		expect(reply.to).toBe(inAgentThread ? OWNER : undefined);
 		await until(() => fixture.channel.isIdle());
 		expect(replay.of("message").filter(event => event.author === `agent@${chat}`)).toEqual([
 			expect.objectContaining({ text: "Retry verified.", invoked: false }),
@@ -4395,6 +4671,7 @@ test("sharing holds the brief and delivers the pending message once after reopen
 		await buildAt(watch, 0, "started");
 		await until(() => fixture.channel.isIdle());
 		const reviewer = await startReviewer(run, chat);
+		const previous = (await watchAgentThread(run)).of("message");
 		offerRetiredModel(fixture);
 		await fixture.request({ op: "select", author: OWNER, chat: reviewer, model: retired });
 		const selecting = Promise.withResolvers<void>();
@@ -4422,6 +4699,8 @@ test("sharing holds the brief and delivers the pending message once after reopen
 			const target = await fixture.watch({ op: "watch", chat: reviewer, builds: true });
 			expect(target.of("message").map(event => event.system?.kind)).toEqual(["neuve:build:brief"]);
 			expect(target.of("builds").at(-1)?.messages).toEqual([]);
+			const text = "Check the retry path.";
+			expect((await watchAgentThread(run)).of("message")).toEqual(previous);
 
 			await fixture.restart();
 			await until(() => fixture.channel.isIdle());
@@ -4436,7 +4715,8 @@ test("sharing holds the brief and delivers the pending message once after reopen
 			await until(() => fixture.channel.isIdle());
 			const replay = await fixture.watch({ op: "watch", chat: reviewer, builds: true });
 			expect(replay.of("message").map(event => event.system?.kind ?? event.text)).toEqual(["neuve:build:brief", "Check the retry path."]);
-			expect(replay.of("builds").at(-1)?.messages).toMatchObject([{ from: chat, to: reviewer, text: "Check the retry path." }]);
+			expect(replay.of("builds").at(-1)?.messages).toEqual([]);
+			expect((await watchAgentThread(run)).of("message")).toEqual([...previous, sentMessage(chat, reviewer, text)]);
 		} finally {
 			releaseSelection.resolve();
 			selection.mockRestore();
@@ -4447,11 +4727,13 @@ test("sharing holds the brief and delivers the pending message once after reopen
 	}
 });
 
-// A queued agent input can stop the shell or notify teammates even when the work log looks right.
+// A queued agent input can stop the shell or notify teammates even when the thread looks right.
 test("messages by role and part steer after the shell, stay private, and appear in send order", async () => {
 	const run = await setup();
 	const { fixture, watch } = run;
 	const { build, chat, agent, reviewer } = await startPair(run);
+	const thread = await watchAgentThread(run);
+	const first = thread.of("message").length;
 	const target = await fixture.watch({ op: "watch", chat: reviewer });
 	const folder = run.worktrees[1]!.path;
 	fixture.script(tool("bash", {
@@ -4471,8 +4753,10 @@ test("messages by role and part steer after the shell, stay private, and appear 
 		texts.map(text => ({ author: `agent@${chat}`, text })));
 	expect(target.of("result").some(event => event.call === "review-shell")).toBe(false);
 	expect(target.of("message").map(event => event.system?.kind ?? event.text)).toEqual(["neuve:build:brief", "Check the exports."]);
-	const log = await watch.until("builds", event => event.messages.length === texts.length);
-	expect(log.messages).toEqual(texts.map(text => ({ build: build.id, from: chat, to: reviewer, text, at: expect.any(Number) })));
+	await thread.until("message", event => event.text === texts.at(-1));
+	expect(thread.of("message").slice(first)).toEqual(texts.map(text => sentMessage(chat, reviewer, text)));
+	expect(watch.of("builds").at(-1)?.messages).toEqual([]);
+	expect((await run.harness.snapshot(BuildsDoc, context))?.messages.map(row => row.message.build)).toEqual([build.id, build.id]);
 	fixture.script(fauxAssistantMessage("I read the updates."), fauxAssistantMessage("I read the next update."));
 	await writeFile(join(folder, "release-shell"), "");
 	expect(await target.until("result", event => event.call === "review-shell")).toMatchObject({ error: false, text: "Shell finished." });
@@ -4488,6 +4772,8 @@ test("a chat in Plan mode reaches its approved plan's agents while drafting a re
 	const run = await setup();
 	const { fixture, watch } = run;
 	const { build, chat, reviewer } = await startPair(run);
+	const thread = await watchAgentThread(run);
+	const first = thread.of("message").length;
 	const send = async (to: string, part: string | undefined, text: string, error = false, expected = "The message was sent.") => {
 		fixture.script(tool("agent_message", { to, ...(part ? { part } : {}), text }, text),
 			fauxAssistantMessage("Send finished."), ...(!error ? [fauxAssistantMessage("Received.")] : []));
@@ -4531,14 +4817,17 @@ test("a chat in Plan mode reaches its approved plan's agents while drafting a re
 		error: true, text: "This plan has no started agent with that role and path scope. The plan has no started agents yet.",
 	});
 	await send("reviewer", "exports", "Revised planning delivery.");
-	const messages = watch.of("builds").at(-1)!.messages;
-	expect(messages).toEqual([
+	const expected = [
 		{ build: build.id, from: 1, to: chat, text: "Planning implementer delivery.", at: expect.any(Number) },
 		{ build: build.id, from: 1, to: reviewer, text: "Planning reviewer delivery.", at: expect.any(Number) },
 		{ build: build.id, from: 1, to: reviewer, text: "Review the draft revision.", at: expect.any(Number) },
 		{ build: build.id, from: 1, to: reviewer, text: "Revised planning delivery.", at: expect.any(Number) },
-	]);
-	for (const message of messages) {
+	];
+	expect(thread.of("message").slice(first).filter(message => message.text !== revisedText))
+		.toEqual(expected.map(({ from, to, text }) => sentMessage(from, to, text)));
+	expect(watch.of("builds").at(-1)?.messages).toEqual([]);
+	expect((await run.harness.snapshot(BuildsDoc, context))?.messages.map(row => row.message)).toEqual(expected);
+	for (const message of expected) {
 		const target = await fixture.watch({ op: "watch", chat: message.to });
 		expect(target.of("message").filter(event => event.text === message.text)).toMatchObject([
 			{ author: "agent@1", text: message.text },
@@ -4552,6 +4841,7 @@ test("agent messages refuse unknown recipients, outsiders, self, empty text, and
 	const run = await setup();
 	const { fixture, watch } = run;
 	const { build, chat, agent, reviewer } = await startPair(run);
+	const previous = (await watchAgentThread(run)).of("message");
 	const other = await fixture.request<{ chat: number }>({ op: "chat", author: OWNER });
 	const outside = await fixture.watch({ op: "watch", chat: other.chat });
 	const target = await fixture.watch({ op: "watch", chat: reviewer });
@@ -4578,9 +4868,10 @@ test("agent messages refuse unknown recipients, outsiders, self, empty text, and
 	}
 	expect(target.of("message").map(event => event.system?.kind ?? event.text)).toEqual(["neuve:build:brief"]);
 	expect(watch.of("builds").at(-1)?.messages).toEqual([]);
+	expect((await watchAgentThread(run)).of("message")).toEqual(previous);
 });
 
-// Pi can have admitted a message even when the work log still has only the pending record.
+// Pi can admit a message before the delivery receipt and thread entry commit.
 for (const [phase, planning] of [
 	["before Pi admits the message", false], ["before Pi admits the message", true],
 	["after Pi admits the message", false], ["after Pi admits the message", true],
@@ -4633,6 +4924,7 @@ for (const [phase, planning] of [
 				await fixture.request({ op: "wait", submission });
 			}
 			const senderWatch = planning ? run.watch : pair.agent;
+			const previous = (await watchAgentThread(run)).of("message");
 			const text = "Review the export queue.";
 			fixture.script(messageTool(text, "recover-message"),
 				fauxAssistantMessage("Ready."), fauxAssistantMessage("Ready."));
@@ -4648,6 +4940,13 @@ for (const [phase, planning] of [
 			}
 			const pending = await fixture.watch({ op: "watch", builds: true });
 			expect(pending.of("builds").at(-1)?.messages).toEqual([]);
+			const threadId = pending.of("builds").at(-1)!.agentThread!;
+			const thread = await fixture.watch({ op: "watch", chat: threadId });
+			expect(thread.of("message")).toEqual(previous);
+			const receipts = (await run.harness.snapshot(BuildsDoc, context))?.messages;
+			expect(receipts?.map(({ message, submission }) => ({ message, submission }))).toEqual([
+				{ message: { build: pair.build.id, from, to: reviewer, text, at: expect.any(Number) }, submission: undefined },
+			]);
 			const target = await fixture.watch({ op: "watch", chat: reviewer });
 			expect(target.of("message").filter(message => message.text === text)).toHaveLength(
 				phase === "after Pi admits the message" ? 1 : 0);
@@ -4671,8 +4970,15 @@ for (const [phase, planning] of [
 				});
 				expect(calls).toEqual([calls[0]!, calls[0]!]);
 			}
-			const log = await sender.until("builds", event => event.messages.length === 1);
-			expect(log.messages).toEqual([{ build: pair.build.id, from, to: reviewer, text, at: expect.any(Number) }]);
+			expect(sender.of("builds").at(-1)?.agentThread).toBe(threadId);
+			const history = await fixture.watch({ op: "watch", chat: threadId });
+			const displayed = await history.until("message", event => event.text === text);
+			expect(sender.of("builds").at(-1)?.messages).toEqual([]);
+			expect((await run.harness.snapshot(BuildsDoc, context))?.messages.map(row => row.message)).toEqual([
+				{ build: pair.build.id, from, to: reviewer, text, at: displayed.at },
+			]);
+			expect(history.of("message")).toEqual([...previous, sentMessage(from, reviewer, text)]);
+			expect(run.said.filter(event => event.chat === threadId)).toEqual([]);
 			const reopened = await fixture.watch({ op: "watch", chat: reviewer });
 			await reopened.until("message", event => event.text === text);
 			expect(reopened.of("message").filter(message => message.text === text)).toHaveLength(1);

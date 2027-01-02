@@ -47,7 +47,7 @@ const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { Composer } = await import("../src/composer");
 const { toEvents } = await import("../src/timeline");
-const { agentAuthors, mentionable } = await import("../src/build-card");
+const { agentAuthors, mentionable, neuveMention } = await import("../src/build-card");
 
 const build: Build = {
 	id: `1:${"a".repeat(64)}`,
@@ -62,7 +62,7 @@ const build: Build = {
 };
 
 let root: ReturnType<typeof createRoot> | undefined;
-async function open(plan = false) {
+async function open(plan = false, thread?: Partial<Parameters<typeof Composer>[0]>) {
 	localStorage.setItem("ace:mode:/channels/c1/1", JSON.stringify("chat"));
 	const element = document.createElement("div");
 	document.body.append(element);
@@ -82,6 +82,7 @@ async function open(plan = false) {
 				members={[{ name: "vivienne" }, { name: "reviewer" }, { name: "reviewer-bob" }]}
 				builds={[build]}
 				plan={plan}
+				{...thread}
 			/>,
 		)
 	);
@@ -119,6 +120,41 @@ test("an agent chosen from the mention list goes on the request as its chat", as
 	await key(editor, "Enter");
 	await key(editor, "Enter");
 	expect(sent).toEqual([{ op: "say", chat: 1, author: "me", text: "@reviewer", agents: [3] }]);
+});
+
+const thread = () => ({ chat: 7, thread: true, neuve: neuveMention([build], [], "") });
+
+// Why: the agent thread runs no agent of its own, so a message there must always be a plain one, and
+// only the agents it names, Neuve among them, may be asked.
+test("in the agent thread a message is said, and asks Neuve by the chat that planned", async () => {
+	localStorage.setItem("ace:mode:/channels/c1/7", JSON.stringify("ace"));
+	const editor = await open(false, thread());
+	expect(document.querySelector("[data-placeholder]")?.getAttribute("data-placeholder")).toBe("Mention an agent to ask it");
+	expect(document.querySelector("[aria-label^='Mode']")).toBeNull();
+	await type(editor, "@");
+	expect(rows().slice(0, 3)).toEqual(["Neuve", "Implementer", "Reviewer"]);
+	await key(editor, "Enter");
+	await key(editor, "Enter");
+	expect(sent).toEqual([{ op: "say", chat: 7, author: "me", text: "@neuve", agents: [1] }]);
+});
+
+// Why: a teammate without agent access can write to the thread's people, and must not be told to ask.
+test("in the agent thread a person who may not ask agents is offered people alone", async () => {
+	const editor = await open(false, { ...thread(), user: "ines", shared: false });
+	expect(document.querySelector("[data-placeholder]")?.getAttribute("data-placeholder")).toBe("Message the thread");
+	await type(editor, "@");
+	expect(rows()).toEqual(["vivienne", "reviewer", "reviewer-bob"]);
+});
+
+// Why: both boxes can be on screen at once, so words begun in one must not turn up in the other.
+test("the agent thread keeps a draft of its own", async () => {
+	await type(await open(false, thread()), "for the agents");
+	act(() => root!.unmount());
+	document.body.replaceChildren();
+	expect((await open()).textContent).not.toContain("for the agents");
+	act(() => root!.unmount());
+	document.body.replaceChildren();
+	expect((await open(false, thread())).textContent).toContain("for the agents");
 });
 
 // Why: the Plan is picked from its own list into a node of its own, which the message must carry as words.

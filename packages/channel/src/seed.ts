@@ -14,6 +14,7 @@ import {
 	UserEntry,
 } from "@earendil-works/pi-durable";
 
+import { BuildsDoc } from "./build";
 import { CaptionsDoc } from "./captions";
 import { EditEntry, MessagesDoc } from "./messages";
 import { MetadataDoc } from "./metadata";
@@ -76,8 +77,9 @@ export async function exportSeed(harness: Harness): Promise<Seed> {
 	const { name, summary } = (await harness.snapshot(MetadataDoc, context))!;
 	const records = [];
 	for await (const page of conversationPages(harness)) records.push(...page);
+	const agentThread = (await harness.snapshot(BuildsDoc, context))?.agentThread;
 	const chats = await Promise.all(
-		records.filter((record) => !record.owner).map(async ({ id }): Promise<SeedChat> => {
+		records.filter((record) => !record.owner && record.id !== agentThread).map(async ({ id }): Promise<SeedChat> => {
 			const [agent, actions, captions, entries] = await Promise.all([
 				harness.snapshot(AgentDoc, id, context),
 				harness.snapshot(MessagesDoc, id, context),

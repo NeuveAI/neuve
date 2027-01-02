@@ -18,7 +18,7 @@ import { pages } from "./pages";
 import { checkedPlanText, findPlan, PlansDoc, type StoredPlan } from "./plan";
 import { AGENT_LAND_TOOL, AGENT_MESSAGE_TOOL, AGENT_START_TOOL, buildId, ChannelRefusal, failureCaption, unavailableBuildReason, type AgentFailure, type AgentMessage, type AgentMessageArgs, type AgentRole, type AgentStartArgs, type Build, type BuildAgent, type BuildReview, type Effort, type ModelRef, type PlanSummary, type Request, type WorkMessage } from "./protocol";
 import { ReviewCardsDoc } from "./review-cards";
-import { content, draft, text as messageText } from "./room";
+import { content, draft, MessageEntry, text as messageText } from "./room";
 
 declare const crypto: { randomUUID(): string };
 
@@ -101,7 +101,7 @@ type StoredBuild = {
 	build: Build;
 	starts: Record<string, Start>;
 	approvedLabel?: string;
-	revision?: { requests: Record<string, string> };
+	revision?: { requests: Record<string, string>; submissions?: Record<string, SubmissionId> };
 	stopping?: { chat: ConversationId; running: boolean; label?: string }[];
 };
 
@@ -124,9 +124,14 @@ type MentionReply = {
 	thread: ConversationId;
 	chat: ConversationId;
 	answer: EntryId;
-	inputs: { id: SubmissionId; requestId: string; mention: string }[];
+	inputs: { id: SubmissionId; requestId: string; mention: string; entry: EntryId }[];
 };
-export type BuildsState = { records: Record<string, StoredBuild>; messages: StoredMessage[]; mentions?: StoredMention[] };
+export type BuildsState = {
+	records: Record<string, StoredBuild>;
+	messages: StoredMessage[];
+	mentions?: StoredMention[];
+	agentThread?: ConversationId;
+};
 export const BuildsDoc = defineDoc<BuildsState>({
 	kind: "neuve.builds",
 	version: 1,
@@ -239,29 +244,55 @@ function compactMention(mentions: StoredMention[], index: number, mention: Pendi
 	}
 }
 
-export function workLog(value: Readonly<BuildsState> | null): WorkMessage[] {
+export function workLogFailures(value: Readonly<BuildsState> | null): WorkMessage[] {
 	const failures = new Map<string, Extract<WorkMessage, { kind: "agent-failure" }>>();
-	const messages = (value?.messages ?? [])
-		.flatMap(({ requestId, message, submission, failure, deliveryFailed }) => {
-			if (!failure) return submission === undefined ? [] : [{ message, submission }];
-			const key = JSON.stringify([message.build, message.from, failure.turn]);
-			let entry = failures.get(key);
-			if (!entry) {
-				entry = { ...message, kind: "agent-failure", failure, deliveries: [] };
-				failures.set(key, entry);
-			}
-			if (requestId.startsWith(messagePrefix)) {
-				entry.deliveries.push({
-					to: message.to,
-					status: submission !== undefined ? "sent" : deliveryFailed ? "failed" : "pending",
-				});
-			}
-			return [];
-		})
-		.sort((a, b) => a.submission - b.submission)
-		.map(({ message }) => message);
-	if (!failures.size) return messages;
-	return [...messages, ...failures.values()].sort((a, b) => a.at - b.at);
+	for (const { requestId, message, submission, failure, deliveryFailed } of value?.messages ?? []) {
+		if (!failure) continue;
+		const key = JSON.stringify([message.build, message.from, failure.turn]);
+		let entry = failures.get(key);
+		if (!entry) {
+			entry = { ...message, kind: "agent-failure", failure, deliveries: [] };
+			failures.set(key, entry);
+		}
+		if (requestId.startsWith(messagePrefix)) {
+			entry.deliveries.push({
+				to: message.to,
+				status: submission !== undefined ? "sent" : deliveryFailed ? "failed" : "pending",
+			});
+		}
+	}
+	return [...failures.values()].sort((a, b) => a.at - b.at);
+}
+
+function agentMessage(from: number, to: string | undefined, text: string, at: number) {
+	const entry = draft(`agent@${from}`, text, at);
+	return to === undefined ? entry : { ...entry, data: { ...entry.data, to } };
+}
+
+function appendAgentMessage(tx: Tx, thread: ConversationId, { from, to, at, text }: Omit<AgentMessage, "build">) {
+	return tx.appendEntry(thread, agentMessage(from, `agent@${to}`, text, at));
+}
+
+async function createAgentThread(tx: Tx, document: BuildsState) {
+	if (document.agentThread !== undefined) return;
+	const { id } = await tx.createConversation({ ownership: { kind: "ownerless" } });
+	const delivered = document.messages
+		.flatMap(({ failure, message, submission }) => failure || submission === undefined ? [] : [{ message, submission }])
+		.sort((a, b) => a.submission - b.submission);
+	for (const { message } of delivered) await appendAgentMessage(tx, id, message);
+	document.agentThread = id;
+}
+
+async function appendBrief(tx: Tx, thread: ConversationId, from: number, to: ConversationId, requestId: string, text?: string) {
+	const submission = await tx.submissionByRequest(to, requestId);
+	const user = submission?.entry === undefined ? undefined : (await tx.entry(submission.entry))?.model?.[0];
+	const at = user?.timestamp ?? Date.now();
+	if (text === undefined && user?.role === "user") text = messageText(user);
+	if (text === undefined && submission?.status === "queued") {
+		const item = (await tx.doc(InboxDoc, to)).items.find(item => item.id === submission.id);
+		if (item && item.mode !== "write") text = messageText({ role: "user", content: item.content, timestamp: at });
+	}
+	if (text !== undefined) await appendAgentMessage(tx, thread, { from, to, at, text });
 }
 
 type EndedInput = Extract<SubmissionRecord, { type: "input"; status: "done" | "unanswered" }>;
@@ -524,7 +555,7 @@ export class Builds {
 			const key = mentionKey(mention.thread, mention.requestId);
 			this.#mentions.set(key, mention);
 			if (!previous || previousMentions.has(key)) continue;
-			for (const build of new Set(mention.agents.map(chat => this.agent(chat)!.build))) {
+			for (const build of new Set(mention.agents.map(chat => this.agent(chat)?.build))) {
 				this.log("info", "build.mention.recorded", { build, thread: mention.thread, agents: mention.agents });
 			}
 		}
@@ -536,6 +567,17 @@ export class Builds {
 	}
 
 	agent(chat: number) { return this.#agents.get(chat); }
+
+	get agentThread() { return this.#document?.agentThread; }
+
+	async restoreAgentThread() {
+		const saved = await this.harness.snapshot(BuildsDoc, context);
+		if (saved && saved.agentThread === undefined && Object.values(saved.records).some(({ build }) => build.state.kind !== "unavailable")) {
+			await this.harness.commit(async tx => createAgentThread(tx, await tx.doc(BuildsDoc)), context);
+			return this.harness.snapshot(BuildsDoc, context);
+		}
+		return saved;
+	}
 
 	/** The approved plan ref this agent can fetch in its own isolate. This grants no push permission. */
 	isolatePlanRef(chat: number, cwd?: string): string | undefined {
@@ -575,7 +617,10 @@ export class Builds {
 			!!this.#document?.messages.some(({ requestId, submission, message }) =>
 				submission === undefined && (requestId.startsWith(keptPrefix) || this.#active(message.build)))
 			|| !!this.#document?.mentions?.some(mention => "thread" in mention && mention.entry !== undefined
-				&& mention.agents.some(chat => mention.deliveries?.[chat] === undefined && this.#active(this.agent(chat)!.build)))
+				&& mention.agents.some(chat => {
+					const build = this.agent(chat)?.build;
+					return mention.deliveries?.[chat] === undefined && (build === undefined || this.#active(build));
+				}))
 		);
 		for (const { build, starts, revision } of Object.values(this.#document?.records ?? {})) {
 			if (this.options.hosted && !resume) {
@@ -833,14 +878,15 @@ export class Builds {
 			&& submission.requestId === this.agent(submission.conversationId)?.requestId;
 	}
 
-	async checkMention(tx: Tx, agents: ConversationId[], refusal?: ChannelRefusal): Promise<StoredBuild[]> {
+	async checkMention(tx: Tx, { thread, agents }: Mention, refusal?: ChannelRefusal): Promise<StoredBuild[]> {
 		const problems = refusal ? [refusal.message] : [];
-		const { records } = await tx.doc(BuildsDoc);
+		const { records, agentThread } = await tx.doc(BuildsDoc);
 		const builds = new Map<string, StoredBuild>();
 		let foreign = false;
 		for (const chat of agents) {
 			const agent = this.agent(chat);
 			if (!agent) {
+				if (thread === agentThread && Object.values(records).some(({ build }) => build.chat === chat)) continue;
 				if (!foreign) problems.push("Mention only agents of this channel's plans.");
 				foreign = true;
 				continue;
@@ -863,7 +909,7 @@ export class Builds {
 	}
 
 	async recordMention(tx: Tx, mention: Mention, refusal?: ChannelRefusal) {
-		const builds = await this.checkMention(tx, mention.agents, refusal);
+		const builds = await this.checkMention(tx, mention, refusal);
 		const stopping = builds.filter(record => record.stopping).map(({ build }) => build.id);
 		if (stopping.length) throw new MentionStopping(stopping);
 		const document = await tx.doc(BuildsDoc);
@@ -906,7 +952,8 @@ export class Builds {
 	}
 
 	async share(tx: Tx, shared: boolean): Promise<string[]> {
-		const { records } = await tx.doc(BuildsDoc);
+		const document = await tx.doc(BuildsDoc);
+		const { records } = document;
 		const resumed: string[] = [];
 		for (const { build, starts } of Object.values(records)) {
 			if (build.merged) continue;
@@ -925,7 +972,7 @@ export class Builds {
 			if (!refusedBySharing(build.state)) continue;
 			const current = latestApproval((await tx.doc(PlansDoc)).chats[build.chat])?.plan;
 			if (current?.hash !== build.plan.hash || !current.approved || !this.options.canInvoke(current.approved.by, shared)) continue;
-			await this.#admit(tx, records, record);
+			await this.#admit(tx, document, record);
 			resumed.push(build.id);
 		}
 		return resumed;
@@ -1158,7 +1205,8 @@ export class Builds {
 	async approve(tx: Tx, chat: ConversationId, hash: string, fresh?: { stored: StoredPlan; approved: Build["approved"]; label?: string }) {
 		const id = buildId(chat, hash);
 		if (!fresh && !this.#document?.records[id]) return;
-		const { records } = await tx.doc(BuildsDoc);
+		const document = await tx.doc(BuildsDoc);
+		const { records } = document;
 		const refusal = !this.options.host ? "hosted" : this.options.shared() ? "shared" : undefined;
 		let record = records[id];
 		if (record) {
@@ -1174,14 +1222,14 @@ export class Builds {
 			} };
 			if (fresh.label) record.approvedLabel = fresh.label;
 		}
-		if (!refusal) await this.#admit(tx, records, record);
+		if (!refusal) await this.#admit(tx, document, record);
 		records[id] ??= record;
 		return record.build.state.kind;
 	}
 
-	async #admit(tx: Tx, records: BuildsState["records"], record: StoredBuild) {
+	async #admit(tx: Tx, document: BuildsState, record: StoredBuild) {
 		const { build, starts } = record;
-		for (const { build: prior } of Object.values(records).reverse()) {
+		for (const { build: prior } of Object.values(document.records).reverse()) {
 			if (prior.chat !== build.chat || prior.id === build.id || !await alive(tx, prior)) continue;
 			build.state = { kind: "delivered", to: prior.id };
 			record.revision = { requests: {} };
@@ -1190,6 +1238,7 @@ export class Builds {
 		starts[firstImplementer] ??= await firstStart(tx, build.chat as ConversationId, build.plan.id);
 		starts[firstImplementer]!.state = { kind: "starting" };
 		build.state = { kind: "starting" };
+		await createAgentThread(tx, document);
 	}
 
 	get pending(): boolean { return this.#pending.size > 0; }
@@ -1658,7 +1707,7 @@ export class Builds {
 			() => isPendingStart(this.#document?.records[id]?.starts[key]?.state));
 	}
 
-	async #resumePending(host: BuildHost, id: string, key: string, run: () => Promise<void>, pending: () => boolean) {
+	async #resumePending(host: BuildHost, id: string | undefined, key: string, run: () => Promise<void>, pending: () => boolean) {
 		await host.share(key, run);
 		// A caller can join an attempt that already yielded to a pause.
 		if (this.#canSend(id, key) && pending()) await host.share(key, run);
@@ -1674,12 +1723,12 @@ export class Builds {
 		return !record?.merged && (record?.state.kind === "starting" || record?.state.kind === "started");
 	}
 
-	#canSend(build: string, requestId?: string) {
+	#canSend(build: string | undefined, requestId?: string) {
 		// A kept guest can wake the planner after the plan ends, once the operator resumes agents.
-		return !this.#closing && (requestId?.startsWith(keptPrefix) || this.#active(build)) && !this.options.host?.paused?.();
+		return !this.#closing && (build === undefined || requestId?.startsWith(keptPrefix) || this.#active(build)) && !this.options.host?.paused?.();
 	}
 
-	async #send(build: string, chat: ConversationId, draft: Omit<InputSubmissionDraft, "content"> & {
+	async #send(build: string | undefined, chat: ConversationId, draft: Omit<InputSubmissionDraft, "content"> & {
 		requestId: string;
 		content: InputSubmissionDraft["content"] | (() => Promise<string>);
 	}) {
@@ -1730,7 +1779,10 @@ export class Builds {
 		if (submission === undefined) return;
 		this.log("info", "build.message.submitted", { build, chat: to, submission });
 		await this.harness.commit(async tx => {
-			const message = (await tx.doc(BuildsDoc)).messages.find(message => message.requestId === requestId)!;
+			const { messages, agentThread } = await tx.doc(BuildsDoc);
+			const message = messages.find(message => message.requestId === requestId)!;
+			if (message.submission !== undefined) return;
+			if (agentThread !== undefined && !message.failure) await appendAgentMessage(tx, agentThread, message.message);
 			message.submission = submission;
 			delete message.deliveryFailed;
 		}, context);
@@ -1752,8 +1804,8 @@ export class Builds {
 		const key = mentionKey(thread, mention.requestId);
 		const host = this.options.host!;
 		await Promise.all(mention.agents.map(async chat => {
-			const { build } = this.agent(chat)!;
-			if (mention.deliveries?.[chat] !== undefined || (ids && !ids.includes(build))) return;
+			const build = this.agent(chat)?.build;
+			if (mention.deliveries?.[chat] !== undefined || (ids && (build === undefined || !ids.includes(build)))) return;
 			const requestId = mentionDeliveryId(mention, chat);
 			const pending = () => {
 				const saved = this.#mentions.get(key);
@@ -1806,7 +1858,7 @@ export class Builds {
 						const { answer, id } = submission;
 						const key = `${thread}:${answer}`;
 						const reply = replies.get(key) ?? { thread, chat, answer, inputs: [] };
-						reply.inputs.push({ id, requestId, mention: mention.requestId });
+						reply.inputs.push({ id, requestId, mention: mention.requestId, entry: mention.entry });
 						replies.set(key, reply);
 					}
 					compactMention(mentions, index, mention);
@@ -1820,20 +1872,26 @@ export class Builds {
 	async #postMentionReply(host: BuildHost, { thread, chat, answer, inputs }: MentionReply) {
 		const first = inputs.reduce((first, input) => input.id < first.id ? input : first);
 		const requestId = `neuve.build:reply:${first.requestId}`;
-		const build = this.agent(chat)!.build;
+		const build = this.agent(chat)?.build;
 		try {
 			await host.share(requestId, async () => {
 				if (!inputs.some(input => {
 					const mention = this.#mentions.get(mentionKey(thread, input.mention));
 					return mention && mention.deliveries?.[chat] !== "settled";
 				})) return;
-				const message = (await this.harness.commit(tx => tx.entry(answer), context))?.model?.[0];
+				const { message, to } = await this.harness.commit(async tx => {
+					const message = (await tx.entry(answer))?.model?.[0];
+					if (thread !== this.agentThread || message?.role !== "assistant") return { message };
+					const source = await tx.entry(MessageEntry, first.entry);
+					if (source?.conversationId !== thread) throw new Error("The mention's author could not be found.");
+					return { message, to: source.data.author };
+				}, context);
 				const text = message?.role === "assistant" && messageText(message);
 				if (message && text) {
 					const conversation = await this.harness.conversation(thread, context);
 					if (!conversation) throw new Error("The mentioning thread could not be found.");
 					const reply = await conversation.submit({
-						type: "write", entry: draft(`agent@${chat}`, text, message.timestamp), requestId,
+						type: "write", entry: agentMessage(chat, to, text, message.timestamp), requestId,
 					}, context);
 					if ((await reply.status(context)).status !== "done") return;
 				}
@@ -1958,7 +2016,10 @@ export class Builds {
 			if (submission === undefined) return;
 			log("build.brief", { chat: brief.chat, submission });
 			detail = `The ${role}'s start could not be recorded.`;
-			await update((saved, build) => {
+			await update(async (saved, build, tx) => {
+				if (saved.state.kind === "started") return;
+				const { agentThread } = await tx.doc(BuildsDoc);
+				if (agentThread !== undefined) await appendBrief(tx, agentThread, build.chat, brief.chat, brief.requestId);
 				saved.state = { kind: "started" };
 				if (saved.lastRun === undefined && !saved.pendingRuns?.includes(submission)) {
 					saved.pendingRuns = [...(saved.pendingRuns ?? []), submission];
@@ -2017,6 +2078,14 @@ export class Builds {
 				content: content(build.approved.by, checked, undefined, approvedLabel),
 			});
 			if (submission === undefined) return;
+			await this.harness.commit(async tx => {
+				const { records, agentThread } = await tx.doc(BuildsDoc);
+				const pending = records[build.id]?.revision;
+				if (!pending || pending.submissions?.[chat] !== undefined || agentThread === undefined) return;
+				await appendBrief(tx, agentThread, build.chat, chat, requestId, checked);
+				pending.submissions ??= {};
+				pending.submissions[chat] = submission;
+			}, context);
 			this.log("info", "build.revision.submitted", { build: build.id, chat, submission });
 		}
 		await this.harness.commit(async tx => {

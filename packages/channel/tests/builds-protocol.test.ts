@@ -97,6 +97,7 @@ test("the builds event keeps agent needs and held starts across JSON alongside b
 		],
 	};
 	expect(EventSchema.parse(JSON.parse(JSON.stringify(event)))).toEqual(event);
+	expect(EventSchema.parse({ ...event, agentThread: 20 })).toEqual({ ...event, agentThread: 20 });
 	expect(() => EventSchema.parse({ ...event, builds: [{ ...event.builds[0], state: { kind: "stopped", at: 200 } }] })).toThrow();
 	expect(() => EventSchema.parse({ ...event, builds: [{ ...event.builds[0], agents: [{ role: "helper", chat: 4, started: 1, state: "running" }] }] })).toThrow();
 });
@@ -138,6 +139,11 @@ test("the path scope list keeps agents and then held starts in their recorded or
 test("a posted message keeps the agents it mentions across JSON", () => {
 	const message: Extract<Event, { kind: "message" }> = { kind: "message", chat: 2, entry: 1, at: 110, author: "owner", text: "@reviewer hold", invoked: false, agents: [5, 4] };
 	expect(EventSchema.parse(JSON.parse(JSON.stringify(message)))).toEqual(message);
+	for (const to of ["agent@5", "ines"]) {
+		const sent = { ...message, author: "agent@4", agents: undefined, to };
+		expect(EventSchema.parse(JSON.parse(JSON.stringify(sent)))).toEqual(sent);
+	}
+	expect(() => EventSchema.parse({ ...message, to: 5 })).toThrow();
 });
 
 test("the host's brief mark survives JSON on a message and a queued message", () => {

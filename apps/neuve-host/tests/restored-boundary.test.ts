@@ -39,13 +39,18 @@ test("complete browser windows and original team, directory, provider, move and 
 });
 
 // Refusing the new tab kind would leave the host listing the window's previous layout.
-test("the host lists Plan and Work log tabs from a window update", () => {
+test("the host lists Plan, Work log and Agent thread tabs from a window update", () => {
 	const socket = { send() {} };
 	const chat = { id: "chat", name: "coding", type: "chat", active: true } as const;
 	const before: WindowState = { channel: { id: "abcd", name: "coding" }, focused: true, tabs: [chat] };
 	const after: WindowState = {
 		...before,
-		tabs: [{ ...chat, active: false }, { id: "draft-tab", name: "Plan", type: "plan", active: false }, { id: "work", name: "Work log", type: "work", active: true }],
+		tabs: [
+			{ ...chat, active: false },
+			{ id: "draft-tab", name: "Plan", type: "plan", active: false },
+			{ id: "work", name: "Work log", type: "work", active: false },
+			{ id: "agent-thread", name: "Agent thread", type: "agent-thread", active: true },
+		],
 	};
 	const publish = (value: WindowState) => {
 		const update = parseHostEnvelope(JSON.stringify({ id: 7, op: "window", value }), "owner");
@@ -58,6 +63,11 @@ test("the host lists Plan and Work log tabs from a window update", () => {
 		expect(opened).toEqual({ id: expect.any(String) });
 		expect(publish(after)).toEqual(opened);
 		expect(windows.list()).toContainEqual({ ...after, id: opened.id });
+		const builds = { kind: "builds", chat: 1, builds: [], messages: [], agentThread: 2 };
+		const message = { kind: "message", chat: 2, entry: 3, at: 4, author: "agent@1", text: "Brief", invoked: false };
+		for (const event of [builds, { ...message, to: "agent@5" }, { ...message, to: "ines" }]) {
+			expect(parseHostFrame(JSON.stringify({ id: 7, event }))).toEqual({ id: 7, event });
+		}
 	} finally {
 		windows.drop(socket);
 	}

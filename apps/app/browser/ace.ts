@@ -130,8 +130,8 @@ export const connect = async (url: string) => {
 /** Models enough that their menu is taller than the window. */
 const MODELS = ["coder", ...Array.from({ length: 40 }, (_, index) => `model-${index + 1}`)];
 
-/** One turn of the scripted model: a tool it calls, or what it says. */
-export type Step = { tool: string; args: object; id: string } | { text: string };
+/** One turn of the scripted model: a tool it calls, what it says, or the error its provider gives. */
+export type Step = { tool: string; args: object; id: string } | { text: string } | { error: string };
 
 export interface Ace {
 	/** The address that signs a browser in at the project. */

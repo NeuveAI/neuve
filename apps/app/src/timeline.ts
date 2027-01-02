@@ -1,6 +1,6 @@
 import { type AgentName, PLAN_COMMENT_TOOL, PLAN_TOOL, type QueuedMessage, type Reactions } from "@ace/channel/protocol";
 import type { Listing, People } from "@ace/host/protocol";
-import type { Event } from "@ace/ui";
+import type { Event, Note } from "@ace/ui";
 import { recordTime } from "@ace/ui/time";
 import type { WorkKind } from "@neuve/runtime/approval";
 
@@ -290,15 +290,22 @@ export function toEvents(
 	self?: { author: string; agent: AgentName },
 	/** The host's origin for its image route, empty when the host serves this page. */
 	origin = "",
+	/**
+	 * Given in the agent thread alone: the authors the chats that planned write as, each drawn as Neuve.
+	 * A message there also names whom it was to.
+	 */
+	planners?: ReadonlySet<string>,
 ): Event[] {
 	// A run answers the newest message that invoked it, as the channel's run end reports.
 	let asker: string | undefined;
-	const name = (author: string) => authorName(author, people, channels, agents);
+	const name = (author: string) =>
+		planners?.has(author) ? AGENT_ALIAS.label : authorName(author, people, channels, agents);
 	const image = (chat: number, call: string, index: number) => imageAddress(origin, topic, chat, call, index);
 	// The parts are the only names drawn as mentions: an agent's name only where `listed`, the
 	// agents the message reached, holds it. The parser decides where a mention sits, so any `@name`,
 	// bold included, is offered here.
 	const names = new Set([...agents.values()].map(mentionName));
+	if (planners) names.add(AGENT_ALIAS.name);
 	const text = (value: string, listed: ReadonlySet<string> = new Set()): Event.Message.Content.Text => {
 		const parts = [...value.matchAll(/@([\w-]+)/g)].flatMap((match) => {
 			const name = match[1]!.toLowerCase();
@@ -308,6 +315,12 @@ export function toEvents(
 		});
 		return { type: "text", text: value, parts };
 	};
+	const noted = (note: Note, value: string, at?: number, detail?: string) => ({
+		...text(value),
+		note,
+		...(at === undefined ? {} : { at: Math.floor(at / 1000) }),
+		...(detail ? { detail } : {}),
+	});
 	const sender = (model: string | undefined): Event.Sender.Agent => {
 		const value = [model, asker && by(asker)].filter(Boolean).join(" · ");
 		return {
@@ -354,19 +367,27 @@ export function toEvents(
 			const listed = new Set(
 				(item.agents ?? []).flatMap((chat) => {
 					const agent = agents.get(agentAuthor(chat));
+					if (planners?.has(agentAuthor(chat))) return [AGENT_ALIAS.name];
 					return agent ? [mentionName(agent)] : [];
 				}),
 			);
+			const to = planners && (item.to ? [item.to] : item.agents?.map(agentAuthor));
 			return {
 				...base,
-				sender: brief
-					? { kind: "user", value: AGENT, display: AGENT_ALIAS.label }
-					: { kind: "user", value: item.author, display: name(item.author) },
+				sender: {
+					...(brief || planners?.has(item.author)
+						? { kind: "user", value: AGENT, display: AGENT_ALIAS.label }
+						: { kind: "user", value: item.author, display: name(item.author) }),
+					...(to?.length ? { credit: `to ${to.map(name).join(", ")}` } : {}),
+				},
 				...(item.edited && !item.deleted ? { last_updated: Math.floor(item.edited / 1000) } : {}),
 				content: item.deleted ? [text("Message deleted")] : [
 					// Every input to a build's agent asks that agent, so no @neuve is drawn there.
 					item.entry !== undefined && sends.has(item.entry)
 						? { type: "text" as const, text: withMention(item, sends), parts: [] }
+						// Agents' talk names no one by text, so no `@name` in it is drawn as a mention.
+						: planners && item.author.startsWith("agent@")
+						? { type: "text" as const, text: item.text, parts: [] }
 						: text(brief || self ? item.text : withMention(item, sends), listed),
 					...(item.images || []).map((image) => ({
 						type: "image" as const,
@@ -398,7 +419,7 @@ export function toEvents(
 			return { ...base, type: "neuve:review:card", call: `request:${item.review}` } as Event;
 		}
 		// Models narrate before calling tools, so the text introduces the group that follows it.
-		const content: Event.Message.Agent["content"] = item.text ? [text(item.text)] : [];
+		const content: Event.Message.Agent["content"] = !item.text ? [] : [item.note ? noted(item.note, item.text, undefined, item.detail && agentError(item.detail)) : text(item.text)];
 		for (const call of item.tools) {
 			const answer = commentAnswer(call);
 			content.push(answer === undefined ? tool(call, underWay(item, busy, draft.turn), reviews, image, captions[call.call], recaps[call.call], item.at) : text(answer));
@@ -407,24 +428,26 @@ export function toEvents(
 			const name = shownAs(call, reviews)?.name ?? call.name;
 			if (call.result?.interrupted && !call.unrun) {
 				content.push(
-					text(`The channel restarted while ${name} ran, so it may have partially run.`),
+					noted("info", `The channel restarted while ${name} ran, so it may have partially run.`, call.result.at),
 				);
 			}
 			if (call.result?.handoff) {
-				content.push(text(call.unrun ? `Did not run ${name} because of a message from another channel.` : `Stopped ${name} for a message from another channel.`));
+				content.push(noted("stopped", call.unrun ? `Did not run ${name} because of a message from another channel.` : `Stopped ${name} for a message from another channel.`, call.result.at));
 			}
 		}
-		if (item.error) content.push(text(`Run failed: ${agentError(item.error)}`));
+		if (item.error) content.push(noted("failed", `Run failed: ${agentError(item.error)}`));
 		if (item.stopped) {
 			content.push(
-				text(
+				noted(
+					"stopped",
 					item.stopper
 						? `Stopped by ${name(item.stopper)}.`
 						: "Stopped.",
+					item.stoppedAt,
 				),
 			);
 		}
-		if (item.withdrawn) content.push(text(withdrawal(item.withdrawn, people, channels, agents)));
+		if (item.withdrawn) content.push(noted("stopped", withdrawal(item.withdrawn, people, channels, agents), item.stoppedAt));
 		return {
 			...base,
 			sender: sender(item.model),

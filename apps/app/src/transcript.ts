@@ -22,7 +22,7 @@ import type {
 import type { ReviewCard } from "@ace/channel/review-cards";
 import { DISCONNECTED } from "@ace/host/gateway-client";
 import { CHANNEL_CLOSED, type ChannelInfo, type Event, type Listing } from "@ace/host/protocol";
-import type { Tool as Step } from "@ace/ui";
+import type { Note, Tool as Step } from "@ace/ui";
 import { useLocalAtom } from "@ace/ui/local-atom";
 
 export type TurnRetry = NonNullable<Extract<Event, { kind: "turn-retry-status" }>["status"]>;
@@ -70,6 +70,8 @@ export type Item =
 		invoked: boolean;
 		/** The agents the channel delivered it to, by chat. */
 		agents?: ChatId[];
+		/** In the agent thread, the author value of whom an agent's message was sent to. */
+		to?: string;
 		/** The host's mark on its review wake or on its brief to a build's agent; such a message is no person's. */
 		system?: ReviewNotice | BuildNotice | PlanNotice;
 		deleted?: boolean;
@@ -93,8 +95,12 @@ export type Item =
 		mode?: ChatMode;
 		/** Who stopped the run, once the channel records it. */
 		stopper?: string;
+		stoppedAt?: number;
 		/** Queued messages withdrawn when the run was stopped. */
 		withdrawn?: QueuedMessage[];
+		/** What the text is about, where the channel says it of the agent's work, with what was said of it in `detail`. */
+		note?: Note;
+		detail?: string;
 	}
 	| {
 		/** The reviewed branch got a commit after a Neuve review was admitted. */
@@ -145,8 +151,10 @@ export type Transcript = {
 	planComments: PlanComment[];
 	/** The channel's builds, oldest approval first, as the host last sent them. */
 	builds: Build[];
-	/** What the builds' agents said to each other, in the order said. */
-	messages: WorkMessage[];
+	/** The runs of the builds' agents that failed, in the order they ended. */
+	failures: WorkMessage[];
+	/** The thread the channel's agents and people talk in, once a build has made it. */
+	agentThread?: number;
 	/** Every submission that sent plan comments, seen while watched. */
 	commentSends: number[];
 	/** When each person last said they were typing, in ms; their message ends it. */
@@ -187,7 +195,7 @@ const EMPTY: Transcript = {
 	approvals: [],
 	planComments: [],
 	builds: [],
-	messages: [],
+	failures: [],
 	commentSends: [],
 	typing: {},
 	draft: "",
@@ -215,7 +223,12 @@ export function apply(state: Transcript, event: Event): Transcript {
 			return { ...state, planComments: event.comments, commentSends: [...sends] };
 		}
 		case "builds":
-			return { ...state, builds: event.builds, messages: event.messages };
+			return {
+				...state,
+				builds: event.builds,
+				failures: event.messages.filter((message) => message.kind === "agent-failure"),
+				agentThread: event.agentThread,
+			};
 		case "panel":
 		case "panel-pointer":
 			return state;
@@ -394,7 +407,7 @@ export function apply(state: Transcript, event: Event): Transcript {
 		case "stopped": {
 			const last = state.items.at(-1);
 			if (last?.kind === "reply") {
-				const item: Item = { ...last, stopped: true, stopper: event.author };
+				const item: Item = { ...last, stopped: true, stopper: event.author, stoppedAt: event.at };
 				return { ...state, items: [...state.items.slice(0, -1), item] };
 			}
 			const item: Item = {
@@ -468,7 +481,7 @@ function withdraw(items: Item[], messages: QueuedMessage[]): Item[] {
 
 function pick(event: Extract<Event, { kind: "message" }>) {
 	const { entry, at, author, label, text, images, files, invoked, agents, deleted, edited } = event;
-	const { system } = event;
+	const { system, to } = event;
 	return {
 		entry,
 		at,
@@ -479,6 +492,7 @@ function pick(event: Extract<Event, { kind: "message" }>) {
 		...(files ? { files } : {}),
 		invoked,
 		...(agents ? { agents } : {}),
+		...(to ? { to } : {}),
 		...(system ? { system } : {}),
 		...(deleted ? { deleted } : {}),
 		...(edited ? { edited } : {}),
@@ -556,7 +570,8 @@ export function hold(channel: string): () => void {
  * ends, such as when the channel's worker restarts, or a relaying host's connection drops before
  * the watch starts, and releases it on unmount. A failed watch retries once when its channel's
  * host comes back from `offline`. The calling component is keyed by channel and chat; while not
- * `enabled`, nothing is watched, an open chat stays and one not yet opened is blank.
+ * `enabled`, nothing is watched, an open chat stays and one not yet opened is blank. Without `totals`,
+ * what the channel's other chats used may be out of date in `info`.
  */
 export function useTranscript(
 	channel: string,
@@ -564,6 +579,7 @@ export function useTranscript(
 	offline: boolean,
 	placement: string,
 	enabled = true,
+	totals = true,
 ) {
 	const first = useMemo(() => ({ placement, opened: atom(false) }), []);
 	const [opened, setOpened] = useAtom(first.opened);
@@ -629,6 +645,8 @@ export function useTranscript(
 		const start = (restart = false) => {
 			const version = ++generation;
 			started = Date.now();
+			// The watch before this one ended with a page on its way, whose answer it can no longer take.
+			const missed = loading.current;
 			loading.current = false;
 			setError(undefined);
 			setRestarting(restart);
@@ -701,6 +719,7 @@ export function useTranscript(
 						setState(apply(replay, event));
 						setRestarting(false);
 						replay = undefined;
+						if (missed && event.before !== undefined) page.current?.(event.before);
 					}
 					// Any chat's model change comes as its `agent` event; a mode change only info holds.
 					if (event.kind === "agent") {
@@ -713,7 +732,7 @@ export function useTranscript(
 						: [];
 					for (const { chat } of fresh) known.add(chat);
 					// Captions and recaps landing after a run change its usage, which only info totals.
-					const usage = event.kind === "metadata" && event.usageChanged === true;
+					const usage = totals && event.kind === "metadata" && event.usageChanged === true;
 					if (event.kind === "run" || (event.kind === "agent" && event.mode !== undefined) || fresh.length || usage) {
 						void read();
 					}

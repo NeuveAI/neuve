@@ -2,7 +2,7 @@
 // lines near the screen are on the page. That is worked out from real layout and real scrolling,
 // which tests without a browser do not have.
 import { beforeAll, expect, test } from "bun:test";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import { LONG_FILE_LINES, LONG_FILE_PATH, longNew } from "../../neuve-web/packages/ui/src/fixtures/long-file";
@@ -77,10 +77,12 @@ const scrolled = (page: Page, { x, y }: { x: number; y: number }) =>
 	})()`);
 
 describeAce("Ace's Diff tab", (use, ace) => {
+	/** Writes a file of the project whole at once, so that Ace never reads it half written. */
 	const write = (file: string, text: string) => {
-		const path = join(ace().project, file);
+		const path = join(ace().project, file), whole = join(ace().project, "../written");
 		mkdirSync(dirname(path), { recursive: true });
-		writeFileSync(path, text);
+		writeFileSync(whole, text);
+		renameSync(whole, path);
 	};
 
 	/** Lines that name their file, so that a reader's place in one can be told from the others. One is wider than the pane. */

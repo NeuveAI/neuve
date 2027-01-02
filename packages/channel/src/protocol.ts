@@ -460,7 +460,7 @@ export function buildId(chat: ChatId, hash: string): string {
 	return `${chat}:${hash}`;
 }
 
-/** A message between a build's chats, shown in the work log once the host delivers it. */
+/** A message the host records for delivery between a build's chats. */
 export type AgentMessage = { build: string; from: ChatId; to: ChatId; at: number; text: string };
 export type WorkMessage = AgentMessage & (
 	| { kind?: never }
@@ -887,10 +887,10 @@ export type Event =
 	/** The comments on all the chat's plans, oldest first, sent on attachment and on every change. */
 	| { kind: "plan-comments"; chat: ChatId; comments: PlanComment[] }
 	/**
-	 * The channel's builds, oldest approval first, and every message their agents sent each other, in
-	 * the order sent. Channel-wide whichever chat is watched; sent on attachment and on every change.
+	 * The channel's builds, oldest approval first, and failed runs in `messages`, oldest first.
+	 * Sent on attachment and on every change, whichever chat is watched.
 	 */
-	| { kind: "builds"; chat: ChatId; builds: Build[]; messages: WorkMessage[] }
+	| { kind: "builds"; chat: ChatId; builds: Build[]; messages: WorkMessage[]; agentThread?: ChatId }
 	/** Each canvas in the channel once when the watch opens, then each changed canvas in full. */
 	| { kind: "panel"; chat: ChatId; panel: Panel }
 	/** A window's pointer, never stored. A missing `part` means the pointer left. */
@@ -918,6 +918,8 @@ export type Event =
 		author: string;
 		/** The hosted display name saved when the author sent this message. */
 		label?: string;
+		/** The recipient's author value in the agent thread. */
+		to?: string;
 		text: string;
 		images?: Image[];
 		files?: TextFile[];

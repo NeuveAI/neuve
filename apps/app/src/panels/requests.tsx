@@ -95,6 +95,8 @@ function Output({ channel, chat, step, refused }: { channel: string; chat: numbe
 	);
 }
 
+const showIn = (beside: boolean) => beside ? "Show in work log" : "Show in chat";
+
 type RowProps = {
 	channel: string;
 	chat: number;
@@ -108,8 +110,8 @@ type RowProps = {
 	away?: string;
 	/** A time whose day the row's group already shows. */
 	shown?: number;
-	/** Where `onShow` shows a step, as its buttons say. */
-	place: string;
+	/** Whether the Work log shows the chat, and not the Chat tab. */
+	beside: boolean;
 	onShow?: (step: ShownStep) => void;
 };
 
@@ -117,7 +119,7 @@ type RowProps = {
  * A request: what was asked, who answered and when, opening to all of it, to what its step printed, and to
  * Deny and Allow while it waits. One that waits starts open, and closes once it is answered.
  */
-const Row = memo(function Row({ channel, chat, row: { request, step }, user, name, mayAnswer, owner, requester, away, shown, place, onShow }: RowProps) {
+const Row = memo(function Row({ channel, chat, row: { request, step }, user, name, mayAnswer, owner, requester, away, shown, beside, onShow }: RowProps) {
 	const waiting = request.state.kind === "open";
 	const [chosen, setChosen] = useLocalAtom<boolean | undefined>(() => undefined);
 	const open = chosen ?? waiting;
@@ -132,7 +134,7 @@ const Row = memo(function Row({ channel, chat, row: { request, step }, user, nam
 	const { answer, why, at } = answerOf(request, name, shown);
 	const Icon = ICONS[request.asked.kind];
 	const show = step && onShow && (
-		<Button variant="secondary" size="sm" onClick={() => onShow({ chat, entry: step.entry, call: step.call })}>{place}</Button>
+		<Button variant="secondary" size="sm" onClick={() => onShow({ chat, entry: step.entry, call: step.call })}>{showIn(beside)}</Button>
 	);
 	return (
 		<li onClickCapture={() => (pressed.current = true)}>
@@ -209,14 +211,16 @@ const Group = memo(function Group({ group: { chat, message, rows }, filter, auth
 	const { holds } = FILTERS.find(({ value }) => value === filter)!;
 	const listed = rows.filter(({ request }) => holds(request.state));
 	if (!listed.length) return null;
+	// The Work log leaves messages out, so there the heading leads to the first step its message led to.
+	const step = row.beside ? listed.find(({ step }) => step)?.step : undefined;
 	return (
 		<li className="flex flex-col gap-1">
 			{message && (
 				<button
 					type="button"
-					title={row.place}
+					title={showIn(row.beside)}
 					className="-mx-2 flex min-h-8 min-w-0 flex-wrap items-baseline gap-x-2 rounded-md px-2 py-1.5 text-left text-ui transition-colors hover:bg-muted touch:min-h-touch"
-					onClick={() => row.onShow?.({ chat, entry: message.entry, call: `e${message.entry}` })}
+					onClick={() => row.onShow?.({ chat, entry: step?.entry ?? message.entry, call: step?.call ?? `e${message.entry}` })}
 				>
 					<bdi className="max-w-full shrink-0 truncate font-semibold">{author(message)}</bdi>
 					<span className="min-w-24 flex-1 truncate">{message.deleted ? "Message deleted" : message.text}</span>
@@ -368,7 +372,7 @@ export function Requests({ channel, channels, chat, user }: { channel: Listing; 
 								owner={people[channel.owner] || unnamed(channel.owner)}
 								requester={requester(group.chat)}
 								away={away}
-								place={group.chat === chat ? "Show in chat" : "Show in work log"}
+								beside={group.chat !== chat}
 								onShow={show}
 							/>
 						))}

@@ -342,52 +342,43 @@ function Frame({ label, children, height = 420 }: { label: string; children: Rea
 	);
 }
 
-const message = (from: number, to: number, minutes: number, text: string): WorkMessage => ({
+const failed = (from: number, minutes: number, text: string): WorkMessage => ({
 	build: `1:${HASH}`,
 	from,
-	to,
+	to: 1,
 	at: T + minutes * 60_000,
 	text,
+	kind: "agent-failure",
+	failure: { role: "implementer", turn: `t${minutes}`, at: T + minutes * 60_000, reason: "retry-budget-exhausted", attempts: 3 },
+	deliveries: [],
 });
 
-const EXCHANGE: WorkMessage[] = [
-	message(2, 3, 17, "I'd like an independent review. The work is at `3f2a1c9`."),
-	message(3, 2, 29, "Two things before I can approve.\n\n1. The fourth attempt still runs: the counter is read before it is written.\n2. No test fails when I remove the backoff. Add one that does."),
-	message(2, 3, 42, "Both fixed in `8b41d07`. I split the counter change out; it touched the scheduler too."),
-	message(4, 2, 44, "The timer change is on `exports/scheduler`, ready when you are."),
-	message(2, 4, 45, "Thanks. I'll rebase onto it once the reviewer is done."),
-	message(5, 4, 51, "Approved the timer change."),
-	message(3, 2, 58, "Approved. Requesting the final review."),
+const FAILURES: WorkMessage[] = [
+	failed(4, 44, `Failed after 3 attempts. The implementer for "scheduler" was working in lane "exports" on branch "exports/scheduler". Review the work there and decide what to do next.`),
+	failed(2, 58, `Failed after 3 attempts. The implementer was working in lane "exports". Review the work there and decide what to do next.`),
 ];
 
-const LOGS: { label: string; id: string; builds: Build[]; messages: WorkMessage[] }[] = [
-	{ label: "No messages yet", id: "log-empty", builds: [build()], messages: [] },
+const LOGS: { label: string; id: string; builds: Build[]; failures: WorkMessage[] }[] = [
+	{ label: "No failed runs", id: "log-empty", builds: [build()], failures: [] },
 	{
-		label: "A long exchange, four agents, the reviewer waiting on the person",
+		label: "Two failed runs, four agents, the reviewer waiting on the person",
 		id: "log-long",
 		builds: [build({ agents: [IMPLEMENTER, { ...REVIEWER, state: "waiting" }, SCHEDULER, SECOND] })],
-		messages: EXCHANGE,
-	},
-	{
-		label: "One agent writing to two others in a row",
-		id: "log-recipients",
-		builds: [build({ agents: [IMPLEMENTER, REVIEWER, SCHEDULER] })],
-		messages: [message(2, 3, 17, "Ready for review at `3f2a1c9`."), message(2, 4, 18, "Rebase onto it when you can.")],
+		failures: FAILURES,
 	},
 	{
 		label: "Hostile text",
 		id: "log-hostile",
 		builds: [build({ agents: [{ ...IMPLEMENTER, caption: `${HOSTILE} ${UNBROKEN}` }, { ...REVIEWER, part: UNBROKEN }] })],
-		messages: [message(2, 3, 17, `${HOSTILE} ${UNBROKEN}`), message(3, 2, 18, HOSTILE)],
+		failures: [failed(2, 17, `${HOSTILE} ${UNBROKEN}`), failed(3, 18, HOSTILE)],
 	},
 ];
 
 const listing = (id: string) => ({ id, name: "exports", owner: USER }) as Listing;
 
-function Log({ id, builds, messages }: { id: string; builds: Build[]; messages: WorkMessage[] }) {
-	let [chat, setChat] = useLocalAtom<number | undefined>(() => undefined);
-	useEffect(() => publish(id, { builds: { list: builds, messages } }), [id, builds, messages]);
-	return <WorkLog channel={listing(id)} channels={[]} user={USER} chat={chat} onChat={setChat} onOpen={() => {}} />;
+function Log({ id, builds, failures }: { id: string; builds: Build[]; failures: WorkMessage[] }) {
+	useEffect(() => publish(id, { builds: { list: builds, failures } }), [id, builds, failures]);
+	return <WorkLog channel={listing(id)} channels={[]} user={USER} onShown={() => {}} main={1} active onOpen={() => {}} />;
 }
 
 /** An agent's own chat: the host's brief, its work, and what another agent said to it. */
@@ -421,10 +412,10 @@ function Agent({ chat }: { chat: BuildAgent }) {
 			entry: 3,
 			at: T + 29 * 60_000,
 			author: agentAuthor(REVIEWER.chat),
-			text: EXCHANGE[1]!.text,
+			text: "Two things before I can approve.\n\n1. The fourth attempt still runs: the counter is read before it is written.\n2. No test fails when I remove the backoff. Add one that does.",
 			invoked: true,
 		},
-		{ kind: "reply", key: "e4", entry: 4, at: T + 42 * 60_000, model: "gpt-5-codex", text: EXCHANGE[2]!.text, tools: [] },
+		{ kind: "reply", key: "e4", entry: 4, at: T + 42 * 60_000, model: "gpt-5-codex", text: "Both fixed in `8b41d07`. I split the counter change out; it touched the scheduler too.", tools: [] },
 	];
 	let events = toEvents(
 		list,
@@ -509,14 +500,14 @@ function Rows() {
 
 const LAYOUT = "build-harness";
 
-/** The real tab layout: the first agent opens the Work log behind the chat; new messages mark it. */
+/** The real tab layout: the first agent opens the Work log behind the chat; a failed run marks it. */
 function Tabs() {
 	let [builds, setBuilds] = useLocalAtom<Build[]>(() => []);
-	let [messages, setMessages] = useLocalAtom<WorkMessage[]>(() => []);
+	let [failures, setFailures] = useLocalAtom<WorkMessage[]>(() => []);
 	let opener = useRef<(tab: Asked) => void>(undefined);
-	useEffect(() => publish(LAYOUT, { builds: { list: builds, messages } }), [builds, messages]);
+	useEffect(() => publish(LAYOUT, { builds: { list: builds, failures } }), [builds, failures]);
 	let work = builds.length
-		? builds.reduce((sum, value) => sum + value.agents.length, 0) + messages.length
+		? builds.reduce((sum, value) => sum + value.agents.length, 0) + failures.length
 		: undefined;
 	return (
 		<div className="flex h-full flex-col gap-3">
@@ -532,11 +523,11 @@ function Tabs() {
 				</button>
 				<button
 					type="button"
-					data-testid="say"
+					data-testid="fail"
 					className="rounded-md border border-border px-2 py-1 text-xs"
-					onClick={() => setMessages((list) => [...list, EXCHANGE[list.length % EXCHANGE.length]!])}
+					onClick={() => setFailures((list) => [...list, FAILURES[list.length % FAILURES.length]!])}
 				>
-					An agent says something
+					An agent's run fails
 				</button>
 			</div>
 			<div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border">
@@ -547,9 +538,9 @@ function Tabs() {
 					terminals={false}
 					work={work}
 					opener={opener}
-					render={(data, uid, _, update) => {
+					render={(data, uid, active, update) => {
 						if (uid === CHAT) {
-							return <Chat builds={builds} onOpen={(chat) => opener.current?.({ type: "work", chat })} />;
+							return <Chat builds={builds} onOpen={(chat) => opener.current?.({ type: "work", chat, sought: true })} />;
 						}
 						if (data.type !== "work") return null;
 						return (
@@ -558,7 +549,10 @@ function Tabs() {
 								channels={[]}
 								user={USER}
 								chat={data.chat}
-								onChat={(chat) => update({ chat })}
+								sought={data.sought}
+								onShown={() => update({ sought: undefined })}
+								main={1}
+								active={active}
 								onOpen={() => {}}
 							/>
 						);
@@ -591,7 +585,7 @@ function Harness() {
 				{scene === "log"
 					? LOGS.map((item) => (
 						<Frame key={item.id} label={item.label} height={560}>
-							<Log id={item.id} builds={item.builds} messages={item.messages} />
+							<Log id={item.id} builds={item.builds} failures={item.failures} />
 						</Frame>
 					))
 					: scene === "sidebar"

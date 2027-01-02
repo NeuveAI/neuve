@@ -3,6 +3,9 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
 
+import { GatewayClient } from "@ace/host/gateway-client";
+
+import type { Seed, SeedItem } from "../../../packages/channel/src/seed";
 import { EDITED } from "./ace";
 import { makeCanvas } from "./canvas";
 import type { Page } from "./page";
@@ -95,8 +98,8 @@ const misfit = (page: Page) =>
 		];
 	})()`);
 
-/** Shows this person a plan's agents, an implementer for each of `parts` and a reviewer the first one wrote `text` to: Ace opens the work log behind the chat. */
-const agents = async (page: Page, text: string, parts: (string | undefined)[] = [undefined]) => {
+/** Shows this person a plan's agents, an implementer for each of `parts`, the `first` with that chat, and a reviewer: Ace opens the work log behind the chat. */
+const agents = async (page: Page, parts: string[], first = 2) => {
 	const hash = "a".repeat(64), at = Date.now();
 	const agent = { started: at, state: "done", caption: "Reading the worker's retry limits" };
 	const builds = {
@@ -106,9 +109,9 @@ const agents = async (page: Page, text: string, parts: (string | undefined)[] = 
 			plan: { id: "plan", hash, title: "Stop the retries", call: EDITED[0] },
 			approved: { by: "owner", at },
 			state: { kind: "started" },
-			agents: [...parts.map((part, index) => ({ ...agent, chat: index ? index + 3 : 2, role: "implementer", part })), { ...agent, chat: 3, role: "reviewer", by: 2 }],
+			agents: [...parts.map((part, index) => ({ ...agent, chat: index ? index + 3 : first, role: "implementer", part })), { ...agent, chat: 3, role: "reviewer", by: 2 }],
 		}],
-		messages: [{ build: `1:${hash}`, from: 2, to: 3, at, text }],
+		messages: [],
 	};
 	await page.tab.send("Page.addScriptToEvaluateOnNewDocument", { source: `(() => {
 		const dispatch = WebSocket.prototype.dispatchEvent;
@@ -119,6 +122,34 @@ const agents = async (page: Page, text: string, parts: (string | undefined)[] = 
 			return dispatch.call(this, event);
 		};
 	})()` });
+};
+
+/** A chat that planned and its agent's, which both end with the same long answer. */
+const explained: Seed = {
+	format: "ace-seed",
+	version: 1,
+	name: "explained",
+	chats: [0, 1].map(() => ({
+		model: { provider: "faux", modelId: "coder" },
+		items: [
+			{ author: "owner", text: "Explain", at: new Date(0).toISOString(), invoke: true },
+			{
+				agent: {
+					kind: "pi.assistant",
+					model: [{
+						role: "assistant",
+						content: [{ type: "text", text: "The worker retries three times and then gives up. ".repeat(80) }],
+						api: "faux",
+						provider: "faux",
+						model: "coder",
+						usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+						stopReason: "stop",
+						timestamp: 1000,
+					}],
+				},
+			} as SeedItem,
+		],
+	})),
 };
 
 const REVIEW = "Request a new review";
@@ -336,25 +367,28 @@ describeAce("Ace's buttons", (use, ace) => {
 
 	// The chat breaks lines and places rows by the widths of the text, which another font changes.
 	test("the chat and the work log are as tall once their fonts load late as when they were there first, on screen or away from them", use(async (page) => {
-		const text = "The worker retries three times and then gives up. ".repeat(80);
 		const heights = () => page.tab.evaluate<number[]>("[...document.querySelectorAll('[data-slot=scroll-view] [style*=content-visibility]')].filter((row) => row.textContent.includes('gives up')).map((row) => row.getBoundingClientRect().height)");
 		const settled = async () => {
-			await page.wait("the reply and the agent's message", async () => (await heights()).length === 2);
+			await page.wait("the reply, in the chat and in the work log", async () => {
+				await page.tab.evaluate(`document.querySelector("section[aria-label^=Implementer]").scrollIntoView({ block: "end" })`);
+				return (await heights()).length === 2;
+			});
 			await page.rest();
 			return heights();
 		};
 		const loaded = () => page.tab.evaluate<boolean>("[...document.fonts].some((font) => font.status === 'loaded')");
-		await page.press("button", "Channel long");
-		await page.find("tab", "long");
-		await page.rest();
-		ace().play([{ text }]);
-		await page.press("textbox", "Message");
-		await page.type("explain");
-		await page.key("Enter");
-		await page.wait("the reply", async () => (await heights()).length === 1);
-		await page.rest();
-		await agents(page, text, ["src/queue.ts"]);
+		const [url, token] = ace().url.split("#token=");
+		const outside = new GatewayClient(`${url!.replace(/^http/, "ws")}ws`, token);
+		const id = await page.wait("the channel", async () => outside.channels.find((each) => each.name === "explained")?.id);
+		const { chats } = await outside.channel<{ chats: { id: number }[] }>(id, { op: "info" });
+		outside.close();
+		await agents(page, ["src/queue.ts"], chats[1]!.id);
 		await page.tab.send("Page.reload");
+		await page.press("button", "Channel explained");
+		// One the person opens has a pane of its own.
+		await page.press("button", "Close Work log");
+		await page.press("button", "New tab");
+		await page.press("menuitem", "Work log");
 		const right = await settled();
 		const held: string[] = [];
 		page.tab.on("Fetch.requestPaused", ({ requestId }) => void held.push(requestId as string));
@@ -383,13 +417,12 @@ describeAce("Ace's buttons", (use, ace) => {
 	// A person who follows an agent must see which one: the end of a name tells two implementers apart, and the date beside it is as wide as a short one.
 	test("the work log says an agent's whole name in the narrowest window, also with larger text", use(async (page) => {
 		const name = "Implementer · timeline/use-chat-keys.ts";
-		await agents(page, "Look at the worker", ["packages/ui/src/components/timeline/use-chat-keys.ts", "packages/ui/src/components/canvas/use-chat-keys.ts"]);
+		await agents(page, ["packages/ui/src/components/timeline/use-chat-keys.ts", "packages/ui/src/components/canvas/use-chat-keys.ts"]);
 		await page.tab.send("Page.reload");
 		await page.press("button", "Channel long");
 		await page.find("tab", "long");
 		await page.rest();
 		await page.press("tab", "Work log New");
-		await page.press("button", name);
 		await page.find("heading", name);
 		for (const text of [16, 20]) {
 			await page.size(800, 320);
@@ -562,4 +595,4 @@ describeAce("Ace's buttons", (use, ace) => {
 		})()`);
 		expect((await page.missed("#made-up")).sort()).toEqual(["alone is 36×20", "at the edge is 36×20", "beside is 36×20", "nearly is 43×43", "scrolled out is 36×20", "small under a bar is 36×20"]);
 	}));
-});
+}, [explained]);

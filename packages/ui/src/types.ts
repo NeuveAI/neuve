@@ -160,7 +160,8 @@ export namespace Event {
 		export type Content = Content.Text | Content.Image | Content.File;
 
 		export namespace Content {
-			export type Text = { type: "text"; text: string; parts?: Part[] };
+			/** With `note` the words are about the agent's work and not its own: what was said of it, and when it happened where that is not when the message was sent. */
+			export type Text = { type: "text"; text: string; parts?: Part[]; note?: Note; detail?: string; at?: UNIX };
 			export type Image = { type: "image"; image: string | { url: string } };
 			export type File = {
 				type: "file";
@@ -225,6 +226,9 @@ export type PlanCardView = {
 
 /** What a live canvas's card shows; `meta` says who made it and when. */
 export type CanvasCardView = { canvas: string; title: string; meta: string };
+
+/** What happened to an agent's work, which a log marks with an icon. `info` is anything else. */
+export type Note = "started" | "landed" | "failed" | "stopped" | "info";
 
 /** The role the host gave an agent it started for an approved plan. */
 export type AgentRole = "implementer" | "reviewer";

@@ -34,8 +34,6 @@ export function AgentModel({ channel, models, user, chat, plain }: Props) {
 			)}
 			<ModelPicker
 				size="line"
-				// Above the work log row's own button, which lies under the line.
-				className={owner ? "relative" : undefined}
 				models={next.choices}
 				model={next.model}
 				efforts={next.efforts}

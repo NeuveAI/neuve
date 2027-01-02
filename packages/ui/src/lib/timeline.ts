@@ -1,7 +1,8 @@
-import type { BuildCardView, CanvasCardView, Event, PlanCardView, ReviewCardView } from "../types";
+import type { BuildCardView, CanvasCardView, Event, Note, PlanCardView, ReviewCardView } from "../types";
 
 import {
 	captionTools,
+	countFailed,
 	createsFile,
 	editedPaths,
 	editsFile,
@@ -40,8 +41,11 @@ type Artifact = {
 
 /** Discriminated union of structured content chunks. */
 type Chunk =
-	/** `mentions`, where given, are the only names after @ that it draws as mentions. */
-	| { kind: "text"; raw: string; mentions?: string[] }
+	/**
+	 * `mentions`, where given, are the only names after @ that it draws as mentions. A log draws one
+	 * with a `note` as a row of its own.
+	 */
+	| { kind: "text"; raw: string; mentions?: string[]; note?: Note; detail?: string; at?: number }
 	| { kind: "code"; source: string; language?: string }
 	| { kind: "diff"; patch: string }
 	| { kind: "image"; src: string; width: number; height: number; alt?: string }
@@ -112,6 +116,9 @@ type WorkingItem =
 		uid: string;
 		chunks: Chunk[];
 		reactions?: Event.Message.Reaction[];
+		note?: Note;
+		/** When what a note says happened, where that is not when its message was sent. */
+		at?: number;
 	}
 	| {
 		type: "tools";
@@ -145,6 +152,8 @@ type AgentTurn = {
  */
 type TimelineItem =
 	| { kind: "group"; group: Group; turn?: AgentTurn }
+	/** In a log, one part of a turn's work. `live` is the newest of a turn that still runs. */
+	| { kind: "step"; step: WorkingItem; ts: number; live: boolean }
 	| { kind: "event"; row: Row }
 	| { kind: "day"; ts: number }
 	/** Where messages the viewer hasn't seen start. */
@@ -208,6 +217,7 @@ function repoPath(path: string): string | undefined {
 /** Structure a single message's content array into chunks. */
 function structure(
 	content: Array<Event.Message.Content | Event.Message.Content.Tool>,
+	log = false,
 ): Chunk[] {
 	let chunks: Chunk[] = [];
 
@@ -218,6 +228,7 @@ function structure(
 					kind: "text",
 					raw: c.text,
 					...(c.parts ? { mentions: c.parts.flatMap(part => part.type === "mention" ? [part.value] : []) } : {}),
+					...(log && c.note ? { note: c.note, detail: c.detail, at: c.at } : {}),
 				});
 				break;
 			case "image":
@@ -248,7 +259,7 @@ function merge(chunks: Chunk[]): Chunk[] {
 		let prev = out[out.length - 1];
 
 		// Adjacent text chunks join into one paragraph.
-		if (prev && prev.kind === "text" && chunk.kind === "text") {
+		if (prev && prev.kind === "text" && chunk.kind === "text" && !prev.note && !chunk.note) {
 			prev.raw += "\n\n" + chunk.raw;
 			prev.mentions = prev.mentions && chunk.mentions && [...prev.mentions, ...chunk.mentions];
 		} // Adjacent tool chunks merge into one group.
@@ -282,7 +293,7 @@ function merge(chunks: Chunk[]): Chunk[] {
 // -- Event → Row --
 
 /** Convert a single event into a Row, or null if unhandled. */
-function eventToRow(event: Event): Row | null {
+function eventToRow(event: Event, log: boolean): Row | null {
 	let base = { uid: event.uid, ts: event.created_at, edited: event.last_updated, grouped: false };
 
 	switch (event.type) {
@@ -291,7 +302,7 @@ function eventToRow(event: Event): Row | null {
 			let role = event.sender.kind === "user" ? "user" as const : "assistant" as const;
 			let agent = (event as Event.Message & Pick<Event.Message.User, "agent">).agent;
 			let streaming = role === "assistant" && (event as { streaming?: boolean }).streaming === true;
-			let chunks = structure(event.content);
+			let chunks = structure(event.content, log);
 			return {
 				...base,
 				role,
@@ -872,12 +883,15 @@ function buildTurn(group: Group, working: boolean): AgentTurn {
  * - Working items (collapsible intermediate text + tools)
  * - Final response (shown outside the collapsible)
  * - Edited files and artifacts once the final response exists
+ *
+ * With `log` it is what `toLog` makes of them.
  */
 function compile(
 	events: Event[],
 	working = false,
 	unread?: string,
 	agent?: string,
+	log?: Log,
 ): TimelineItem[] {
 	let items: TimelineItem[] = [];
 	let current: { group: Group; ts: number } | null = null;
@@ -894,7 +908,7 @@ function compile(
 	};
 
 	for (let event of events) {
-		let row = eventToRow(event);
+		let row = eventToRow(event, !!log);
 		if (!row) continue;
 		ts = event.created_at;
 
@@ -962,7 +976,75 @@ function compile(
 		}
 	}
 
-	return items;
+	return log ? toLog(items, working, log) : items;
+}
+
+/** What a log holds: everything an agent did and wrote, or its `steps` alone. */
+type Log = "all" | "steps";
+
+/**
+ * A chat as a log: a row for each group of steps, for the words between them and after them, and for
+ * each note, without what others wrote, the days, or whose turn it was.
+ */
+function toLog(items: TimelineItem[], working: boolean, log: Log): TimelineItem[] {
+	let rows = items.flatMap((item, index): TimelineItem[] => {
+		if (item.kind === "event") return [item];
+		if (item.kind !== "group" || !item.turn) return [];
+		let { group, turn } = item;
+		let { final } = turn;
+		let times = new Map(group.rows.map(row => [row.uid, row.ts]));
+		let caption: string | undefined;
+		// A note can stand inside the calls one caption covers. The caption names the first part, not each.
+		let steps = turn.working.flatMap(step => step.type === "tools" ? [step] : apart(step.id, step.uid, step.chunks)).map(step => {
+			if (step.type === "text") {
+				if (!step.note) caption = undefined;
+				return step;
+			}
+			let named = step.caption === caption ? undefined : step.caption;
+			caption = step.caption;
+			let summary = summarizeTools(step.tools, true) || (named ? "" : step.summary);
+			return { ...step, caption: named, summary, log: { failed: countFailed(step.tools) } };
+		});
+		let running = working && index === items.length - 1;
+		let rows = steps.map((step, at): TimelineItem => ({
+			kind: "step",
+			step,
+			ts: (step.type === "text" ? step.at : undefined) ?? times.get(step.uid) ?? group.ts,
+			live: running && at === steps.length - 1,
+		}));
+		if (!final) return rows;
+		let words = final.chunks.filter(chunk => !isNote(chunk));
+		if (words.length || turn.files.length || turn.artifacts.length) {
+			rows.push({
+				kind: "group",
+				group: { ...group, id: final.uid, rows: [final] },
+				turn: { ...turn, working: [], final: words.length ? { ...final, chunks: words } : undefined },
+			});
+		}
+		for (let step of apart(final.uid, final.uid, final.chunks.filter(isNote))) {
+			rows.push({ kind: "step", step, ts: (step.type === "text" ? step.at : undefined) ?? final.ts, live: false });
+		}
+		return rows;
+	});
+	return log === "all" ? rows : rows.filter(row => row.kind === "step" && row.step.type === "tools");
+}
+
+function isNote(chunk: Chunk): chunk is Extract<Chunk, { kind: "text" }> & { note: Note } {
+	return chunk.kind === "text" && !!chunk.note;
+}
+
+/** What an agent wrote in one place, with each note in it apart from the words around it. */
+function apart(id: string, uid: string, chunks: Chunk[]): WorkingItem[] {
+	let parts: Extract<WorkingItem, { type: "text" }>[] = [];
+	for (let chunk of chunks) {
+		let last = parts.at(-1);
+		if (!isNote(chunk) && last && !last.note) last.chunks.push(chunk);
+		else if (isNote(chunk)) {
+			let { note, detail, at, ...label } = chunk;
+			parts.push({ type: "text", id: `${id}:${parts.length}`, uid, note, at, chunks: detail ? [label, { kind: "text", raw: detail, mentions: [] }] : [label] });
+		} else parts.push({ type: "text", id: `${id}:${parts.length}`, uid, chunks: [chunk] });
+	}
+	return parts;
 }
 
 /** What arrived after the New divider, for a reader catching up. */
@@ -1026,6 +1108,7 @@ export type {
 	EditedFile,
 	Group,
 	ImageNode,
+	Log,
 	Missed,
 	Row,
 	TimelineItem,

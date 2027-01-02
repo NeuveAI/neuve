@@ -12,6 +12,7 @@ import { createPortal, flushSync } from "react-dom";
 import { useLocalAtom } from "../../hooks/use-local-atom";
 import * as scroll from "../../lib/scroll";
 import { cn } from "../../lib/utils";
+import { useScrollStack } from "./scroll-stack";
 
 const EMPTY: scroll.Frame = { items: [], total: 0 };
 const QUIET = 200;
@@ -34,6 +35,8 @@ type ScrollViewRange = {
 	start: number;
 	end: number;
 	pinned: boolean;
+	/** Whether it is what the person reads or comes before that in its stack. Always so for a view that scrolls by itself. */
+	read: boolean;
 };
 
 type ScrollViewHeight = (index: number, width: number) => number;
@@ -62,7 +65,7 @@ type ScrollViewProps = Omit<ComponentPropsWithRef<"div">, "children" | "onScroll
 	 * range is reported again.
 	 */
 	head?: string;
-	/** Called with the actually visible item range and bottom-pinned state. */
+	/** Called with the actually visible item range, bottom-pinned state and whether what is read is in it or after it. */
 	onRangeChange?: (range: ScrollViewRange) => void;
 	/** Called when native scrolling starts changing the viewport. */
 	onScrollStart?: () => void;
@@ -71,7 +74,10 @@ type ScrollViewProps = Omit<ComponentPropsWithRef<"div">, "children" | "onScroll
 	ref?: React.Ref<ScrollViewHandle>;
 };
 
-/** Virtualized scroll container — imperative DOM positioning with React portals for content. */
+/**
+ * Virtualized scroll container — imperative DOM positioning with React portals for content. In a
+ * `ScrollStack` it is as tall as its items, and the stack scrolls it and keeps the reader's place.
+ */
 function ScrollView(
 	{
 		count,
@@ -91,12 +97,13 @@ function ScrollView(
 		...props
 	}: ScrollViewProps,
 ) {
+	let stack = useScrollStack();
 	let viewport = useRef<HTMLDivElement>(null);
 	let canvas = useRef<HTMLDivElement>(null);
 	let cache = useRef(new Map<number, HTMLDivElement>());
 	let range = useRef({ start: 0, end: 0 });
 	let raf = useRef(0);
-	let pin = useRef(true);
+	let pin = useRef(!stack);
 	let manual = useRef((): boolean => false);
 	let pending = useRef<number | null>(null);
 	let measured = useRef(0);
@@ -110,7 +117,7 @@ function ScrollView(
 	let report = useRef(onRangeChange);
 	let started = useRef(onScrollStart);
 	let settled = useRef(onScrollEnd);
-	let reported = useRef<ScrollViewRange>({ start: -1, end: -1, pinned: false });
+	let reported = useRef<ScrollViewRange>({ start: -1, end: -1, pinned: false, read: false });
 	let [visible, setVisible] = useLocalAtom(() => ({ start: 0, end: 0 }));
 	let [width, setWidth] = useLocalAtom(() => 0);
 	// Wait for a measured viewport width before building the frame, otherwise width=0 can
@@ -130,12 +137,18 @@ function ScrollView(
 
 	function notify(range: ScrollViewRange) {
 		let prev = reported.current;
-		if (prev.start === range.start && prev.end === range.end && prev.pinned === range.pinned) {
+		if (prev.start === range.start && prev.end === range.end && prev.pinned === range.pinned && prev.read === range.read) {
 			return;
 		}
 		reported.current = range;
 		report.current?.(range);
 	}
+
+	/** Goes along with what is read in the view, which `moved` down so far in it. */
+	let move = (el: HTMLElement, moved: number) => {
+		if (stack) stack.settle(el, moved);
+		else el.scrollTop = Math.max(0, Math.min(Math.max(0, frame.total - el.clientHeight), el.scrollTop + moved));
+	};
 
 	let jump = (index: number, flush: boolean) => {
 		let el = viewport.current;
@@ -143,7 +156,8 @@ function ScrollView(
 		if (!el || !item) return false;
 
 		pin.current = false;
-		el.scrollTop = Math.max(0, item.top - Math.max(0, (el.clientHeight - item.height) / 2));
+		let { by, top, height } = scroll.shown(el);
+		by.scrollTop += Math.max(0, item.top - Math.max(0, (height - item.height) / 2)) - top;
 		project.current(flush);
 		return true;
 	};
@@ -162,6 +176,7 @@ function ScrollView(
 		},
 		stay() {
 			pin.current = false;
+			stack?.follow();
 		},
 		follow() {
 			let el = viewport.current;
@@ -193,15 +208,17 @@ function ScrollView(
 			}
 			resized.current = false;
 
-			let bottom = f.total - el.scrollTop - el.clientHeight < 1;
+			let { top, height } = scroll.shown(el);
+			let bottom = f.total - top - height < 1;
 			if (bottom || manual.current()) {
-				pin.current = bottom;
+				pin.current = bottom && !stack;
 			} else if (pin.current) {
 				el.scrollTop = Math.max(0, f.total - el.clientHeight);
+				top = el.scrollTop;
 				bottom = true;
 			}
 
-			let { start, end } = scroll.visible(f, el.scrollTop, el.clientHeight, overscan);
+			let { start, end } = scroll.visible(f, top, height, overscan);
 			let prev = range.current;
 			let overlapStart = Math.max(start, prev.start);
 			let overlapEnd = Math.min(end, prev.end);
@@ -267,7 +284,7 @@ function ScrollView(
 				else update();
 			}
 
-			let exact = scroll.visible(f, el.scrollTop, el.clientHeight);
+			let exact = scroll.visible(f, top, height);
 			anchor.current = null;
 			for (let i = exact.start; i < exact.end && identify.current; i++) {
 				let key = identify.current(i);
@@ -276,7 +293,7 @@ function ScrollView(
 					break;
 				}
 			}
-			notify({ ...exact, pinned: bottom });
+			notify({ ...exact, pinned: bottom, read: !stack || stack.reads(el) });
 		};
 	});
 
@@ -310,6 +327,7 @@ function ScrollView(
 			scrolling.current = false;
 			settled.current?.();
 		};
+		let by = scroll.scroller(el);
 		let person = scroll.intent(el);
 		manual.current = person.manual;
 
@@ -332,8 +350,11 @@ function ScrollView(
 			schedule();
 		});
 		observer.observe(el);
-		el.addEventListener("scroll", onscroll, { passive: true });
-		el.addEventListener("scrollend", done, { passive: true });
+		// What changes around a view in a stack can bring other rows of it on screen.
+		let around = new ResizeObserver(schedule);
+		if (by !== el) for (let each of [by, by.firstElementChild!]) around.observe(each);
+		by.addEventListener("scroll", onscroll, { passive: true });
+		by.addEventListener("scrollend", done, { passive: true });
 		schedule();
 
 		document.fonts.ready.then(() => {
@@ -344,8 +365,9 @@ function ScrollView(
 			active = false;
 			clearTimeout(quiet);
 			observer.disconnect();
-			el.removeEventListener("scroll", onscroll);
-			el.removeEventListener("scrollend", done);
+			around.disconnect();
+			by.removeEventListener("scroll", onscroll);
+			by.removeEventListener("scrollend", done);
 			person.stop();
 			cancelAnimationFrame(raf.current);
 			raf.current = 0;
@@ -386,13 +408,13 @@ function ScrollView(
 			let was = found !== undefined && read ? prev.items[read.index] : undefined;
 			let now = found !== undefined && read ? frame.items[read.index + shift] : undefined;
 			let moved = was && now ? now.top + now.height - was.top - was.height : frame.total - prev.total;
-			let max = Math.max(0, frame.total - el.clientHeight);
-			el.scrollTop = Math.max(0, Math.min(max, el.scrollTop + moved));
+			move(el, moved);
 			// Older content can join the item at the top and leave the range as it was; reporting it
 			// again lets a reader still at the top ask for the page before.
-			reported.current = { start: -1, end: -1, pinned: false };
+			reported.current = { start: -1, end: -1, pinned: false, read: false };
 		} else if (prev !== frame && prev.items.length > 0) {
-			let { start } = scroll.visible(prev, el.scrollTop, el.clientHeight);
+			let { top, height } = scroll.shown(el);
+			let { start } = scroll.visible(prev, top, height);
 			let from = start;
 			let to = start;
 			let held = anchor.current;
@@ -405,10 +427,9 @@ function ScrollView(
 			let prevItem = prev.items[from];
 			let nextItem = frame.items[to];
 			if (prevItem && nextItem) {
-				let offset = el.scrollTop - prevItem.top;
-				if (offset > 0 && nextItem.height < prevItem.height && keepsEnd?.(to)) offset -= prevItem.height - nextItem.height;
-				let max = Math.max(0, frame.total - el.clientHeight);
-				el.scrollTop = Math.max(0, Math.min(max, nextItem.top + offset));
+				let moved = nextItem.top - prevItem.top;
+				if (top > prevItem.top && nextItem.height < prevItem.height && keepsEnd?.(to)) moved -= prevItem.height - nextItem.height;
+				move(el, moved);
 			}
 		}
 

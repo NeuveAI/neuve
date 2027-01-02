@@ -17,14 +17,14 @@ A person asks for a plan in Plan mode. With **Agent access** off, the channel ow
 - **Continuing the plan.** Approval permits the plan's normal continuations, including notifying the reviewer and requesting final review after independent approval in each correction cycle. Approval of a plan approves no work. Keep start restrictions, hosted operator duties and human decisions in force. There is no automatic cap on correction cycles or reviews. Without an approved plan, ask first, notify only by agreement and offer a fresh review after new commits.
 - **Stop.** Only a person stops a plan's agents.
 - **Merge.** On a personal host with pull requests enabled, the person can merge only at a head the reviewer's finished review covers.
-- **The work log.** Currently shows messages between agents and how each run ended. The [shared thread](work-in-a-thread.md#sub-features) is the target for conversation, leaving the log as a read-only view of each agent’s work.
+- **The work log and agent thread.** Work log is read-only and lists each agent’s work by the time it happened: its steps, which open to what ran and what came back, what it wrote, what it landed, and why a run failed. The [Agent thread](work-in-a-thread.md#sub-features) beside it holds the agents’ conversation and lets people write to them.
 
 ## How a person reaches it
 
 - In a channel of Ace, choose Plan in the composer, or say yes when the agent asks to plan.
 - Approve on the plan's card. If **Agent access** is on, the card reads **Not started**. The reason records the setting when you approved.
 - Turning **Agent access** off can start the current plan if the channel owner approved it. A teammate's approval still needs the owner to choose **Start work** on the approved card or in the **Plan** tab. The approval stays with the teammate.
-- Follow the agents on the card and in the Work log tab. Use the card to stop them.
+- Follow the agents on the card and in the Work log tab, and read and write to them in the Agent thread tab. The card opens the Work log and stops the agents.
 - On a personal host, `ace watch <channel>` with `--plans` and `--builds` prints the channel's plans and agents.
 
 ## How an agent reaches it

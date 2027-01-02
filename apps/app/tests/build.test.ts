@@ -14,7 +14,8 @@ Object.assign(globalThis, {
 
 mock.module("../src/host", () => ({ host: { channel: async () => undefined }, onOpen: () => () => {} }));
 const { apply } = await import("../src/transcript");
-const { agentAuthor, agentAuthors, buildCards, mentionable, planDetails, readOnly, workEvents } = await import("../src/build-card");
+const { agentAuthor, agentAuthors, buildCards, mentionable, neuveMention, planDetails, readOnly, withNotes } = await import("../src/build-card");
+const { terminalText } = await import("../../../packages/harness/src/chat-runtime/failure");
 const { buildCardHeight } = await import("../../../packages/ui/src/components/requests/build");
 const { toEvents } = await import("../src/timeline");
 const { withCards } = await import("../src/review-card");
@@ -41,19 +42,29 @@ const build = (patch: Partial<Build> = {}): Build => ({
 });
 const said = (from: number, to: number, text: string): WorkMessage => ({ build: `1:${HASH}`, from, to, at: 0, text });
 
-// Why: the event is the only way builds and the agents' messages reach the app; a fold that kept
-// an older list would leave the card and the work log showing agents that have since changed.
-test("each builds event replaces the channel's builds and messages", () => {
-	let state = { builds: [], messages: [] } as unknown as Transcript;
+const failed = (from: number, text: string): WorkMessage => ({
+	...said(from, 1, text),
+	kind: "agent-failure",
+	failure: { role: "implementer", turn: "t1", at: 0, reason: "model_error", attempts: 1 },
+	deliveries: [],
+});
+
+// Why: the event is the only way builds, failed runs and the agent thread reach the app; a fold that
+// kept an older list would leave the card and the work log showing agents that have since changed. The
+// agents' messages are read in the agent thread, so the work log and its New dot must not get them too.
+test("each builds event replaces the channel's builds and failed runs, and leaves the agents' messages out", () => {
+	let state = { builds: [], failures: [] } as unknown as Transcript;
 	state = apply(state, { kind: "builds", chat: 1, builds: [build()], messages: [said(2, 3, "ready")] });
 	state = apply(state, {
 		kind: "builds",
 		chat: 1,
 		builds: [build({ state: { kind: "stopped", by: "me", at: 5 } })],
-		messages: [said(2, 3, "ready"), said(3, 2, "two things")],
+		messages: [said(2, 3, "ready"), failed(2, "Failed without an answer."), said(3, 2, "two things")],
+		agentThread: 7,
 	});
 	expect(state.builds.map((value) => value.state.kind)).toEqual(["stopped"]);
-	expect(state.messages.map((value) => value.text)).toEqual(["ready", "two things"]);
+	expect(state.failures.map((value) => value.text)).toEqual(["Failed without an answer."]);
+	expect(state.agentThread).toBe(7);
 });
 
 // Why: a person must not write in an agent's chat wherever it is opened, and the composer must not
@@ -146,24 +157,97 @@ test("a failed agent's line says why it stopped until a later turn clears the fa
 	expect(line({ state: "running" }).caption).toBe("Editing retry.ts");
 });
 
-// Why: the recipient is named only where more than two agents could be meant; the chat that drafted
-// the plan writes as Neuve to either agent, so its recipient is always named; a message from a chat
-// no build lists has no role to draw, so it is left out rather than drawn as a person.
-test("the work log names a recipient only past two agents, draws the planning chat as Neuve and skips unknown senders", () => {
-	const two = workEvents([build()], [said(2, 3, "ready"), said(1, 3, "wake up"), said(9, 2, "?")], "t") as Extract<Event, { type: "message" }>[];
-	expect(two.map((event) => [event.sender.display, (event.sender as { credit?: string }).credit])).toEqual([
-		["Implementer", undefined],
-		["Neuve", "to Reviewer"],
-	]);
-	const four = build({ agents: [agent(2), agent(3, { role: "reviewer" }), agent(4, { part: "scheduler" })] });
-	const many = workEvents([four], [said(4, 2, "moved")], "t") as Extract<Event, { type: "message" }>[];
-	expect((many[0]!.sender as { credit?: string }).credit).toBe("to Implementer");
+const ran = (at: number, patch: Partial<Item> = {}) => ({ kind: "reply", key: `e${at}`, turn: at, at, model: "", text: "", tools: [], ...patch }) as Item;
+const failedAt = (...times: number[]) => times.map((at) => ({ ...failed(2, "Failed. Decide what to do next."), at }));
+
+// Why: a person reads in an agent's work when it started, what it landed and how a run ended, where each happened. One
+// from before the first turn that is loaded would otherwise stand over a turn it had nothing to do with.
+test("the work log says what happened to an agent's work where it happened", () => {
+	const landed = agent(2, { started: 1, landed: { head: "3f2a91c04b7d", at: 35 } });
+	const drawn = (older: boolean, of = landed) =>
+		withNotes([ran(10), ran(30)], of, "export-units", failedAt(5, 20, 40), older).map((item) => item.kind === "reply" && item.text || item.key);
+	const later = ["e10", "Failed without an answer", "e30", "Landed 3f2a91c on export-units", "Failed without an answer"];
+	expect(drawn(false)).toEqual(["Started", "Failed without an answer", ...later]);
+	expect(drawn(true)).toEqual(later);
+	// One that waits for a place has not started.
+	expect(withNotes([], agent(2, { state: "queued" }), undefined, [], false)).toEqual([]);
 });
 
-// Why: agents' talk names no one by text, so an agent's `@reviewer` there must stay words.
-test("the work log draws no name in agents' talk as a mention", () => {
-	const [event] = workEvents([build()], [said(2, 3, "ask @reviewer to look")], "t") as Extract<Event, { type: "message" }>[];
-	expect(event!.content).toEqual([{ type: "text", text: "ask @reviewer to look", parts: [] }]);
+// Why: no one can write in an agent's own chat, so its own row for a failure, which asks for another message, must not
+// stand beside the channel's. The reason in it, such as a rate limit, is told nowhere else. A run the channel says
+// nothing of keeps its row, or its failure would show nowhere.
+test("one failed run is one row on the work log, with the reason its provider gave, and what the agent did before it stays", () => {
+	const items = [ran(1, { error: "Stopped short." }), ran(4, { text: "Went on." }), ran(10, { error: "Rate limited." }), ran(20, { text: "Half done.", error: "Overloaded." }), ran(30, { text: "Done." }), ran(40, { error: terminalText({ _tag: "TurnFailed" } as Parameters<typeof terminalText>[0]) })];
+	const drawn = withNotes(items, undefined, undefined, failedAt(5, 11, 21, 41), false);
+	expect(drawn.map((item) => item.kind === "reply" && [item.text, item.error ?? item.detail])).toEqual([
+		["", "Stopped short."],
+		["Went on.", undefined],
+		["Failed without an answer", undefined],
+		["Failed without an answer", "Rate limited."],
+		["Half done.", undefined],
+		["Failed without an answer", "Overloaded."],
+		["Done.", undefined],
+		["Failed without an answer", undefined],
+	]);
+});
+
+// Why: a provider's error is often tried again. Each try would read as a run that failed, and one that then went well as failed too.
+test("a run that was tried again is one failed row if every try failed and none if one went well, and keeps what the tries wrote", () => {
+	const tries = [ran(1, { turn: 1, error: "Overloaded." }), ran(2, { turn: 1, text: "Half done.", error: "Overloaded." })];
+	const drawn = (last: Partial<Item>, failures: WorkMessage[]) =>
+		withNotes([...tries, ran(3, { turn: 1, ...last })], undefined, undefined, failures, false).map((item) => item.kind === "reply" && [item.text, item.error ?? item.detail]);
+	expect(drawn({ error: "Rate limited." }, failedAt(4))).toEqual([["Half done.", undefined], ["Failed without an answer", "Rate limited."]]);
+	expect(drawn({ text: "Done." }, [])).toEqual([["Half done.", undefined], ["Done.", undefined]]);
+});
+
+// Why: a run that waits to try again is still going, and reads as failed. The one that failed before it stays failed.
+test("a run shows no failed row while it may try again, and the one that failed before it keeps its own", () => {
+	const drawn = withNotes([ran(1, { error: "Rate limited." }), ran(3, { text: "Half done.", error: "Overloaded." })], undefined, undefined, [], false, 3);
+	expect(drawn.map((item) => item.kind === "reply" && [item.text, item.error])).toEqual([["", "Rate limited."], ["Half done.", undefined]]);
+});
+
+// Why: a person who stops a run that waits to try again would read that it failed as well.
+test("a run a person stopped while it waited to try again says who stopped it, and not that it failed", () => {
+	const drawn = withNotes([ran(1, { error: "Overloaded.", stopped: true, stopper: "owner" })], undefined, undefined, [], false);
+	expect(drawn).toEqual([ran(1, { stopped: true, stopper: "owner" })]);
+});
+
+// Why: a person follows the agents' talk by who said what to whom. The chat that planned must read as
+// Neuve, an answer must name the person it is for, and a name an agent only wrote must not look like
+// the agent was asked.
+test("the agent thread names each message's sender and whom it was to", () => {
+	const builds = [build()];
+	const message = (entry: number, author: string, text: string, patch: Partial<Item> = {}) =>
+		({ kind: "message", key: `e${entry}`, entry, at: 0, author, text, invoked: false, ...patch }) as Item;
+	const events = toEvents(
+		[
+			message(1, agentAuthor(1), "Build the plan.", { to: agentAuthor(2) }),
+			message(2, agentAuthor(2), "Ready, ask @reviewer.", { to: agentAuthor(3) }),
+			message(3, "ines@example.com", "@implementer @neuve what is left?", { agents: [2, 1] }),
+			message(4, agentAuthor(2), "Only the docs.", { to: "ines@example.com" }),
+			message(5, "ines@example.com", "Thanks, @neuve and @reviewer."),
+		],
+		"t", false, { text: "" }, { "ines@example.com": "ines" }, new Map(), {}, {}, {}, () => undefined, {}, new Map(),
+		agentAuthors(builds), undefined, "", new Set([agentAuthor(1)]),
+	) as Extract<Event, { type: "message" }>[];
+	expect(events.map((event) => [event.sender.display, (event.sender as { credit?: string }).credit])).toEqual([
+		["Neuve", "to Implementer"],
+		["Implementer", "to Reviewer"],
+		["ines", "to Implementer, Neuve"],
+		["Implementer", "to ines"],
+		["ines", undefined],
+	]);
+	const named = events.map((event) => (event.content[0] as { parts: { value: string }[] }).parts.map((part) => part.value));
+	expect(named).toEqual([[], [], ["implementer", "neuve"], [], []]);
+});
+
+// Why: a question for Neuve goes to the chat whose plan was approved last, as the channel expects.
+test("the agent thread's Neuve is the chat whose plan was approved last, with that chat's state", () => {
+	const later = build({ id: `5:${HASH}`, chat: 5, approved: { by: "me", at: 9 } });
+	const chats = [{ id: 1, busy: true }, { id: 5, busy: false }] as Chat[];
+	expect(neuveMention([build(), later], chats, "")).toMatchObject({ name: "neuve", id: "5", agent: { state: "done" } });
+	expect(neuveMention([build()], chats, "")).toMatchObject({ id: "1", agent: { state: "running" } });
+	expect(neuveMention([], chats, "")).toBeUndefined();
 });
 
 const SHA = "8".repeat(40);

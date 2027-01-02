@@ -70,8 +70,10 @@ export type Details = {
 	reviews?: { chat: number } & ShownReviews;
 	/** Shows the chat's Plan tab, opening one beside the chat when none is open, at plan `id`. */
 	plan?: (id?: string) => void;
-	/** The channel's builds and what their agents said to each other, once a chat's transcript has loaded. */
-	builds?: { list: Build[]; messages: WorkMessage[] };
+	/** The channel's builds, their agents' failed runs and the agent thread, once a chat's transcript has loaded. */
+	builds?: { list: Build[]; failures: WorkMessage[]; thread?: number };
+	/** When the newest message by someone else in the agent thread was sent, once it has loaded. */
+	heard?: number;
 	/** Shows a live canvas's tab, opening it beside the chat when it is not open. */
 	canvas?: (id: string) => void;
 	/** Shows the channel's Work log tab, opening one when none is open, at agent chat `chat`. */

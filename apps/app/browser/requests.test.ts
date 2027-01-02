@@ -46,8 +46,10 @@ const onScreen = (page: Page, step: string) =>
 	page.wait("the step on screen", () => page.tab.evaluate<boolean>(`(() => {
 		const step = document.querySelector("[data-step=${step}] > *");
 		if (!step?.checkVisibility({ visibilityProperty: true })) return false;
-		const { top, bottom } = step.getBoundingClientRect(), chat = step.closest("[data-slot=scroll-view]").getBoundingClientRect();
-		return top >= Math.max(0, chat.top) && bottom <= Math.min(innerHeight, chat.bottom);
+		const { top, bottom } = step.getBoundingClientRect(), chat = step.closest("[data-scroll-stack], [data-slot=scroll-view]:not([data-scroll-stack] *)").getBoundingClientRect();
+		// On the work log its agent's line lies over the top.
+		const line = step.closest("[data-scroll-stack] section")?.querySelector("header").getBoundingClientRect().bottom ?? 0;
+		return top >= Math.max(0, chat.top, line) && bottom <= Math.min(innerHeight, chat.bottom);
 	})()`));
 
 /** What the keyboard is on, as a person reads it. */
@@ -130,9 +132,20 @@ describeAce("Permission requests", (use, ace) => {
 			await page.find("button", "Show in work log");
 			expect(await page.tab.evaluate(`document.querySelector("${LIST} li > button[title]").title`)).toBe("Show in work log");
 			await page.press("button", "Show in work log");
-			await page.wait("the chat's line, chosen", () => page.tab.evaluate<boolean>(`!!document.querySelector("[aria-label=Agents] [aria-label=Neuve][aria-pressed=true]")`));
+			await page.find("heading", "Neuve");
 			await onScreen(page, "elsewhere");
 			await page.wait("the keyboard on the step, which still waits", () => on(page, "[data-step=elsewhere]"));
+			// The step again, and the message over it, which the Work log leaves out: its chat has loaded by now.
+			for (const button of ["li li button:not([aria-expanded])", "li > button[title]"]) {
+				await page.press("tab", "Permission requests");
+				await listed(page);
+				await page.tab.evaluate(`[...document.querySelectorAll("${LIST} ${button}")].find((each) => (each.title || each.textContent) === "Show in work log").focus()`);
+				await page.key("Space");
+				await page.wait(`the keyboard on the step from ${button}`, () => on(page, "[data-step=elsewhere]"));
+				await page.rest();
+				expect(await on(page, "[data-step=elsewhere]")).toBe(true);
+				await onScreen(page, "elsewhere");
+			}
 			// A channel that waits for an answer has another name in the list, where the next page looks for it.
 			await page.press("button", "Deny");
 			await page.gone("button", "Deny");
@@ -237,7 +250,7 @@ describeAce("Permission requests", (use, ace) => {
 		await fresh(page);
 		await page.find("tab", "short");
 		await page.rest();
-		ace().play([{ tool: "bash", args: { command: "git push origin twice" }, id: "twice" }, { text: "Done" }]);
+		ace().play([{ tool: "bash", args: { command: "git push origin twice" }, id: "twice" }, { text: "Not sent" }]);
 		await page.press("textbox", "Message");
 		await page.type("push");
 		await page.key("Enter");
@@ -247,17 +260,16 @@ describeAce("Permission requests", (use, ace) => {
 		await page.press("button", "Close Work log");
 		await page.press("button", "New tab");
 		await page.press("menuitem", "Work log");
-		await page.tab.evaluate(`document.querySelector("[aria-label=Agents] button").click()`);
 		const log = "[role=tabpanel]:has([aria-label=Agents])";
-		await page.wait("the same chat in the Work log", () => page.tab.evaluate<boolean>(`document.querySelector("${log}").innerText.includes("push")`));
+		await page.wait("the same chat in the Work log", () => page.tab.evaluate<boolean>(`document.querySelector("${log}").innerText.includes("git push origin twice")`));
 		await requests(page);
 		await row(page, "git push origin twice");
 		await page.press("button", "Show in chat");
 		await page.wait("the keyboard on the step", () => on(page, "[data-step=twice]"));
 		await page.rest();
 		expect(await on(page, log)).toBe(false);
-		expect(await page.tab.evaluate(`document.querySelectorAll("${log} [data-step=twice]").length`)).toBe(0);
-		// Nothing is above Stop in a chat that is only read, and the keyboard's ring on it still shows whole.
+		expect(await page.tab.evaluate(`document.querySelectorAll("${log} [data-step=twice] [aria-expanded=true]").length`)).toBe(0);
+		// The keyboard's ring on Stop in an agent's line, at the top of the log, still shows whole.
 		ace().play([]);
 		await page.press("textbox", "Message");
 		await page.type("again");

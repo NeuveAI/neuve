@@ -9,6 +9,7 @@ import {
 	PlanActionsProvider,
 	ReviewActionsProvider,
 	type ScrollViewHandle,
+	Spinner,
 	Timeline,
 	toast,
 } from "@ace/ui";
@@ -22,7 +23,7 @@ import { Announcements, finishedReply } from "./announcements";
 import { Approval } from "./approval";
 import { approvalView, withRequests } from "./approval-card";
 import { AGENT_ALIAS, isAgentAlias } from "./agent-mention";
-import { agentAuthor, agentAuthors, agentName, buildBranches, buildCards, mentionName, readOnly } from "./build-card";
+import { agentAuthor, agentAuthors, agentName, buildBranches, buildCards, mentionName, neuveMention, readOnly, withNotes } from "./build-card";
 import { retryRequests, useRequestChats } from "./channel-requests";
 import { Checks } from "./checks";
 import { Composer, TeamNotice } from "./composer";
@@ -44,13 +45,20 @@ import { planCards } from "./plan-card";
 import { commentSends, commentWords } from "./plan-comments";
 import { mergePlan, readAgain, usePulls } from "./pull";
 import { pendingQuestion, Question } from "./question";
-import { newestReview, reviewActions, reviewTab, finishedReviews, withCards } from "./review-card";
+import { newestReview, reviewActions, reviewTab, finishedReviews, wakeNote, withCards } from "./review-card";
 import { AGENT, chatNames, credit, linkedFile, panelAuthor, sources, toEvents } from "./timeline";
 import { transition, type TurnRetry, useTranscript } from "./transcript";
 import { Usage } from "./usage";
 
 /** The message box, which a reply still being written leaves as it is. */
 const MessageBox = memo(Composer);
+
+/**
+ * An agent's chat in its section of the work log: its rows come into view below the agent's line,
+ * and Tab enters them where they show. Until they are drawn the chat is as tall as the view, so
+ * that the sections after it are not near yet.
+ */
+const LOG = "**:scroll-mt-24 [&>span]:sticky [&>span]:inset-y-24";
 
 /** Whether `@name` can name this person: logins without a domain can, and a team's own label only as one word. */
 const mentionable = (name: string) => githubNames ? !name.includes("@") : /^[\w-]+$/.test(name);
@@ -79,9 +87,33 @@ type Props = {
 	onOpen: (channel: Listing) => void;
 	/** Called once the chat loads and whenever its agent may have changed files since. */
 	onWork?: () => void;
-	/** A build's agent's chat on the work log, beside the channel's own: read-only, and it publishes nothing. */
-	beside?: boolean;
+	/**
+	 * Where a chat is shown other than as the channel's own, which leaves the details to that one. On
+	 * the work log a chat is only read, and holds what its agent did and wrote, or its `steps` alone
+	 * where the chat shows in full elsewhere; the agent thread is written in, and its agents answer
+	 * only messages that mention them.
+	 */
+	beside?: "log" | "steps" | "thread";
+	/** Whether the chat is watched. One that no longer is stays as it was, and one never watched is waited for. */
+	watched?: boolean;
 };
+
+/** Stops the agent working in chat `chat`. */
+export function StopAgent({ channel, chat, user, mayAsk }: { channel: string; chat: number; user: string; mayAsk: boolean }) {
+	return (
+		<Button
+			size="sm"
+			variant="outline"
+			disabled={!mayAsk}
+			onClick={() =>
+				void host.channel(channel, { op: "stop", chat, author: user }).catch(
+					(error: Error) => toast.error("Could not stop the agent", { description: error.message }),
+				)}
+		>
+			Stop
+		</Button>
+	);
+}
 
 /** One chat's timeline and composer over its transcript; the content of a Chat tab. */
 export const Conversation = memo(function Conversation(
@@ -97,8 +129,11 @@ export const Conversation = memo(function Conversation(
 		onOpen,
 		onWork,
 		beside,
+		watched = true,
 	}: Props,
 ) {
+	const thread = beside === "thread";
+	const log = beside === "log" || beside === "steps";
 	const offline = channel.state === "offline";
 	const placement = channel.hosted || channel.host;
 	const changing = transition(channel);
@@ -108,7 +143,8 @@ export const Conversation = memo(function Conversation(
 		id,
 		offline,
 		channel.moving ? `${placement} → ${channel.moving}` : placement,
-		!channel.computing,
+		watched && !channel.computing,
+		!beside,
 	);
 	// The watch retries once the host is back or the move or compute transition ends, so its error
 	// until then is not the user's to retry.
@@ -138,7 +174,7 @@ export const Conversation = memo(function Conversation(
 	const known = useDetail(transcript.live ? "" : channel.id, "builds");
 	// The work log shows only agents' chats; elsewhere the channel's last known builds say so while
 	// this chat's own watch loads.
-	const locked = beside || readOnly(id, chat, transcript.live ? transcript.builds : known?.list ?? []);
+	const locked = log || readOnly(id, chat, transcript.live ? transcript.builds : known?.list ?? []);
 	const model = chat?.model || channel.model;
 	const people = useSyncExternalStore(host.subscribe, () => host.people);
 	const names = useMemo(() => chatNames(transcript.items, people), [transcript.items, people]);
@@ -160,6 +196,7 @@ export const Conversation = memo(function Conversation(
 		? "Starting channel"
 		: "Sending";
 	const retrying = retryLine(transcript.turnRetry);
+	const status = transcript.live && (notice || changing || (transcript.restarting ? "Channel is restarting…" : retrying));
 	const question = pendingQuestion(transcript);
 	const last = transcript.items.at(-1);
 	const failure = !transcript.busy && last?.kind === "reply" ? last.error : undefined;
@@ -182,6 +219,10 @@ export const Conversation = memo(function Conversation(
 	);
 	const planned = transcript.plans.length > 0;
 	const agents = useMemo(() => agentAuthors(transcript.builds), [transcript.builds]);
+	const planners = useMemo(
+		() => thread ? new Set(transcript.builds.map((build) => agentAuthor(build.chat))) : undefined,
+		[thread, transcript.builds],
+	);
 	const own = useMemo(() => {
 		const agent = agents.get(agentAuthor(id)) ?? chat?.build;
 		return agent && { author: agentAuthor(id), agent };
@@ -214,15 +255,39 @@ export const Conversation = memo(function Conversation(
 		() => transcript.approvals.flatMap((request) => request.state.kind === "open" ? [approvalView(request)] : []),
 		[transcript.approvals],
 	);
+	// The work log leaves out what others wrote, which is read in the chat or the agent thread it was written in.
+	const told = useMemo(
+		() =>
+			!log ? transcript.items : transcript.items.filter((item) =>
+				beside === "steps" ? item.kind === "reply" && item.tools.length : item.kind !== "message" || wakeNote(item)
+			),
+		[log, beside, transcript.items],
+	);
+	const count = useRef(0);
+	useEffect(() => {
+		// A page that holds none of its work shows nothing, so nothing would ask for the one before.
+		if (log && transcript.older && told.length === count.current) transcript.more();
+		count.current = told.length;
+	}, [transcript.before]);
+	const running = log && transcript.busy ? transcript.turn : undefined;
 	const drawn = useMemo(
 		() =>
 			withRequests(
-				transcript.items,
+				beside === "log"
+					? withNotes(
+						told,
+						agents.get(agentAuthor(id)),
+						transcript.builds.find((build) => build.agents.some((agent) => agent.chat === id))?.branch,
+						transcript.failures.filter((failure) => failure.from === id),
+						transcript.older,
+						running,
+					)
+					: told,
 				transcript.approvals,
 				(author, label) => author === user ? "you" : names[author] || label || unnamed(author),
 				transcript.older,
 			),
-		[transcript.items, transcript.approvals, transcript.older, user, names],
+		[beside, id, told, agents, transcript.builds, transcript.failures, transcript.approvals, transcript.older, running, user, names],
 	);
 	const sends = useMemo(() => commentSends(transcript.planComments), [transcript.planComments]);
 	const said = useMemo(
@@ -257,6 +322,7 @@ export const Conversation = memo(function Conversation(
 					agents,
 					own,
 					origin,
+					planners,
 				),
 				drawn,
 				reviews,
@@ -288,11 +354,13 @@ export const Conversation = memo(function Conversation(
 			said,
 			agents,
 			own,
+			planners,
 			builds,
 			canvases,
 		],
 	);
 	const timeline = useRef<ScrollViewHandle>(null);
+	const [placed, setPlaced] = useLocalAtom(() => false);
 	/** Gives the timeline the keyboard, also where it is too short to scroll; a press on it still gives it none. */
 	const toTimeline = () => {
 		const view = timeline.current?.viewport();
@@ -460,6 +528,11 @@ export const Conversation = memo(function Conversation(
 		...(githubNames ? [] : Object.values(people).filter(mentionable).map((name) => ({ name }))),
 		...[...agents.values()].map((agent) => ({ name: mentionName(agent), label: agentName(agent, [...agents.values()]) })),
 	], [timelineAvatars, agents, people]);
+	const chats = useDetail(thread ? channel.id : "", "info")?.chats;
+	const neuve = useMemo(
+		() => thread ? neuveMention(transcript.builds, chats ?? [], agentAvatar) : undefined,
+		[thread, transcript.builds, chats, agentAvatar],
+	);
 	const presence = useSyncExternalStore(host.subscribe, () => host.presence);
 	const roster = useRoster();
 	// Mentions name people by GitHub login. A name still holding @ is a Tailscale login with no
@@ -532,12 +605,12 @@ export const Conversation = memo(function Conversation(
 
 	// A subagent's chat, or one made in another window, is announced only by the requests it makes.
 	const requesting = useRequestChats(channel.id);
-	const chats = transcript.info?.chats;
+	const listed = transcript.info?.chats;
 	useEffect(() => {
-		if (!beside && chats && requesting.split(" ").some((each) => each && !chats.some((chat) => `${chat.id}` === each))) {
+		if (!beside && listed && requesting.split(" ").some((each) => each && !listed.some((chat) => `${chat.id}` === each))) {
 			transcript.refresh();
 		}
-	}, [beside, requesting, !chats]);
+	}, [beside, requesting, !listed]);
 
 	useEffect(() => {
 		if (transcript.live && !beside) {
@@ -545,7 +618,7 @@ export const Conversation = memo(function Conversation(
 				plans: { chat: id, list: transcript.plans },
 				reviews: { chat: id, ...shown },
 				planComments: { chat: id, list: transcript.planComments, sends: transcript.commentSends },
-				builds: { list: transcript.builds, messages: transcript.messages },
+				builds: { list: transcript.builds, failures: transcript.failures, thread: transcript.agentThread },
 			});
 		}
 	}, [
@@ -558,15 +631,26 @@ export const Conversation = memo(function Conversation(
 		transcript.planComments,
 		transcript.commentSends,
 		transcript.builds,
-		transcript.messages,
+		transcript.failures,
+		transcript.agentThread,
 	]);
+
+	const heard = thread && transcript.live
+		? transcript.items.findLast((item) => item.kind === "message" && item.author !== user)?.at
+		: undefined;
+	useEffect(() => publish(channel.id, { heard }), [channel.id, heard]);
 
 	useEffect(() => {
 		if (transcript.live && !beside) onWork?.();
 	}, [transcript.live, transcript.busy, results, onWork, beside]);
 	return (
 		<>
-			<div className="relative min-h-0 flex-1" onWheelCapture={target && (() => publish(channel.id, { target: null }))}>
+			<div
+				className={`relative min-h-0 flex-1 ${log ? placed ? LOG : failed ? "grid min-h-40" : "grid min-h-[100cqh]" : ""}`}
+				hidden={log && transcript.live && !events.length}
+				data-placeholder={log && !placed && !failed || undefined}
+				onWheelCapture={target && (() => publish(channel.id, { target: null }))}
+			>
 				{transcript.live
 					? (
 						<ReviewActionsProvider value={review}>
@@ -575,7 +659,9 @@ export const Conversation = memo(function Conversation(
 									<CanvasOpenProvider value={openCanvas ?? null}>
 										<Timeline
 											ref={timeline}
-											className="h-full min-h-0 contain-paint scroll-pt-12 focus-visible:-outline-offset-2"
+											className={log
+												? "overflow-visible"
+												: "h-full min-h-0 contain-paint scroll-pt-12 focus-visible:-outline-offset-2"}
 											events={events}
 											working={transcript.busy || undefined}
 											agent={own ? undefined : AGENT}
@@ -583,6 +669,8 @@ export const Conversation = memo(function Conversation(
 											unread={first}
 											target={left ? undefined : target?.call}
 											summary={channel.summary}
+											catchUp={!thread}
+											log={!log ? undefined : beside === "steps" ? "steps" : "all"}
 											mentioned={mentioned}
 											actions={actions}
 											onReact={(uid, emoji) => {
@@ -602,8 +690,14 @@ export const Conversation = memo(function Conversation(
 												);
 											}}
 											onDelete={setDeleting}
-											onLink={(href) => {
-												window.open(linkedFile(href, channel.id, id, origin) ?? href, "_blank", "noopener,noreferrer");
+											onLink={(href, uid) => {
+												const item = uid === undefined ? undefined : byKey.get(uid);
+												// A path an agent wrote is in its own folder.
+												const from = item?.kind === "message"
+													? transcript.builds.flatMap((build) => [build.chat, ...build.agents.map((agent) => agent.chat)])
+														.find((chat) => agentAuthor(chat) === item.author)
+													: undefined;
+												window.open(linkedFile(href, channel.id, from ?? id, origin) ?? href, "_blank", "noopener,noreferrer");
 											}}
 											editable={editable}
 											editing={edited?.key}
@@ -615,11 +709,13 @@ export const Conversation = memo(function Conversation(
 												return source && (() => onOpen(source));
 											}}
 											// The first row says the channel was created only once the chat's start is loaded.
-											intro={transcript.older
+											intro={transcript.older || beside
 												? undefined
 												: { name: channel.name, createdAt: Math.floor(channel.created / 1000) }}
 											onRangeChange={(range) => {
-												if (range.start === 0) transcript.more();
+												setPlaced(true);
+												// Older rows of a chat below the one read would push what is in view away, and go on loading while its first row is there.
+												if (range.read && range.start === 0 && range.end > 0) transcript.more();
 											}}
 											// The Diff tab shows the channel's own chat, not an agent's beside it.
 											onFileOpen={beside ? undefined : diff}
@@ -672,8 +768,14 @@ export const Conversation = memo(function Conversation(
 					onCancel={() => setDeleting(undefined)}
 				/>
 			)}
+			{log && status && (
+				<p className="flex gap-[8px] border-t border-border py-1.5 pr-3 pl-[86px] text-ui @max-[35rem]:pl-[80px]" role="status">
+					{status === retrying && <Spinner className="h-lh" />}
+					{status}
+				</p>
+			)}
 			{/* The notes above the column stand on this one, which doesn't clip them. */}
-			<div className="utils:max-width relative z-20 flex min-h-0 flex-col">
+			<div hidden={log && !(transcript.live && (question || approvals.length))} className="utils:max-width relative z-20 flex min-h-0 flex-col">
 				{typing.length > 0 && (
 					<ChatStatus data-typing className="absolute inset-x-5 bottom-full" typing={typing} disclaimer="" />
 				)}
@@ -686,11 +788,7 @@ export const Conversation = memo(function Conversation(
 				<div className="-mt-1 grid min-h-0 [anchor-name:--message-box] scroll-pt-1 scroll-pb-29 grid-cols-1 grid-rows-[minmax(var(--least,0px),max-content)_max-content_auto_1fr_auto] overflow-y-auto px-3 pt-1 pb-3 has-[[data-slot=request-card]]:[--least:--spacing(30)] not-has-[[data-slot=request-card]]:has-[[data-slot=checks]]:[--least:--spacing(11.5)]">
 					{/* Scrolls only once the message's text is down to its smallest. */}
 					<div className="overflow-y-auto">
-						{transcript.live && (notice || changing || transcript.restarting || retrying) && (
-							<p className="pb-2 text-center text-xs text-muted-foreground" role="status">
-								{notice || changing || (transcript.restarting ? "Channel is restarting…" : retrying)}
-							</p>
-						)}
+						{status && !log && <p className="pb-2 text-center text-xs text-muted-foreground" role="status">{status}</p>}
 						{transcript.live && !transcript.left && !beside && (
 							<Announcements
 								who={own ? agentName(own.agent) : AGENT_ALIAS.label}
@@ -724,7 +822,8 @@ export const Conversation = memo(function Conversation(
 								))}
 							</div>
 						)}
-						{transcript.live && asking.map((agent) => (
+						{/* On the work log each agent's own section asks. */}
+						{transcript.live && !log && asking.map((agent) => (
 							<AgentAsks
 								key={agent.chat}
 								channel={channel}
@@ -734,8 +833,9 @@ export const Conversation = memo(function Conversation(
 								mayAnswer={mayAsk}
 							/>
 						))}
-						{transcript.live && <Checks channel={channel} chat={id} user={user} returnFocus={toTimeline} />}
-						{transcript.live && (
+						{transcript.live && !beside && <Checks channel={channel} chat={id} user={user} returnFocus={toTimeline} />}
+						{/* What waits for an agent is read where it was written. */}
+						{transcript.live && !log && (
 							<MessageQueue
 								messages={transcript.queue}
 								said={sends}
@@ -757,19 +857,9 @@ export const Conversation = memo(function Conversation(
 							onDone={() => setEditing(undefined)}
 						/>
 					)}
-					{locked && transcript.live && transcript.busy && (
+					{locked && !log && transcript.live && transcript.busy && (
 						<div className="flex justify-end">
-							<Button
-								size="sm"
-								variant="outline"
-								disabled={!mayAsk}
-								onClick={() =>
-									void host.channel(channel.id, { op: "stop", chat: id, author: user }).catch(
-										(error: Error) => toast.error("Could not stop the agent", { description: error.message }),
-									)}
-							>
-								Stop
-							</Button>
+							<StopAgent channel={channel.id} chat={id} user={user} mayAsk={mayAsk} />
 						</div>
 					)}
 					{/* Hidden rather than unmounted, so its draft and attachments wait out the edit. */}
@@ -778,6 +868,7 @@ export const Conversation = memo(function Conversation(
 							<MessageBox
 								channel={channel}
 								chat={id}
+								thread={thread}
 								chatMode={chat && (chat.mode ?? "ace")}
 								user={user}
 								current={model}
@@ -797,6 +888,7 @@ export const Conversation = memo(function Conversation(
 								accessory={usage}
 								members={members}
 								builds={transcript.builds}
+								neuve={neuve}
 								plan={planned}
 								canAttach={!edited}
 							/>

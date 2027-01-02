@@ -114,7 +114,7 @@ test("a plan nobody is known to be able to start keeps its reason alone, and one
 
 let root: ReturnType<typeof createRoot> | undefined;
 async function open(shared: boolean) {
-	publish("c1", { plans: { chat: 1, list: [plan()] }, builds: { list: [build(HELD)], messages: [] }, shared });
+	publish("c1", { plans: { chat: 1, list: [plan()] }, builds: { list: [build(HELD)], failures: [] }, shared });
 	const element = document.createElement("div");
 	document.body.append(element);
 	root = createRoot(element);
@@ -145,7 +145,7 @@ test("Start work in the Plan tab asks once for the approved version and keeps th
 	await act(async () => button()!.click());
 	expect(starts).toEqual([{ op: "plan-approve", chat: 1, author: "me", plan: "p", hash: HASH }]);
 	await act(async () => answer!.resolve());
-	act(() => publish("c1", { builds: { list: [build({ kind: "starting" })], messages: [] } }));
+	act(() => publish("c1", { builds: { list: [build({ kind: "starting" })], failures: [] } }));
 	expect(footer()).toBeNull();
 	expect(window.localStorage.getItem(mode)).toBe(JSON.stringify("plan"));
 });

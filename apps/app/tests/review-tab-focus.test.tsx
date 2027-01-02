@@ -84,7 +84,7 @@ function mount(id: string, waiting: boolean, one = false) {
 		api.open({ tab: "review", to: { pane: chat, side: "right" } });
 		api.open({ tab: "terminal", to: { pane: Split.host(api.get(), "review")!.uid } });
 	}
-	write(id, api.get(), { review: { type: "review", path }, terminal: { type: "terminal", chat: 1 } }, false, {}, undefined, { 1: review });
+	write(id, { state: api.get(), meta: { review: { type: "review", path }, terminal: { type: "terminal", chat: 1 } }, reviews: { 1: review } });
 	const element = document.createElement("div");
 	document.body.append(element);
 	root = createRoot(element);
@@ -348,7 +348,7 @@ test("each kind of tab opens in its own place when a narrow window hides the cha
 	const save = (id: string) => {
 		const api = Split.create(Split.initial("chat"));
 		api.open({ tab: "tab-1", to: { side: "right" } });
-		write(id, api.get(), { "tab-1": { type: "terminal", chat: 1, terminal: "t1" } }, false);
+		write(id, { state: api.get(), meta: { "tab-1": { type: "terminal", chat: 1, terminal: "t1" } } });
 	};
 	try {
 		for (const asked of asks) {
@@ -376,12 +376,18 @@ test("each kind of tab opens in its own place when a narrow window hides the cha
 test("asking again shows the open tab, at what was asked for, under the person's name", async () => {
 	const api = Split.create(Split.initial("chat"));
 	for (const tab of ["tab-1", "tab-2", "tab-3", "tab-4"]) api.open({ tab, background: true });
-	write("again", api.get(), {
-		"tab-1": { type: "plan", chat: 1, plan: "p1", name: "My plan" },
-		"tab-2": { type: "work", chat: 2, name: "My log" },
-		"tab-3": { type: "diff", chat: 1, name: "My diff" },
-		"tab-4": { type: "review", path, title: "First review", name: "My review" },
-	}, true, { 1: "p1" }, 1);
+	write("again", {
+		state: api.get(),
+		meta: {
+			"tab-1": { type: "plan", chat: 1, plan: "p1", name: "My plan" },
+			"tab-2": { type: "work", chat: 2, name: "My log" },
+			"tab-3": { type: "diff", chat: 1, name: "My diff" },
+			"tab-4": { type: "review", path, title: "First review", name: "My review" },
+		},
+		diff: true,
+		plans: { 1: "p1" },
+		work: 1,
+	});
 	const { draw, ask, review: link } = channel("again");
 	await draw({ plan: "p1", changed: true, work: 1 });
 
@@ -410,7 +416,7 @@ test("asking again shows the open tab, at what was asked for, under the person's
 function withDiff(id: string) {
 	const api = Split.create(Split.initial("chat"));
 	api.open({ tab: "tab-1", to: { side: "right" } });
-	write(id, api.get(), { "tab-1": { type: "diff", chat: 1 } }, true);
+	write(id, { state: api.get(), meta: { "tab-1": { type: "diff", chat: 1 } }, diff: true });
 	return channel(id);
 }
 
@@ -464,7 +470,7 @@ test("Open moves a canvas from behind the chat to beside it", async () => {
 		const api = Split.create(Split.initial("chat"));
 		if (pane === "diff") api.open({ tab: "tab-1", to: { side: "right" } });
 		api.open({ tab: "tab-2", to: { pane: Split.host(api.get(), "chat")!.uid }, background: true });
-		write(id, api.get(), { "tab-1": { type: "diff", chat: 1 }, "tab-2": { type: "canvas", panel: "a" } }, true);
+		write(id, { state: api.get(), meta: { "tab-1": { type: "diff", chat: 1 }, "tab-2": { type: "canvas", panel: "a" } }, diff: true });
 		const { draw, ask } = channel(id);
 		await draw({ changed: true });
 		await ask({ type: "canvas", panel: "a" });

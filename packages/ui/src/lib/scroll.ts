@@ -59,6 +59,18 @@ export function visible(
 	return { start, end: low };
 }
 
+/** What scrolls a view: the element around it marked `data-scroll-stack`, which scrolls every view in it as one, or the view itself. */
+export function scroller(view: HTMLElement): HTMLElement {
+	return view.closest<HTMLElement>("[data-scroll-stack]") ?? view;
+}
+
+/** Where in a view the part on show starts, negative while the view starts further down its stack, and how tall that part can be. */
+export function shown(view: HTMLElement) {
+	let by = scroller(view);
+	let top = by === view ? view.scrollTop : by.getBoundingClientRect().top - view.getBoundingClientRect().top;
+	return { by, top, height: by.clientHeight };
+}
+
 const INTENT = 500;
 const INPUTS = ["wheel", "touchstart", "touchmove", "pointerdown", "keydown"] as const;
 

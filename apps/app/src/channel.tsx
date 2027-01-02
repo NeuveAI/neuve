@@ -389,12 +389,12 @@ export function Channel(
 				opener.current?.({ type: "diff" });
 			},
 			plan: (plan) => opener.current?.({ type: "plan", plan }),
-			work: (chat) => opener.current?.({ type: "work", chat }),
+			work: (chat) => opener.current?.({ type: "work", chat, sought: true }),
 			canvas: (panel) => opener.current?.({ type: "canvas", panel }),
 			step: (target) => {
 				const beside = target.chat !== chat;
 				publish(channel.id, { target: { ...target, beside } });
-				opener.current?.(beside ? { type: "work", chat: target.chat } : { type: "chat" });
+				opener.current?.(beside ? { type: "work", chat: target.chat, sought: true } : { type: "chat" });
 			},
 		});
 		return () => forget(channel.id);
@@ -408,10 +408,11 @@ export function Channel(
 	const plans = useDetail(channel.id, "plans");
 	// Opened only once the chat has loaded, so a channel opened for the first time shows its newest canvas alone.
 	const canvas = plans?.chat === chat ? canvases.findLast((value) => value.chat === chat)?.id : undefined;
-	// Agents and messages, so a new one marks the Work log tab; none while the channel has no build.
-	const work = builds?.list.length
-		? builds.list.reduce((sum, build) => sum + build.agents.length, 0) + builds.messages.length
-		: undefined;
+	const heard = useDetail(channel.id, "heard");
+	const working = builds?.list.reduce((sum, build) => sum + build.agents.length, 0) ?? 0;
+	// Agents and failed runs, so a new one marks the Work log tab; none while the channel has no build.
+	const work = builds?.list.length ? working + builds.failures.length : undefined;
+	const thread = working ? builds?.thread : undefined;
 	const { models } = useModels(channel, true);
 	const agentModel = useCallback(
 		(chat: number, plain?: boolean) => (
@@ -440,6 +441,7 @@ export function Channel(
 			opener={opener}
 			plan={plan}
 			reviews={reviews}
+			thread={thread === undefined ? undefined : { chat: thread, at: heard ?? 0 }}
 			work={work}
 			requests={requests}
 			canvases={canvases}
@@ -447,7 +449,7 @@ export function Channel(
 			shells={shells}
 			terminals={!elsewhere}
 			actions={(tight) => <ChannelAccess channel={channel} user={user} tight={tight} />}
-			render={(data, uid, active, update) => {
+			render={(data, uid, active, update, left) => {
 				if (uid === CHAT) {
 					return (
 						<Conversation
@@ -474,8 +476,25 @@ export function Channel(
 							channels={channels}
 							user={user}
 							chat={data.chat}
-							onChat={(chat) => update({ chat })}
+							sought={data.sought}
+							onShown={() => update({ sought: undefined })}
+							main={chat}
+							active={active}
 							onOpen={onOpen}
+						/>
+					);
+				}
+				if (data.type === "agent-thread") {
+					return (
+						<Conversation
+							channel={channel}
+							channels={channels}
+							chat={data.chat}
+							user={user}
+							unread={left}
+							onDraftLoaded={onDraftLoaded}
+							onOpen={onOpen}
+							beside="thread"
 						/>
 					);
 				}

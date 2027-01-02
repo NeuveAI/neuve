@@ -878,8 +878,8 @@ function text(
 	parsed?: BlockNode[],
 	plan = false,
 	named?: string[],
+	fonts = blockFonts(),
 ): Block {
-	let fonts = blockFonts();
 	let blocks = parsed || fallback(raw, mentions, fonts, plan, named);
 	let sizes = new Map<number, { height: number; fit: number }>();
 	let size = (width: number) => {

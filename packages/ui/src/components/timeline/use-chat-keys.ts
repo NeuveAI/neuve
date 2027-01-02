@@ -1,6 +1,7 @@
 import { type FocusEvent, type KeyboardEvent, useRef } from "react";
 
 import { dropCaret } from "../../lib/drop-caret";
+import { scroller } from "../../lib/scroll";
 import type { ScrollViewHandle } from "../scroll-view/scroll-view";
 
 /** What a message or a card in the chat has on it, so the keyboard stops there as one row. */
@@ -56,12 +57,19 @@ export function useChatKeys({ view, keep, onMove }: Options) {
 		let root = view();
 		if (!root) return;
 		for (let { current } of [place, home]) if (current && root.contains(current)) return current;
-		let box = root.getBoundingClientRect();
+		let box = scroller(root).getBoundingClientRect();
 		let shown = stops(root).filter(element => {
 			let { top, bottom } = element.getBoundingClientRect();
 			return bottom > box.top && top < box.bottom;
 		});
 		return shown.findLast(element => element.matches(ROW)) ?? shown.at(-1);
+	};
+
+	/** What scrolls the view as a section of a stack, if it is one. */
+	let stack = () => {
+		let root = view();
+		let by = root && scroller(root);
+		return by === root ? undefined : by;
 	};
 
 	let onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
@@ -74,6 +82,8 @@ export function useChatKeys({ view, keep, onMove }: Options) {
 		active.current = true;
 		if (event.altKey || event.ctrlKey || event.metaKey) return;
 		if (event.key === "Tab") {
+			// A section lets go, or each one passed would call the keyboard back once its row has gone.
+			if (stack()) active.current = false;
 			(event.shiftKey ? start : end).current?.focus({ preventScroll: true });
 			return;
 		}
@@ -83,7 +93,7 @@ export function useChatKeys({ view, keep, onMove }: Options) {
 		if (event.key === "ArrowDown" || event.key === "ArrowUp") {
 			let down = event.key === "ArrowDown";
 			let from = row ?? target;
-			let box = root.getBoundingClientRect();
+			let box = scroller(root).getBoundingClientRect();
 			let { top, bottom } = from.getBoundingClientRect();
 			if (down ? bottom > box.bottom + 1 : top < box.top - 1) return;
 			// By place and not by index: a step without a button has the keyboard only when the chat lands on it.
@@ -129,12 +139,27 @@ export function useChatKeys({ view, keep, onMove }: Options) {
 		/** Whether the person last used the keyboard here, and not the pointer. */
 		active,
 		go,
-		/** Puts the keyboard back on a row in view when what it was on has gone, scrolled away or folded. */
+		/**
+		 * Puts the keyboard back on a row in view when what it was on has gone, scrolled away or folded.
+		 * A section of a stack without one hands it to what scrolls the stack, and takes it from its own
+		 * edge, where Tab stops while no row is drawn, once there is one.
+		 */
 		recover() {
-			if (!active.current || !place.current || place.current.isConnected) return;
-			if (document.activeElement !== document.body) return;
+			if (place.current?.isConnected) return;
+			let on = document.activeElement;
+			let edge = !!on && (on === start.current || on === end.current);
+			if (!edge && !(active.current && place.current && on === document.body)) return;
+			let by = stack();
+			if (edge && !by) return;
 			let element = nearest();
-			if (element) focus(element);
+			if (element) return edge ? go(element) : focus(element);
+			// The rows that take the place of those that went are drawn before this task ends.
+			if (by && !edge) queueMicrotask(() => {
+				if (document.activeElement !== document.body) return;
+				let row = nearest();
+				if (!row) active.current = false;
+				focus(row ?? by);
+			});
 		},
 		view: { onKeyDown, onFocus },
 		start: { ref: start, tabIndex: 0, onFocus: enter },
