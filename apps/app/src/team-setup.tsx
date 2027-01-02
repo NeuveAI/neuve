@@ -12,6 +12,7 @@ import {
 	DialogFooter,
 	DialogHeader,
 	DialogTitle,
+	FOOT,
 	Input,
 	LIST,
 	Segmented,
@@ -59,9 +60,9 @@ export function TeamSetupItem() {
 		<button
 			type="button"
 			onClick={() => window.dispatchEvent(new Event(TEAM_SETUP))}
-			className="mx-2 mb-2 flex h-7 touch:h-touch shrink-0 items-center gap-2 rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground"
+			className={`mx-0.5 mt-4 mb-2 ${FOOT}`}
 		>
-			<IconUsers className="size-3.5" aria-hidden />
+			<IconUsers className="m-1.25 size-3.5 text-muted-foreground" aria-hidden />
 			Team setup
 		</button>
 	);
@@ -406,7 +407,7 @@ function Deploy({ command, back, onJoined }: {
 				{stages.map(({ label }, index) => (
 					<li key={label} className="flex items-center gap-2">
 						{index < stage
-							? <IconCheck className="size-3.5 text-success" aria-hidden />
+							? <IconCheck className="size-3.5 text-accent" aria-hidden />
 							: index === stage && busy
 							? <Spinner />
 							: index === stage
@@ -690,7 +691,7 @@ function Check({ ok, children }: { ok: boolean; children: ReactNode }) {
 	return (
 		<span className="inline-flex items-center gap-1.5">
 			{ok
-				? <IconCheck className="size-3.5 text-success" aria-hidden />
+				? <IconCheck className="size-3.5 text-accent" aria-hidden />
 				: <IconCircleAlert className="size-3.5 shrink-0 text-warning-strong" aria-hidden />}
 			{children}
 		</span>

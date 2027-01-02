@@ -3,20 +3,19 @@ import { type FileLine, fileLines, type FileLinesPlacement, matchesFileLines, pl
 import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef } from "react";
 
 import { useLocalAtom } from "../../hooks/use-local-atom";
-import { IconMessage } from "../../icons";
+import { IconMessageSquare } from "../../icons";
 import { leaving } from "../../lib/leaving";
 import { pressOnce } from "../../lib/press-once";
 import { cn } from "../../lib/utils";
 import { Button } from "../../ui/button";
 import { motion } from "../../ui/popup";
+import { Face } from "../face";
 
 /** One message under a comment, the comment itself first. */
 export type PlanCommentMessageView = {
 	id: string;
 	agent: boolean;
 	name: string;
-	/** The person's initial; the agent shows its avatar. */
-	initial: string;
 	text: string;
 	/** Kept with the plan and not sent yet. */
 	kept: boolean;
@@ -290,13 +289,12 @@ export function CommentChip(
 		>
 			<Button
 				variant="ghost"
-				size="sm"
-				className="bg-popover shadow-popover hover:bg-popover"
+				className="bg-popover px-2.5 shadow-[0_0_0_1px_rgb(28_26_22/.1),0_8px_20px_-8px_rgb(28_26_22/.35)] hover:bg-popover dark:shadow-popover"
 				// Keeps the selection: a press would otherwise collapse it before the click.
 				onPointerDown={(event) => event.preventDefault()}
 				onClick={onComment}
 			>
-				<IconMessage className="size-3.5" />
+				<IconMessageSquare className="size-3.5" />
 				Comment
 			</Button>
 		</div>
@@ -364,8 +362,13 @@ export function CommentComposer(
 			data-ending-style={popover && closing ? "" : undefined}
 			data-side={popover ? "bottom" : undefined}
 			className={cn(
-				"flex scroll-my-3.5 flex-col rounded-md outline-offset-2 outline-ring has-[textarea:focus-visible]:outline-2",
-				popover && ["w-[420px] max-w-full rounded-lg bg-popover p-2 text-popover-foreground shadow-popover", motion],
+				"flex scroll-my-3.5 flex-col gap-1.5 outline-ring has-[textarea:focus-visible]:outline-2",
+				popover
+					? [
+						"w-[420px] max-w-full rounded-[12px] bg-popover p-2 text-popover-foreground shadow-[0_0_0_1px_rgb(28_26_22/.1),0_12px_32px_-12px_rgb(28_26_22/.35)] dark:shadow-popover",
+						motion,
+					]
+					: "rounded-md p-1 shadow-[0_0_0_1px_var(--nv-edge)]",
 			)}
 		>
 			<textarea
@@ -373,7 +376,7 @@ export function CommentComposer(
 				value={text}
 				rows={2}
 				aria-label={action}
-				className="field-sizing-content max-h-[min(15rem,50cqh)] min-h-12.5 w-full resize-none bg-transparent px-1 pt-0.5 pb-2 text-ui wrap-anywhere text-foreground outline-none"
+				className="field-sizing-content max-h-[min(15rem,50cqh)] min-h-12 w-full resize-none bg-transparent px-1 py-0.5 text-ui wrap-anywhere text-foreground outline-none"
 				onChange={(event) => setText(event.target.value)}
 				onKeyDown={(event) => {
 					// Escape and Enter are the input method's while it composes a word.
@@ -382,7 +385,7 @@ export function CommentComposer(
 					if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) void submit();
 				}}
 			/>
-			{error && <p role="alert" className="px-1 pb-1.5 text-xs leading-4 wrap-anywhere text-destructive">{error}</p>}
+			{error && <p role="alert" className="px-1 text-xs leading-4 wrap-anywhere text-destructive">{error}</p>}
 			<div className="flex items-center justify-end gap-1.5">
 				<Button variant="ghost" size="sm" onClick={() => setClosing(true)}>Cancel</Button>
 				<Button size="sm" aria-disabled={empty || busy || undefined} onClick={() => void submit()}>
@@ -390,22 +393,6 @@ export function CommentComposer(
 				</Button>
 			</div>
 		</div>
-	);
-}
-
-function Avatar({ message, agentAvatar }: { message: PlanCommentMessageView; agentAvatar?: string }) {
-	if (message.agent && agentAvatar) return <img src={agentAvatar} alt={message.name} className="size-5 shrink-0 rounded-full" />;
-	return (
-		<span
-			role="img"
-			aria-label={message.name}
-			className={cn(
-				"grid size-5 shrink-0 place-items-center rounded-full text-2xs font-semibold",
-				message.agent ? "bg-foreground text-background" : "bg-muted text-(--nv-ink-2)",
-			)}
-		>
-			{message.initial}
-		</span>
 	);
 }
 
@@ -474,7 +461,7 @@ export function PlanCommentCard(
 			tabIndex={-1}
 			data-plan-comment={comment.id}
 			aria-label={`Comment on “${comment.quote}”`}
-			className="timeline-stream-in flex w-[440px] max-w-full scroll-my-3.5 flex-col gap-1.5 overflow-hidden rounded-lg bg-popover px-2.5 py-2 text-popover-foreground shadow-surface"
+			className="timeline-stream-in flex w-[440px] max-w-full scroll-my-3.5 flex-col gap-1.5 overflow-hidden rounded-md bg-popover px-2.5 py-2 text-popover-foreground shadow-[0_0_0_1px_rgb(28_26_22/.08),0_2px_6px_rgb(28_26_22/.08)] dark:shadow-surface"
 		>
 			{out && <s className="text-ui text-(--nv-ink-2)">{out}</s>}
 			{placement.kind === "ambiguous" && (
@@ -498,7 +485,7 @@ export function PlanCommentCard(
 					: (
 						<div key={message.id} data-plan-message={message.id} className="flex scroll-my-3.5 flex-col gap-0.5">
 							<div className="flex items-start gap-2">
-								<Avatar message={message} agentAvatar={actions.agentAvatar} />
+								<Face name={message.name} agent={message.agent} src={message.agent ? actions.agentAvatar : undefined} />
 								<p className="min-w-0 flex-1 text-ui whitespace-pre-wrap">{message.text}</p>
 							</div>
 							{message !== last && changes(message, "pl-5")}
@@ -534,5 +521,5 @@ export function PlanCommentCard(
 
 /** Cards and anything else placed after a block of the plan, set apart from its text. */
 export function AfterBlock({ children, className }: { children: ReactNode; className?: string }) {
-	return <div data-plan-comment="" className={cn("flex flex-col gap-2 pt-2 pb-1", className)}>{children}</div>;
+	return <div data-plan-comment="" className={cn("flex flex-col gap-2 py-2", className)}>{children}</div>;
 }

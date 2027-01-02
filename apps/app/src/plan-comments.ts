@@ -14,7 +14,6 @@ export function planCommentViews(
 		id,
 		agent: false,
 		name: name(author),
-		initial: (name(author).trim()[0] ?? "?").toUpperCase(),
 		text,
 		kept: !sent,
 		mine: author === user,
@@ -30,7 +29,7 @@ export function planCommentViews(
 			person(comment.id, comment.author, comment.text, comment.sent),
 			...comment.replies.map((reply) =>
 				reply.kind === "agent"
-					? { id: reply.id, agent: true, name: AGENT_ALIAS.label, initial: "N", text: reply.text, kept: false, mine: false }
+					? { id: reply.id, agent: true, name: AGENT_ALIAS.label, text: reply.text, kept: false, mine: false }
 					: person(reply.id, reply.author, reply.text, reply.sent)
 			),
 		],

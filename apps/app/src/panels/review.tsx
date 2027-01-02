@@ -177,7 +177,7 @@ function Earlier({ id, channel, chat, update }: Props) {
 		>
 			<div className="flex w-full max-w-md flex-col gap-3">
 				<div className="flex items-center gap-2">
-					<span className="flex size-8 items-center justify-center rounded-md bg-muted text-muted-foreground">
+					<span className="flex size-8 items-center justify-center rounded-md bg-(--nv-raised-2)">
 						<IconListTree aria-hidden className="size-4" />
 					</span>
 					<h2 id={`review-history-${channel}`} className="text-sm font-medium">
@@ -185,26 +185,26 @@ function Earlier({ id, channel, chat, update }: Props) {
 					</h2>
 				</div>
 				{history.state === "loading" && (
-					<p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+					<p role="status" className="flex items-center gap-2 text-sm">
 						<Spinner />
 						Loading review history…
 					</p>
 				)}
 				{history.state === "offline" && (
-					<p role="status" className="text-sm text-muted-foreground">
+					<p role="status" className="text-sm">
 						Connect to your host to read review history.
 					</p>
 				)}
 				{history.state === "failed" && (
-					<div role="alert" className="flex flex-col items-start gap-2 text-sm text-muted-foreground">
+					<div role="alert" className="flex flex-col items-start gap-2 text-sm">
 						<p>{history.message}</p>
-						<Button variant="outline" size="sm" onClick={() => setRetry((value) => value + 1)}>
+						<Button variant="outline" onClick={() => setRetry((value) => value + 1)}>
 							Retry
 						</Button>
 					</div>
 				)}
 				{history.state === "ready" && history.reviews.length === 0 && (
-					<p className="text-sm text-muted-foreground">
+					<p className="text-sm">
 						No Neuve reviews yet. Ask the agent in the chat to review a branch or a pull request.
 					</p>
 				)}
@@ -219,7 +219,7 @@ function Earlier({ id, channel, chat, update }: Props) {
 										? (
 											<Button
 												variant="ghost"
-												className="w-full justify-start"
+												className="min-h-8.5 w-full justify-start px-3 text-sm/[22px] tabular-nums hover:bg-(--nv-raised-2)"
 												onClick={() => {
 													update({ path });
 													requestAnimationFrame(() => {
@@ -233,7 +233,7 @@ function Earlier({ id, channel, chat, update }: Props) {
 											</Button>
 										)
 										: (
-											<p className="px-3 py-1.5 text-sm text-muted-foreground">
+											<p className="px-3 py-1.5 text-sm">
 												{label(receipt)}: Records gave no address this window can open.
 											</p>
 										)}

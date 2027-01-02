@@ -59,6 +59,7 @@ import { agentError, githubNames, hosted, NO_TEAM_MODEL, signOut, unnamed } from
 import { initialProject } from "./initial-selection";
 import { type Invite, parse } from "./invite";
 import { LASTING, refusal } from "./lasting";
+import { ListToggle } from "./layout/bar";
 import { Rename } from "./layout/rename";
 import { frontChat } from "./layout/storage";
 import { MoveChannel } from "./move-channel";
@@ -224,10 +225,11 @@ const RECENT_CHANNELS = 10;
 /** Teammates appear by GitHub login where their host knows it. */
 const person = (people: People, owner: string) => people[owner] || unnamed(owner);
 
-/** A teammate's section says when none of its channels can open because their hosts are unreachable. */
-function offline(rows: SidebarRow[]): string | undefined {
-	if (rows.length > 0 && rows.every((value) => value.connection === "offline")) return "Offline";
-}
+const TEAM = "Teammates’ channels";
+
+/** Teammates' channels together, each person's after another's; every row names its owner. */
+const byOwner = (rows: SidebarRow[]) =>
+	rows.sort((a, b) => (a.owner ?? "").localeCompare(b.owner ?? "") || b.createdAt - a.createdAt);
 
 /** Pins belong to the person, not the channel, so teammates never see them. */
 function pinnedGroup(
@@ -243,21 +245,14 @@ function pinnedGroup(
 	return { id: "pinned", label: "Pinned", rows, collapsed: collapsed.pinned };
 }
 
-/** Teammates' archived channels stay folded until someone opens them. */
-const folded = (
-	collapsed: Partial<Record<SessionSidebarGroupId, boolean>>,
-	id: SessionSidebarGroupId,
-) => collapsed[id] ?? id.endsWith(":archived");
-
 /**
- * A teammate is one participant on every host, so their machines share one section, which keeps
- * their archived channels; only they can archive or delete them. Inactive channels from every
- * host and owner share one group until their transcripts grow again.
+ * A project's channels: pinned, yours, then teammates', whatever host they are on. Inactive channels from every
+ * host and owner share one group until their transcripts grow again, and archived ones another; only their
+ * owner can archive or delete one.
  */
 function projectGroups(
 	channels: Listing[],
 	hello: Hello,
-	people: People,
 	now: number,
 	collapsed: Partial<Record<SessionSidebarGroupId, boolean>>,
 	pins: string[],
@@ -266,7 +261,7 @@ function projectGroups(
 	const mine: SidebarRow[] = [];
 	const inactive: SidebarRow[] = [];
 	const archived: SidebarRow[] = [];
-	const team = new Map<string, { name: string; rows: SidebarRow[]; archived: SidebarRow[] }>();
+	const team: SidebarRow[] = [];
 	for (const channel of channels) {
 		const next = shown(channel);
 		const stored = channel.state === "archived";
@@ -275,35 +270,12 @@ function projectGroups(
 			inactive.push(next);
 			continue;
 		}
-		if (channel.owner === hello.user) {
-			(stored ? archived : mine).push(next);
-			continue;
-		}
-		let owned = team.get(channel.owner);
-		if (!owned) {
-			owned = { name: person(people, channel.owner), rows: [], archived: [] };
-			team.set(channel.owner, owned);
-		}
-		(stored ? owned.archived : owned.rows).push(next);
+		(stored ? archived : channel.owner === hello.user ? mine : team).push(next);
 	}
 	return [
 		pinnedGroup(channels, pins, collapsed, shown),
-		{ id: "mine", label: "Channels", rows: mine, collapsed: collapsed.mine },
-		...[...team].sort(([, a], [, b]) => a.name.localeCompare(b.name)).flatMap((
-			[owner, { name, rows, archived }],
-		): SessionSidebarGroup[] => {
-			const id: SessionSidebarGroupId = `team:${owner}`;
-			const stored: SessionSidebarGroupId = `team:${owner}:archived`;
-			return [
-				{ id, label: name, note: offline(rows), rows, collapsed: folded(collapsed, id) },
-				{
-					id: stored,
-					label: `${name} · Archived`,
-					rows: archived,
-					collapsed: folded(collapsed, stored),
-				},
-			];
-		}),
+		{ id: "mine", label: "Your channels", rows: mine, collapsed: collapsed.mine },
+		{ id: "team", label: TEAM, rows: byOwner(team), sort: "none", collapsed: collapsed.team },
 		{ id: "inactive", label: "Inactive", rows: inactive, collapsed: collapsed.inactive },
 		{ id: "archived", label: "Archived", rows: archived, collapsed: collapsed.archived },
 	];
@@ -638,9 +610,11 @@ export function App() {
 				: []
 		),
 	);
-	const rowOf = (channel: Listing) =>
-		row(channel, hello.user, hello.host, present(presence[channelProject(channel)], people[hello.user], channel.id), attention.get(channel.id));
-	let groups = projectGroups(visible, hello, people, now, collapsed, pins, rowOf);
+	const rowOf = (channel: Listing): SidebarRow => ({
+		...row(channel, hello.user, hello.host, present(presence[channelProject(channel)], people[hello.user], channel.id), attention.get(channel.id)),
+		owner: channel.owner === hello.user ? undefined : person(people, channel.owner),
+	});
+	let groups = projectGroups(visible, hello, now, collapsed, pins, rowOf);
 	if (!allProjects && current && removable(current)) {
 		groups = groups.map((group) =>
 			group.id === "mine" ? { ...group, onRemove: () => remove(current) } : group
@@ -656,27 +630,19 @@ export function App() {
 			if (rows) rows.push(value);
 			else byProject.set(id, [value]);
 		}
-		// Like a project's own view, teammates' channels sit under their name, after the project's. What
+		// Like a project's own view, teammates' channels come after your own. What
 		// needs a person is listed however old, so that each channel counted can be found; the open one stays.
 		groups = available.flatMap((value): SessionSidebarGroup[] => {
 			const id: SessionSidebarGroupId = `project:${value.id}`;
 			const name = label(value, hello.host);
 			const mine: SidebarRow[] = [];
-			const team = new Map<string, SidebarRow[]>();
+			const team: SidebarRow[] = [];
 			const recent = (byProject.get(value.id) || []).sort((a, b) =>
 				(b.active || b.created) - (a.active || a.created)
 				|| b.created - a.created || b.id.localeCompare(a.id)
 			).filter((value, index) => index < RECENT_CHANNELS || value.id === channel?.id || needOf(rowOf(value)));
-			for (const channel of recent) {
-				const next = rowOf(channel);
-				if (channel.owner === hello.user) {
-					mine.push(next);
-					continue;
-				}
-				const rows = team.get(channel.owner);
-				if (rows) rows.push(next);
-				else team.set(channel.owner, [next]);
-			}
+			for (const channel of recent) (channel.owner === hello.user ? mine : team).push(rowOf(channel));
+			const theirs: SessionSidebarGroupId = `${id}:team`;
 			// A project known only through teammates' channels, such as after removing your copy, shows
 			// just their groups; an empty one of yours would read as a project you still have.
 			const yours = mine.length > 0 || !!opened?.some((checkout) => isLocal(checkout, value));
@@ -696,20 +662,7 @@ export function App() {
 						} satisfies SessionSidebarGroup,
 					]
 					: []),
-				...[...team].map(([owner, rows]) => ({ owner, name: person(people, owner), rows }))
-					.sort((a, b) => a.name.localeCompare(b.name))
-					.map(({ owner, name: teammate, rows }): SessionSidebarGroup => {
-						const group: SessionSidebarGroupId = `${id}:team:${owner}`;
-						return {
-							id: group,
-							label: name,
-							owner: teammate,
-							note: offline(rows),
-							rows,
-							sort: "none",
-							collapsed: collapsed[group],
-						};
-					}),
+				{ id: theirs, label: name, note: TEAM, rows: byOwner(team), sort: "none", collapsed: collapsed[theirs] },
 			];
 		});
 		groups.unshift(pinnedGroup(channels, pins, collapsed, rowOf));
@@ -1127,7 +1080,7 @@ export function App() {
 					<Sidebar
 						side="left"
 						id="sidebar"
-						className="-my-2 h-[calc(100%+1rem)]"
+						className="sm:-my-2 sm:h-[calc(100%+1rem)]"
 						innerClassName="flex h-full min-h-0 flex-col"
 					>
 						{page === "channels"
@@ -1170,7 +1123,7 @@ export function App() {
 									onPin={(item) => setPins((value) => [...value, item.uid])}
 									onUnpin={(item) => setPins((value) => value.filter((id) => id !== item.uid))}
 									onToggleGroup={(id) =>
-										setCollapsed((value) => ({ ...value, [id]: !folded(value, id) }))}
+										setCollapsed((value) => ({ ...value, [id]: !value[id] }))}
 									onArchive={(allProjects || local) && connected && !hosted
 										? (item) =>
 											void (item.lifecycle === "archived"
@@ -1231,6 +1184,13 @@ export function App() {
 						{!hosted && <TeamSetupItem />}
 					</Sidebar>
 				)}
+				{/* A project chosen here before is on its way, so its list holds its place. */}
+				{page === "channels" && !current && project && !loaded && (
+					<Sidebar side="left" id="sidebar" className="sm:-my-2 sm:h-[calc(100%+1rem)]" innerClassName="flex h-full min-h-0 flex-col">
+						<ChannelsSidebar className="min-h-0 w-full min-w-0 flex-1 bg-transparent" projectName="" repos={[]} groups={[]} loading />
+						{!hosted && <TeamSetupItem />}
+					</Sidebar>
+				)}
 				<Main
 					className={(page === "channels" && channel) || page === "issues" || page === "prs"
 						? "overflow-hidden bg-background"
@@ -1241,7 +1201,7 @@ export function App() {
 						? null
 						: !current && hosted
 						? (
-							<p className="grid min-h-full place-items-center px-5 py-10 text-center text-sm text-muted-foreground">
+							<p className="grid grow place-items-center px-5 py-10 text-center text-sm text-muted-foreground">
 								No projects are shared with your account yet.
 							</p>
 						)
@@ -1255,7 +1215,7 @@ export function App() {
 						)
 						: link === "opening"
 						? (
-							<p role="status" className="grid min-h-full place-items-center px-5 py-10 text-center text-sm text-muted-foreground">
+							<p role="status" className="grid grow place-items-center px-5 py-10 text-center text-sm text-muted-foreground">
 								Opening the linked channel…
 							</p>
 						)
@@ -1320,9 +1280,10 @@ export function App() {
 							/>
 						)
 						: (
-							<div className="flex min-h-full flex-col items-center justify-center gap-4 px-5 py-10 text-center">
+							<div className="relative flex grow flex-col items-center justify-center gap-3.5 px-5 py-10 text-center">
+								<ListToggle label="channels" className="absolute top-0.75 left-1.25 size-6.5" />
 								<IconHash className="size-6 text-muted-foreground" aria-hidden />
-								<h1 className="text-base font-medium" role={link && "alert"}>
+								<h1 className="text-base/6 font-medium text-balance" role={link && "alert"}>
 									{link === "invalid"
 										? "This channel link isn’t valid"
 										: link

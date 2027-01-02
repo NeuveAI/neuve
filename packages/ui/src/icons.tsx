@@ -33,6 +33,7 @@ import {
 	FileSearch,
 	FileText,
 	Film,
+	Folder,
 	FolderSearch,
 	GitBranch,
 	GitCommitHorizontal,
@@ -67,6 +68,7 @@ import {
 	type LucideProps,
 	Maximize2,
 	MessageCircle,
+	MessageSquare,
 	MessageSquareDiff,
 	Mic,
 	Monitor,
@@ -85,6 +87,7 @@ import {
 	Redo2,
 	RotateCw,
 	Rows2,
+	Rows3,
 	Search,
 	Server,
 	Settings,
@@ -156,6 +159,7 @@ export const IconFileDiff = outline(FileDiff);
 export const IconFileSearch = outline(FileSearch);
 export const IconFileText = outline(FileText);
 export const IconFilm = outline(Film);
+export const IconFolder = outline(Folder);
 export const IconFolderSearch = outline(FolderSearch);
 export const IconFork = outline(GitFork);
 export const IconGlobe = outline(Globe);
@@ -169,12 +173,14 @@ export const IconInfo = outline(Info);
 export const IconIssue = outline(CircleDot);
 export const IconKey = outline(Key);
 export const IconLaptop = outline(Laptop);
+export const IconList = outline(List);
 export const IconListFilter = outline(ListFilter);
 export const IconListTree = outline(ListTree);
 export const IconLoader = outline(Loader);
 export const IconLock = outline(Lock);
 export const IconMerge = outline(GitMerge);
 export const IconMessage = outline(MessageCircle);
+export const IconMessageSquare = outline(MessageSquare);
 export const IconUsers = outline(Users);
 export const IconMonitor = outline(Monitor);
 export const IconMusic = outline(Music);
@@ -196,6 +202,7 @@ export const IconReact = outline(FaceSlightlySmilingPlus);
 export const IconReview = outline(MessageSquareDiff);
 export const IconRotate = outline(RotateCw);
 export const IconRows = outline(Rows2);
+export const IconRowsThree = outline(Rows3);
 export const IconSearch = outline(Search);
 export const IconServer = outline(Server);
 export const IconSettings = outline(Settings);

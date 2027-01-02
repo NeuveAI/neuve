@@ -15,7 +15,7 @@ export function EmptyProjects({ onOpen, onClone, disabled }: {
 }) {
 	const keys = desktop && actionFor("project-open")?.shortcut;
 	return (
-		<div className="mx-auto flex min-h-full w-full max-w-[42rem] flex-col justify-center px-5 py-10">
+		<div className="mx-auto flex w-full max-w-[42rem] grow flex-col justify-center px-5 py-10">
 			<div className="flex flex-col items-center gap-5 text-center">
 				<div className="flex flex-col items-center gap-2">
 					<IconFolderSearch className="size-6 text-muted-foreground" aria-hidden />

@@ -415,7 +415,7 @@ export function Settings({ section, open = true, notice, onClose }: { section: S
 													event.currentTarget.focus();
 													openSettings(id);
 												}}
-												className="flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-sm whitespace-nowrap -outline-offset-2 transition-colors duration-100 hover:bg-(--nv-raised-2) aria-[current=page]:bg-(--chosen) touch:h-touch motion-reduce:transition-none"
+												className="flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-sm whitespace-nowrap -outline-offset-2 transition-colors duration-100 hover:bg-sidebar-hover aria-[current=page]:bg-sidebar-press touch:h-touch motion-reduce:transition-none"
 											>
 												<Icon className="size-3.5 shrink-0" aria-hidden />
 												{label}

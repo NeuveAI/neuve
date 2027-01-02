@@ -187,7 +187,7 @@ export function Welcome({ github, open = true, onClose }: { github?: string; ope
 							)}
 							{saving.saved && !saving.error && (
 								<span className="inline-flex items-center gap-1.5 text-xs/4.5 text-muted-foreground">
-									<IconCheck className="size-3.5 text-success" aria-hidden />
+									<IconCheck className="size-3.5 text-accent" aria-hidden />
 									{saving.environment
 										? `Using the ${label(saving.saved)} key from Neuve Helper’s environment.`
 										: `${label(saving.saved)} key works. Saved in Keychain.`}

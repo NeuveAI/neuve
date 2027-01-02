@@ -94,18 +94,16 @@ export function Live(
 
 	return (
 		<Note ref={ref}>
-			{!desktop
-				? "Live windows show only in Neuve on the Mac running the app."
-				: lost
-				? (
-					<div className="grid justify-items-center gap-3">
-						<p>This window closed. If its app is open again, relink to its current window.</p>
+			{(!desktop || lost) && (
+				<div className="grid max-w-[44ch] justify-items-center gap-3 leading-[22px] text-pretty text-foreground">
+					{desktop ? "This window closed. If its app is open again, relink to its current window." : "Live windows show only in Neuve on the Mac running the app."}
+					{desktop && (
 						<Button type="button" variant="outline" onClick={() => (relink.current = { app })}>
 							Relink
 						</Button>
-					</div>
-				)
-				: ""}
+					)}
+				</div>
+			)}
 		</Note>
 	);
 }

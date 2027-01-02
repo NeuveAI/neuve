@@ -17,7 +17,7 @@ export const CARD = {
 	iconGap: 10,
 	headPadY: 10,
 	metaLine: 18,
-	pillPadX: 8,
+	pillPadX: 7,
 	bodyPadY: 14,
 	footPadY: 10,
 	button: 28,
@@ -149,7 +149,7 @@ export function RequestCardHead(
 }
 
 const PILL = {
-	success: "bg-(--nv-agt-tint) text-(--nv-agt-fg)",
+	success: "bg-[light-dark(#dcefe3,var(--nv-agt-tint))] text-(--nv-agt-ink)",
 	destructive: "bg-(--nv-del-bg) text-destructive",
 	person: "bg-(--nv-req-tint) text-person",
 	muted: "bg-muted text-muted-foreground",
@@ -157,7 +157,7 @@ const PILL = {
 
 /** The state of what a card shows, beside its title. It stays whole while the title truncates, unless it is wider than the line. */
 export function StatePill({ tone, children }: { tone: keyof typeof PILL; children: ReactNode }) {
-	return <span data-slot="state-pill" className={cn("max-w-full shrink-0 truncate rounded-full px-2 text-xs/5 font-medium", PILL[tone])}>{children}</span>;
+	return <span data-slot="state-pill" className={cn("max-w-full shrink-0 truncate rounded-full px-[7px] text-xs/4 font-semibold", PILL[tone])}>{children}</span>;
 }
 
 /** A part of the card under its head; `bare` leaves out the padding. */

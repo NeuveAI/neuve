@@ -39,11 +39,11 @@ import { TurnSummary } from "../turn-summary/turn-summary";
 import type { Block } from "../../lib/block";
 import { iconFor } from "../../lib/tool-icon";
 import { agentColor, agentLabel } from "../../lib/agent";
+import { initials } from "../../lib/format";
 import { reviewPath, useReviewOpen } from "../../lib/review-link";
 import { recordTime } from "../../lib/time";
 import { isStep } from "../../lib/tool-summary";
 import { controlHeight, touchScreen } from "../../lib/control-height";
-import { initials } from "../../lib/format";
 import { cn } from "../../lib/utils";
 import {
 	type AgentTurn,

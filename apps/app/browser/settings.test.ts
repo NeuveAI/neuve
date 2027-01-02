@@ -495,6 +495,8 @@ describeAce("Ace's choices and questions", (use) => {
 		await page.size(568, 320);
 		await intercept(page, { routing: ROUTING, "routing-usage": { rows: usage(), gaps: [] } });
 		await openSettings(page, "Usage & routing");
+		// A bar of four on two rows reads as two choices.
+		expect(new Set(await Promise.all(["Usage", "Limits", "Routing", "Servers"].map(async (name) => (await page.find("radio", name)).top))).size).toBe(1);
 		const { bottom } = await page.find("heading", "Settings");
 		/** Scrolls the plot to this far under the title and points at it, and answers where the detail is. */
 		const point = async (room: number) => {

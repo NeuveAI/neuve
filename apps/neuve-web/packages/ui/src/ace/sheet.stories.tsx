@@ -112,16 +112,17 @@ export const Edge: Story = {
       ...canvasElement.querySelectorAll<HTMLElement>("[data-edge]"),
     ].map((edge) => {
       edge.getAnimations().forEach((fade) => fade.finish())
-      const { borderTopColor, borderTopStyle } = getComputedStyle(edge)
-      return { cause: edge.dataset.edge, borderTopColor, borderTopStyle }
+      const { boxShadow, outlineStyle } = getComputedStyle(edge)
+      const colour = boxShadow.slice(0, boxShadow.indexOf(" 0px"))
+      return { cause: edge.dataset.edge, colour, outlineStyle }
     })
     await expect(looks.map(({ cause }) => cause)).toEqual(EDGES.slice(1))
-    const colours = looks.map(({ borderTopColor }) => borderTopColor)
+    const colours = looks.map(({ colour }) => colour)
     await expect(new Set(colours).size).toBe(looks.length)
     await expect(colours).not.toContain("rgba(0, 0, 0, 0)")
     // Colour alone must not tell a failed run from a finished one.
     const style = (cause: LayoutEdge) =>
-      looks.find((look) => look.cause === cause)!.borderTopStyle
+      looks.find((look) => look.cause === cause)!.outlineStyle
     await expect(style("failed")).not.toBe(style("done"))
   },
 }

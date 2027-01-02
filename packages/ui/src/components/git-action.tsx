@@ -24,26 +24,27 @@ export type GitAction = {
 	pending?: boolean;
 	onClick?: () => void;
 	/** Less common actions, in the button's menu. */
-	menu?: Pick<GitAction, "label" | "icon" | "onClick">[];
+	menu?: Pick<GitAction, "label" | "icon" | "count" | "onClick">[];
 };
 
 /** One action as a button, split when it has a menu; callers style it for where it sits. */
-export function GitActionButton({ action, variant, className, primaryClassName }: {
+export function GitActionButton({ action, variant, className, primaryClassName, triggerClassName }: {
 	action: GitAction;
 	variant: "ghost" | "outline";
 	className?: string;
 	primaryClassName?: string;
+	triggerClassName?: string;
 }) {
 	const { label, icon: Glyph, tone, count, title, pending, onClick, menu } = action;
 	const content = (
 		<>
 			{pending
 				? (
-					<span className="grid size-4 shrink-0 place-items-center text-foreground">
+					<span className="grid size-3.5 shrink-0 place-items-center text-muted-foreground">
 						<Spinner />
 					</span>
 				)
-				: Glyph && <Glyph className={cn("size-4 shrink-0", tone || "text-muted-foreground")} aria-hidden />}
+				: Glyph && <Glyph className={cn("size-3.5 shrink-0", tone || "text-muted-foreground")} aria-hidden />}
 			{/* An unavailable button's text is quieter, but this one says what is going on. */}
 			<span className={cn("min-w-0 truncate", pending && "text-foreground")}>{label}</span>
 			{count && !pending && (
@@ -61,22 +62,27 @@ export function GitActionButton({ action, variant, className, primaryClassName }
 			title={title}
 			className={className}
 			primaryClassName={primaryClassName}
-			triggerClassName="text-muted-foreground"
-			contentClassName="inline-[max-content]"
+			triggerClassName={cn("text-muted-foreground", triggerClassName)}
+			contentClassName="inline-[max-content] min-inline-36"
 			data-git-action
 			disabled={pending}
 			focusableWhenDisabled
 			onClick={onClick}
-			menu={menu?.map((item) => (
-				<DropdownMenuItem key={item.label} onClick={item.onClick}>
-					{item.icon && <item.icon className="size-4 text-muted-foreground" aria-hidden />}
-					<span>{item.label}</span>
-				</DropdownMenuItem>
-			))}
+			menu={menu?.map((item) => <GitActionItem key={item.label} action={item} />)}
 			menuLabel={`${label} options`}
 		>
 			{content}
 		</SplitButton>
+	);
+}
+
+/** One action as an entry of a menu. */
+export function GitActionItem({ action: { label, icon: Glyph, count, onClick } }: { action: NonNullable<GitAction["menu"]>[number] }) {
+	return (
+		<DropdownMenuItem onClick={onClick}>
+			{Glyph && <Glyph className="size-3.5" aria-hidden />}
+			<span>{count ? `${label} ${count}` : label}</span>
+		</DropdownMenuItem>
 	);
 }
 

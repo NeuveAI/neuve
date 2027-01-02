@@ -2,6 +2,9 @@ const CLOCK = new Intl.DateTimeFormat(undefined, { timeStyle: "short" });
 const CLOCK_SECONDS = new Intl.DateTimeFormat(undefined, { timeStyle: "medium" });
 const DAY_AND_CLOCK = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 const DAY_THIS_YEAR = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+const WHOLE = new Intl.DateTimeFormat(undefined, {
+	weekday: "short", month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short",
+});
 const AGO = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
 
 /**
@@ -21,6 +24,11 @@ export function shortTime(at: number, seconds = false): string {
 	const day = new Date(at), now = new Date();
 	if (day.toDateString() === now.toDateString()) return (seconds ? CLOCK_SECONDS : CLOCK).format(at);
 	return (day.getFullYear() === now.getFullYear() ? DAY_THIS_YEAR : DAY_AND_CLOCK).format(at);
+}
+
+/** When a record was made, with its weekday and time zone. */
+export function wholeTime(at: number): string {
+	return WHOLE.format(at);
 }
 
 /** How old something in a list is, in its largest whole unit, such as `2 minutes ago` or `yesterday`. */

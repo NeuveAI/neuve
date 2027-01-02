@@ -56,14 +56,15 @@ describeAce("A live canvas", (use, ace) => {
 		await page.press("button", "Channel other");
 		await page.rest();
 		await makeCanvas(page, ace(), undefined, "Memory floor with one build");
+		await makeCanvas(page, ace(), undefined, "Memory floor with two builds");
 		await makeCanvas(page, ace(), undefined, title);
-		// Two panes share an ordinary window: neither puts what stands beside its tabs in menus, and the canvases' tabs don't both fit.
-		await page.find("group", "Channel access");
-		await page.find("button", "All 2 tabs");
+		// Two panes share an ordinary window: the canvases' tabs don't all fit, even with the channel's access folded to give them room.
+		await page.find("button", "Channel access");
+		await page.find("button", "All 3 tabs");
 		await page.tab.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "dark" }] });
 		await page.tab.send("Page.reload");
 		await page.find("tab", title);
-		await page.find("button", "All 2 tabs");
+		await page.find("button", "All 3 tabs");
 		// The page behind Ace is lighter in dark, the colour of `--muted`, and would hide every fill of that colour.
 		await page.find("slider", "Kept free");
 		expect(await page.inside<string>(title, "getComputedStyle(document.body.lastElementChild).backgroundColor")).toBe(
@@ -1192,6 +1193,50 @@ describeAce("A live canvas", (use, ace) => {
 		await asks();
 		// What the last drawing offered went with it.
 		expect(await first.all("group", "Start")).toEqual([]);
+	}));
+
+	// The box opens in the app and the name in the canvas's own frame, so neither keeps clear of the other by itself.
+	test("the name of a part being asked about shows across from the box, goes where there is room for one of them only, and scrolls with its part", use(async (page) => {
+		const title = "Edges";
+		const source = `export default ({ React }) => () => React.createElement("div", { style: { height: "calc(100vh - 32px)", marginBottom: 200, display: "flex", flexDirection: "column", justifyContent: "space-between" } },
+			...["top", "middle", "bottom"].map((part) => React.createElement("button", { key: part, "data-part": part }, "Press " + part)));`;
+		await page.size(800, 1280);
+		await page.press("button", "Channel other");
+		await page.rest();
+		await makeCanvas(page, ace(), source, title);
+		await page.press("button", "Point");
+		const seen: Record<string, unknown> = {};
+		for (const part of ["top", "middle", "bottom"]) {
+			await page.press("button", `Press ${part}`);
+			await page.focuses("textbox", `Ask about ${part}`);
+			await page.rest();
+			// A name that is hidden for want of room keeps its box, and only a press passes through it.
+			const name = await page.inside<{ x: number; y: number } | null>(title, `(() => {
+				const name = document.querySelector("#pointed"), { left, top, width, height } = name.getBoundingClientRect(), at = { x: left + width / 2, y: top + height / 2 };
+				name.style.pointerEvents = "auto";
+				const hit = document.elementFromPoint(at.x, at.y) === name;
+				name.style.pointerEvents = "";
+				return hit ? at : null;
+			})()`);
+			seen[part] = name && await page.tab.evaluate(`(() => {
+				const frame = document.querySelector("iframe[title='${title}']"), { left, top } = frame.getBoundingClientRect();
+				return document.elementFromPoint(left + ${name.x}, top + ${name.y}) === frame ? "in the open" : "under the box";
+			})()`);
+		}
+		expect(seen).toEqual({ top: null, middle: "in the open", bottom: null });
+		await page.press("button", "Press middle");
+		await page.focuses("textbox", "Ask about middle");
+		await page.rest();
+		const places = () => page.inside<{ name: number; part: number }>(title, `(() => {
+			const [name, part] = ["#pointed", "[data-part=middle]"].map((each) => Math.round(document.querySelector(each).getBoundingClientRect().top));
+			return { name, part };
+		})()`);
+		const before = (await places())!;
+		const { x, top } = await page.find("button", "Press middle");
+		await page.wheel(x, top - 100, 120);
+		await page.wait("the canvas to scroll", async () => (await places())!.part === before.part - 120);
+		await page.rest();
+		expect(await places()).toEqual({ name: before.name - 120, part: before.part - 120 });
 	}));
 
 	// Each reason hides the next one, so only the whole order shows that none is lost.

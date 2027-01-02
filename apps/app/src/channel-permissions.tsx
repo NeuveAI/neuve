@@ -179,7 +179,7 @@ export function PermissionsDialog({ channel, user, owner, access, people, onClos
 									placeholder={owner ? example : "None"}
 									aria-invalid={!!problems[key] || undefined}
 									aria-describedby={problems[key] && `${id}-${key}-problem`}
-									className="min-h-12 font-mono text-xs/relaxed"
+									className="min-h-12 border-border bg-background px-2.5 py-1.5 font-mono text-xs/relaxed"
 									onChange={(event) => setText({ ...text, [key]: event.target.value })}
 								/>
 								{problems[key] && (
