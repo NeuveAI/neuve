@@ -342,7 +342,7 @@ function Stats({ adds, dels, className }: { adds: number; dels: number; classNam
 	if (!adds && !dels) return null;
 	return (
 		<span className={cn("flex shrink-0 tabular-nums", className)}>
-			{adds > 0 && <span className="text-success">+{adds}</span>}
+			{adds > 0 && <span className="text-accent">+{adds}</span>}
 			{dels > 0 && <span className="text-destructive">−{dels}</span>}
 		</span>
 	);

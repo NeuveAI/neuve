@@ -70,7 +70,7 @@ export function ModelPicker(
 			<ModelMenu models={models} selected={selected} onChange={onModelChange} finalFocus={finalFocus} wrap={wrap} trigger={trigger} />
 			{level && onEffortChange && (
 				<ChoiceMenu
-					className="min-w-40"
+					className="min-inline-40"
 					label="Reasoning effort"
 					value={effort}
 					onChoose={onEffortChange}

@@ -57,6 +57,11 @@
 	--input: var(--nv-control);
 	--ring: var(--nv-focus);
 	--sidebar: var(--nv-raised);
+	/* On the shell, round the main panel: its lines, a control under the pointer and pressed, and the outline of the chosen one. */
+	--sidebar-border: light-dark(#e0d9ca, var(--nv-line));
+	--sidebar-hover: light-dark(#ebe6da, var(--nv-raised-2));
+	--sidebar-press: light-dark(#e3dccd, #38342f);
+	--sidebar-edge: light-dark(#ddd6c6, var(--nv-edge));
 	/* People without a photo: each has one of these, by name. */
 	--face: light-dark(#cfe3cb, #2b3d30);
 	--face-2: light-dark(#efd3e4, #47293b);
@@ -326,41 +331,25 @@
 	color: var(--text-shimmer-base);
 }
 
-/* Toasts stack behind the newest, and spread out under the pointer or the keyboard. */
+/* Toasts stand one over the other, the newest at the bottom. */
 [data-slot="toast-region"] {
-	block-size: var(--toast-front-height);
-
-	&[data-expanded] {
-		block-size: calc(var(--toast-stack-height) + (var(--toast-count) - 1) * 0.5rem);
-	}
+	block-size: calc(var(--toast-stack-height) + (var(--toast-count) - 1) * 0.5rem);
 }
 
 [data-slot="toast"] {
-	--toast-y: calc(var(--toast-index) * 0.75rem);
+	--toast-y: calc((var(--toast-offset) + var(--toast-index) * 0.5rem) * -1);
 
 	position: absolute;
-	inset: 0 0 auto;
+	inset: auto 0 0;
 	z-index: calc(100 - var(--toast-index));
 	overflow: hidden;
 	block-size: var(--toast-height);
 	translate: var(--toast-swipe-x, 0) calc(var(--toast-y) + var(--toast-swipe-y, 0px));
-	scale: calc(1 - var(--toast-index) * 0.05);
-	transform-origin: bottom;
-	transition: translate 200ms, scale 200ms, opacity 200ms, block-size 200ms;
+	transition: translate 200ms, opacity 200ms, block-size 200ms;
 	transition-timing-function: ease-out;
 
-	&:not([data-front], [data-expanded]) {
-		block-size: var(--toast-front-height);
-	}
-
-	&[data-expanded] {
-		--toast-y: calc(var(--toast-offset) + var(--toast-index) * 0.5rem);
-
-		scale: 1;
-	}
-
 	&[data-starting-style] {
-		--toast-y: -1rem;
+		--toast-y: 1rem;
 	}
 
 	&:is([data-starting-style], [data-ending-style]) {

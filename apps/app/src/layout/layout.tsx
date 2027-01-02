@@ -30,8 +30,6 @@ import {
 	DropdownMenuContent,
 	DropdownMenuGroup,
 	DropdownMenuItem,
-	DropdownMenuLabel,
-	DropdownMenuSeparator,
 	DropdownMenuTrigger,
 	ResizeGrip,
 	ReviewLinkProvider,
@@ -42,6 +40,7 @@ import {
 } from "@ace/ui";
 import {
 	IconCanvas,
+	IconCheck,
 	IconChevronDown,
 	IconFileDiff,
 	IconFork,
@@ -64,7 +63,7 @@ import { held, nextRaised, reviewInView, type ShownReviews } from "../review-car
 import { host } from "../host";
 import { hosted } from "../hosted";
 import { register } from "../review-destination";
-import { Bar as Header } from "./bar";
+import { Bar as Header, BAR_BUTTON } from "./bar";
 import { Rename } from "./rename";
 import {
 	CHAT,
@@ -329,10 +328,10 @@ function Blank({ choices, onChoose }: { choices: Offer[]; onChoose: (choice: Off
 							type="button"
 							variant="ghost"
 							size="lg"
-							className="w-56 justify-start text-muted-foreground hover:text-foreground"
+							className="w-56 justify-start gap-2 rounded-sm px-2.5 text-ui text-muted-foreground hover:text-foreground"
 							onClick={() => onChoose(choice)}
 						>
-							<Icon data-icon="inline-start" aria-hidden />
+							<Icon className="size-3.5" aria-hidden />
 							<span className="min-w-0 flex-1 truncate text-left">{choice.title}</span>
 						</Button>
 					);
@@ -348,10 +347,10 @@ function Choices({ choices, onAdd }: AddProps) {
 	return choices.map((choice) => {
 		const Icon = ICONS[choice.type];
 		return (
-			<DropdownMenuItem key={offerKey(choice)} onClick={() => onAdd(choice)}>
+			<DropdownMenuItem key={offerKey(choice)} className="font-medium" onClick={() => onAdd(choice)}>
 				<Icon
 					aria-hidden
-					className="size-3.5 text-muted-foreground group-focus/dropdown-menu-item:text-popover-foreground"
+					className="size-3.5 text-foreground"
 				/>
 				<span className="min-w-0 flex-1 truncate">{choice.title}</span>
 			</DropdownMenuItem>
@@ -359,17 +358,18 @@ function Choices({ choices, onAdd }: AddProps) {
 	});
 }
 
-function Add(props: AddProps) {
+function Add({ ref, ...props }: AddProps & { ref?: Ref<HTMLButtonElement> }) {
 	return (
 		<DropdownMenu>
 			<DropdownMenuTrigger
 				render={
 					<Button
+						ref={ref}
 						type="button"
 						variant="ghost"
 						size="icon-sm"
 						aria-label="New tab"
-						className="mr-2 ml-0.5 shrink-0 text-muted-foreground electrobun-webkit-app-region-no-drag"
+						className={`${BAR_BUTTON} mr-2 touch:mr-0.5 ml-0.5 electrobun-webkit-app-region-no-drag`}
 					/>
 				}
 			>
@@ -378,7 +378,7 @@ function Add(props: AddProps) {
 			<DropdownMenuContent
 				align="start"
 				sideOffset={6}
-				className="max-h-80 inline-auto max-inline-80 overflow-y-auto"
+				className="max-h-80 inline-56 overflow-y-auto"
 			>
 				<DropdownMenuGroup>
 					<Choices {...props} />
@@ -388,17 +388,15 @@ function Add(props: AddProps) {
 	);
 }
 
-/** Every tab of a pane, and, given `add`, the tabs it can open. */
+/** Every tab of a pane. */
 function More({
 	pane,
 	items,
 	onSelect,
-	add,
 }: {
 	pane: Split.Pane;
 	items: Map<string, Item>;
 	onSelect: (id: string) => void;
-	add?: AddProps;
 }) {
 	return (
 		<DropdownMenu>
@@ -408,8 +406,8 @@ function More({
 						type="button"
 						variant="ghost"
 						size="icon-sm"
-						aria-label={add ? "Tabs" : `All ${pane.tabs.length} tabs`}
-						className="ml-0.5 shrink-0 text-muted-foreground electrobun-webkit-app-region-no-drag"
+						aria-label={`All ${pane.tabs.length} tabs`}
+						className={`${BAR_BUTTON} ml-0.5 electrobun-webkit-app-region-no-drag`}
 					/>
 				}
 			>
@@ -418,7 +416,7 @@ function More({
 			<DropdownMenuContent
 				align="end"
 				sideOffset={6}
-				className="max-h-80 inline-auto max-inline-80 overflow-y-auto"
+				className="max-h-80 inline-56 overflow-y-auto"
 			>
 				<DropdownMenuGroup>
 					{pane.tabs.map((id) => {
@@ -429,27 +427,19 @@ function More({
 							<DropdownMenuItem
 								key={id}
 								data-active={pane.active === id || undefined}
-								className="data-active:font-medium"
+								className="font-medium"
 								onClick={() => onSelect(id)}
 							>
 								<Icon
 									aria-hidden
-									className="size-3.5 text-muted-foreground group-focus/dropdown-menu-item:text-popover-foreground"
+									className="size-3.5 text-foreground"
 								/>
 								<span className="min-w-0 flex-1 truncate">{item.name}</span>
+								{pane.active === id && <IconCheck aria-hidden className="size-3.5 text-foreground" />}
 							</DropdownMenuItem>
 						);
 					})}
 				</DropdownMenuGroup>
-				{add && (
-					<>
-						<DropdownMenuSeparator />
-						<DropdownMenuGroup>
-							<DropdownMenuLabel>New tab</DropdownMenuLabel>
-							<Choices {...add} />
-						</DropdownMenuGroup>
-					</>
-				)}
 			</DropdownMenuContent>
 		</DropdownMenu>
 	);
@@ -495,7 +485,7 @@ function Tool({
 							size="icon-sm"
 							aria-label={label}
 							disabled={disabled}
-							className="shrink-0 text-muted-foreground"
+							className={BAR_BUTTON}
 							onClick={onClick}
 						>
 							{children}
@@ -605,7 +595,7 @@ function Tab({
 			data-layout-pane={pane}
 			data-active={selected || undefined}
 			data-dragging={dragging || undefined}
-			className={`relative flex h-bar min-w-0 flex-1 touch-none items-center gap-1.5 border-r border-border pr-3 pl-3 text-xs font-medium text-muted-foreground contain-style touch:min-w-touch data-active:text-foreground -outline-offset-2 outline-ring data-focus-ring:outline-2 data-focus-ring:outline-solid ${
+			className={`relative flex h-bar min-w-0 flex-1 touch-none items-center gap-1.5 border-r border-border pr-3 pl-3 text-xs font-medium text-muted-foreground contain-style touch:min-w-[min(var(--spacing-touch),100cqi)] data-active:text-foreground -outline-offset-2 outline-ring data-focus-ring:outline-2 data-focus-ring:outline-solid ${
 				item.chat ? "" : "touch:pl-0 touch:@max-[7rem]/tabs:pl-3"
 			} ${
 				flat ? "cursor-default" : "cursor-default data-dragging:cursor-grabbing"
@@ -639,7 +629,7 @@ function Tab({
 					}`}
 				/>
 			</span>
-			<span className="min-w-0 flex-1 truncate">{item.name}</span>
+			<span data-tab-name className="min-w-0 flex-1 truncate">{item.name}</span>
 			{item.fresh && <span role="img" aria-label="New" className="size-2 shrink-0 rounded-full bg-primary forced-colors:bg-[CanvasText]" />}
 		</div>
 	);
@@ -650,7 +640,7 @@ function Tab({
 				<div
 					role="presentation"
 					data-dragging={dragging || undefined}
-					className="group/tab relative flex max-w-40 in-data-tight:max-w-[min(10rem,100cqi)] shrink-0 has-data-active:bg-background electrobun-webkit-app-region-no-drag data-dragging:opacity-40"
+					className="group/tab relative flex max-w-[min(10rem,100cqi)] shrink-0 supports-[min-width:calc-size(max-content,size)]:min-w-[calc-size(max-content,min(size,10rem,100cqi))] supports-[min-width:calc-size(max-content,size)]:max-w-none supports-[min-width:calc-size(max-content,size)]:shrink has-data-active:bg-background electrobun-webkit-app-region-no-drag data-dragging:opacity-40"
 				>
 					<ContextMenuTrigger render={tab} />
 					{!item.chat && (
@@ -666,7 +656,7 @@ function Tab({
 								onClose(id);
 							}}
 						>
-							<span className="inline-flex size-4 items-center justify-center rounded-md text-muted-foreground transition-colors group-hover/x:bg-muted/60 group-hover/x:text-foreground">
+							<span className="inline-flex size-4 items-center justify-center rounded-[5px] text-muted-foreground transition-colors group-has-data-active/tab:text-foreground group-hover/x:bg-(--nv-raised-2) group-hover/x:text-foreground">
 								<IconX aria-hidden className="size-3" />
 							</span>
 						</button>
@@ -690,6 +680,16 @@ function Tab({
 	);
 }
 
+/** How wide an element's text is, also where it is cut or takes no room. */
+function textWidth(element: Element): number {
+	const range = document.createRange();
+	range.selectNodeContents(element);
+	return range.getBoundingClientRect().width;
+}
+
+/** What gives the tabs room: the channel's access buttons drop their words, then go in one menu. */
+type Fold = "words" | "icons" | "menu";
+
 type BarProps = {
 	actions?: (tight: boolean) => ReactNode;
 	pane: Split.Pane;
@@ -698,7 +698,6 @@ type BarProps = {
 	drag?: DndDrag;
 	drop?: DndDrop;
 	edge?: boolean;
-	line?: boolean;
 	start?: boolean;
 	end?: boolean;
 	style?: CSSProperties;
@@ -721,7 +720,6 @@ function Bar({
 	drag,
 	drop,
 	edge,
-	line = true,
 	start,
 	end,
 	style,
@@ -738,22 +736,45 @@ function Bar({
 	const before = drop?.kind === "tab" ? drop.before : undefined;
 	const strip = useRef<HTMLDivElement>(null);
 	const [more, setMore] = useNow(useMemo(() => atom(false), []));
-	const [tight, setTight] = useNow(useMemo(() => atom(false), []));
+	const [fold, setFold] = useNow(useMemo(() => atom<Fold>("words"), []));
+	const add = useRef<HTMLButtonElement>(null);
 	const names = pane.tabs.map((id) => items.get(id)?.name).join();
-	// The width that holds a whole tab and the buttons beside it, in bar heights: the tab 5, the menu of tabs and New tab
-	// 1 each, the two splits 2, the channel's access buttons and its machine's icon 3.5, and a button over an end of the bar 1.
-	const room = 7 + (flat ? 0 : 2) + (actions ? 3.5 : 0) + (start ? 1 : 0) + (end ? 1 : 0);
+	// What the channel's access takes without its words, in bar heights: a face, an icon and 3 buttons.
+	const access = actions ? 4 : 0;
 
-	// Keep the active tab in view, offer every tab in a menu once the strip overflows, and put what stands
-	// beside the tabs in menus where the bar has no room for it.
+	// Keep the active tab in view, offer every tab in a menu once the strip overflows, and fold the channel's
+	// access where the bar has no room for it beside the tabs' whole names. The fold is measured only from what
+	// neither it nor the strip's least width moves: that width is set beside the access alone, which gives way to
+	// it until the bar needs the menu.
 	useLayoutEffect(() => {
 		const el = strip.current;
 		if (!el) return;
 
 		function fit() {
-			if (!el) return;
-			const { clientWidth, clientHeight } = el.parentElement!;
-			setTight(clientWidth < room * clientHeight);
+			if (!el || !add.current) return;
+			const bar = el.parentElement!;
+			const high = bar.clientHeight;
+			const { right } = bar.getBoundingClientRect();
+			// A bar that isn't laid out has nothing to measure.
+			if (!right) return;
+			const room = right - el.getBoundingClientRect().left;
+			const wide = (element: Element) => element.getBoundingClientRect().width;
+			// Without calc-size a tab never grows past its most, so it asks for no more.
+			const grows = CSS.supports("width", "calc-size(max-content, size)");
+			const whole = Array.from(el.querySelectorAll("[data-tab-name]")).reduce((sum, name) =>
+				sum + wide(name.closest("[role=presentation]")!) + (grows ? textWidth(name) - wide(name) : 0), 0);
+			const tabs = Math.ceil(Math.max(5 * high, whole));
+			const icons = tabs + access * high + right - add.current.getBoundingClientRect().left;
+			// The words, of which a machine's name takes at most 140px, what stands between them, and every face after the
+			// first, which is as wide as it is high.
+			const labels = Array.from(bar.querySelectorAll("[data-bar-label]"));
+			const faces = bar.querySelector<HTMLElement>("[data-bar-faces] > *");
+			const words = labels.reduce((sum, label) => sum + Math.min(140, textWidth(label)), 0.6 * high)
+				+ (faces ? faces.offsetWidth - faces.offsetHeight : 0);
+			const next = room < icons ? "menu" : !labels.length || room <= 560 || room < icons + words ? "icons" : "words";
+			setFold(next);
+			// The faces give way to the tabs, so nobody's arrival folds the buttons.
+			el.style.minWidth = next === "menu" || !access ? "" : `${tabs}px`;
 			setMore(el.scrollWidth > el.clientWidth + 1);
 			if (!pane.active) return;
 			const tab = el.querySelector(`[data-layout-tab="${CSS.escape(pane.active)}"]`);
@@ -769,16 +790,23 @@ function Bar({
 		observer.observe(el);
 		// The tabs stop at their least width while the bar goes on narrowing.
 		observer.observe(el.parentElement!);
-		return () => observer.disconnect();
-	}, [pane.active, pane.tabs, names, room]);
+		// A word that takes no room changes no size.
+		const words = new MutationObserver(fit);
+		words.observe(el.parentElement!, { characterData: true, subtree: true });
+		return () => {
+			observer.disconnect();
+			words.disconnect();
+		};
+	}, [pane.active, pane.tabs, names, access, fold]);
 
 	return (
 		<div
-			className={`flex h-bar min-w-0 shrink-0 items-center overflow-hidden bg-muted/45 contain-style ${
+			data-fold={fold}
+			className={`[--button-touch:44px] flex h-bar min-w-0 shrink-0 items-center overflow-hidden bg-(--nv-expand) contain-style ${
 				edge
 					? "relative before:pointer-events-none before:absolute before:inset-y-0 before:left-0 before:z-10 before:w-px before:-translate-x-1/2 before:bg-border before:content-['']"
 					: ""
-			} ${line ? "border-b border-border" : ""} ${start ? "pl-bar" : ""} ${end ? "pr-bar" : ""}`}
+			} shadow-[inset_0_-1px_0_var(--border)] ${start ? "pl-bar" : ""} ${end ? "pr-bar" : ""}`}
 			style={style}
 		>
 			<div
@@ -786,9 +814,8 @@ function Bar({
 				data-layout-tabs
 				data-axis="x"
 				data-layout-pane={pane.uid}
-				data-tight={tight || undefined}
 				ref={strip}
-				className="scroll-fade scrollbar-none @container/tabs flex h-full min-w-40 flex-1 items-center contain-style data-tight:min-w-0"
+				className="overflow-x-auto overflow-y-hidden scrollbar-none @container/tabs flex h-full min-w-0 flex-1 items-center contain-style"
 				onWheel={(event) => {
 					if (!event.deltaX) event.currentTarget.scrollLeft += event.deltaY;
 				}}
@@ -820,9 +847,9 @@ function Bar({
 					/>
 				)}
 			</div>
-			{(more || tight) && <More pane={pane} items={items} onSelect={onSelect} add={tight ? { choices, onAdd } : undefined} />}
-			{actions?.(tight)}
-			{!tight && <Add choices={choices} onAdd={onAdd} />}
+			{more && <More pane={pane} items={items} onSelect={onSelect} />}
+			{actions?.(fold === "menu")}
+			<Add ref={add} choices={choices} onAdd={onAdd} />
 			{!flat && <Tools split={onFork} can={can} />}
 		</div>
 	);
@@ -1529,7 +1556,6 @@ export function Layout(props: Props) {
 								key={pane.uid}
 								{...bar(pane)}
 								edge={pane.area[1][0] !== "CS"}
-								line={false}
 								start={pane.area[1][0] === "CS"}
 								end={pane.area[1][1] === "CE"}
 								style={{ gridColumn: column(pane), gridRow: "1" }}

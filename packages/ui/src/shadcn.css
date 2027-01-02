@@ -87,8 +87,7 @@
 }
 
 @utility selected-surface {
-	border-color: var(--edge);
-	--tw-shadow: 0 1px 2px rgb(0 0 0 / 0.08);
+	--tw-shadow: 0 0 0 1px var(--sidebar-edge), 0 1px 2px rgb(28 26 22 / 0.08);
 	box-shadow:
 		var(--tw-inset-shadow, 0 0 #0000),
 		var(--tw-inset-ring-shadow, 0 0 #0000),
@@ -98,10 +97,8 @@
 }
 
 @utility panel-inset {
-	padding: 1px;
-
 	> * {
-		border-radius: calc(var(--radius-xl) - 1px);
+		border-radius: calc(var(--panel-radius) - 1px);
 		overflow: hidden;
 	}
 }
@@ -111,6 +108,8 @@
 :root {
 	/* The timeline lays out text in fixed pixels at this width (LANE in timeline/layout.ts). */
 	--main-content-max: 832px;
+	/* The corners of the main panel, and of a side panel over it. */
+	--panel-radius: 16px;
 	/* How long a side panel takes to slide; it is there at once under reduced motion. */
 	--panel-move: 200ms;
 
@@ -125,7 +124,8 @@
 
 /*
  * The faces, sizes and corners Ace has; Tailwind's other steps are taken away, so a class for one
- * draws nothing. Text is 12, 13, 14, 16 and 20, with 12.5 in the Diff and 11 only for counts and key hints. Corners are
+ * draws nothing. Text is 12, 13, 14, 16, 18 and 20, with 12.5 in the Diff, 11 only for counts and
+ * key hints and 30 for the Dashboard's greeting. Corners are
  * 6 inside a control or menu, 8 on a control or row, 10 on a menu, 14 on a card, dialog or window
  * and 18 on a message. blocks/constants.ts measures text in these faces and sizes.
  */
@@ -153,8 +153,12 @@
 	--text-sm--line-height: calc(1.25 / 0.875);
 	--text-base: 1rem;
 	--text-base--line-height: calc(1.5 / 1);
+	--text-lg: 1.125rem;
+	--text-lg--line-height: calc(1.5 / 1.125);
 	--text-xl: 1.25rem;
 	--text-xl--line-height: calc(1.75 / 1.25);
+	--text-3xl: 1.875rem;
+	--text-3xl--line-height: calc(2.25 / 1.875);
 
 	--radius-*: initial;
 	--radius-sm: 6px;
@@ -168,6 +172,10 @@
 	--color-sidebar-accent: var(--sidebar-accent);
 	--color-sidebar-foreground: var(--sidebar-foreground);
 	--color-sidebar: var(--sidebar);
+	--color-sidebar-border: var(--sidebar-border);
+	--color-sidebar-hover: var(--sidebar-hover);
+	--color-sidebar-press: var(--sidebar-press);
+	--color-sidebar-edge: var(--sidebar-edge);
 	--color-ring: var(--ring);
 	--color-input: var(--input);
 	--color-border: var(--border);
@@ -436,16 +444,17 @@
 @layer components {
 	.layout\:shell {
 		/* Settings */
-		--panel-nav-expanded: 9.375rem;
+		--panel-nav-expanded: 9.875rem;
 		--panel-nav-collapsed: calc(var(--spacing-bar) + 0.5rem);
 		--panel-left-width: 12.5rem;
 		--panel-right-width: 16.5rem;
 		/* Computed */
 		--_panel-nav: var(--panel-nav-collapsed);
-		--_panel-left: var(--panel-left-width);
+		/* The list, with its line and 8px before it, and 8px after it. */
+		--_panel-left: calc(var(--panel-left-width) + 17px);
 		--_panel-right: 0rem;
 		/* Beside the channel list, what a phone shows of a channel; the list gives way first, down to its own least width. */
-		--_panel-main: min(350px, 100% - var(--_panel-nav) - var(--_panel-right) - 200px);
+		--_panel-main: min(350px, 100% - var(--_panel-nav) - var(--_panel-right) - 217px);
 
 		display: grid;
 		min-block-size: 100%;
@@ -532,8 +541,8 @@
 				content: "";
 				position: absolute;
 				inset: 0;
-				border-radius: var(--radius-xl);
-				background: color-mix(in srgb, var(--sidebar) 50%, transparent);
+				border-radius: var(--panel-radius);
+				background: color-mix(in srgb, var(--sidebar) 60%, transparent);
 				backdrop-filter: blur(1px);
 				opacity: 0;
 				z-index: 1;
@@ -577,10 +586,10 @@
 			visibility: hidden;
 			transition: translate var(--panel-move) var(--ease-in-out), visibility 0s var(--panel-move);
 
-			border-radius: var(--radius-xl);
+			border-radius: var(--panel-radius);
 			border: 1px solid var(--edge);
 			background: var(--background);
-			box-shadow: 0 1px 2px rgb(0 0 0 / 0.08);
+			box-shadow: 0 16px 40px -12px rgb(28 26 22 / 0.35);
 
 			@media (width >= 40rem) {
 				grid-row: 1 / -1;
@@ -588,8 +597,12 @@
 		}
 
 		.layout\:left {
-			translate: calc(-100% - 8px) 0;
+			translate: calc(-100% - 16px) 0;
 			background: var(--sidebar);
+
+			.layout\:left-inner {
+				margin-inline: 8px;
+			}
 
 			[data-left="expanded"] & {
 				visibility: visible;
@@ -611,9 +624,11 @@
 				border-radius: 0;
 				box-shadow: none;
 				background: none;
+				margin-inline: 9px 8px;
 
 				.layout\:left-inner {
 					min-inline-size: 200px;
+					margin-inline: 0;
 				}
 			}
 		}
@@ -644,6 +659,7 @@
 				translate: none;
 				transition: none;
 				border-width: 0;
+				border-color: var(--border);
 				box-shadow: none;
 				overflow: hidden;
 				display: flex;
@@ -672,41 +688,47 @@
 		);
 	}
 
-	/* The window's edge: a flat 4px line, always here and lit by its cause, so only its colour
-	   changes. A failed run is dashed too, so it is told from a finished one without colour. High contrast draws even a clear border, so there an unlit edge is taken away. */
+	/* The window's edge: a soft glow, always here and lit by its cause, so only its colour
+	   changes. A failed run has a dashed line too, so it is told from a finished one without colour. High contrast draws no glow, so there a lit edge is a line. */
 	.layout\:edge {
 		position: absolute;
 		inset: 0;
 		z-index: 40;
-		border: 4px solid transparent;
 		border-radius: inherit;
+		box-shadow: inset 0 0 36px 6px transparent;
 		pointer-events: none;
-		transition: border-color 1.3s ease-out;
+		transition: box-shadow 1.3s ease-out;
 
 		&[data-edge] {
 			transition-duration: 200ms;
 		}
 
 		&[data-edge="connecting"] {
-			border-color: var(--input);
+			box-shadow: inset 0 0 36px 6px color-mix(in srgb, var(--input) 60%, transparent);
 		}
 
 		&[data-edge="done"] {
-			border-color: var(--accent-text);
-		}
-
-		&[data-edge="failed"] {
-			border-color: var(--destructive);
-			border-style: dashed;
+			box-shadow: inset 0 0 36px 6px color-mix(in srgb, var(--accent-text) 60%, transparent);
 		}
 
 		&[data-edge="person"] {
-			border-color: var(--person);
+			box-shadow: inset 0 0 36px 6px color-mix(in srgb, var(--person) 60%, transparent);
+		}
+
+		&[data-edge="failed"] {
+			box-shadow: inset 0 0 36px 6px color-mix(in srgb, var(--destructive) 60%, transparent);
+			outline: 4px dashed var(--destructive);
+			outline-offset: -4px;
+		}
+
+		@media (prefers-reduced-motion: reduce) {
+			transition: none;
 		}
 
 		@media (forced-colors: active) {
-			&:not([data-edge]) {
-				display: none;
+			&[data-edge]:not([data-edge="failed"]) {
+				outline: 4px solid CanvasText;
+				outline-offset: -4px;
 			}
 		}
 	}
@@ -741,7 +763,7 @@
 			--fade: 2rem;
 
 			display: flex;
-			justify-content: safe center;
+			justify-content: space-between;
 			overflow-y: hidden;
 			overscroll-behavior-x: none;
 			padding-block: 2px;
@@ -799,17 +821,14 @@
 	}
 
 	.utils\:panel {
-		border-radius: var(--radius-xl);
-		border: 1px solid var(--edge);
+		border-radius: var(--panel-radius);
+		border: 1px solid var(--border);
 		background: var(--background);
-		box-shadow: 0 1px 2px rgb(0 0 0 / 0.08);
 	}
 
 	/* The channel's details stand in the same card as the main panel, with a line between them. */
 	[data-right="expanded"] .layout\:main {
 		@media (width >= 64rem) {
-			border-inline-end-color: var(--border);
-
 			&,
 			> * {
 				border-start-end-radius: 0;

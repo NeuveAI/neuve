@@ -159,7 +159,7 @@ describeAce("Ace on GitHub", (use, ace) => {
 		await page.size(700, 320);
 		await page.press("button", "More actions");
 		await page.find("menuitem", "Close PR");
-		expect(await page.tab.evaluate<string[]>("[...document.querySelectorAll('[role=menuitem]')].map((each) => each.textContent)")).toEqual(["Rebase +12", "Ready for review", "Close PR"]);
+		expect(await page.tab.evaluate<string[]>("[...document.querySelectorAll('[role=menu]:not([inert]) [role=menuitem]')].map((each) => each.textContent)")).toEqual(["Rebase +12", "Ready for review", "Close PR"]);
 		await page.key("Escape");
 		await page.gone("menuitem", "Close PR");
 		await page.rest();
@@ -373,10 +373,7 @@ describeAce("Ace on GitHub", (use, ace) => {
 			await page.text("Plan the retries");
 			await front("planned");
 			// Left on another tab, the channel comes back to that one, except to go on with the plan.
-			if (width === 320) {
-				await page.press("button", "Tabs");
-				await page.press("menuitem", "Diff");
-			} else await page.press("tab", "Diff");
+			await page.press("tab", "Diff");
 			await front("Diff");
 			await page.press("link", "Dashboard");
 			await page.press("link", "Channels");
@@ -467,7 +464,8 @@ describeAce("Ace on GitHub", (use, ace) => {
 		expect(await all(["Dashboard", "Channels"])).toEqual({ "mouse 16px": [320, 320], "mouse 20px": [320, 320], "finger 16px": [320, 320], "finger 20px": [320, 320] });
 		await page.size(800);
 		await onGithub(page, { pull: null, channels: { long: { plans: { ready: true } } } });
-		expect((await all(["Dashboard", "Issues", "PRs", "Channels"]))["mouse 16px"]).toEqual([320, 320, 320, 320]);
+		// A finger's buttons are wider, and still leave the usual phones, 375px and up, every name.
+		expect(await all(["Dashboard", "Issues", "PRs", "Channels"])).toMatchObject({ "mouse 16px": [320, 320, 320, 320], "finger 16px": [364, 342, 320, 364] });
 		// What names the search button must not cover the links beside it.
 		await page.press("button", "Search channels, tabs, and actions");
 		await page.focuses("combobox", "Command Palette");

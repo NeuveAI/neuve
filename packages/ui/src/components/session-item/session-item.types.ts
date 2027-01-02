@@ -23,6 +23,8 @@ export type SidebarRow = {
 	/** Lives on the team's hosting service while its tools run on a teammate's machine. */
 	hosted?: boolean;
 	mine: boolean;
+	/** The name of the teammate whose channel it is. */
+	owner?: string;
 	member: boolean;
 	/** Omitted by local/legacy callers; explicit peer policy controls administrative actions. */
 	capabilities?: Capabilities;
@@ -51,7 +53,7 @@ export type SidebarRow = {
 	lastSpeaker?: "user" | "agent";
 	lastActivityAt: UNIX;
 
-	// Per-session presence (current user excluded), away people last
+	// Per-session presence (current user excluded), away people last. An empty avatar leaves the name's initials.
 	online: { id: string; name: string; avatar?: string; away?: boolean }[];
 
 	// Optional / deferred (v1.1)

@@ -46,5 +46,5 @@ test("the open channel counts only for what opening it does not answer", () => {
 });
 
 test("the words agree with the number", () => {
-	expect([1, 2].map(channelsNeedPerson)).toEqual(["1 needs a person", "2 need a person"]);
+	expect([1, 2].map(channelsNeedPerson)).toEqual(["1 needs you", "2 need you"]);
 });

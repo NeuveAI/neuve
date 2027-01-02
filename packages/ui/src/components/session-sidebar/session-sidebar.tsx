@@ -41,7 +41,7 @@ import {
 	IconCheck,
 	IconChevronDown,
 	IconPlus,
-	IconRows,
+	IconRowsThree,
 	IconTrash,
 	IconUsers,
 	IconX,
@@ -53,16 +53,12 @@ export type SessionSidebarGroupId =
 	| "team"
 	| "inactive"
 	| "archived"
-	| `project:${string}`
-	/** A teammate's channels by owner, with `:archived` for their archived ones. */
-	| `team:${string}`;
+	| `project:${string}`;
 
 export type SessionSidebarGroup = {
 	id: SessionSidebarGroupId;
 	label: string;
-	/** A teammate who owns the group's channels; the label shortens first so it stays visible. */
-	owner?: string;
-	/** Follows the label and is never truncated with it, such as Offline. */
+	/** Whose channels these are, after the label, which shortens first so that this stays visible. */
 	note?: string;
 	rows: SidebarRow[];
 	/** Preserve caller ordering for ranked or hierarchical groups. */
@@ -148,7 +144,7 @@ function rowKey(row: SidebarRow) {
 }
 
 function fallback(name: string) {
-	return name.charAt(0).toUpperCase();
+	return name.slice(0, 2).toUpperCase();
 }
 
 function byOrg(repos: SessionSidebarRepo[]) {
@@ -163,13 +159,13 @@ function byOrg(repos: SessionSidebarRepo[]) {
 }
 
 function RepoAvatar({ repo, className }: { repo: SessionSidebarRepo; className?: string }) {
-	if (repo.kind === "all") return <IconRows className={cn("size-4", className)} aria-hidden />;
+	if (repo.kind === "all") return <IconRowsThree className={cn("size-4", className)} aria-hidden />;
 	let name = repo.org || repo.name;
 	let source = repo.avatar || (repo.org ? format.avatar(repo.org) : undefined);
 	return (
-		<Avatar size="sm" className={className}>
+		<Avatar size="sm" className={cn("data-[size=sm]:size-4.5", className)}>
 			{source && <AvatarImage src={source} alt={name} />}
-			<AvatarFallback>{fallback(name)}</AvatarFallback>
+			<AvatarFallback className="bg-foreground group-data-[size=sm]/avatar:text-[9px] leading-none group-data-[size=sm]/avatar:font-semibold text-background">{fallback(name)}</AvatarFallback>
 		</Avatar>
 	);
 }
@@ -197,7 +193,7 @@ function RepoName({ name, title }: { name: string; title?: string }) {
 	}, [name]);
 
 	return (
-		<span ref={root} className="min-w-0 flex-1 overflow-hidden whitespace-nowrap font-medium">
+		<span ref={root} className="min-w-0 flex-1 overflow-hidden whitespace-nowrap">
 			<span
 				title={title || (label === name ? undefined : name)}
 				className="inline-block max-w-full align-bottom"
@@ -223,9 +219,10 @@ function RepoRow({ repo, selected, onRepoChange, onRepoRemove }: {
 	return (
 		<DropdownMenuItem
 			className={cn(
-				"group/repo pr-1.5 hover:bg-muted/50 focus:bg-muted/50 data-highlighted:bg-muted/50",
-				selected && "bg-muted hover:bg-muted focus:bg-muted data-highlighted:bg-muted",
+				"group/repo pr-1.5",
+				selected && "bg-muted",
 			)}
+			aria-current={selected || undefined}
 			onClick={() => onRepoChange?.(repo)}
 			onKeyDown={event => {
 				if (event.target !== event.currentTarget || !onRepoRemove) return;
@@ -235,6 +232,7 @@ function RepoRow({ repo, selected, onRepoChange, onRepoRemove }: {
 				onRepoRemove(repo);
 			}}
 		>
+			{repo.kind === "all" && <IconRowsThree aria-hidden />}
 			<RepoName name={repo.name} title={repo.title} />
 			<span className="relative grid size-5 shrink-0 place-items-center">
 				{selected && (
@@ -247,7 +245,7 @@ function RepoRow({ repo, selected, onRepoChange, onRepoRemove }: {
 								<button
 									type="button"
 									aria-label={`Remove ${repo.name}`}
-									className="pointer-events-none absolute grid size-6 place-items-center rounded-md text-muted-foreground opacity-0 transition-[background-color,color,opacity] duration-150 ease-out hover:bg-foreground/10 hover:text-foreground focus-visible:bg-foreground/10 focus-visible:text-foreground group-hover/repo:text-foreground group-hover/repo:pointer-events-auto group-hover/repo:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100"
+									className="pointer-events-none absolute grid size-6 place-items-center rounded-sm text-muted-foreground opacity-0 transition-[background-color,color,opacity] duration-150 ease-out hover:bg-sidebar-border hover:text-foreground focus-visible:bg-sidebar-border focus-visible:text-foreground group-hover/repo:text-foreground group-hover/repo:pointer-events-auto group-hover/repo:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100"
 									onPointerDown={(event) => event.stopPropagation()}
 									onMouseUp={(event) => event.stopPropagation()}
 									onKeyDown={event => {
@@ -312,7 +310,7 @@ export function ProjectPicker(
 				render={trigger || (
 					<Button
 						variant="ghost"
-						className="-ml-1 h-7 w-[calc(100%+6px)] min-w-0 max-w-none justify-start gap-1.5 py-0 pr-2 pl-1.5 text-sidebar-foreground hover:bg-background/50 aria-expanded:bg-background/50"
+						className="h-7 w-full min-w-0 justify-start gap-2 py-0 pr-2 pl-1.5 -outline-offset-2 hover:bg-sidebar-hover aria-expanded:bg-sidebar-hover dark:hover:bg-sidebar-hover"
 						aria-label={`Select project, currently ${name}`}
 					/>
 				)}
@@ -321,48 +319,42 @@ export function ProjectPicker(
 					<>
 						<RepoAvatar repo={selected} />
 						<span className="min-w-0 truncate text-sm font-semibold">{selected.name}</span>
-						<IconChevronDown
-							strokeWidth={3.3}
-							className="ml-auto size-2.5 shrink-0 text-muted-foreground transition-transform duration-150 ease-in-out motion-reduce:transition-none group-data-open/button:rotate-180"
-						/>
+						<IconChevronDown className="ml-auto size-3 shrink-0 transition-transform duration-150 ease-out motion-reduce:transition-none group-data-open/button:rotate-180" />
 					</>
 				)}
 			</DropdownMenuTrigger>
 			<DropdownMenuContent
 				align="start"
 				sideOffset={6}
-				className="max-h-[400px] inline-[186px] select-none"
+				className={cn("max-h-[400px] select-none", trigger ? "inline-65 **:aria-[current]:bg-(--nv-raised-2) **:[svg]:text-foreground!" : "inline-52")}
 			>
 				{all && (
 					<>
 						<RepoRow repo={all} selected={all.id === selected.id} onRepoChange={onRepoChange} />
-						<DropdownMenuSeparator className="my-0.5" />
+						<DropdownMenuSeparator />
 					</>
 				)}
 				{(onAddRepo || onCloneRepo) && (
 					<>
 						{onAddRepo && (
-							<DropdownMenuItem className={cn("mt-0", !onCloneRepo && "mb-1")} onClick={onAddRepo}>
+							<DropdownMenuItem onClick={onAddRepo}>
 								<IconPlus className="size-3.5 text-muted-foreground" />
 								<span className="min-w-0 flex-1 truncate">Open folder…</span>
 							</DropdownMenuItem>
 						)}
 						{onCloneRepo && (
-							<DropdownMenuItem className="mt-0 mb-1" onClick={onCloneRepo}>
+							<DropdownMenuItem onClick={onCloneRepo}>
 								<IconArrowDownToLine className="size-3.5 text-muted-foreground" />
 								<span className="min-w-0 flex-1 truncate">Clone from URL…</span>
 							</DropdownMenuItem>
 						)}
-						{orgGroups.length > 0 && <DropdownMenuSeparator className="my-0.5" />}
+						{orgGroups.length > 0 && <DropdownMenuSeparator />}
 					</>
 				)}
 				{orgGroups.map(([org, list], index) => (
-					<DropdownMenuGroup
-						key={org}
-						className={index === orgGroups.length - 1 ? "mb-0.5" : undefined}
-					>
-						{index > 0 && <DropdownMenuSeparator className="my-1.5" />}
-						<DropdownMenuLabel className="py-1 pr-2 pl-2">
+					<DropdownMenuGroup key={org}>
+						{index > 0 && <DropdownMenuSeparator />}
+						<DropdownMenuLabel>
 							<span className="truncate">{org || "Projects"}</span>
 						</DropdownMenuLabel>
 						{list.map((repo) => (
@@ -378,7 +370,7 @@ export function ProjectPicker(
 				))}
 				{selected.removable && onRepoRemove && (
 					<>
-						<DropdownMenuSeparator className="my-0.5" />
+						<DropdownMenuSeparator />
 						<DropdownMenuItem onClick={() => onRepoRemove(selected)}>Remove project…</DropdownMenuItem>
 					</>
 				)}
@@ -389,7 +381,7 @@ export function ProjectPicker(
 
 /** The group's whole name, for hover and screen readers when the header shortens it. */
 const name = (group: SessionSidebarGroup) =>
-	group.owner ? `${group.label} · ${group.owner}` : group.label;
+	group.note ? `${group.label} · ${group.note}` : group.label;
 
 function GroupHeaderContent({ group, collapsed }: {
 	group: SessionSidebarGroup;
@@ -406,8 +398,7 @@ function GroupHeaderContent({ group, collapsed }: {
 				/>
 			)}
 			<span className="flex min-w-0">
-				<span className="truncate">{group.label}</span>
-				{group.owner && <span className="shrink-0 whitespace-pre">{` · ${group.owner}`}</span>}
+				<span className="truncate touch:whitespace-normal">{group.label}</span>
 				{group.note && <span className="shrink-0 whitespace-pre">{` · ${group.note}`}</span>}
 			</span>
 			<motion.span
@@ -415,12 +406,12 @@ function GroupHeaderContent({ group, collapsed }: {
 				initial={false}
 				animate={{ rotate: collapsed ? -90 : 0 }}
 				transition={reduced ? CHEVRON_TRANSITION_REDUCED : CHEVRON_TRANSITION}
-				className="grid size-2.5 shrink-0 place-items-center opacity-0 touch:opacity-100 transition-opacity duration-150 ease-out motion-reduce:transition-none group-hover/header:opacity-100 group-focus-visible/header:opacity-100"
+				className={cn(
+					"grid size-3 shrink-0 place-items-center transition-opacity duration-150 ease-out motion-reduce:transition-none",
+					!collapsed && "opacity-0 touch:opacity-100 group-hover/header:opacity-100 group-focus-visible/toggle:opacity-100",
+				)}
 			>
-				<IconChevronDown
-					strokeWidth={3.3}
-					className="size-2.5"
-				/>
+				<IconChevronDown className="size-3" />
 			</motion.span>
 		</>
 	);
@@ -429,7 +420,6 @@ function GroupHeaderContent({ group, collapsed }: {
 function GroupRows({
 	rows,
 	pinned,
-	archived,
 	selectedUid,
 	onSelect,
 	onPin,
@@ -446,7 +436,6 @@ function GroupRows({
 }: {
 	rows: SidebarRow[];
 	pinned: boolean;
-	archived: boolean;
 	selectedUid?: SidebarRow["uid"];
 	onSelect?: (row: SidebarRow) => void;
 	onPin?: (row: SidebarRow) => void;
@@ -462,13 +451,13 @@ function GroupRows({
 	onCompute?: (row: SidebarRow, action: "start" | "stop") => void;
 }) {
 	return (
-		<div className={cn("px-1.5 pb-2", archived ? "pt-0" : "pt-1")}>
+		<div className="flex flex-col gap-px p-0.5">
 			{rows.map((row) => (
 				<SessionItem
 					key={rowKey(row)}
 					data={row}
 					style={row.depth
-						? { paddingInlineStart: `calc(var(--spacing) * ${1 + row.depth * 3})` }
+						? { paddingInlineStart: `calc(var(--spacing) * ${2 + row.depth * 3})` }
 						: undefined}
 					selected={row.uid === selectedUid}
 					pinned={pinned}
@@ -569,9 +558,9 @@ function Group({
 		if (collapsed) onToggleGroup?.(group.id);
 		action?.();
 	}, [action, collapsed, group.id, onToggleGroup]);
-	// With larger text the buttons are no wider than a finger, so that "Channels" keeps its last letter.
+	// With larger text the buttons are no wider than a finger, so that the heading keeps its last letter.
 	let actionButtonClassName =
-		"size-6 touch:@max-[10.6rem]/header:min-w-[44px] border border-transparent bg-clip-padding text-muted-foreground shadow-none hover:border-edge hover:bg-background/50 hover:text-sidebar-foreground";
+		"rounded-[7px] touch:@max-[10.6rem]/header:min-w-[44px] text-muted-foreground hover:bg-sidebar-edge aria-expanded:bg-sidebar-edge dark:hover:bg-sidebar-edge";
 
 	useEffect(() => {
 		let button = header.current;
@@ -599,7 +588,6 @@ function Group({
 		<GroupRows
 			rows={rows}
 			pinned={pinned}
-			archived={archived}
 			selectedUid={selectedUid}
 			onSelect={onSelect}
 			onPin={onPinRow}
@@ -619,6 +607,8 @@ function Group({
 		"overflow-hidden",
 		archived
 			&& "scroll-fade min-h-0 flex-1 [--focus-offset:-2px]",
+		// The room under the last row, for its outline, is part of the gap to the next group.
+		!archived && "-mb-0.5",
 	);
 
 	return (
@@ -627,7 +617,7 @@ function Group({
 			transition={transition}
 			data-group={group.id}
 			className={cn(
-				"relative min-w-0",
+				"relative min-w-0 [section+&]:mt-2.5",
 				full && "flex min-h-0 flex-1 flex-col overflow-hidden",
 				archived && !full && "flex max-h-[min(45vh,18rem)] min-h-0 flex-col overflow-hidden",
 			)}
@@ -641,7 +631,7 @@ function Group({
 								ref={header}
 								data-group-header
 								className={cn(
-									"@container/header sticky top-0 z-20 ml-[5px] mr-[3px] flex min-h-7 touch:min-h-11.5 w-[calc(100%-8px)] items-center rounded-md border border-transparent bg-transparent pr-1 touch:pr-2.25 pl-[9px] text-xs font-semibold text-muted-foreground shadow-none transition-[background-color,border-color,box-shadow] duration-150 data-[shadow=true]:border-edge data-[shadow=true]:bg-sidebar data-[shadow=true]:shadow-surface",
+									"@container/header group/header sticky top-0 z-20 mx-0.5 flex min-h-7 touch:min-h-11.5 items-start rounded-md pr-0.5 touch:pr-2.25 pl-2 text-xs font-semibold text-muted-foreground transition-[background-color,box-shadow] duration-150 data-[shadow=true]:bg-sidebar data-[shadow=true]:shadow-[0_0_0_1px_var(--sidebar-border),0_3px_6px_-2px_rgb(28_26_22/0.14)]",
 									groupHeaderClassName,
 								)}
 							/>
@@ -649,25 +639,23 @@ function Group({
 					>
 						<button
 							type="button"
-							aria-label={`${collapsed ? "Expand" : "Collapse"} ${name(group)}${
-								group.note ? `, ${group.note}` : ""
-							}${need ? `, ${need}` : ""}`}
-							title={[name(group), group.note].filter(Boolean).join(" · ")}
+							aria-label={`${collapsed ? "Expand" : "Collapse"} ${name(group)}${need ? `, ${need}` : ""}`}
+							title={name(group)}
 							aria-expanded={!collapsed}
 							aria-controls={content}
 							onClick={() => onToggleGroup?.(group.id)}
-							className="group/header flex min-w-0 flex-1 flex-col items-start justify-center self-stretch rounded-md py-1 pr-2 @max-[10.6rem]/header:pr-0 text-left transition-colors duration-150 -outline-offset-2"
+							className="group/toggle flex min-h-7 min-w-0 flex-1 flex-col items-start justify-center self-stretch rounded-sm -ml-1 pl-1 py-1 text-left transition-colors duration-150 hover:text-foreground -outline-offset-2"
 						>
-							<span className="flex max-w-full min-w-0 items-center gap-2 @max-[10.6rem]/header:gap-0.5">
+							<span className="flex max-w-full min-w-0 items-center gap-1.5 @max-[10.6rem]/header:gap-0.5">
 								<GroupHeaderContent
 									group={group}
 									collapsed={collapsed}
 								/>
 							</span>
-							{need && <span className="font-medium text-person">{need}</span>}
+							{need && <span className="leading-[17px] font-medium text-person">{need}</span>}
 						</button>
 						{action && (
-							<div className="flex items-center gap-0.5 @max-[10.6rem]/header:gap-0">
+							<div className="flex h-7 touch:h-full items-center gap-0.5 self-start touch:self-center @max-[10.6rem]/header:gap-0">
 								<Tooltip>
 									<TooltipTrigger
 										render={
@@ -697,7 +685,7 @@ function Group({
 							</div>
 						)}
 					</ContextMenuTrigger>
-					<ContextMenuContent className="inline-40">
+					<ContextMenuContent className="min-inline-40">
 						{archiveInactive && (
 							<ContextMenuItem onClick={archiveInactive}>
 								<IconArchive className="size-3.5" />
@@ -743,7 +731,7 @@ function Group({
 
 function LoadingRows() {
 	return (
-		<div aria-label="Loading channels" aria-busy="true" className="flex flex-col gap-2">
+		<div aria-label="Loading channels" aria-busy="true" className="flex flex-col gap-3.5 px-2.5 py-1.5">
 			<LoadingGroup rows={2} labelWidth="w-12" />
 			<LoadingGroup rows={3} labelWidth="w-24" />
 			<LoadingGroup rows={2} labelWidth="w-20" />
@@ -752,24 +740,22 @@ function LoadingRows() {
 }
 
 function LoadingGroup({ rows, labelWidth }: { rows: number; labelWidth: string }) {
-	let placeholder = "bg-sidebar-accent/80 dark:bg-sidebar-accent";
+	let placeholder = "rounded-sm bg-(--nv-raised-2)";
 
 	return (
 		<section>
-			<div className="flex h-7 items-center px-2 pt-1.5 pl-3.5">
-				<Skeleton className={cn("h-3", placeholder, labelWidth)} />
-			</div>
-			<div className="pt-1 pr-1.5 pb-1 pl-2.5">
+			<Skeleton className={cn("h-3", placeholder, labelWidth)} />
+			<div className="flex flex-col gap-2.5 pt-2.5">
 				{Array.from(
 					{ length: rows },
 					(_, index) => (
-						<div key={index} className="-my-0.5 flex h-8 items-center px-1 touch:my-0 touch:h-touch">
+						<div key={index} className="flex h-5 items-center gap-2 touch:h-8.5">
+							<Skeleton className={cn("size-4 shrink-0", placeholder)} />
 							<Skeleton
 								className={cn(
-									"h-4 min-w-0 flex-1",
+									"h-3.5 min-w-0 flex-1",
 									placeholder,
-									index === rows - 1 && "max-w-36",
-									index === 0 && "max-w-44",
+									index === 0 ? "max-w-37.5" : index === rows - 1 ? "max-w-27.5" : "max-w-32.5",
 								)}
 							/>
 						</div>
@@ -789,20 +775,23 @@ function DefaultEmpty({ onNewSession }: Pick<SessionSidebarProps, "onNewSession"
 	);
 }
 
+/** What the rows round the channel list look like: Archived under it, Back over the archived ones and Team setup. */
+export const FOOT =
+	"flex h-7.5 touch:h-touch shrink-0 items-center gap-1.5 rounded-md pr-1.5 pl-1 text-left text-ui font-medium transition-[background-color,scale] duration-150 ease-out motion-reduce:transition-colors hover:bg-sidebar-hover active:bg-sidebar-press motion-safe:active:scale-[0.98] -outline-offset-2";
+
 function ArchiveButton({ onClick }: { onClick: () => void }) {
 	return (
 		<button
 			type="button"
 			aria-label="Show archived channels"
 			onClick={onClick}
-			className="group/archive mx-[5px] flex h-7 touch:h-touch w-[calc(100%-8px)] items-center gap-2 rounded-lg px-2 text-left text-xs font-medium text-muted-foreground transition-[background-color,color,scale] duration-150 ease-out motion-reduce:transition-colors hover:bg-background/50 hover:text-sidebar-foreground motion-safe:active:scale-[0.96] -outline-offset-2"
+			className={cn(FOOT, "group/archive w-full")}
 		>
-			<IconArchive aria-hidden className="size-3.5 shrink-0" />
+			<IconArchive aria-hidden className="m-1.25 size-3.5 shrink-0 text-muted-foreground" />
 			<span className="min-w-0 flex-1 truncate">Archived</span>
 			<IconChevronDown
 				aria-hidden
-				strokeWidth={3.3}
-				className="size-2.5 shrink-0 -rotate-90 transition-transform duration-150 ease-out motion-reduce:transition-none motion-safe:group-hover/archive:translate-x-0.5"
+				className="size-3 shrink-0 -rotate-90 transition-transform duration-150 ease-out motion-reduce:transition-none motion-safe:group-hover/archive:translate-x-0.5"
 			/>
 		</button>
 	);
@@ -810,23 +799,19 @@ function ArchiveButton({ onClick }: { onClick: () => void }) {
 
 function ArchivedHeader({ onBack }: { onBack: () => void }) {
 	return (
-		<div className="flex shrink-0 flex-col border-b border-border/60 dark:border-border/50">
+		<div className="flex shrink-0 flex-col border-b border-sidebar-border px-0.5 pt-0.5 pb-1">
 			<button
 				type="button"
 				aria-label="Back to active channels"
 				onClick={onBack}
-				className="group/back mx-[5px] flex h-7 touch:h-touch w-[calc(100%-8px)] min-w-0 items-center gap-1.5 rounded-lg px-2 text-xs font-medium text-muted-foreground transition-[background-color,color,scale] duration-150 ease-out motion-reduce:transition-colors hover:bg-background/50 hover:text-sidebar-foreground motion-safe:active:scale-[0.96] -outline-offset-2"
+				className={cn(FOOT, "group/back min-w-0")}
 			>
-				<IconChevronDown
-					aria-hidden
-					strokeWidth={3.3}
-					className="size-2.5 shrink-0 rotate-90 transition-transform duration-150 ease-out motion-reduce:transition-none motion-safe:group-hover/back:-translate-x-0.5"
-				/>
+				<span className="grid size-6 shrink-0 place-items-center text-muted-foreground">
+					<IconChevronDown aria-hidden className="size-3 rotate-90 transition-transform duration-150 ease-out motion-reduce:transition-none motion-safe:group-hover/back:-translate-x-0.5" />
+				</span>
 				<span className="truncate">Back</span>
 			</button>
-			<div className="mx-[5px] flex h-7 w-[calc(100%-8px)] min-w-0 items-center rounded-md px-2 text-xs font-semibold text-muted-foreground">
-				<span className="min-w-0 truncate">Archived</span>
-			</div>
+			<h2 className="truncate px-2 pt-2 pb-1 text-xs font-semibold text-muted-foreground">Archived</h2>
 		</div>
 	);
 }
@@ -865,8 +850,8 @@ export function ProjectSidebar({
 			)}
 			{...props}
 		>
-			<header className="flex h-10.5 touch:h-13 shrink-0 items-center pr-2 pl-3">
-				<div className="flex min-w-0 flex-1 translate-y-0.5 touch:translate-y-0 items-center">
+			<header className="mb-5.5 flex h-10.5 touch:h-13 shrink-0 items-center gap-1.5 pt-2 pr-1.5">
+				<div className="flex min-w-0 flex-1 items-center">
 					<ProjectPicker
 						projectName={projectName}
 						repos={repos}
@@ -927,7 +912,7 @@ function SessionRows({
 		: (
 			<>
 				{lobby && (
-					<div className="pr-1.5 pl-[7px] pt-2 pb-1.5">
+					<div className="px-0.5 pb-2.5">
 						<SessionItem
 							data={lobby}
 							selected={lobby.uid === selectedUid}
@@ -1080,7 +1065,7 @@ export function SessionSidebar(
 						<motion.div
 							ref={viewport}
 							layoutScroll
-							className="scroll-fade min-h-0 flex-1 [--focus-offset:-2px]"
+							className="min-h-0 flex-1 scroll-pt-7 overflow-y-auto pb-2 [--focus-offset:-2px] touch:scroll-pt-11.5"
 						>
 							<SessionRows
 								loading={loading}
@@ -1095,7 +1080,7 @@ export function SessionSidebar(
 							/>
 						</motion.div>
 						{!loading && total > 0 && archived && (
-							<div className="shrink-0 border-t border-border/70 pt-1 pb-2 dark:border-border/50">
+							<div className="shrink-0 border-t border-sidebar-border px-0.5 pt-1 pb-0.5">
 								<ArchiveButton onClick={() => setView("archived")} />
 							</div>
 						)}

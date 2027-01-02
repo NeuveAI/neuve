@@ -85,7 +85,8 @@ import {
 /** A selectable mode (e.g. Chat, Ace, Plan). */
 type Mode = {
 	id: string;
-	name: string;
+	/** What the box calls it. A mode that is alone needs none, and then isn't named there. */
+	name?: string;
 	placeholder: string;
 	/** Optional icon shown in the mode picker. */
 	icon?: ComponentType<{ className?: string }>;
@@ -1189,15 +1190,16 @@ function ComposerMode({ state }: { state: ComposerState }) {
 	let { editing, current, modes, updateMode, focusText } = state;
 	let Icon = glyph(current);
 	if (modes.length < 2 && !editing) {
-		return (
+		return current?.name && (
 			<span className="flex h-7 touch:h-touch shrink-0 items-center gap-1 px-2 text-xs/4 font-medium text-muted-foreground">
-				<Icon className="size-3.5" style={{ color: current?.color }} />
-				{current?.name}
+				<Icon className="size-3.5" style={{ color: current.color }} />
+				{current.name}
 			</span>
 		);
 	}
 	return (
 		<ChoiceMenu
+			className="min-inline-32"
 			value={current?.id}
 			onChoose={(mode) => updateMode({ kind: "menu", mode })}
 			finalFocus={focusText}
@@ -1414,7 +1416,7 @@ export function SubmitButton({ mode, glow, ...props }: ComponentProps<typeof Rou
 			aria-busy={busy || undefined}
 			onKeyDown={pressOnce}
 			className={cn(
-				"overflow-hidden shadow-none active:scale-94! enabled:hover:bg-muted-foreground unavailable:bg-muted! unavailable:text-(--nv-ink-2)! unavailable:shadow-[inset_0_0_0_1px_var(--edge)]! touch:unavailable:shadow-none!",
+				"overflow-hidden shadow-none active:scale-94! enabled:hover:bg-muted-foreground unavailable:disabled:bg-muted! unavailable:text-(--nv-ink-2)! unavailable:disabled:shadow-[inset_0_0_0_1px_var(--edge)]! touch:unavailable:disabled:shadow-none!",
 				mode === "stop" && "bg-(--live) text-white enabled:hover:bg-(--live-hover)",
 				glow && [GLOW[glow], "shadow-[0_0_12px_1px_color-mix(in_srgb,var(--glow)_45%,transparent)] touch:shadow-none touch:drop-shadow-[0_0_12px_color-mix(in_srgb,var(--glow)_45%,transparent)]"],
 			)}

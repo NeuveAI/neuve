@@ -9,6 +9,8 @@ import {
 	DropdownMenuItem,
 	DropdownMenuTrigger,
 } from "../../ui/dropdown-menu";
+import { useMedia } from "../../hooks/use-media";
+import { media } from "../../lib/screens";
 import { cn } from "../../lib/utils";
 
 type Props = Omit<ComponentPropsWithRef<"button">, "children"> & {
@@ -18,7 +20,7 @@ type Props = Omit<ComponentPropsWithRef<"button">, "children"> & {
 	handle?: string | null;
 	/** Avatar image URL; defaults to the GitHub avatar for `handle`. */
 	avatar?: string;
-	/** Alignment for the dropdown content. */
+	/** Alignment for the dropdown content, which opens above the button across a phone. */
 	align?: "start" | "center" | "end";
 	/** Side for the dropdown content. */
 	side?: "top" | "right" | "bottom" | "left";
@@ -49,13 +51,15 @@ function UserMenu({
 		? () => window.open(`https://github.com/${handle}`, "_blank", "noopener,noreferrer")
 		: undefined);
 
+	let wide = useMedia(media.sm);
+
 	return (
 		<DropdownMenu>
 			<DropdownMenuTrigger
 				ref={ref}
 				aria-label={label}
 				className={cn(
-					"group flex h-8 min-w-8 touch:h-touch touch:min-w-touch items-center justify-center gap-2 overflow-hidden rounded-full select-none sm:@min-[5rem]/nav:flex-1 sm:@min-[5rem]/nav:justify-start sm:@min-[5rem]/nav:touch:pl-1.5 sm:@min-[5rem]/nav:hover:bg-background/50",
+					"group flex h-8 min-w-8 touch:h-touch touch:min-w-touch items-center justify-center gap-2 overflow-hidden rounded-full select-none sm:@min-[5rem]/nav:flex-1 sm:@min-[5rem]/nav:justify-start sm:@min-[5rem]/nav:touch:pl-1.5 hover:bg-[light-dark(#e6dfd0,var(--sidebar-press))]",
 					"transition-[scale] duration-150 ease-out will-change-transform active:scale-[0.96] data-open:scale-[0.98] motion-reduce:scale-100 motion-reduce:transition-none",
 					"-outline-offset-2",
 					className,
@@ -69,10 +73,10 @@ function UserMenu({
 				<span className="hidden min-w-0 truncate pr-2 text-sm font-medium sm:@min-[5rem]/nav:block">{name}</span>
 			</DropdownMenuTrigger>
 			<DropdownMenuContent
-				align={align}
-				side={side}
+				align={wide ? align : "end"}
+				side={wide ? side : "top"}
 				sideOffset={8}
-				className="inline-[max-content] max-inline-[calc(100vw-1rem)]"
+				className="inline-[max-content] min-inline-36 max-inline-[calc(100vw-1rem)]"
 			>
 				<DropdownMenuGroup>
 					{handle !== null && <DropdownMenuItem onClick={profile} disabled={!profile}>GitHub profile</DropdownMenuItem>}

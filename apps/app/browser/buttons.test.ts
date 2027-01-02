@@ -124,7 +124,7 @@ const agents = async (page: Page, parts: string[], first = 2) => {
 	})()` });
 };
 
-/** A chat that planned and its agent's, which both end with the same long answer. */
+/** A chat that planned and its agent's, which both end with the same long answer. In another font its lines break elsewhere. */
 const explained: Seed = {
 	format: "ace-seed",
 	version: 1,
@@ -138,7 +138,7 @@ const explained: Seed = {
 					kind: "pi.assistant",
 					model: [{
 						role: "assistant",
-						content: [{ type: "text", text: "The worker retries three times and then gives up. ".repeat(80) }],
+						content: [{ type: "text", text: "The worker retries three times, waits for the host and then gives up. ".repeat(80) }],
 						api: "faux",
 						provider: "faux",
 						model: "coder",
@@ -476,7 +476,7 @@ describeAce("Ace's buttons", (use, ace) => {
 			};
 			await look("a channel");
 			if (width < 640) {
-				for (const menu of ["Tabs", "Channel access"]) {
+				for (const menu of ["New tab", "Channel access"]) {
 					await tap("button", menu);
 					await page.find("menu");
 					await look(`${menu}'s menu`, "[role=menu]");
@@ -485,6 +485,8 @@ describeAce("Ace's buttons", (use, ace) => {
 				}
 				await tap("button", "Toggle channels sidebar");
 				await look("the channel list", ".layout\\:left");
+				// The newest channel is first, and the largest text leaves room for one row, so this one may need a scroll.
+				await page.tab.evaluate("document.querySelector('[aria-label=\"Channel other\"]').scrollIntoView({ block: 'nearest' })");
 				await tap("button", "Channel other");
 			}
 			await tap("button", "Toggle details sidebar");

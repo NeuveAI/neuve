@@ -79,6 +79,7 @@ export {
 	type SessionSidebarGroupId,
 	type SessionSidebarProps,
 	type SessionSidebarRepo,
+	FOOT,
 } from "./components/session-sidebar/session-sidebar";
 export { ThemeProvider, useResolvedTheme, useTheme } from "./components/theme";
 export { Timeline } from "./components/timeline/timeline";

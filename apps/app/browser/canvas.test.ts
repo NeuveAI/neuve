@@ -56,14 +56,15 @@ describeAce("A live canvas", (use, ace) => {
 		await page.press("button", "Channel other");
 		await page.rest();
 		await makeCanvas(page, ace(), undefined, "Memory floor with one build");
+		await makeCanvas(page, ace(), undefined, "Memory floor with two builds");
 		await makeCanvas(page, ace(), undefined, title);
-		// Two panes share an ordinary window: neither puts what stands beside its tabs in menus, and the canvases' tabs don't both fit.
-		await page.find("group", "Channel access");
-		await page.find("button", "All 2 tabs");
+		// Two panes share an ordinary window: the canvases' tabs don't all fit, even with the channel's access folded to give them room.
+		await page.find("button", "Channel access");
+		await page.find("button", "All 3 tabs");
 		await page.tab.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "dark" }] });
 		await page.tab.send("Page.reload");
 		await page.find("tab", title);
-		await page.find("button", "All 2 tabs");
+		await page.find("button", "All 3 tabs");
 		// The page behind Ace is lighter in dark, the colour of `--muted`, and would hide every fill of that colour.
 		await page.find("slider", "Kept free");
 		expect(await page.inside<string>(title, "getComputedStyle(document.body.lastElementChild).backgroundColor")).toBe(

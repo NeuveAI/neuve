@@ -1941,7 +1941,7 @@ describeAce("Ace's chat", (use, ace) => {
 		await page.find("button", "Save edit");
 		await page.rest();
 		expect(await page.tab.evaluate(`(() => {
-			const said = [...document.querySelectorAll("[data-message-id]")].find((each) => each.textContent.includes("Look here")).querySelector("[id]"), { outlineStyle, outlineWidth, outlineOffset } = getComputedStyle(said);
+			const said = document.getElementById([...document.querySelectorAll("[data-message-id]")].find((each) => each.textContent.includes("Look here")).getAttribute("aria-describedby")), { outlineStyle, outlineWidth, outlineOffset } = getComputedStyle(said);
 			const reach = parseFloat(outlineWidth) + parseFloat(outlineOffset), { bottom } = said.getBoundingClientRect(), row = said.closest("[style*='content-visibility']").getBoundingClientRect();
 			const box = [...document.querySelectorAll("[aria-label=Message]")].find((each) => each.checkVisibility());
 			return { outline: outlineStyle, whole: bottom + reach <= row.bottom, mentions: [...box.querySelectorAll("[data-mention-name]")].map((each) => each.dataset.mentionName), text: box.textContent };

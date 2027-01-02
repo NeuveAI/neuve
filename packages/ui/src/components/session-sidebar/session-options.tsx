@@ -46,7 +46,7 @@ export function SessionOptions(
 				/>
 				<TooltipContent side="right">More options</TooltipContent>
 			</Tooltip>
-			<DropdownMenuContent side="right" align="start" className="inline-52">
+			<DropdownMenuContent side="right" align="start" className="inline-auto">
 				{onContinuePr && (
 					<DropdownMenuItem onClick={onContinuePr}>Continue a pull request…</DropdownMenuItem>
 				)}

@@ -80,7 +80,7 @@ function adopt(project: AppProject): string {
 	return scope;
 }
 
-const MODES = [{ id: "ace", name: AGENT_ALIAS.label, placeholder: "Start a new channel" }];
+const MODES = [{ id: "ace", placeholder: "Start a new channel" }];
 
 /** Where a new channel's agent works, offered while the cloud compute beta is on. */
 const PLACES = [
@@ -130,14 +130,20 @@ function Section({ title, action, children }: {
 	children: ReactNode;
 }) {
 	return (
-		<section className="mt-7">
-			<div className="mb-2 flex min-h-7 items-center justify-between gap-3">
-				<h2 className="text-xs font-semibold text-muted-foreground">{title}</h2>
+		<section className="mt-8">
+			<div className="mb-2 flex min-h-6.5 items-center justify-between gap-3">
+				<h2 className="text-xs/4.5 font-semibold text-muted-foreground">{title}</h2>
 				{action}
 			</div>
 			{children}
 		</section>
 	);
+}
+
+/** When a run ended, by the time alone when that was today. */
+function when(at: number): string {
+	const today = new Date(at).toDateString() === new Date().toDateString();
+	return `${today ? "at" : "on"} ${recordTime(at, Date.now())}`;
 }
 
 function ChannelLink({ channel, onChannel }: {
@@ -161,11 +167,11 @@ const EMPTY = "py-4.5 text-center text-ui text-pretty text-muted-foreground";
 /** One thing to pick back up: what it is, where it stands, and the button that goes on with it. */
 function PickRow({ icon, title, meta, children }: { icon: ReactNode; title: ReactNode; meta: ReactNode; children: ReactNode }) {
 	return (
-		<li className="flex min-w-0 items-center gap-3 py-2.5 text-sm">
+		<li className="flex min-h-14 min-w-0 items-center gap-3 py-2.5 text-sm">
 			{icon}
 			<span className="min-w-0 flex-1">
-				<span className="block font-medium wrap-anywhere sm:truncate">{title}</span>
-				<span className="mt-0.5 block truncate text-xs text-muted-foreground">{meta}</span>
+				<span className="block leading-5.5 font-medium wrap-anywhere sm:truncate">{title}</span>
+				<span className="block truncate text-xs text-muted-foreground">{meta}</span>
 			</span>
 			{children}
 		</li>
@@ -231,7 +237,7 @@ function WorkRow({ work, owner, busy, onChannel, onStart }: {
 						disabled={busy}
 						onClick={() => onStart(work)}
 					>
-						<IconHash aria-hidden />
+						<IconHash className="size-3" aria-hidden />
 						<span className="hidden sm:inline">Open in a channel</span>
 					</Button>
 				)
@@ -264,13 +270,14 @@ function TeammateRow({ teammate, onChannel }: {
 			<span key={channel.id}>
 				{index > 0 && ", "}
 				<ChannelLink channel={channel} onChannel={onChannel} />
-				{channel.ran && ` on ${recordTime(channel.ran.at)}`}
+				{channel.ran && ` ${when(channel.ran.at)}`}
 			</span>
 		));
 	return (
-		<li className="flex min-w-0 gap-3 py-2.5 text-sm">
+		<li className="flex min-h-14 min-w-0 gap-3 py-2.5 text-sm/5.5">
 			<Facepile
-				className="mt-0.5 shrink-0"
+				className="shrink-0"
+				size={24}
 				avatars={[
 					neuve
 						? { src: mark, alt: login }
@@ -287,20 +294,20 @@ function TeammateRow({ teammate, onChannel }: {
 					)}
 				</span>
 				{active.map((channel) => (
-					<span key={channel.id} className="min-w-0 text-xs text-muted-foreground">
+					<span key={channel.id} className="min-w-0 text-ui text-muted-foreground">
 						<ChannelLink channel={channel} onChannel={onChannel} />
 						{channel.busy && " · working"}
-						{channel.summary && <span className="line-clamp-2">{channel.summary}</span>}
+						{channel.summary && <span className="line-clamp-2 text-xs">{channel.summary}</span>}
 					</span>
 				))}
 				{/* Neuve's runs are the agent's turns after a review ended, which its wake started. */}
 				{finished.length > 0 && (
-					<span className="text-xs text-muted-foreground">
+					<span className="text-ui text-muted-foreground">
 						{neuve ? "Review ended" : "Finished"} in {list(finished)}
 					</span>
 				)}
 				{failed.length > 0 && (
-					<span className="text-xs text-muted-foreground">
+					<span className="text-ui text-muted-foreground">
 						{neuve ? "The agent's reply to a review failed" : "Failed"} in {list(failed)}
 					</span>
 				)}
@@ -484,7 +491,7 @@ export function Dashboard(
 	}
 
 	return (
-		<div className="mx-auto min-h-full w-full max-w-[49.5rem] px-4 pb-12">
+		<div className="mx-auto grow w-full max-w-[49.5rem] px-4 pb-8">
 			<section className="flex flex-col items-start gap-1.5 pt-10 md:pt-12">
 				<ProjectPicker
 					repos={repos}
@@ -497,17 +504,17 @@ export function Dashboard(
 						<button
 							type="button"
 							aria-label={`Select project, currently ${project.label}`}
-							className="group -ml-2 inline-flex max-w-full touch:min-h-touch touch:min-w-touch select-none items-center gap-1.5 rounded-md px-2 py-1 text-ui font-semibold transition-[background-color,box-shadow] hover:bg-muted aria-expanded:bg-muted -outline-offset-2"
+							className="group -ml-2 inline-flex max-w-full touch:min-h-touch touch:min-w-touch select-none items-center gap-1 rounded-md px-2 py-0.75 text-ui font-medium transition-[background-color,box-shadow] hover:bg-muted aria-expanded:bg-muted -outline-offset-2"
 						/>
 					}
 				>
 					<span className="truncate">{project.label}</span>
-					<IconChevronDown className="size-3 shrink-0" aria-hidden />
+					<IconChevronDown className="size-3.5 shrink-0" aria-hidden />
 				</ProjectPicker>
-				<h1 className="text-balance text-xl font-semibold tracking-tight">
+				<h1 className="text-balance text-3xl font-semibold tracking-[-0.02em]">
 					{greeting}
 				</h1>
-				<p className="text-pretty text-sm">
+				<p className="text-pretty text-base">
 					{local
 						? `What would you like to work on in ${project.label}?`
 						: `Catch up on ${project.label}’s channels on ${[...project.hosts].join(", ")}. ${
@@ -523,7 +530,7 @@ export function Dashboard(
 				)}
 			</section>
 			{needsGit && (
-				<div className="mt-7">
+				<div className="mt-8">
 					<InitGit
 						path={project.path}
 						name={project.label}
@@ -535,9 +542,10 @@ export function Dashboard(
 				</div>
 			)}
 			{creatable && (
-				<div className="mt-7">
+				<div className="mt-8">
 					<ChatComposer
 						ref={composer}
+						className="[--accent:transparent] [&_.ProseMirror]:min-h-15! [&_.ProseMirror]:pt-3! [&_.ProseMirror]:pb-1! [&_.ProseMirror]:leading-5.5!"
 						scope={scope}
 						modes={MODES}
 						mentions={mentions}
@@ -609,6 +617,7 @@ export function Dashboard(
 						<Button
 							variant="ghost"
 							size="icon-sm"
+							className="-mr-1.5 size-6.5 text-muted-foreground"
 							aria-label="Refresh from GitHub"
 							disabled={github.some((query) => query.loading)}
 							onClick={() => github.forEach((query) => query.refresh())}
@@ -651,7 +660,7 @@ export function Dashboard(
 			<Section
 				title="Channels"
 				action={creatable && (
-					<Button size="sm" variant="ghost" disabled={!startable} onClick={() => void start()}>
+					<Button size="sm" variant="ghost" className="-mr-2 h-6.5 text-muted-foreground" disabled={!startable} onClick={() => void start()}>
 						<IconPlus className="size-3.5" aria-hidden />
 						New channel
 					</Button>
@@ -664,9 +673,8 @@ export function Dashboard(
 								key={channel.id}
 								data={rowOf(channel)}
 								onClick={() => onChannel(channel)}
-								className="min-h-14 py-2.5 text-sm hover:bg-muted/60"
+								className="min-h-14 py-2.5 text-sm hover:bg-(--nv-expand)"
 								wide
-								owner={owner(channel)}
 							/>
 						))
 						: <p className={EMPTY}>Your channels in this project will appear here.</p>}

@@ -158,7 +158,7 @@ function MessageToolbar(
 							onClick={() => queueMicrotask(showPicker)}
 							disabled={actions?.react === false}
 						>
-							<IconReact className="size-3.5" />
+							<IconReact className="size-3.5 text-foreground" />
 							Add reaction
 						</DropdownMenuItem>
 						<DropdownMenuItem
@@ -168,10 +168,10 @@ function MessageToolbar(
 							}}
 							disabled={actions?.copy === false}
 						>
-							<IconCopy className="size-3.5" />
+							<IconCopy className="size-3.5 text-foreground" />
 							Copy
 						</DropdownMenuItem>
-						{(edit || remove) && <DropdownMenuSeparator className="notouch:hidden" />}
+						{(edit || remove) && <DropdownMenuSeparator className="mx-0 notouch:hidden" />}
 						{edit && (
 							<DropdownMenuItem
 								onClick={() => {
@@ -179,11 +179,11 @@ function MessageToolbar(
 								}}
 								disabled={actions?.edit === false}
 							>
-								<IconPencil className="size-3.5" />
+								<IconPencil className="size-3.5 text-foreground" />
 								Edit
 							</DropdownMenuItem>
 						)}
-						{edit && remove && <DropdownMenuSeparator />}
+						{edit && remove && <DropdownMenuSeparator className="mx-0" />}
 						{remove && (
 							<DropdownMenuItem
 								variant="destructive"
