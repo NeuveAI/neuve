@@ -134,12 +134,12 @@ function Notice({ error, loading, empty, onRetry }: {
 }) {
 	return (
 		<div
-			className="flex min-h-60 flex-col items-center justify-center gap-3 px-5 py-4 text-center text-ui text-muted-foreground"
+			className="mt-3 flex min-h-60 flex-col items-center justify-center gap-2 px-6 py-8 text-center text-ui text-muted-foreground"
 			role={error ? "alert" : "status"}
 		>
-			{loading && !error && <Spinner className="size-5" />}
+			{loading && !error && <Spinner className="size-6" />}
 			<p>{error || (loading ? "Loading from GitHub…" : empty)}</p>
-			{error && <Button variant="outline" size="sm" className="text-foreground" onClick={onRetry}>Try again</Button>}
+			{error && <Button variant="outline" size="sm" className="mt-1 text-foreground" onClick={onRetry}>Try again</Button>}
 		</div>
 	);
 }
@@ -464,10 +464,10 @@ function Items({ items, on, busy, onChannel, onOpen, onPast, project }: Rows & {
 /** A return link that can't be followed says why above the list, with the way back to the whole list. */
 function ReturnNotice({ kind, error, onClear }: { kind: GithubKind; error: string; onClear?: () => void }) {
 	return (
-		<Alert variant="destructive" className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-destructive/20 bg-(--nv-del-bg) py-1 pr-1 pl-3">
-			<AlertDescription className="min-w-0 text-[light-dark(#6f1d15,var(--destructive))]!">{error}</AlertDescription>
+		<Alert variant="destructive" className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-[color:light-dark(#e9c4bd,color-mix(in_srgb,var(--destructive)_20%,transparent))] bg-[light-dark(#fcf1ef,var(--nv-del-bg))] py-1 pr-1.5 pl-3 text-[light-dark(#6f1d15,var(--destructive))]">
+			<AlertDescription className="min-w-0 leading-4 text-current!">{error}</AlertDescription>
 			{onClear && (
-				<Button variant="outline" size="sm" className="shrink-0 text-foreground" onClick={onClear}>
+				<Button variant="outline" size="sm" className="shrink-0 text-current" onClick={onClear}>
 					Show all {NAMES[kind].toLowerCase()}
 				</Button>
 			)}
@@ -478,13 +478,14 @@ function ReturnNotice({ kind, error, onClear }: { kind: GithubKind; error: strin
 /** The return link's item as a filter beside the search, cleared back to the whole list. */
 function ReturnChip({ kind, number, onClear }: { kind: GithubKind; number: number; onClear?: () => void }) {
 	return (
-		<span className="inline-flex min-h-8.5 shrink-0 items-center gap-0.5 rounded-md bg-(--nv-raised-2) pr-1.25 pl-3 text-ui">
+		<span className="inline-flex min-h-8.5 shrink-0 self-center items-center gap-0.5 rounded-md bg-(--nv-raised-2) pr-1.25 pl-3 text-ui">
 			<span className="tabular-nums">Showing #{number}</span>
 			{onClear && (
 				<Button
 					type="button"
 					variant="ghost"
 					size="icon-sm"
+					className="text-muted-foreground"
 					aria-label={`Clear the filter and show all ${NAMES[kind].toLowerCase()}`}
 					onClick={onClear}
 				>

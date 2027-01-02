@@ -190,7 +190,7 @@ function ChoiceItem({ children, ...props }: Pick<ComponentProps<typeof MenuRadio
 
 /** Visual separator between menu items. */
 function DropdownMenuSeparator({ className, ...props }: ComponentProps<typeof MenuSeparator>) {
-	return <MenuSeparator className={cn("-mx-1 my-1.25 h-px bg-border", className)} {...props} />;
+	return <MenuSeparator className={cn("-mx-1 my-1.25 h-px bg-(--nv-raised-2)", className)} {...props} />;
 }
 
 export {

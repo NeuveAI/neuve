@@ -159,7 +159,7 @@ function byOrg(repos: SessionSidebarRepo[]) {
 }
 
 function RepoAvatar({ repo, className }: { repo: SessionSidebarRepo; className?: string }) {
-	if (repo.kind === "all") return <IconRowsThree className={cn("size-4", className)} aria-hidden />;
+	if (repo.kind === "all") return <IconRowsThree className={cn("m-0.5 size-3.5", className)} aria-hidden />;
 	let name = repo.org || repo.name;
 	let source = repo.avatar || (repo.org ? format.avatar(repo.org) : undefined);
 	return (
@@ -325,8 +325,8 @@ export function ProjectPicker(
 			</DropdownMenuTrigger>
 			<DropdownMenuContent
 				align="start"
-				sideOffset={6}
-				className={cn("max-h-[400px] select-none", trigger ? "inline-65 **:aria-[current]:bg-(--nv-raised-2) **:[svg]:text-foreground!" : "inline-52")}
+				sideOffset={trigger ? 4 : 6}
+				className={cn("max-h-[400px] select-none", trigger ? "inline-65 **:[[role=separator]]:mx-1 **:[[role=separator]]:bg-border **:aria-[current]:bg-(--nv-raised-2) **:[svg]:text-foreground!" : "inline-52")}
 			>
 				{all && (
 					<>
@@ -618,6 +618,7 @@ function Group({
 			data-group={group.id}
 			className={cn(
 				"relative min-w-0 [section+&]:mt-2.5",
+				collapsed && "pb-0.5",
 				full && "flex min-h-0 flex-1 flex-col overflow-hidden",
 				archived && !full && "flex max-h-[min(45vh,18rem)] min-h-0 flex-col overflow-hidden",
 			)}
@@ -631,7 +632,7 @@ function Group({
 								ref={header}
 								data-group-header
 								className={cn(
-									"@container/header group/header sticky top-0 z-20 mx-0.5 flex min-h-7 touch:min-h-11.5 items-start rounded-md pr-0.5 touch:pr-2.25 pl-2 text-xs font-semibold text-muted-foreground transition-[background-color,box-shadow] duration-150 data-[shadow=true]:bg-sidebar data-[shadow=true]:shadow-[0_0_0_1px_var(--sidebar-border),0_3px_6px_-2px_rgb(28_26_22/0.14)]",
+									"@container/header group/header sticky -top-0.5 z-20 mx-0.5 flex min-h-7 touch:min-h-11.5 items-start rounded-md pr-0.5 touch:pr-2.25 pl-2 text-xs font-semibold text-muted-foreground transition-[background-color,box-shadow] duration-150 data-[shadow=true]:bg-sidebar data-[shadow=true]:shadow-[0_0_0_1px_var(--sidebar-border),0_3px_6px_-2px_rgb(28_26_22/0.14)]",
 									groupHeaderClassName,
 								)}
 							/>
@@ -644,7 +645,7 @@ function Group({
 							aria-expanded={!collapsed}
 							aria-controls={content}
 							onClick={() => onToggleGroup?.(group.id)}
-							className="group/toggle flex min-h-7 min-w-0 flex-1 flex-col items-start justify-center self-stretch rounded-sm -ml-1 pl-1 py-1 text-left transition-colors duration-150 hover:text-foreground -outline-offset-2"
+							className={cn("group/toggle flex min-h-7 min-w-0 flex-1 flex-col items-start justify-center self-stretch rounded-sm -ml-1 pl-1 py-1 text-left transition-colors duration-150 hover:text-foreground -outline-offset-2", need && "pt-1.5")}
 						>
 							<span className="flex max-w-full min-w-0 items-center gap-1.5 @max-[10.6rem]/header:gap-0.5">
 								<GroupHeaderContent
@@ -655,7 +656,7 @@ function Group({
 							{need && <span className="leading-[17px] font-medium text-person">{need}</span>}
 						</button>
 						{action && (
-							<div className="flex h-7 touch:h-full items-center gap-0.5 self-start touch:self-center @max-[10.6rem]/header:gap-0">
+							<div className={cn("flex h-7 touch:h-full items-center gap-0.5 self-start touch:self-center @max-[10.6rem]/header:gap-0", need && "h-6")}>
 								<Tooltip>
 									<TooltipTrigger
 										render={
@@ -799,7 +800,7 @@ function ArchiveButton({ onClick }: { onClick: () => void }) {
 
 function ArchivedHeader({ onBack }: { onBack: () => void }) {
 	return (
-		<div className="flex shrink-0 flex-col border-b border-sidebar-border px-0.5 pt-0.5 pb-1">
+		<div className="mb-0.5 flex shrink-0 flex-col border-b border-sidebar-border px-0.5 pt-0.5 pb-1">
 			<button
 				type="button"
 				aria-label="Back to active channels"
@@ -1050,7 +1051,7 @@ export function SessionSidebar(
 			onCloneRepo={onCloneRepo}
 			{...props}
 		>
-			<div className="relative min-h-0 flex-1 overflow-hidden">
+			<div className="relative -mt-0.5 min-h-0 flex-1 overflow-hidden">
 				<motion.div
 					initial={false}
 					animate={{ x: view === "archived" ? "-100%" : "0%" }}
@@ -1065,7 +1066,7 @@ export function SessionSidebar(
 						<motion.div
 							ref={viewport}
 							layoutScroll
-							className="min-h-0 flex-1 overflow-y-auto pb-2 [--focus-offset:-2px]"
+							className="min-h-0 flex-1 scroll-pt-7 overflow-y-auto pt-0.5 pb-2 [--focus-offset:-2px] touch:scroll-pt-11.5"
 						>
 							<SessionRows
 								loading={loading}

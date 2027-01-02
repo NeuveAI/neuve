@@ -39,7 +39,7 @@ function TooltipContent({
 				"inline-flex origin-(--transform-origin) has-data-[slot=kbd]:pr-1.5 **:data-[slot=kbd]:relative **:data-[slot=kbd]:isolate **:data-[slot=kbd]:z-50 **:data-[slot=kbd]:rounded-sm motion-safe:data-[state=delayed-open]:animate-in motion-safe:data-[state=delayed-open]:fade-in-0 data-[instant]:animate-none data-[instant]:transition-none",
 				card
 					? "flex-col gap-1 rounded-[12px] border border-border bg-popover px-3.5 py-3 text-popover-foreground shadow-[0_16px_40px_-12px_rgb(28_26_22/0.35)]"
-					: "inline-fit max-inline-xs items-center gap-1.5 rounded-sm bg-foreground px-3 py-1.5 text-xs font-medium text-background",
+					: "pointer-events-none inline-fit max-inline-xs items-center gap-1.5 rounded-sm bg-foreground px-3 py-1.5 text-xs font-medium text-background",
 				className,
 			)}
 			{...props}

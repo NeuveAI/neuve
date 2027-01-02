@@ -227,7 +227,7 @@ function PermissionsButton({ mode, onClick }: {
 		<Tooltip>
 			<TooltipTrigger
 				render={
-					<span className="inline-flex shrink-0">
+					<span className="inline-flex min-w-7 shrink-0">
 						<Button
 							type="button"
 							variant="ghost"
@@ -284,12 +284,12 @@ function AccessMenu({ here, channel, link, toggles, mode, onPermissions }: {
 			>
 				<IconDots aria-hidden />
 			</DropdownMenuTrigger>
-			<DropdownMenuContent align="end" sideOffset={6} className="inline-52">
-				<DropdownMenuGroup>
+			<DropdownMenuContent align="start" sideOffset={4} className="inline-[max-content] min-inline-52 max-inline-(--available-width)">
+				<DropdownMenuGroup className="*:not-first:mt-0.5!">
 					<DropdownMenuLabel className="flex h-7 items-center py-0">
 						<Presence members={here} each />
 					</DropdownMenuLabel>
-					<DropdownMenuLabel className="flex h-7 items-center gap-2 py-0 font-medium">
+					<DropdownMenuLabel className="flex h-7 items-center gap-2 py-0 text-ui/4 font-medium">
 						<Icon className="size-3.5 shrink-0" aria-hidden />
 						<span className="min-w-0 truncate" aria-hidden>{name}</span>
 						<span className="sr-only">{detail}</span>
@@ -305,7 +305,7 @@ function AccessMenu({ here, channel, link, toggles, mode, onPermissions }: {
 							key={toggle.label}
 							disabled={!!toggle.refusal || toggle.pending}
 							data-on={toggle.value || undefined}
-							className="text-ui/4 font-medium data-on:bg-border"
+							className="text-ui/4 font-medium text-muted-foreground data-on:bg-border data-on:text-foreground data-on:[&_svg]:text-foreground!"
 							aria-label={`${toggle.label}: ${stateOf(toggle)}`}
 							aria-description={`${toggle.description} ${toggle.refusal ?? ""}`.trim()}
 							onClick={toggle.onClick}
@@ -313,11 +313,11 @@ function AccessMenu({ here, channel, link, toggles, mode, onPermissions }: {
 							{toggle.icon}
 							<span className="min-w-0">
 								{toggle.label}: {stateOf(toggle)}
-								{toggle.refusal && <span className="block font-normal">{toggle.refusal}</span>}
+								{toggle.refusal && <span className="block w-0 min-w-full font-normal">{toggle.refusal}</span>}
 							</span>
 						</DropdownMenuItem>
 					))}
-					<DropdownMenuItem disabled={!mode} className="font-medium" aria-label={`Permissions: ${state}`} onClick={onPermissions}>
+					<DropdownMenuItem disabled={!mode} className="font-medium text-muted-foreground" aria-label={`Permissions: ${state}`} onClick={onPermissions}>
 						<IconLock aria-hidden />
 						{state}
 					</DropdownMenuItem>

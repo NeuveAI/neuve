@@ -22,11 +22,11 @@ export function EmptyProjects({ onOpen, onClone, disabled }: {
 				<p className="text-ui text-muted-foreground">
 					Choose a folder or clone a GitHub repository to get started.
 				</p>
-				<div className="flex flex-wrap justify-center gap-2 *:gap-2 *:px-3 *:text-ui">
+				<div className="mt-3 flex flex-wrap justify-center gap-2 *:gap-2 *:px-3 *:text-ui">
 					<Button size="lg" onClick={onOpen} disabled={disabled}>
 						<IconFolderSearch aria-hidden className="size-3.5" />
 						Open folder…
-						{keys && <kbd className="ml-2 text-xs">{formatShortcut(keys)}</kbd>}
+						{keys && <kbd className="text-xs">{formatShortcut(keys)}</kbd>}
 					</Button>
 					<Button size="lg" variant="outline" onClick={onClone} disabled={disabled}>
 						<IconArrowDownToLine aria-hidden className="size-3.5" />

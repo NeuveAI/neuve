@@ -134,14 +134,14 @@ export function SessionRow({ data, selected = false, quiet = false, wide = false
 		</span>
 	);
 	const title = (
-		<span data-row-line className={cn("flex w-full flex-wrap items-center", wide ? "gap-x-2" : "gap-x-1.5", !wide && !end && "pr-7")}>
+		<span data-row-line className={cn("flex w-full flex-wrap", wide ? "items-baseline gap-x-2" : "items-center gap-x-1.5", !wide && !end && "pr-7")}>
 			<span className={cn("max-w-max min-w-0 grow-999 truncate", wide ? "basis-16 leading-5.5" : "basis-20 leading-5", (unread || mentions > 0) && "font-[650]")}>{data.name}</span>
-			{owner && <span className={cn("truncate text-xs text-muted-foreground", wide ? "max-w-full" : "ml-auto max-w-max grow basis-10 supports-[width:calc-size(max-content,size)]:max-w-[calc-size(max-content,min(size,5.25rem))]")}>{owner}</span>}
+			{owner && <span className={cn("truncate text-xs", wide ? "max-w-full" : "ml-auto max-w-max grow basis-10 text-muted-foreground supports-[width:calc-size(max-content,size)]:max-w-[calc-size(max-content,min(size,5.25rem))]")}>{owner}</span>}
 			{!wide && end}
 		</span>
 	);
 	const needs = shown.map(({ line, yours }, index) => (
-		<span key={line} data-row-need className={cn("text-xs leading-[17px]", yours && index === 0 ? "font-medium text-person" : "font-normal text-foreground")}>
+		<span key={line} data-row-need className={cn("text-xs", wide ? "leading-4" : "leading-[17px]", yours && index === 0 ? "font-medium text-person" : "font-normal text-foreground")}>
 			{line}
 		</span>
 	));
