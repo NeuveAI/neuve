@@ -111,7 +111,12 @@ const refused: Seed = {
 	name: "refused",
 	chats: [{
 		model: { provider: "faux", modelId: "coder" },
-		items: [{ author: "owner", text: "Go", at: new Date(AT).toISOString(), invoke: true }, say(AT + 1000, [], { stopReason: "error", errorMessage: "Overloaded" })],
+		items: [
+			// From another channel, whose name is longer than a phone's line.
+			{ author: "agent@onboarding-emails-and-first-run-experience", text: "The copy is ready", at: new Date(AT - MINUTE).toISOString(), invoke: false },
+			{ author: "owner", text: "Go", at: new Date(AT).toISOString(), invoke: true },
+			say(AT + 1000, [], { stopReason: "error", errorMessage: "Overloaded" }),
+		],
 	}],
 };
 
@@ -2050,6 +2055,18 @@ describeAce("Ace's chat", (use, ace) => {
 		expect([(await card(page, "Attic"))!.open, (await card(page, "Cellar"))!.open]).toEqual([true, false]);
 		await page.press("button", "Open panel Cellar");
 		await page.focuses("tab", "Cellar");
+	}));
+
+	// Why: a long name that keeps its width pushes the time out of the line, and nothing else says when the message came.
+	test("a long name leaves the message's time in view in a narrow window", use(async (page) => {
+		await open(page, "refused", "The copy is ready");
+		await page.size(800, 320);
+		await page.rest();
+		expect(await page.tab.evaluate<boolean>(`(() => {
+			const name = [...document.querySelectorAll("bdi")].find((each) => each.textContent.startsWith("#onboarding") && each.checkVisibility());
+			return name.parentElement.lastElementChild.getBoundingClientRect().right <= name.parentElement.getBoundingClientRect().right;
+		})()`)).toBe(true);
+		await forget(page);
 	}));
 
 	test("a message's reactions fit under it for a finger when the browser's text is twice as large", use(async (page) => {

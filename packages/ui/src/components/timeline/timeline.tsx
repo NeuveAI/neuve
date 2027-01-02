@@ -1079,7 +1079,7 @@ function GroupByline({ state }: { state: GroupState }) {
 				? (
 					<button
 						type="button"
-						className={cn("shrink-0 truncate font-medium text-foreground hover:underline", credit ? "max-w-1/2" : "max-w-full")}
+						className={cn("truncate font-medium text-foreground hover:underline", credit ? "max-w-1/2 shrink-0" : "min-w-0")}
 						title={name}
 						onClick={open}
 					>
@@ -1087,7 +1087,7 @@ function GroupByline({ state }: { state: GroupState }) {
 					</button>
 				)
 				: (
-					<bdi className={cn("shrink-0 truncate font-medium text-foreground", credit ? "max-w-1/2" : "max-w-full")} title={name}>
+					<bdi className={cn("truncate font-medium text-foreground", credit ? "max-w-1/2 shrink-0" : "min-w-0")} title={name}>
 						{name}
 					</bdi>
 				)}
