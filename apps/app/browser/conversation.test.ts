@@ -1178,6 +1178,9 @@ describeAce("Ace's chat", (use, ace) => {
 		expect(await scrolled()).toBeGreaterThan(top + 300);
 
 		top = await scrolled();
+		await page.key("Tab");
+		await page.rest();
+		expect(await scrolled()).toBe(top);
 		await tabTo(page, `${CHAT} [data-row]`);
 		await page.rest();
 		const row = await page.tab.evaluate<{ x: number; y: number; height: number }>(`(window.__row = document.activeElement, (({ x, y, height }) => ({ x: x + 40, y, height }))(__row.getBoundingClientRect()))`);
@@ -1225,6 +1228,155 @@ describeAce("Ace's chat", (use, ace) => {
 			await page.rest();
 			expect(await group()).toEqual([open, top, left]);
 		}
+		await forget(page);
+	}));
+
+	// Why: a request's card goes as it is answered, and with it in place the log jumped to other agents.
+	test("an answer to a request in the Work log leaves the log where it is", use(async (page) => {
+		const of = await openTeam(page, ace().url);
+		const outside = await connect(ace().url);
+		const id = await page.wait("the channel", async () => outside.channels.find((each) => each.name === "team")?.id);
+		await page.press("tab", "Work log New");
+		const log = `document.querySelector("[data-scroll-stack]")`, section = `document.querySelector('section[aria-label="Implementer · export"]')`;
+		const scrolled = () => page.tab.evaluate<number>(`${log}.scrollTop`);
+		const question = { tool: "question", args: { questions: [{ header: "Way", question: "Which way?", options: [{ label: "One", description: "" }, { label: "Two", description: "" }], multiple: false }] } };
+		const command = { tool: "bash", args: { command: "git push origin export" } };
+		const answers = [["Deny", command], ["Deny", command, "Space"], ["Allow", command], ["Submit answer", question]] as const;
+		// In the lower of the two views the card is most of what shows.
+		for (const [height, width] of [[800, 1280], [420, 320]] as const) {
+			await page.size(height, width);
+			for (const [index, [answer, step, key]] of answers.entries()) {
+				const done = `Went on from ${index} at ${width}`;
+				ace().play([{ ...step, id: `${index}-${width}` }]);
+				await outside.channel(id, { op: "ask", chat: of.export!, author: "owner", text: "Go on", attended: true });
+				await page.wait("the request's end in view", async () => {
+					await page.tab.evaluate(`${log}.scrollBy(0, ${section}.getBoundingClientRect().bottom - ${log}.getBoundingClientRect().bottom)`);
+					await page.rest();
+					return page.tab.evaluate<boolean>(`[...${section}.querySelectorAll("[data-slot=request-card]")].some((card) => card.checkVisibility()) && Math.abs(${section}.getBoundingClientRect().bottom - ${log}.getBoundingClientRect().bottom) < 2`);
+				});
+				if (step === question) await page.press("radio", "One");
+				if (key) await page.focus("button", answer);
+				await page.rest();
+				const top = await scrolled();
+				if (key) await page.key(key);
+				else await page.press("button", answer);
+				await page.gone("button", answer);
+				await page.rest();
+				expect([answer, width, await scrolled()]).toEqual([answer, width, top]);
+				ace().reply(done);
+				ace().reply(null);
+				await page.wait("the run to go on", () => page.tab.evaluate<boolean>(`${section}.textContent.includes(${JSON.stringify(done)})`));
+			}
+		}
+		outside.close();
+		await forget(page);
+	}));
+
+	// Why: what a person reads moved as the agent above it wrote, once they had pressed on its words.
+	test("a press in the Work log that opens nothing leaves what is read in place", use(async (page) => {
+		const of = await openTeam(page, ace().url);
+		const outside = await connect(ace().url);
+		const id = await page.wait("the channel", async () => outside.channels.find((each) => each.name === "team")?.id);
+		await page.press("tab", "Work log New");
+		await page.rest();
+		const log = `document.querySelector("[data-scroll-stack]")`;
+		const at = (part: string) => `document.querySelector('section[aria-label="Implementer · ${part}"]').getBoundingClientRect()`;
+		ace().play([]);
+		await outside.channel(id, { op: "ask", chat: of.worker!, author: "owner", text: "Go on", attended: true });
+		await page.rest();
+		await page.wait("the end of the section above", async () => {
+			await page.tab.evaluate(`${log}.scrollBy(0, ${at("worker")}.bottom - ${log}.getBoundingClientRect().top - 200)`);
+			await page.rest();
+			return page.tab.evaluate<boolean>(`Math.abs(${at("worker")}.bottom - ${log}.getBoundingClientRect().top - 200) < 2`);
+		});
+		const { x, top } = await page.tab.evaluate<{ x: number; top: number }>(`(({ left, width, top }) => ({ x: left + width / 2, top }))(${at("timer")})`);
+		await page.pressAt(x, top - 60);
+		await page.rest();
+		for (let part = 0; part < 3; part++) {
+			ace().reply(`Part ${part}\n\n`);
+			await page.wait("the words", () => page.tab.evaluate<boolean>(`document.querySelector('section[aria-label="Implementer · worker"]').textContent.includes("Part ${part}")`));
+			await page.rest();
+			expect(await page.tab.evaluate<number>(`${at("timer")}.top`)).toBe(top);
+		}
+		ace().reply(null);
+		outside.close();
+		await forget(page);
+	}));
+
+	// Why: each section Tab passed still held the keyboard, and the last one took it back from what comes after the log.
+	test("Tab goes out of the Work log after its last section, and back in onto a row", use(async (page) => {
+		await openTeam(page, ace().url);
+		await page.press("tab", "Work log New");
+		await page.rest();
+		const log = `document.querySelector("[data-scroll-stack]")`;
+		const stop = () =>
+			page.tab.evaluate<[section: string | undefined, seen: boolean]>(`((on, log) => {
+				const { top, bottom } = on.getBoundingClientRect(), box = log.getBoundingClientRect();
+				return [on.closest("[data-scroll-stack] section")?.ariaLabel, on.matches("button, [data-row]") && top >= box.top - 1 && bottom <= box.bottom + 1];
+			})(document.activeElement, ${log})`);
+		await tabTo(page, `section[aria-label=Neuve] ${CHAT}`);
+		const passed = new Set<string>();
+		const walk = async (shift: 0 | 8) => {
+			for (let presses = 0; presses < 20; presses++) {
+				await page.key("Tab", shift);
+				await page.rest();
+				const [section, seen] = await stop();
+				if (!section) return;
+				expect([section, seen]).toEqual([section, true]);
+				passed.add(section);
+			}
+		};
+		await walk(0);
+		expect(passed.size).toBeGreaterThan(3);
+		expect(await page.tab.evaluate<boolean>(`${log}.contains(document.activeElement)`)).toBe(false);
+		passed.clear();
+		await walk(8);
+		expect(passed.size).toBeGreaterThan(3);
+		await forget(page);
+	}));
+
+	// Why: the rows before a tall message go before its own is drawn, and the keyboard stayed on the chat, where arrows only scroll.
+	test("the keyboard goes from the newest message to a tall one that takes its place", use(async (page) => {
+		await page.press("button", "Channel tall");
+		await page.rest();
+		await tabTo(page, `${CHAT} [data-row]`);
+		for (let presses = 0; presses < 8; presses++) {
+			await page.key("ArrowDown");
+			await page.rest();
+		}
+		const outside = await connect(ace().url);
+		const id = await page.wait("the channel", async () => outside.channels.find((each) => each.name === "tall")?.id);
+		ace().play([{ text: "Fine" }]);
+		await outside.channel(id, { op: "ask", chat: 1, author: "ines", text: Array.from({ length: 150 }, (_, part) => `Paragraph ${part}`).join("\n\n"), attended: true });
+		await page.wait("the keyboard on the new message", () => page.tab.evaluate<boolean>(`document.activeElement.matches("[data-row]") && /Paragraph \\d|Fine/.test(document.activeElement.textContent)`));
+		outside.close();
+		await forget(page);
+	}));
+
+	// Why: in the Work log too, the rows go before the tall message is drawn, and the keyboard stopped on the log.
+	test("the keyboard goes from an agent's newest row in the Work log to a tall one that takes its place", use(async (page) => {
+		const of = await openTeam(page, ace().url);
+		const outside = await connect(ace().url);
+		const id = await page.wait("the channel", async () => outside.channels.find((each) => each.name === "team")?.id);
+		await page.press("tab", "Work log New");
+		await page.rest();
+		const log = `document.querySelector("[data-scroll-stack]")`, last = "use-chat-keys-and-edges.ts";
+		await page.wait("the end of the log", async () => {
+			await page.tab.evaluate(`${log}.scrollTop = ${log}.scrollHeight`);
+			await page.rest();
+			return page.tab.evaluate<boolean>(`${log}.scrollHeight - ${log}.clientHeight - ${log}.scrollTop < 2`);
+		});
+		await page.tab.evaluate(`${log}.focus()`);
+		await tabTo(page, `section[aria-label$="${last}"] ${CHAT} [data-row]`);
+		await page.wait("the newest row", async () => {
+			await page.key("ArrowDown");
+			await page.rest();
+			return page.tab.evaluate<boolean>(`[...${log}.querySelectorAll("[data-row]")].at(-1) === document.activeElement`);
+		});
+		ace().play([{ text: Array.from({ length: 150 }, (_, part) => `Paragraph ${part}`).join("\n\n") }]);
+		await outside.channel(id, { op: "ask", chat: of[last]!, author: "owner", text: "Go on", attended: true });
+		await page.wait("the keyboard on the new row", () => page.tab.evaluate<boolean>(`document.activeElement.matches("[data-row]") && document.activeElement.textContent.includes("Paragraph 1")`));
+		outside.close();
 		await forget(page);
 	}));
 
@@ -1753,4 +1905,4 @@ describeAce("Ace's chat", (use, ace) => {
 		}
 		await forget(page);
 	}));
-}, [wrapped, ended, refused, helped, team, longPlan, shortPlan, ...["blank", "planned", "older", "chosen"].map((name) => ({ ...wrapped, name, chats: [{ ...wrapped.chats[0]!, items: [], captions: undefined }] }))]);
+}, [wrapped, ended, refused, helped, team, longPlan, shortPlan, { ...wrapped, name: "tall" }, ...["blank", "planned", "older", "chosen"].map((name) => ({ ...wrapped, name, chats: [{ ...wrapped.chats[0]!, items: [], captions: undefined }] }))]);

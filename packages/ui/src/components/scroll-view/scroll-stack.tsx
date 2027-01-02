@@ -88,7 +88,7 @@ function keeper(area: () => HTMLElement | null) {
 		if (followed) {
 			let { top, bottom, height } = followed.getBoundingClientRect();
 			off = height > el.clientHeight ? bottom - box.top - el.clientHeight : top - box.top;
-		} else if (read?.block.isConnected) {
+		} else if (read?.block.checkVisibility()) {
 			off = read.block.getBoundingClientRect().top - box.top - (read.top - scrolled);
 			if (view && read.block.contains(view)) off += moved;
 		}
@@ -110,9 +110,9 @@ function keeper(area: () => HTMLElement | null) {
 			opened = false;
 			settle();
 		},
-		/** Keeps what is pressed where it is as it opens, also in a block that takes up less of the area than another. */
+		/** Keeps what opens or closes at a press where it is, also in a block that takes up less of the area than another. */
 		press(target: Element) {
-			let block = target.closest("[data-scroll-stack] > * > * > :not(header)");
+			let block = target.closest("summary, [aria-expanded]:not([aria-haspopup])")?.closest("[data-scroll-stack] > * > * > :not(header)");
 			if (block) read = { block, top: block.getBoundingClientRect().top - area()!.getBoundingClientRect().top };
 		},
 		/** Puts the keyboard, while it is on the area itself, on the header over what is read, for Tab to go on from there. */

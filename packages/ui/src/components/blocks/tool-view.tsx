@@ -226,6 +226,7 @@ function ToolResult({ data, height, clipped }: { data: ToolData; height: number;
 				<Button
 					type="button"
 					onClick={() => context?.toggleResult?.(data.id)}
+					aria-expanded={false}
 					aria-label={`Show full output for ${title}`}
 					variant="outline"
 					size="sm"

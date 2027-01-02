@@ -65,6 +65,13 @@ export function useChatKeys({ view, keep, onMove }: Options) {
 		return shown.findLast(element => element.matches(ROW)) ?? shown.at(-1);
 	};
 
+	/** What scrolls the view as a section of a stack, if it is one. */
+	let stack = () => {
+		let root = view();
+		let by = root && scroller(root);
+		return by === root ? undefined : by;
+	};
+
 	let onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
 		let root = view();
 		let target = event.target;
@@ -75,6 +82,8 @@ export function useChatKeys({ view, keep, onMove }: Options) {
 		active.current = true;
 		if (event.altKey || event.ctrlKey || event.metaKey) return;
 		if (event.key === "Tab") {
+			// A section lets go, or each one passed would call the keyboard back once its row has gone.
+			if (stack()) active.current = false;
 			(event.shiftKey ? start : end).current?.focus({ preventScroll: true });
 			return;
 		}
@@ -130,15 +139,27 @@ export function useChatKeys({ view, keep, onMove }: Options) {
 		/** Whether the person last used the keyboard here, and not the pointer. */
 		active,
 		go,
-		/** Puts the keyboard back on a row in view, or on what scrolls if there is none, when what it was on has gone, scrolled away or folded. */
+		/**
+		 * Puts the keyboard back on a row in view when what it was on has gone, scrolled away or folded.
+		 * A section of a stack without one hands it to what scrolls the stack, and takes it from its own
+		 * edge, where Tab stops while no row is drawn, once there is one.
+		 */
 		recover() {
-			if (!active.current || !place.current || place.current.isConnected) return;
-			if (document.activeElement !== document.body) return;
-			let root = view();
-			let element = nearest() ?? (root && scroller(root));
-			// Handed on once: a row takes its place again, and what scrolls leaves Tab free to go out.
-			place.current = null;
-			if (element) focus(element);
+			if (place.current?.isConnected) return;
+			let on = document.activeElement;
+			let edge = !!on && (on === start.current || on === end.current);
+			if (!edge && !(active.current && place.current && on === document.body)) return;
+			let by = stack();
+			if (edge && !by) return;
+			let element = nearest();
+			if (element) return edge ? go(element) : focus(element);
+			// The rows that take the place of those that went are drawn by the next frame.
+			if (by && !edge) requestAnimationFrame(() => {
+				if (document.activeElement !== document.body) return;
+				let row = nearest();
+				if (!row) active.current = false;
+				focus(row ?? by);
+			});
 		},
 		view: { onKeyDown, onFocus },
 		start: { ref: start, tabIndex: 0, onFocus: enter },
