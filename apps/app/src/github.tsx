@@ -301,7 +301,7 @@ function ReviewActions({ item, reviews, described, disabled, onReview, onPast }:
 					onKeyDown={pressOnce}
 					onClick={onReview}
 				>
-					<span>Review<span className="hidden @lg:inline"> with Neuve</span></span>
+					<span>Review<span className="hidden @md:inline"> with Neuve</span></span>
 				</Button>
 			)}
 			{history && (
@@ -407,7 +407,7 @@ function Item({ item, channel, busy, onChannel, onOpen, onPast, project, id }: {
 						onClick={() => channel ? onOpen(channel) : onChannel?.(item)}
 					>
 						<IconHash aria-hidden />
-						<span className="hidden @lg:inline">{channel ? "Continue" : "Open in a channel"}</span>
+						<span className="hidden @md:inline">{channel ? "Continue" : "Open in a channel"}</span>
 					</Button>
 				)}
 				<a
