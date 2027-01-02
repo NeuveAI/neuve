@@ -491,7 +491,7 @@ export function Dashboard(
 	}
 
 	return (
-		<div className="mx-auto grow w-full max-w-[49.5rem] px-4 pb-8">
+		<div className="mx-auto grow w-full max-w-[49.5rem] px-4 pb-8 md:max-w-[51.5rem] md:px-8">
 			<section className="flex flex-col items-start gap-1.5 pt-11 md:pt-12">
 				<ProjectPicker
 					repos={repos}
