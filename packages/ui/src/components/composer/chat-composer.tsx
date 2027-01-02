@@ -1386,7 +1386,9 @@ export function SubmitButton({ mode, ...props }: ComponentProps<typeof RoundButt
 		<RoundButton
 			aria-busy={mode === "loading" || undefined}
 			onKeyDown={pressOnce}
-			className={mode === "stop" ? "bg-destructive text-destructive-foreground hover:bg-destructive" : undefined}
+			className={mode === "stop"
+				? "bg-destructive text-destructive-foreground hover:bg-destructive"
+				: "unavailable:disabled:bg-muted! unavailable:disabled:shadow-[inset_0_0_0_1px_var(--edge)]!"}
 			{...props}
 		>
 			<Icon className={mode === "stop" ? "size-3.5" : "size-4"} />
