@@ -18,7 +18,7 @@ function tool(data: ToolData, expanded = false, resultExpanded = false): Block {
 	let measure = (width: number) => {
 		let inner = width - RESULT_BORDER * 2;
 		let open = parts.reduce((sum, part) => sum + part.measure(inner).height + RESULT_BORDER, 0);
-		return { height: rowHeight() + recordHeight(data, width) + open, fit: width };
+		return { height: rowHeight(data) + recordHeight(data, width) + open, fit: width };
 	};
 	return {
 		key: `tool:${data.id}`,

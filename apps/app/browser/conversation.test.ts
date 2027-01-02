@@ -1275,6 +1275,13 @@ describeAce("Ace's chat", (use, ace) => {
 				ace().reply(done);
 				ace().reply(null);
 				await page.wait("the run to go on", () => page.tab.evaluate<boolean>(`${section}.textContent.includes(${JSON.stringify(done)})`));
+				// A step that was denied is a row by itself, whose icon stands under those of the other rows and beside its own time.
+				expect(await page.tab.evaluate<string[]>(`[...new Set([...${section}.querySelectorAll("[style*='content-visibility']")].map((row) => {
+					const time = document.createRange(), { left, width, top, height } = [...row.querySelectorAll("svg")].find((each) => !each.closest("time")).getBoundingClientRect();
+					time.selectNodeContents(row.querySelector("time"));
+					const line = time.getClientRects()[0];
+					return [left, width, Math.abs(top + height / 2 - line.top - line.height / 2) < 1].join();
+				}))]`)).toEqual([expect.stringMatching(/,16,true$/)]);
 			}
 		}
 		outside.close();

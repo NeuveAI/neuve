@@ -83,7 +83,7 @@ function ToolLabel({ data, expanded, interactive, below }: { data: ToolData; exp
 	);
 	return (
 		<>
-			<span className="flex w-full items-center" style={{ blockSize: rowHeight() - RESULT_BORDER, gap }}>
+			<span className="flex w-full items-center" style={{ blockSize: rowHeight(data) - RESULT_BORDER, gap }}>
 				<span className="flex shrink-0" style={{ inlineSize: icon }}>
 					{state === "Running" ? <Spinner className="size-full" /> : <Icon className="size-full" />}
 				</span>
@@ -115,7 +115,7 @@ function ToolHeader({ data, expanded, below }: { data: ToolData; expanded: boole
 			data.log ? "rounded-sm" : "rounded-md",
 			state === "Failed" ? "text-destructive" : data.log || state === "Running" ? "text-foreground" : "text-muted-foreground",
 		),
-		style: { blockSize: rowHeight() + below, paddingInline: padX - RESULT_BORDER, font, lineHeight: `${line}px` },
+		style: { blockSize: rowHeight(data) + below, paddingInline: padX - RESULT_BORDER, font, lineHeight: `${line}px` },
 		title: ended,
 	};
 	let label = <ToolLabel data={data} expanded={expanded} interactive={interactive} below={below} />;

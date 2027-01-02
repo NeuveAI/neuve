@@ -20,7 +20,7 @@ import {
 	words,
 } from "../blocks";
 import { type FontConfig, fonts, parseSegments, VERSION } from "../blocks/parse";
-import { detailsId } from "../blocks/tool-layout";
+import { detailsId, LOG_ROW, type ToolData } from "../blocks/tool-layout";
 import { controlHeight, touchScreen } from "../../lib/control-height";
 import { BLOCK_GAP, EMOJI_SIZE, MEDIUM, SANS, SMALL_CODE_FONT, UI_FONT, UI_LINE_HEIGHT } from "../blocks/constants";
 import { recordTime } from "../../lib/time";
@@ -57,7 +57,7 @@ const STAMP = 64;
 const REACTION_PAD = 6;
 /** A group of steps: its own row, and the steps under it, which in a log are in a box of their own. */
 const GROUP = { row: 28, gap: 2, padTop: 4, padEnd: 2, indent: 16, outset: 0 };
-const LOG_GROUP: typeof GROUP = { row: 34, gap: 1, padTop: 6, padEnd: 10, indent: 12, outset: 10 };
+const LOG_GROUP: typeof GROUP = { row: LOG_ROW.row, gap: 1, padTop: 6, padEnd: 10, indent: 12, outset: 10 };
 /** The card a turn's work is in: its border, its head and the steps under it. */
 const WORK_BORDER = 1;
 const WORK_PAD_X = 12;
@@ -76,10 +76,8 @@ const TAIL = 40;
 const LOG_BORDER = 1;
 const LOG_PAD_Y = 3;
 const LOG_PAD_END = 6;
-const LOG_PAD_X = 10;
+const { padX: LOG_PAD_X, icon: LOG_ICON, gap: LOG_ICON_GAP } = LOG_ROW;
 const LOG_TIME_LINE = 16;
-const LOG_ICON = 16;
-const LOG_ICON_GAP = 10;
 const LOG_LINE = 20;
 const LOG_NAME_FONT = `${MEDIUM} 13.5px ${SANS}`;
 const LOG_SUMMARY_SIZE = 12.5;
@@ -234,7 +232,7 @@ function tools(
 	items: ToolNode[],
 	expanded: Set<string>,
 	expandedResults: Set<string>,
-	log = false,
+	log?: ToolData["log"],
 ): Block[] {
 	return items.map(t =>
 		toolBlock(
@@ -612,7 +610,7 @@ function useBlockMap(
 			return out;
 		};
 		let work = (w: WorkingItem) =>
-			map.set(w.id, w.type === "text" ? convert(w.chunks, w.id, false, !!w.note) : tools(w.tools, expanded, expandedResults, !!w.log));
+			map.set(w.id, w.type === "text" ? convert(w.chunks, w.id, false, !!w.note) : tools(w.tools, expanded, expandedResults, w.log && (isGroup(w) ? "step" : "row")));
 
 		for (let item of timeline) {
 			if (item.kind === "day" || item.kind === "new") continue;

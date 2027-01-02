@@ -10,9 +10,11 @@ import { FONT, LINE_HEIGHT, MONO, SMALL_FONT, SMALL_LINE_HEIGHT } from "./consta
 import { diff as diffBlock } from "./diff";
 
 /** A step's measures in px: its row, and the space round its output. */
-const CHAT = { padX: 7, gap: 6, icon: 16, font: FONT, line: LINE_HEIGHT, resultX: 16, resultY: 10 };
-/** The same in a log, whose steps are set in the code font. */
-const LOG: typeof CHAT = { padX: 8, gap: 8, icon: 14, font: `12.5px ${MONO}`, line: SMALL_LINE_HEIGHT, resultX: 12, resultY: 8 };
+const CHAT = { row: 26, padX: 7, gap: 6, icon: 16, font: FONT, line: LINE_HEIGHT, resultX: 16, resultY: 10 };
+/** The same under a group's row in a log, whose steps are set in the code font. */
+const LOG: typeof CHAT = { row: 26, padX: 8, gap: 8, icon: 14, font: `12.5px ${MONO}`, line: SMALL_LINE_HEIGHT, resultX: 12, resultY: 8 };
+/** The same of each row of a log: a group's, what is written, and a step that stands alone. */
+const LOG_ROW: typeof CHAT = { ...LOG, row: 34, padX: 10, gap: 10, icon: 16 };
 const CHEVRON = 12;
 /** The mark of a step that failed. */
 const MARK = 14;
@@ -22,7 +24,7 @@ const RESULT_BORDER = 1;
 const RESULT_MAX_HEIGHT = 320;
 const AGENT_PREVIEW_MAX_LINES = 8;
 
-const stepStyle = (data: Pick<ToolData, "log">) => data.log ? LOG : CHAT;
+const stepStyle = (data: Pick<ToolData, "log">) => data.log === "row" ? LOG_ROW : data.log ? LOG : CHAT;
 
 /** Where a step's name starts: the row's end, its icon and their gap. */
 function nameIndent(data: Pick<ToolData, "log">): number {
@@ -31,8 +33,8 @@ function nameIndent(data: Pick<ToolData, "log">): number {
 }
 
 /** The height of one step's row. */
-function rowHeight(): number {
-	return controlHeight(26);
+function rowHeight(data: Pick<ToolData, "log">): number {
+	return controlHeight(stepStyle(data).row);
 }
 
 type Status = Tool["status"] | "running";
@@ -49,8 +51,8 @@ type ToolData = {
 	at?: string;
 	/** Nothing ran: it was refused or cut off before it began, or it is only a permission request. */
 	unrun?: boolean;
-	/** Whether its row is one of a log. */
-	log?: boolean;
+	/** In a log, whether it is a row by itself or a step under a group's row. */
+	log?: "row" | "step";
 	/** `open` is whether the request's raw input shows. */
 	requests?: (Tool.Request & { open: boolean })[];
 };
@@ -147,6 +149,7 @@ export {
 	detailsId,
 	isSubagent,
 	language,
+	LOG_ROW,
 	mark,
 	nameIndent,
 	record,
