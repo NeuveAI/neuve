@@ -60,7 +60,8 @@ function Section(
 	const section = useRef<HTMLElement>(null);
 	const [near, setNear] = useLocalAtom(() => false);
 	const stack = useScrollStack()!;
-	const step = useDetail(channel.id, "target")?.chat === line.chat;
+	const target = useDetail(channel.id, "target");
+	const step = target?.chat === line.chat ? target.call : undefined;
 	useEffect(() => {
 		const observer = new IntersectionObserver((entries) => setNear(entries.at(-1)!.isIntersecting), {
 			root: section.current!.closest("[data-scroll-stack]"),
@@ -73,9 +74,12 @@ function Section(
 		if (!sought || !active) return;
 		// After the tab has taken the keyboard for having been opened.
 		const frame = requestAnimationFrame(() => {
-			if (step) section.current!.scrollIntoView();
-			else stack.follow(section.current!);
-			section.current!.querySelector("header")!.focus({ preventScroll: true });
+			// A chat that has loaded has found the step by now, and given it the keyboard.
+			if (!step || document.activeElement?.closest<HTMLElement>("[data-step]")?.dataset.step !== step) {
+				if (step) section.current!.scrollIntoView();
+				else stack.follow(section.current!);
+				section.current!.querySelector("header")!.focus({ preventScroll: true });
+			}
 			onShown();
 		});
 		return () => cancelAnimationFrame(frame);

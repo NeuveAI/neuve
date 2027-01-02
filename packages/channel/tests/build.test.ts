@@ -3851,6 +3851,84 @@ test("the agent thread posts plain asks and only steers the planner when selecte
 	expect((await run.harness.snapshot(LanesDoc, context))?.lanes[`chat-${thread}`]).toBeUndefined();
 });
 
+test("a planner mentioned in the agent thread reports the run to its author", async () => {
+	const run = await setup();
+	const { fixture, watch, runs } = run;
+	await startBuild(run);
+	const thread = watch.of("builds").at(-1)!.agentThread!;
+	const chat = ROOT_CONVERSATION_ID;
+	const author = "teammate";
+	await fixture.request({ op: "share", author: OWNER, shared: true });
+
+	for (const request of [{ op: "ask" as const, chat }, { op: "say" as const, chat: thread, agents: [chat] }]) {
+		const offset = runs.length;
+		const events = watch.of("run").length;
+		const reported = (outcome: RunEnd["outcome"]) =>
+			until(() => runs.at(-1)?.outcome === outcome, undefined, `the ${request.op} request's ${outcome} report`);
+		const call = `${request.op}-question`;
+		const finish = Promise.withResolvers<void>();
+		fixture.script(question(call), async () => {
+			await finish.promise;
+			return fauxAssistantMessage("Checked.");
+		});
+		try {
+			await fixture.request({ ...request, author, text: "Check the plan." });
+			await watch.until("tool", event => event.call === call);
+			await reported("question");
+			expect(watch.of("run").slice(events)).toEqual([{ kind: "run", chat, state: "start" }]);
+			await fixture.request({ op: "answer", author, chat, call, answers: [{ choices: [0] }] });
+			await reported("answered");
+			expect((await fixture.channel.info()).chats.find(value => value.id === chat)?.busy).toBe(true);
+		} finally {
+			finish.resolve();
+		}
+		await reported("done");
+
+		fixture.script(failedResponse());
+		await fixture.request({ ...request, author, text: "Check the failure." });
+		await reported("failed");
+
+		fixture.script(question(`${request.op}-stop-question`));
+		await fixture.request({ ...request, author, text: "Ask before changing the plan." });
+		await reported("question");
+		await fixture.request({ op: "stop", author, chat });
+		await reported("stopped");
+		expect(runs.slice(offset)).toEqual(["question", "answered", "done", "failed", "question", "stopped"]
+			.map(outcome => ({ chat, at: expect.any(Number), outcome, author })));
+	}
+});
+
+test("an export excludes the agent thread created while it is starting", async () => {
+	const worktree = Promise.withResolvers<void>();
+	const run = await setup({ beforeWorktree: () => worktree.promise });
+	const { fixture, watch, draft, approve, harness } = run;
+	const plan = await draft(planText);
+	const listing = Promise.withResolvers<void>();
+	const release = Promise.withResolvers<void>();
+	const commit = harness.commit.bind(harness);
+	const pause = spyOn(harness, "commit").mockImplementationOnce(async (read, scope) => {
+		pause.mockRestore();
+		listing.resolve();
+		await release.promise;
+		return commit(read, scope);
+	});
+
+	const exported = fixture.channel.export();
+	try {
+		await listing.promise;
+		fixture.script(fauxAssistantMessage("Ready."));
+		await approve(plan);
+		await watch.until("builds", event => event.agentThread !== undefined);
+		release.resolve();
+		const { chats } = await exported;
+		expect(chats).toHaveLength(1);
+		expect(chats[0]?.items).toContainEqual(expect.objectContaining({ text: "Write the plan." }));
+	} finally {
+		release.resolve();
+		worktree.resolve();
+	}
+});
+
 test("opening older builds imports their delivered messages once without replaying delivery", async () => {
 	const run = await setup({ hosted: true });
 	const { fixture } = run;

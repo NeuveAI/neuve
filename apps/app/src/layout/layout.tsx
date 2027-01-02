@@ -983,9 +983,10 @@ function useLayout(
 		? items.get(ghost.uid) || item(ghost.uid, name, icon, meta[ghost.uid])
 		: undefined;
 
-	useEffect(() => {
-		write(id, state, meta, diff, planned, seen, reviewed, raised, drawn, heard);
-	}, [id, state, meta, diff, planned, seen, reviewed, raised, drawn, heard]);
+	const persist = useEffectEvent(() =>
+		write(id, { state: api.get(), meta, diff, plans: planned, work: seen, reviews: reviewed, raised, canvases: drawn, thread: heard })
+	);
+	useEffect(() => persist(), [id, state, meta, diff, planned, seen, reviewed, raised, drawn, heard]);
 
 	const snapshot = useEffectEvent((): WindowState => {
 		const active = new Set(view.panes.map((pane) => pane.active));
@@ -1000,7 +1001,6 @@ function useLayout(
 			focused,
 		};
 	});
-	const persist = useEffectEvent(() => write(id, api.get(), meta, diff, planned, seen, reviewed, raised, drawn, heard));
 	const command = useEffectEvent((request: TabRename) => {
 		if (request.expires <= Date.now()) throw new Error("Tab rename expired");
 		if (request.channel !== id) throw new Error("This window is showing another channel");

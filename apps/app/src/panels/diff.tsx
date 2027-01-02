@@ -265,7 +265,7 @@ export function Diff({ channel: listing, chat, user, active }: Props) {
 		<DiffView
 			files={files}
 			base={short(changes.against || changes.base)}
-			head={changes.lane || short(changes.head)}
+			head={changes.branch ?? changes.lane ?? short(changes.head)}
 			pr={git.create ? undefined : pull ?? undefined}
 			actions={git.create ? [...git.actions, git.create] : git.actions}
 			onFileOpen={open}

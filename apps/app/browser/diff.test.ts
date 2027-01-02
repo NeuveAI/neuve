@@ -44,6 +44,14 @@ const openDiff = async (page: Page) => {
 	await page.rest();
 };
 
+/** Presses a file in the list beside the diff. */
+const choose = async (page: Page, file: string) => {
+	const name = `Uncommitted/${file}`;
+	await page.find("button", name);
+	await page.tab.evaluate(`[...document.querySelectorAll("nav button")].find((button) => button.ariaLabel === ${JSON.stringify(name)}).scrollIntoView({ block: "nearest" })`);
+	await page.press("button", name);
+};
+
 /** The first line whole under the pane's file header. */
 const place = (page: Page) => page.tab.evaluate<string>(inDiff("shown.find((row) => row.getBoundingClientRect().top >= top + 44).textContent"));
 
@@ -111,28 +119,66 @@ describeAce("Ace's Diff tab", (use, ace) => {
 		expect(Number(last)).toBe(LONG_FILE_LINES);
 	}));
 
-	test("choosing a file in the tree brings its header to the top", use(async (page) => {
+	test("choosing a file in the list brings its header to the top", use(async (page) => {
 		await openDiff(page);
-		await page.press("button", "Show file tree");
-		await page.press("treeitem", "small-20.ts");
+		await choose(page, EDITED[19]!);
 		await page.rest();
 		expect(await below(page, EDITED[19]!)).toBeWithin(0, 32);
 	}));
 
-	// The tree is outside the diff, so nothing pressed there tells the diff to let go of the file.
-	test.each([["as soon as the page reaches it", false], ["once the page is still", true]])("after choosing a far file, Shift+Tab %s brings the code it focuses into view", (_, still) => use(async (page) => {
+	// The list is outside the diff, so nothing pressed there tells the diff to let go of the file.
+	test.each([["as soon as the page reaches it", false], ["once the page is still", true]])("after choosing a far file, Tab %s brings the code it focuses into view", (_, still) => use(async (page) => {
 		await openDiff(page);
-		await page.press("button", "Show file tree");
-		await page.press("treeitem", "small-20.ts");
+		await choose(page, EDITED[19]!);
 		await page.wait("the page reaches the file", () => page.tab.evaluate<boolean>(inDiff("scroller.scrollTop > 0")));
 		if (still) await page.rest();
 		const focused = "(document.activeElement.shadowRoot?.activeElement ?? document.activeElement)";
-		do await page.key("Tab", 8);
+		do await page.key("Tab");
 		while (!(await page.tab.evaluate<boolean>(inDiff("scroller.contains(document.activeElement)"))));
 		await page.rest();
 		const { above, below } = await page.tab.evaluate<{ above: number; below: number }>(inDiff(`(({ y, bottom: end }) => ({ above: end - top, below: bottom - y }))(${focused}.getBoundingClientRect())`));
 		expect(above, "The focused code isn't above the pane").toBeGreaterThan(0);
 		expect(below, "The focused code isn't below the pane").toBeGreaterThan(0);
+	})());
+
+	test("the list of files is one Tab stop, where the arrows, Home and End move from file to file", use(async (page) => {
+		await openDiff(page);
+		const at = () => page.tab.evaluate<string>("document.activeElement.ariaLabel");
+		const down = () => page.tab.evaluate<number>(inDiff("scroller.scrollTop"));
+		await page.focus("searchbox", "Search files");
+		await page.key("Tab");
+		const first = await at();
+		await page.key("Tab");
+		expect(await page.tab.evaluate<boolean>("!document.activeElement.closest('nav')")).toBe(true);
+		await page.key("Tab", 8);
+		expect(await at()).toBe(first);
+		await page.key("ArrowDown");
+		const second = await at();
+		await page.key("End");
+		const last = await at();
+		expect(new Set([first, second, last]).size).toBe(3);
+		await page.key("Home");
+		await page.rest();
+		expect([await at(), await down()]).toEqual([first, 0]);
+	}));
+
+	// Where there is less room the list is in a popover, which would give the keyboard back to its button.
+	test.each([1280, 800])("at %ipx, a file chosen with the keyboard has it on its header, and Tab goes on from there", (width) => use(async (page) => {
+		await page.size(800, width);
+		await openDiff(page);
+		const down = () => page.tab.evaluate<number>(inDiff("scroller.scrollTop"));
+		if (width === 800) await page.press("button", "Files");
+		await page.focus("button", `Uncommitted/${EDITED[19]}`);
+		// Held, as a slow press is: the header it goes to must not take the repeats for a press of its own.
+		await page.hold("Enter");
+		await page.focuses("button", `Collapse ${EDITED[19]}`);
+		await page.rest();
+		const there = await down();
+		expect(there).toBeGreaterThan(0);
+		await page.key("Tab");
+		await page.rest();
+		const beside = `!!document.activeElement.parentElement.querySelector("button[aria-label='Collapse ${EDITED[19]}']")`;
+		expect([await page.tab.evaluate<boolean>(beside), await down()]).toEqual([true, there]);
 	})());
 
 	test("drawing every file again lays the page out fewer times than there are files", use(async (page) => {
@@ -159,7 +205,7 @@ describeAce("Ace's Diff tab", (use, ace) => {
 			});
 		})()`);
 		write(SMALL[0]!, tall(2, 121));
-		await page.wait("the new total", () => page.tab.evaluate<boolean>(`document.body.textContent.includes("+${(SMALL.length - 1) * SMALL_LINES + 121 + 1}-${SMALL.length * SMALL_LINES + 1}")`));
+		await page.wait("the new total", () => page.tab.evaluate<boolean>(`document.body.textContent.includes("+${(SMALL.length - 1) * SMALL_LINES + 121 + 1}−${SMALL.length * SMALL_LINES + 1}")`));
 		await page.rest();
 		expect(await page.tab.evaluate(first)).toEqual(before);
 		expect(await page.tab.evaluate<number>("Math.min(...__shown)")).toBeGreaterThan(10);
@@ -176,8 +222,7 @@ describeAce("Ace's Diff tab", (use, ace) => {
 
 	test("switching to split and back keeps the reader's line", use(async (page) => {
 		await openDiff(page);
-		await page.press("button", "Show file tree");
-		await page.press("treeitem", "small-20.ts");
+		await choose(page, EDITED[19]!);
 		await page.rest();
 		// Turning the wheel takes the page over from the jump.
 		const { x, y } = await page.find("button", `Collapse ${EDITED[19]}`);
@@ -279,8 +324,7 @@ describeAce("Ace's Diff tab", (use, ace) => {
 			};
 		})()`);
 		await openDiff(page);
-		await page.press("button", "Show file tree");
-		await page.press("treeitem", "gap.ts");
+		await choose(page, GAP);
 		await page.rest();
 	};
 
@@ -379,7 +423,7 @@ describeAce("Ace's Diff tab", (use, ace) => {
 		write(GAP, gap(2, lines).replace(`gap${lines - 40} = 0`, `gap${lines - 40} = 2`));
 		await openGap(page);
 		await page.wait("the count", async () => (await inGap(page)).rows.includes("1392 unchanged lines"));
-		await page.press("button", "Hide file tree");
+		await page.press("button", "Files");
 		for (const [device, width] of [["desk", 1280], ["phone", 320]] as const) {
 			if (device === "phone") await page.touch();
 			await page.size(800, width);
@@ -410,10 +454,10 @@ describeAce("Ace's Diff tab", (use, ace) => {
 		await page.wait("the change", async () => (await inGap(page)).rows.join() === `93 unchanged lines,${UNKNOWN}`);
 		if (where !== "at a desk") {
 			await page.press("button", "Collapse all diffs");
-			await page.press("treeitem", "gap.ts");
+			await choose(page, GAP);
 			await page.rest();
 			await page.press("button", `Expand ${GAP}`);
-			await page.press("button", "Hide file tree");
+			await page.press("button", "Files");
 			await page.press("radio", "Split");
 			await page.size(1800, 320);
 			await page.rest();
@@ -453,7 +497,7 @@ describeAce("Ace's Diff tab", (use, ace) => {
 			await page.press(role, fold);
 			await page.wait("the file folded", folded);
 			await page.press(role, open);
-			await page.press("treeitem", "gap.ts");
+			await choose(page, GAP);
 			await page.wait("its lines", async () => !(await folded()) && (await inGap(page)).lines.length > 0);
 			await page.rest();
 			expect([fold, await inGap(page)]).toEqual([fold, opened]);
@@ -527,15 +571,15 @@ describeAce("Ace's Diff tab", (use, ace) => {
 
 	const viewed = (page: Page) => page.tab.evaluate<string>(`document.body.textContent.match(/\\d+\\/\\d+ viewed/)[0]`);
 
-	test("a file marked viewed folds and is counted and checked in the tree until it changes, whatever else does", use(async (page) => {
+	test("a file marked viewed folds and is counted and checked in the list until it changes, whatever else does", use(async (page) => {
 		await openGap(page);
 		const total = SMALL.length + 2;
 		expect(await viewed(page)).toBe(`0/${total} viewed`);
 		await page.press("checkbox", `Viewed ${GAP}`);
 		await page.find("button", `Expand ${GAP}`);
 		expect(await viewed(page)).toBe(`1/${total} viewed`);
-		const marked = () => page.tab.evaluate<string>(`[...document.querySelectorAll("*")].flatMap((host) => [...(host.shadowRoot?.querySelectorAll('[role=treeitem]') ?? [])]).filter((item) => item.textContent.includes("✓")).map((item) => item.ariaLabel).join()`);
-		await page.wait("its check in the tree", async () => (await marked()) === "gap.ts");
+		const marked = () => page.tab.evaluate<string>(`[...document.querySelectorAll("nav li button")].filter((file) => file.querySelector("svg")).map((file) => file.ariaLabel).join()`);
+		await page.wait("its check in the list", async () => (await marked()) === `Uncommitted/${GAP}`);
 		// Other files are open, so the button for all of them folds those and leaves this one folded.
 		await page.press("button", "Collapse all diffs");
 		await page.find("button", "Expand all diffs");
@@ -561,7 +605,7 @@ describeAce("Ace's Diff tab", (use, ace) => {
 	test("a file marked viewed from inside it leaves its header at the top", use(async (page) => {
 		write(SMALL[0]!, tall(1, 120));
 		await openDiff(page);
-		await page.wait("the file as it is now", () => page.tab.evaluate<boolean>(`document.body.textContent.includes("+120-${SMALL_LINES}")`));
+		await page.wait("the file as it is now", () => page.tab.evaluate<boolean>(`document.body.textContent.includes("+120−${SMALL_LINES}")`));
 		await page.rest();
 		await page.tab.evaluate(inDiff("void (scroller.scrollTop = 1500)"));
 		await page.rest();
@@ -575,8 +619,7 @@ describeAce("Ace's Diff tab", (use, ace) => {
 
 	test("long lines wrap until Wrap is turned off, and either way the reader's line stays", use(async (page) => {
 		await openDiff(page);
-		await page.press("button", "Show file tree");
-		await page.press("treeitem", "small-20.ts");
+		await choose(page, EDITED[19]!);
 		await page.rest();
 		const { x, y } = await page.find("button", `Collapse ${EDITED[19]}`);
 		await page.wheel(x, y, 200);
@@ -615,39 +658,19 @@ describeAce("Ace's Diff tab", (use, ace) => {
 		})`)).toEqual([true, true]);
 	}));
 
-	test("in the file tree a long name shortens beside its whole counts, and its … hides what it lies on, in either theme, plain, hovered and selected", use(async (page) => {
-		const long = ["a", "b", "c"].map((first) => `${first}-file-whose-name-goes-on-past-the-end-of-its-row.ts`);
-		for (const file of long) write(`src/${file}`, "export {};\n");
-		// High enough for the whole list, as rows further down aren't drawn.
-		await page.size(1600);
+	test("in the list of files a long name shortens beside its whole counts", use(async (page) => {
+		const long = "src/a-file-whose-name-goes-on-past-the-end-of-its-row.ts";
+		write(long, "export {};\n");
 		await openDiff(page);
-		await page.press("button", "Show file tree");
-		await page.press("treeitem", long[0]!);
-		await page.hover("treeitem", long[1]!);
-		for (const dark of [false, true]) {
-			// The system stays light, so that Ace's theme is what the tree follows.
-			await page.tab.evaluate(`void document.documentElement.classList.toggle("dark", ${dark})`);
-			await page.rest();
-			const rows = await page.tab.evaluate(`(() => {
-				const { host } = document.querySelector("file-tree-container").shadowRoot;
-				const ground = getComputedStyle(host.closest("aside")).backgroundColor;
-				return [...host.shadowRoot.querySelectorAll("[role=treeitem]")].filter((row) => ${JSON.stringify(long)}.includes(row.ariaLabel)).map((row) => {
-					const mark = row.querySelector("[data-truncate-marker]"), counts = row.querySelector("[data-item-section=decoration]");
-					return {
-						counts: counts.textContent,
-						whole: [counts, counts.firstElementChild].every((element) => element.clientWidth > 0 && element.scrollWidth <= element.clientWidth),
-						shortened: getComputedStyle(mark).opacity === "1",
-						// It hides the name under it only on a ground that isn't seen through.
-						ground: getComputedStyle(mark).backgroundColor === ground,
-					};
-				});
-			})()`);
-			expect({ dark, rows }).toEqual({ dark, rows: long.map(() => ({ counts: "+1 -0", whole: true, shortened: true, ground: true })) });
-		}
-		for (const file of long) rmSync(join(ace().project, "src", file));
+		await page.find("button", `Untracked/${long}`);
+		expect(await page.tab.evaluate(`(() => {
+			const [name, counts] = [...document.querySelectorAll("nav li button")].find((file) => file.ariaLabel === ${JSON.stringify(`Untracked/${long}`)}).children;
+			return { counts: counts.textContent, whole: counts.clientWidth > 0 && counts.scrollWidth <= counts.clientWidth, shortened: name.scrollWidth > name.clientWidth };
+		})()`)).toEqual({ counts: "+1", whole: true, shortened: true });
+		rmSync(join(ace().project, long));
 	}));
 
-	test("on a phone a file's name is whole and grows with the browser's text, over code of one size, and is cut only once all beside it but its buttons has given way", use(async (page) => {
+	test("on a phone a file's name is whole and grows with the browser's text, over code of one size, and is cut only once its folder and what it counts have given way", use(async (page) => {
 		const LONG = "a-file-whose-name-is-wider-than-a-phone.ts";
 		write("src/logo.png", "\0");
 		write(LONG, "export {};\n");
@@ -655,7 +678,7 @@ describeAce("Ace's Diff tab", (use, ace) => {
 		const PHONE = "src/pull-request-card.test.tsx";
 		write(PHONE, "export {};\n");
 		await openGap(page);
-		await page.press("button", "Hide file tree");
+		await page.press("button", "Files");
 		await page.touch();
 		await page.size(800, 320);
 		for (const text of [16, 20]) {
@@ -667,7 +690,7 @@ describeAce("Ace's Diff tab", (use, ace) => {
 				const name = [...section.querySelectorAll("button span")].find((element) => element.textContent === "gap.ts");
 				const size = (element) => getComputedStyle(element).fontSize;
 				return { name: size(name), whole: name.scrollWidth <= name.clientWidth, code: size(section.querySelector("diffs-container").shadowRoot.querySelector("[data-line]")) };
-			})()`)).toEqual({ name: `${text * 0.75}px`, whole: true, code: "12px" });
+			})()`)).toEqual({ name: `${text * 0.78125}px`, whole: true, code: "12.5px" });
 		}
 		for (const text of [16, 20, 24] as const) {
 			await page.tab.evaluate(`void (document.documentElement.style.fontSize = "${text}px")`);
@@ -694,9 +717,9 @@ describeAce("Ace's Diff tab", (use, ace) => {
 				}];
 			}))`)).toEqual({
 				"src/logo.png": { shown: { 16: "src/ logo.png Binary", 20: "src/ logo.png", 24: "logo.png" }[text], cut: false, title: "src/logo.png (Binary)", apart: true, reach: true },
-				[LONG]: { shown: LONG, cut: true, title: `${LONG} (+1 -0)`, apart: true, reach: true },
+				[LONG]: { shown: LONG, cut: true, title: `${LONG} (+1 −0)`, apart: true, reach: true },
 			});
-			// The actions lie beside the sums or below them, and never over them.
+			// The actions lie beside the name and the sums, and never over what is drawn of them.
 			expect(await page.tab.evaluate(`(() => {
 				const commit = [...document.querySelectorAll("button")].find((element) => element.textContent.trim() === "Commit").getBoundingClientRect();
 				const words = document.createTreeWalker(document.querySelector("section header").firstElementChild.firstElementChild, NodeFilter.SHOW_TEXT), covered = [], broken = [];
@@ -704,7 +727,7 @@ describeAce("Ace's Diff tab", (use, ace) => {
 					const range = document.createRange();
 					range.selectNodeContents(words.currentNode);
 					const { left, top, right, bottom } = range.getBoundingClientRect();
-					if (right > commit.left && left < commit.right && bottom > commit.top && top < commit.bottom) covered.push(words.currentNode.data);
+					if (Math.min(right, words.currentNode.parentElement.getBoundingClientRect().right) > commit.left && left < commit.right && bottom > commit.top && top < commit.bottom) covered.push(words.currentNode.data);
 					if (bottom - top > ${text} * 1.5) broken.push(words.currentNode.data);
 				}
 				return { covered, broken };
@@ -717,7 +740,7 @@ describeAce("Ace's Diff tab", (use, ace) => {
 			expect({ width, ...await page.tab.evaluate<{ whole: boolean; word: boolean }>(`(() => {
 				const mark = [...document.querySelectorAll("[aria-label]")].find((element) => element.ariaLabel === "Viewed ${PHONE}");
 				const name = [...mark.closest("section").querySelectorAll("button span")].find((element) => element.textContent === ${JSON.stringify(PHONE.slice(4))});
-				return { whole: name.scrollWidth <= name.clientWidth, word: mark.nextElementSibling.checkVisibility() };
+				return { whole: name.scrollWidth <= name.clientWidth, word: mark.closest("label").lastElementChild.checkVisibility() };
 			})()`) }).toEqual({ width, whole: true, word: false });
 		}
 		for (const file of ["src/logo.png", "src/many.ts", LONG, PHONE]) rmSync(join(ace().project, file));
@@ -754,10 +777,8 @@ describeAce("Ace's Diff tab", (use, ace) => {
 		// The work nearest to hand comes first.
 		expect(await listed("Uncommitted")).toEqual(["src/gap.ts Uncommitted", "src/other.ts Untracked", ...viewed("Committed")]);
 		for (const group of ["Uncommitted", "Untracked", "Committed"]) await page.find("heading", group);
-		await page.press("button", "Show file tree");
-		await page.find("treeitem", "other.ts");
-		expect(await page.tab.evaluate<string[]>(`[...document.querySelector("file-tree-container").shadowRoot.querySelectorAll("[role=treeitem]")].map((row) => row.ariaLabel)`))
-			.toEqual(["Uncommitted / src", "gap.ts", "Untracked / src", "other.ts", "Committed / src", "gap.ts", "new.ts", "picture.bin"]);
+		expect(await page.tab.evaluate<string[]>(`[...document.querySelectorAll("nav li button")].map((file) => file.ariaLabel)`))
+			.toEqual(["Uncommitted/src/gap.ts", "Untracked/src/other.ts", "Committed/src/gap.ts", "Committed/src/new.ts", "Committed/src/picture.bin"]);
 		rmSync(join(lane, "src/other.ts"));
 		await commit();
 		await page.wait("one list", () => page.tab.evaluate<boolean>(`!document.body.textContent.includes("Uncommitted")`));

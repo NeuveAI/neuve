@@ -1252,7 +1252,7 @@ export class Channel {
 				let planEntry: EntryId | undefined;
 				for (const submission of submissions.toReversed()) {
 					if (submission?.type !== "input" || submission.conversationId !== chat || submission.entry === undefined) continue;
-					if (this.#builds.isBrief(submission) || isMentionSubmission(submission)) continue;
+					if (this.#builds.isBrief(submission) || (isMentionSubmission(submission) && this.#builds.agent(chat))) continue;
 					if (submission.requestId && reservedPlanRequestId(submission.requestId)
 						&& (await tx.doc(ChatModesDoc)).entered?.[chat]?.includes(submission.requestId)) {
 						planEntry ??= submission.entry;
@@ -1304,7 +1304,7 @@ export class Channel {
 	/** Durably abort every chat's work, including background subagents, so reopening resumes none of it. */
 	/** The channel's chats as a seed another channel can import. */
 	export(): Promise<Seed> {
-		return exportSeed(this.#harness, this.#builds.agentThread);
+		return exportSeed(this.#harness);
 	}
 
 	/** Fills a new channel from a seed, `shift` milliseconds later than its own times. */
@@ -2657,7 +2657,7 @@ export class Channel {
 			send({ kind: "reactions", chat: conversation.id, reactions: messages!.reactions });
 		}
 		if (request.captions) await this.#replayCaptions(conversation.id, calls, send);
-		if (stream.snapshot.run) send({ kind: "run", chat: conversation.id, state: "start" });
+		if (stream.snapshot.run) for (const event of live(conversation.id, stream.snapshot, mapEntry)) send(event);
 		tools?.snapshot(stream.snapshot.tools);
 		if (view) {
 			await loadNotices([conversation.id]);
@@ -2847,7 +2847,12 @@ function live(chat: ChatId, event: AgentEvent, mapEntry: EntryEvents): Event[] {
 	}
 	if (event.type === "run_start") return [{ kind: "run", chat, state: "start" }];
 	if (event.type === "run_end") return [{ kind: "run", chat, state: "end" }];
-	if (event.type === "snapshot") return [{ kind: "run", chat, state: event.run ? "start" : "end" }];
+	if (event.type === "snapshot") {
+		const run: Event = { kind: "run", chat, state: event.run ? "start" : "end" };
+		const message = event.run && event.generation?.message;
+		const text = message && room.text(message);
+		return text ? [run, { kind: "delta", chat, text }] : [run];
+	}
 	return [];
 }
 

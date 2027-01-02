@@ -8,6 +8,11 @@ type Stack = {
 	 * One that fits is shown from its start. Given none, it follows nothing.
 	 */
 	follow: (section?: HTMLElement) => void;
+	/**
+	 * Whether `view` holds what the person reads or comes before it, where older rows arrive above all they read.
+	 * They read the first section until they first scroll or ask for one.
+	 */
+	reads: (view: Element) => boolean;
 };
 
 const StackContext = createContext<Stack | null>(null);
@@ -39,7 +44,18 @@ function ScrollStack({ children, ...props }: Omit<ComponentPropsWithoutRef<"div"
 	return (
 		<StackContext value={place}>
 			{/* The browser keeps no place when a style of what it holds changes, as a view's rows do. */}
-			<div ref={area} data-scroll-stack style={{ overflowAnchor: "none" }} {...props}>{children}</div>
+			<div
+				ref={area}
+				data-scroll-stack
+				style={{ overflowAnchor: "none" }}
+				onClickCapture={event => place.press(event.target as Element)}
+				onKeyDown={event => {
+					if (event.key === "Tab" && event.target === area.current) place.enter();
+				}}
+				{...props}
+			>
+				{children}
+			</div>
 		</StackContext>
 	);
 }
@@ -49,6 +65,7 @@ function keeper(area: () => HTMLElement | null) {
 	let followed: Element | undefined;
 	let read: { block: Element; top: number } | undefined;
 	let last = 0;
+	let opened = true;
 
 	let settle = (view?: Element, moved = 0) => {
 		let el = area();
@@ -62,13 +79,16 @@ function keeper(area: () => HTMLElement | null) {
 		// Content that got shorter took the area back to its new end.
 		last = Math.min(last, max);
 		let scrolled = now - last;
-		if (Math.abs(scrolled) >= 1) followed = undefined;
+		if (Math.abs(scrolled) >= 1) {
+			followed = undefined;
+			opened = false;
+		}
 		let box = el.getBoundingClientRect();
 		let off = 0;
 		if (followed) {
 			let { top, bottom, height } = followed.getBoundingClientRect();
 			off = height > el.clientHeight ? bottom - box.top - el.clientHeight : top - box.top;
-		} else if (read?.block.isConnected) {
+		} else if (read?.block.checkVisibility()) {
 			off = read.block.getBoundingClientRect().top - box.top - (read.top - scrolled);
 			if (view && read.block.contains(view)) off += moved;
 		}
@@ -78,29 +98,49 @@ function keeper(area: () => HTMLElement | null) {
 		last = at();
 		// An empty area has no end to be at.
 		if (!followed && max - last < 1 && content.childElementCount > 0) followed = content;
-		let block = reading(content, box.top, box.top + el.clientHeight) ?? read?.block;
-		read = block && { block, top: block.getBoundingClientRect().top - box.top };
+		let block = opened ? content.firstElementChild : reading(content, box.top, box.top + el.clientHeight, read?.block);
+		read = block ? { block, top: block.getBoundingClientRect().top - box.top } : undefined;
 	};
 	return {
 		settle,
 		follow(section?: HTMLElement) {
 			last = area()!.scrollTop;
 			followed = section;
-			if (section) settle();
+			if (!section) return;
+			opened = false;
+			settle();
+		},
+		/** Keeps what opens or closes at a press where it is, also in a block that takes up less of the area than another. */
+		press(target: Element) {
+			let block = target.closest("summary, [aria-expanded]:not([aria-haspopup])")?.closest("[data-scroll-stack] > * > * > :not(header)");
+			if (block) read = { block, top: block.getBoundingClientRect().top - area()!.getBoundingClientRect().top };
+		},
+		/** Puts the keyboard, while it is on the area itself, on the header over what is read, for Tab to go on from there. */
+		enter() {
+			read?.block.parentElement!.querySelector("header")?.focus({ preventScroll: true });
+		},
+		reads(view: Element) {
+			let at = followed ?? read?.block;
+			return !!at && at.compareDocumentPosition(view) !== Node.DOCUMENT_POSITION_FOLLOWING;
 		},
 	};
 }
 
-/** The block being read: the one that takes up most of the area. */
-function reading(content: Element, top: number, bottom: number): Element | undefined {
-	let read: Element | undefined;
+/** The block being read: the one that takes up most of the area, or `before` while none has anything in it. */
+function reading(content: Element, top: number, bottom: number, before?: Element): Element | undefined {
+	let seen = (block: Element) => {
+		let box = block.getBoundingClientRect();
+		return Math.min(box.bottom, bottom) - Math.max(box.top, top);
+	};
+	// None can have more than one with over half. It spares the rest from being measured, which halves the boxes read in a scroll.
+	if (before && seen(before) > (bottom - top) / 2) return before;
+	let read = before;
 	let most = 0;
 	for (let block of content.querySelectorAll(":scope > * > :not(header, [data-placeholder])")) {
-		let box = block.getBoundingClientRect();
-		let seen = Math.min(box.bottom, bottom) - Math.max(box.top, top);
-		if (seen <= most) continue;
+		let size = seen(block);
+		if (size <= most) continue;
 		read = block;
-		most = seen;
+		most = size;
 	}
 	return read;
 }

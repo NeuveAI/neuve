@@ -182,7 +182,7 @@ function facts(channel: Listing, info: ChannelInfo | undefined, chat: number, pe
 		},
 		...where(channel),
 		{ label: "Owner", value: name || channel.owner.split("@")[0]!, title: name || channel.owner },
-		...(here.length ? [{ label: "Here", value: names(here), title: names(here) }] : []),
+		...(here.length ? [{ label: "Here", value: names(here) }] : []),
 		...(model
 			? [{
 				label: "Model",
@@ -204,7 +204,7 @@ function facts(channel: Listing, info: ChannelInfo | undefined, chat: number, pe
 						: `${compact.format(usage.tokens)}${usage.partial ? " · incomplete" : ""}`,
 					...(usage.partial && { title: "Some token counts are missing" }),
 				},
-				{ label: "Cost", value: chatCost(usage.cost) },
+				{ label: "Estimated cost", value: usage.cost === undefined ? "No price for this model" : chatCost(usage.cost) },
 			]
 			: []),
 		{ label: "Created", value: recordTime(channel.created) },
@@ -259,7 +259,8 @@ export function ChannelDetails({ channel, user, chat = 1 }: { channel: Listing; 
 	}, [channel.repo, changes?.branch, changes?.head, busy]);
 	const list = builds?.list;
 	const planPulls = usePulls(buildBranches(list ?? [], channel.repo));
-	const plans = useMemo(() => planDetails(list ?? [], planPulls), [list, planPulls]);
+	const written = details.plans?.chat === chat ? details.plans.list : undefined;
+	const plans = useMemo(() => planDetails(list ?? [], planPulls, written, details.plan), [list, planPulls, written, details.plan]);
 	const shownLinks = useMemo(() => {
 		const known = new Set([pull?.url, ...[...planPulls.values()].map((value) => value?.url)]);
 		return items && links(items, channel.repo).filter((link) => !known.has(link.url));
@@ -497,7 +498,7 @@ export function Channel(
 						/>
 					);
 				}
-				if (data.type === "requests") return <Requests channel={channel} channels={channels} user={user} />;
+				if (data.type === "requests") return <Requests channel={channel} channels={channels} chat={chat} user={user} />;
 				if (data.type === "canvas") {
 					return (
 						<Canvas
@@ -542,13 +543,15 @@ export function Channel(
 				if (elsewhere) {
 					return (
 						<Note>
-							{place.kind === "cloud"
-								? "This cloud channel's shell is in its container, so terminals don't open here."
-								: place.kind === "hosted"
-								? `This channel runs on ${place.service}, which doesn't open terminals.`
-								: place.kind === "workspace"
-								? `This channel runs on ${place.host}, which doesn't open terminals.`
-								: `Terminals open on the channel's host, ${channel.host}, and only for its owner.`}
+							<span className="max-w-[44ch] px-2 text-ui text-pretty">
+								{place.kind === "cloud"
+									? "This cloud channel's shell is in its container, so terminals don't open here."
+									: place.kind === "hosted"
+									? `This channel runs on ${place.service}, which doesn't open terminals.`
+									: place.kind === "workspace"
+									? `This channel runs on ${place.host}, which doesn't open terminals.`
+									: `Terminals open on the channel's host, ${channel.host}, and only for its owner.`}
+							</span>
 						</Note>
 					);
 				}

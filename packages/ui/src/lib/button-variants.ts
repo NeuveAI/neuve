@@ -3,12 +3,12 @@ import { cn } from "./utils";
 
 export const buttonVariants = cva(
 	cn(
-		"group/button inline-flex shrink-0 items-center justify-center rounded-md text-xs/4 font-medium whitespace-nowrap transition-[background-color,color,box-shadow] duration-150 ease-out select-none contain-layout touch:min-h-(--button-touch,var(--spacing-touch)) touch:min-w-(--button-touch,var(--spacing-touch)) disabled:pointer-events-none unavailable:bg-transparent! unavailable:text-(--nv-muted)! unavailable:no-underline! unavailable:shadow-[inset_0_0_0_1px_var(--border)]! aria-invalid:ring-2 aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 **:data-[slot=kbd]:hidden **:[@media(hover:hover)]:data-[slot=kbd]:inline-flex **:data-[slot=kbd]:size-4 **:data-[slot=kbd]:items-center **:data-[slot=kbd]:justify-center **:data-[slot=kbd]:rounded-sm **:data-[slot=kbd]:bg-current/10 **:data-[slot=kbd]:text-2xs **:data-[slot=kbd]:font-medium **:data-[slot=kbd]:leading-4",
+		"group/button inline-flex shrink-0 items-center justify-center rounded-md text-xs/4 font-medium whitespace-nowrap transition-[background-color,color,box-shadow] duration-150 ease-out select-none contain-layout touch:min-h-(--button-touch,var(--spacing-touch)) touch:min-w-(--button-touch,var(--spacing-touch)) disabled:pointer-events-none unavailable:bg-transparent! unavailable:font-normal unavailable:text-muted-foreground! unavailable:no-underline! unavailable:shadow-[inset_0_0_0_1px_var(--border)]! aria-invalid:ring-2 aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 **:data-[slot=kbd]:hidden **:[@media(hover:hover)]:data-[slot=kbd]:inline-flex **:data-[slot=kbd]:size-4 **:data-[slot=kbd]:items-center **:data-[slot=kbd]:justify-center **:data-[slot=kbd]:rounded-sm **:data-[slot=kbd]:bg-current/10 **:data-[slot=kbd]:text-2xs **:data-[slot=kbd]:font-medium **:data-[slot=kbd]:leading-4",
 	),
 	{
 		variants: {
 			variant: {
-				default: "bg-primary text-primary-foreground shadow-button-primary hover:bg-primary-hover",
+				default: "bg-primary text-primary-foreground shadow-button-primary hover:bg-primary-hover unavailable:bg-muted!",
 				outline:
 					"shadow-button-outline hover:bg-muted hover:text-foreground aria-expanded:bg-muted aria-expanded:text-foreground",
 				secondary:

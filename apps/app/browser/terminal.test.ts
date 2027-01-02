@@ -131,6 +131,24 @@ describeAce("A terminal's code, loaded with the first terminal tab", (use, ace) 
 		await closeTerminals(page, "Terminal 2", "Terminal");
 	}));
 
+	// The terminal waits for the font before it takes the page's list of them, and a font can fail to arrive.
+	test("without the page's font it takes the next in the list, and the page has no uncaught error", use(async (page) => {
+		page.tab.on("Fetch.requestPaused", ({ requestId }) => void page.tab.send("Fetch.failRequest", { requestId, errorReason: "Failed" }));
+		await page.tab.send("Fetch.enable", { patterns: [{ urlPattern: "*.woff2*" }] });
+		await page.tab.send("Page.reload", { ignoreCache: true });
+		await page.find("button", "New tab");
+		await page.tab.evaluate(`window.uncaught = []; addEventListener("unhandledrejection", ({ reason }) => uncaught.push(String(reason)))`);
+		await openTerminal(page);
+		await ready(page);
+		await page.rest();
+		expect(await page.tab.evaluate(`(() => {
+			const rows = document.activeElement.closest(".xterm").querySelector(".xterm-rows"), fonts = (each) => getComputedStyle(each).fontFamily;
+			return { uncaught, listed: fonts(rows) === fonts(rows.closest(".font-mono")) };
+		})()`)).toEqual({ uncaught: [], listed: true });
+		await page.tab.send("Fetch.disable");
+		await closeTerminals(page, "Terminal");
+	}));
+
 	// The dialog gives the keyboard back to the shell, which would run the last line, and what is typed after it.
 	test("Enter held on Paste pastes, and is not pressed in the shell too", use(async (page) => {
 		await openTerminal(page);

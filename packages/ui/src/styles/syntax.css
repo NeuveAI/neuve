@@ -2,7 +2,7 @@
 :root {
 	--syntax-foreground: var(--foreground);
 	--syntax-background: var(--code);
-	--syntax-token-comment: var(--nv-syn-cm);
+	--syntax-token-comment: var(--nv-syn-pl);
 	--syntax-token-keyword: var(--nv-syn-kw);
 	--syntax-token-string: var(--nv-syn-st);
 	--syntax-token-constant: var(--nv-syn-nu);

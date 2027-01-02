@@ -103,7 +103,7 @@ const NamedPlan = memo(function NamedPlan({ channel, chat, user, plan, names }: 
 		channel,
 		user,
 		shared,
-	});
+	}, Date.now());
 	const mayApprove = channel.owner === user || shared !== false;
 	const blocked = !mayApprove
 		? NOT_ALLOWED_TO_APPROVE

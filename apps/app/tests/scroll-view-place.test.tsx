@@ -39,7 +39,7 @@ Object.assign(globalThis, {
 pageGlobals(window);
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { ScrollView } = await import("@ace/ui");
+const { ScrollStack, ScrollView } = await import("@ace/ui");
 
 type Row = { key: string; label: string; height?: number };
 const rows = (prefix: string, count: number): Row[] =>
@@ -120,4 +120,21 @@ test("a reader at the top is told again when older steps join the folded turn th
 	await chat.draw(turn, "a10");
 	expect(reported.length).toBeGreaterThan(before);
 	expect(reported.at(-1)!.start).toBe(0);
+});
+
+// Chrome gives whole pixels only. WebKit starts a scroll from the keyboard with less than one in a frame.
+test("a scroll up from the end that starts with half a pixel a frame is not taken back", async () => {
+	const element = document.body.appendChild(document.createElement("div"));
+	await act(async () => createRoot(element).render(<ScrollStack><div><section><p /></section></div></ScrollStack>));
+	const area = element.firstElementChild as HTMLElement;
+	Object.defineProperty(area, "scrollHeight", { value: 1000 });
+	area.getBoundingClientRect = () => new view.DOMRect(0, 0, 800, 250);
+	for (const each of area.querySelectorAll("*")) each.getBoundingClientRect = () => new view.DOMRect(0, -area.scrollTop, 800, 1000);
+	const scroll = (by: number) => {
+		area.scrollTop += by;
+		area.dispatchEvent(new view.Event("scroll"));
+	};
+	scroll(750);
+	for (let frame = 0; frame < 10; frame++) scroll(-0.5);
+	expect(area.scrollTop).toBe(745);
 });

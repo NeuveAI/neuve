@@ -16,7 +16,6 @@ import { randomId } from "@ace/ui/random-id";
 import { recordTime } from "@ace/ui/time";
 import { type RefObject, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef } from "react";
 
-import { useAgentAvatar } from "../agent-avatar";
 import { agentAuthors, readOnly } from "../build-card";
 import { useDetail } from "../details";
 import { host } from "../host";
@@ -46,18 +45,22 @@ const RequestedOpsSchema = requestedOpsSchema();
 /**
  * What a frame's page adds to the app's styles. Webfonts are refused to an opaque origin, so it uses the
  * system's. The name of the part pointed at hangs on the part, or in a corner where a browser cannot
- * hang it.
+ * hang it. While the box that asks is open the name shows only above a part that has the box under it.
  */
 const FRAME_STYLES = `
 :root { --font-sans: system-ui, sans-serif; --font-mono: ui-monospace, monospace; }
+body { accent-color: var(--foreground); }
 [data-pointing] * { cursor: crosshair !important; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 [data-pointing] :disabled { pointer-events: auto !important; }
-:where([data-pointed]) { border-radius: 4px; }
+:where([data-pointed]) { border-radius: 8px; }
 [data-pointed] { anchor-name: --pointed; outline: 2px solid var(--foreground) !important; outline-offset: 2px !important; }
 #pointed { position: fixed; left: 8px; top: 8px; }
 [data-pointing=asking] #pointed { display: none; }
 @supports (left: anchor(--pointed left)) {
-	#pointed { left: anchor(--pointed left, 8px); top: auto; bottom: anchor(--pointed top, calc(100% - 32px)); margin-block: 6px; position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline, --inside; }
+	#pointed { position-anchor: --pointed; left: anchor(--pointed left, 8px); top: auto; bottom: anchor(--pointed top, calc(100% - 32px)); margin-block: 4px; position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline, --inside; }
+}
+@supports (position-visibility: no-overflow) {
+	[data-pointing=asking][data-under] #pointed:not(:empty) { display: block; position-try-fallbacks: flip-inline; position-visibility: no-overflow; }
 }
 @position-try --inside { left: 8px; top: 8px; bottom: auto; }
 `;
@@ -313,6 +316,7 @@ function Drawing({
 					error={question.error}
 					onSend={onSend}
 					onClose={onEscape}
+					onUnder={(under) => tell(port, { under })}
 					returnFocus={() => frame.current}
 				/>
 			)}
@@ -331,7 +335,6 @@ export function Canvas({ archived, owner, active, ...props }: Props & { archived
 	const people = useHostFact(peopleFact);
 	const builds = useDetail(channel, "builds");
 	const agents = useMemo(() => agentAuthors(builds?.list ?? []), [builds]);
-	const agentAvatar = useAgentAvatar();
 	const shared = useDetail(channel, "shared");
 	const info = useDetail(channel, "info");
 	const frame = useRef<HTMLIFrameElement>(null);
@@ -417,7 +420,7 @@ export function Canvas({ archived, owner, active, ...props }: Props & { archived
 	const name = (author: string) => panelAuthor(author, people, agents);
 	const face = (author: string) => {
 		const github = people[author];
-		return { name: name(author), avatar: isAgent(author) ? agentAvatar : github && githubPicture(github, 64) };
+		return { name: name(author), agent: isAgent(author), avatar: github && githubPicture(github, 64) };
 	};
 	const step = (step: Step | undefined) => {
 		if (!step || archived) return;

@@ -9,6 +9,7 @@ import {
 	type Chat,
 	type ChatId,
 	type GithubPull,
+	type Plan,
 	type WorkMessage,
 } from "@ace/channel/protocol";
 import type { AgentLineView, BuildCardView, DetailsPlan, Mention, Note, PlanCardView } from "@ace/ui";
@@ -262,21 +263,33 @@ export function buildCards(
 }
 
 /**
- * The channel's approved plans for its details, newest first: each plan's newest build, since a
- * revision of a plan is a build of its own, with its branch's pull request from `pulls`.
+ * The channel's plans for its details, newest first: those of the shown chat that have no build, then each
+ * approved plan's newest build, since a revision of a plan is a build of its own, with its branch's pull
+ * request from `pulls`. `open` shows one of the shown chat's `plans`.
  */
-export function planDetails(builds: Build[], pulls: ReadonlyMap<string, GithubPull | null>): DetailsPlan[] {
+export function planDetails(
+	builds: Build[],
+	pulls: ReadonlyMap<string, GithubPull | null>,
+	plans: Plan[] = [],
+	open?: (plan: string) => void,
+): DetailsPlan[] {
 	const newest = new Map<string, Build>();
 	for (const build of builds) {
 		const kept = newest.get(build.plan.id);
 		if (!kept || kept.approved.at < build.approved.at) newest.set(build.plan.id, build);
 	}
-	return [...newest.values()].toSorted((a, b) => b.approved.at - a.approved.at).map((build) => {
+	const row = ({ id, title, state }: Pick<Plan, "id" | "title"> & { state?: Plan["state"] }) => ({
+		id,
+		title,
+		...(state === "draft" ? { note: "Not approved yet" } : state === "replaced" ? { note: "Replaced" } : {}),
+		...(state && open ? { open: () => open(id) } : {}),
+	});
+	const waiting = plans.filter(({ id }) => !newest.has(id)).toReversed().map(row);
+	const built = [...newest.values()].toSorted((a, b) => b.approved.at - a.approved.at).map((build) => {
 		const pull = build.branch ? pulls.get(build.branch) : undefined;
 		const { review } = build;
 		return {
-			id: build.plan.id,
-			title: build.plan.title,
+			...row({ ...build.plan, state: plans.find(({ id }) => id === build.plan.id)?.state }),
 			...(build.branch ? { branch: build.branch } : {}),
 			...(pull ? { pull } : {}),
 			...(review?.phase === "finished" && review.humanRequired !== undefined
@@ -289,6 +302,7 @@ export function planDetails(builds: Build[], pulls: ReadonlyMap<string, GithubPu
 				: {}),
 		};
 	});
+	return [...waiting, ...built];
 }
 
 /** The repository and branch of every build, whose pull requests the card and the details read. */
@@ -299,12 +313,16 @@ export function buildBranches(builds: Build[], repo: string | undefined): [strin
 /** What a chat says of a run that failed without a reason of its provider's. */
 const UNEXPLAINED = "This turn did not produce an answer. Try another message.";
 
+/** What a reply that failed had written and done before, and who stopped it, if anything. */
+const withoutError = ({ error, ...rest }: Extract<Item, { kind: "reply" }>): Item[] => rest.text || rest.tools.length || rest.stopped ? [rest] : [];
+
 /**
  * An agent's own chat with what the channel knows of its work where it happened: when it was started,
  * what it last landed, and how each failed run ended, with the reason its provider gave in place of
- * the chat's own row. What was before the first item shown waits until `older` ones load.
+ * the chat's own row. The turn now `running` has not failed. What was before the first item shown waits
+ * until `older` ones load.
  */
-export function withNotes(items: Item[], agent: BuildAgent | undefined, branch: string | undefined, failures: WorkMessage[], older: boolean): Item[] {
+export function withNotes(items: Item[], agent: BuildAgent | undefined, branch: string | undefined, failures: WorkMessage[], older: boolean, running?: number): Item[] {
 	const note = (note: Note, at: number, text: string, detail?: string): Item => ({
 		kind: "reply", key: `${note}:${at}`, at, model: "", text, tools: [], note, ...(detail ? { detail } : {}),
 	});
@@ -318,10 +336,17 @@ export function withNotes(items: Item[], agent: BuildAgent | undefined, branch: 
 	};
 	// One still queued was asked for, and has started nothing.
 	const started = agent && (agent.state !== "queued" || items.some((item) => item.kind === "reply"));
+	// A run tries again after some errors, and only the one it ended with by itself is how it failed.
+	const ended = items.flatMap((item) =>
+		item.kind === "reply" && item.error && item.turn !== undefined
+			&& (item.stopped || item.turn === running || items.findLast((other) => other.kind === "reply" && other.turn === item.turn) !== item)
+			? withoutError(item)
+			: [item]
+	);
 	const known = [
 		...(started ? [note("started", agent.started, "Started")] : []),
 		...(agent?.landed ? [note("landed", agent.landed.at, landing(agent.landed.head, branch))] : []),
-	].reduce(add, items);
+	].reduce(add, ended);
 	return failures.reduce((list, message) => {
 		const next = place(list, message.at);
 		if (next === undefined || message.kind !== "agent-failure") return list;
@@ -329,7 +354,6 @@ export function withNotes(items: Item[], agent: BuildAgent | undefined, branch: 
 		const told = list.slice(0, next).findLastIndex((item) => item.kind === "reply" && !item.note);
 		const run = list[told];
 		if (run?.kind !== "reply" || !run.error) return list.toSpliced(next, 0, note("failed", message.at, label));
-		const { error, ...rest } = run;
-		return list.toSpliced(told, 1, ...(run.text || run.tools.length ? [rest] : []), note("failed", message.at, label, error === UNEXPLAINED ? undefined : error));
+		return list.toSpliced(told, 1, ...withoutError(run), note("failed", message.at, label, run.error === UNEXPLAINED ? undefined : run.error));
 	}, known);
 }

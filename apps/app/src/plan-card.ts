@@ -40,8 +40,8 @@ export function planView(plan: Plan, name: (author: string) => string, starts?: 
 		hash: plan.hash,
 		title: plan.title,
 		state: plan.state,
-		...(plan.state === "draft" ? { meta: `Written by ${AGENT_ALIAS.label}` } : {}),
-		...(plan.approved ? { approver: name(plan.approved.by), meta: `${name(plan.approved.by)} · ${recordTime(plan.approved.at, shown)}` } : {}),
+		...(plan.approved ? { approver: name(plan.approved.by) } : {}),
+		meta: plan.approved ? `${name(plan.approved.by)} · ${recordTime(plan.approved.at, shown)}` : `Written by ${AGENT_ALIAS.label}`,
 		...(blocked ? { notStarted: [unavailableBuildReason(blocked), held?.hint].filter(Boolean).join(" ") } : {}),
 		...(held?.startable ? { startable: true } : {}),
 	};

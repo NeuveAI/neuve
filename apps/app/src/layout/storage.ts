@@ -58,18 +58,7 @@ type Layout = {
 	thread?: number;
 };
 
-type Saved = {
-	version: typeof VERSION;
-	state: Split.Data;
-	tabs: Meta;
-	diff?: boolean;
-	plans?: Planned;
-	work?: number;
-	reviews?: Planned;
-	raised?: string[];
-	canvases?: Planned;
-	thread?: number;
-};
+type Saved = { version: typeof VERSION; state: Split.Data; tabs: Meta } & Partial<Omit<Layout, "state" | "meta">>;
 
 function object(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null;
@@ -190,35 +179,14 @@ export function read(id: string): Layout {
 
 /** Brings the Chat tab to the front of a channel that isn't shown, for when it opens next. */
 export function frontChat(id: string) {
-	const { state, meta, diff, plans, work, reviews, raised, canvases } = read(id);
-	const api = Split.create(state);
+	const saved = read(id);
+	const api = Split.create(saved.state);
 	api.select({ tab: CHAT });
-	write(id, api.get(), meta, diff, plans, work, reviews, raised, canvases);
+	write(id, { ...saved, state: api.get() });
 }
 
-export function write(
-	id: string,
-	state: Split.State,
-	meta: Meta,
-	diff: boolean,
-	plans: Planned = {},
-	work?: number,
-	reviews: Planned = {},
-	raised: string[] = [],
-	canvases: Planned = {},
-	thread?: number,
-) {
-	const data = {
-		version: VERSION,
-		state: Split.save(state),
-		tabs: clean(state, meta),
-		diff,
-		plans,
-		...(work === undefined ? {} : { work }),
-		reviews,
-		raised,
-		canvases,
-		...(thread === undefined ? {} : { thread }),
-	} satisfies Saved;
+/** Keeps a channel's layout, all of it: what is left out reads as never opened. */
+export function write(id: string, { state, meta, ...opened }: Pick<Layout, "state" | "meta"> & Partial<Layout>) {
+	const data = { version: VERSION, state: Split.save(state), tabs: clean(state, meta), ...opened } satisfies Saved;
 	save(`${STORAGE}:${id}`, JSON.stringify(data));
 }

@@ -1,6 +1,6 @@
 import { expect, mock, test } from "bun:test";
 
-import type { Build, BuildAgent, Chat, GithubPull, WorkMessage } from "@ace/channel/protocol";
+import type { Build, BuildAgent, Chat, GithubPull, Plan, WorkMessage } from "@ace/channel/protocol";
 import type { Event } from "@ace/ui";
 
 // A card measures the second line it wraps; any width that grows with the text will do.
@@ -14,7 +14,7 @@ Object.assign(globalThis, {
 
 mock.module("../src/host", () => ({ host: { channel: async () => undefined }, onOpen: () => () => {} }));
 const { apply } = await import("../src/transcript");
-const { agentAuthor, agentAuthors, buildCards, mentionable, neuveMention, readOnly, withNotes } = await import("../src/build-card");
+const { agentAuthor, agentAuthors, buildCards, mentionable, neuveMention, planDetails, readOnly, withNotes } = await import("../src/build-card");
 const { terminalText } = await import("../../../packages/harness/src/chat-runtime/failure");
 const { buildCardHeight } = await import("../../../packages/ui/src/components/requests/build");
 const { toEvents } = await import("../src/timeline");
@@ -191,6 +191,27 @@ test("one failed run is one row on the work log, with the reason its provider ga
 	]);
 });
 
+// Why: a provider's error is often tried again. Each try would read as a run that failed, and one that then went well as failed too.
+test("a run that was tried again is one failed row if every try failed and none if one went well, and keeps what the tries wrote", () => {
+	const tries = [ran(1, { turn: 1, error: "Overloaded." }), ran(2, { turn: 1, text: "Half done.", error: "Overloaded." })];
+	const drawn = (last: Partial<Item>, failures: WorkMessage[]) =>
+		withNotes([...tries, ran(3, { turn: 1, ...last })], undefined, undefined, failures, false).map((item) => item.kind === "reply" && [item.text, item.error ?? item.detail]);
+	expect(drawn({ error: "Rate limited." }, failedAt(4))).toEqual([["Half done.", undefined], ["Failed without an answer", "Rate limited."]]);
+	expect(drawn({ text: "Done." }, [])).toEqual([["Half done.", undefined], ["Done.", undefined]]);
+});
+
+// Why: a run that waits to try again is still going, and reads as failed. The one that failed before it stays failed.
+test("a run shows no failed row while it may try again, and the one that failed before it keeps its own", () => {
+	const drawn = withNotes([ran(1, { error: "Rate limited." }), ran(3, { text: "Half done.", error: "Overloaded." })], undefined, undefined, [], false, 3);
+	expect(drawn.map((item) => item.kind === "reply" && [item.text, item.error])).toEqual([["", "Rate limited."], ["Half done.", undefined]]);
+});
+
+// Why: a person who stops a run that waits to try again would read that it failed as well.
+test("a run a person stopped while it waited to try again says who stopped it, and not that it failed", () => {
+	const drawn = withNotes([ran(1, { error: "Overloaded.", stopped: true, stopper: "owner" })], undefined, undefined, [], false);
+	expect(drawn).toEqual([ran(1, { stopped: true, stopper: "owner" })]);
+});
+
 // Why: a person follows the agents' talk by who said what to whom. The chat that planned must read as
 // Neuve, an answer must name the person it is for, and a name an agent only wrote must not look like
 // the agent was asked.
@@ -336,4 +357,24 @@ test("the card's height counts a held start's row as an agent's, without a model
 	const third = scoped({ agents: [...scoped().agents, agent(4, { part: "apps/web" })], held: [] });
 	expect(buildCardHeight(card(scoped()), 560, true)).toBe(buildCardHeight(card(third), 560, true));
 	expect(buildCardHeight(card(scoped()), 440, true)).toBeLessThan(buildCardHeight(card(third), 440, true));
+});
+
+// Why: the details are where a channel's plans are found again, so they say which one holds and open each.
+test("the details list the newest plan first, say what became of each, and open it", () => {
+	const plan = (id: string, state: Plan["state"]) => ({ id, state, title: `Plan ${id}`, hash: HASH, call: id, written: 0 });
+	const opened: string[] = [];
+	const rows = planDetails(
+		[build({ plan: { id: "built", hash: HASH, title: "Plan built", call: "built" } })],
+		new Map(),
+		[plan("built", "replaced"), plan("first", "replaced"), plan("second", "approved"), plan("third", "draft")],
+		(id) => opened.push(id),
+	);
+	expect(rows.map(({ title, note }) => [title, note])).toEqual([
+		["Plan third", "Not approved yet"],
+		["Plan second", undefined],
+		["Plan first", "Replaced"],
+		["Plan built", "Replaced"],
+	]);
+	for (const { open } of rows) open!();
+	expect(opened).toEqual(["third", "second", "first", "built"]);
 });

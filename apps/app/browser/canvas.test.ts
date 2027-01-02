@@ -309,7 +309,7 @@ describeAce("A live canvas", (use, ace) => {
 			return words.getBoundingClientRect().bottom - group.getBoundingClientRect().bottom;
 		})()`)).toBeLessThan(0);
 		// On two lines an option is as high as on one.
-		expect(await page.inside<number[]>("Lanes", `[...document.querySelectorAll("[role=radiogroup] [role=radio]")].map((each) => each.getBoundingClientRect().height)`)).toEqual([24, 24, 24, 24]);
+		expect(await page.inside<number[]>("Lanes", `[...document.querySelectorAll("[role=radiogroup] [role=radio]")].map((each) => each.getBoundingClientRect().height)`)).toEqual([28, 28, 28, 28]);
 		// With room to spare it is as wide as they are, though a grid stretches what is in it.
 		expect(await page.inside<number>("Lanes", `(() => {
 			const group = document.querySelector("[role=radiogroup]");
@@ -317,7 +317,7 @@ describeAce("A live canvas", (use, ace) => {
 			const spare = group.getBoundingClientRect().right - group.querySelector("[role=radio]:nth-last-of-type(1)").getBoundingClientRect().right;
 			group.parentElement.style.width = "318px";
 			return spare;
-		})()`)).toBeLessThan(3);
+		})()`)).toBeLessThan(4);
 
 		// A value removed under a held key comes back as it was, without what was tried on it. A click would let go of the key.
 		const redo = () => page.tab.evaluate(`document.querySelector("section[aria-label=Lanes] button[aria-label=Redo]").click()`);
@@ -1192,6 +1192,50 @@ describeAce("A live canvas", (use, ace) => {
 		await asks();
 		// What the last drawing offered went with it.
 		expect(await first.all("group", "Start")).toEqual([]);
+	}));
+
+	// The box opens in the app and the name in the canvas's own frame, so neither keeps clear of the other by itself.
+	test("the name of a part being asked about shows across from the box, goes where there is room for one of them only, and scrolls with its part", use(async (page) => {
+		const title = "Edges";
+		const source = `export default ({ React }) => () => React.createElement("div", { style: { height: "calc(100vh - 32px)", marginBottom: 200, display: "flex", flexDirection: "column", justifyContent: "space-between" } },
+			...["top", "middle", "bottom"].map((part) => React.createElement("button", { key: part, "data-part": part }, "Press " + part)));`;
+		await page.size(800, 1280);
+		await page.press("button", "Channel other");
+		await page.rest();
+		await makeCanvas(page, ace(), source, title);
+		await page.press("button", "Point");
+		const seen: Record<string, unknown> = {};
+		for (const part of ["top", "middle", "bottom"]) {
+			await page.press("button", `Press ${part}`);
+			await page.focuses("textbox", `Ask about ${part}`);
+			await page.rest();
+			// A name that is hidden for want of room keeps its box, and only a press passes through it.
+			const name = await page.inside<{ x: number; y: number } | null>(title, `(() => {
+				const name = document.querySelector("#pointed"), { left, top, width, height } = name.getBoundingClientRect(), at = { x: left + width / 2, y: top + height / 2 };
+				name.style.pointerEvents = "auto";
+				const hit = document.elementFromPoint(at.x, at.y) === name;
+				name.style.pointerEvents = "";
+				return hit ? at : null;
+			})()`);
+			seen[part] = name && await page.tab.evaluate(`(() => {
+				const frame = document.querySelector("iframe[title='${title}']"), { left, top } = frame.getBoundingClientRect();
+				return document.elementFromPoint(left + ${name.x}, top + ${name.y}) === frame ? "in the open" : "under the box";
+			})()`);
+		}
+		expect(seen).toEqual({ top: null, middle: "in the open", bottom: null });
+		await page.press("button", "Press middle");
+		await page.focuses("textbox", "Ask about middle");
+		await page.rest();
+		const places = () => page.inside<{ name: number; part: number }>(title, `(() => {
+			const [name, part] = ["#pointed", "[data-part=middle]"].map((each) => Math.round(document.querySelector(each).getBoundingClientRect().top));
+			return { name, part };
+		})()`);
+		const before = (await places())!;
+		const { x, top } = await page.find("button", "Press middle");
+		await page.wheel(x, top - 100, 120);
+		await page.wait("the canvas to scroll", async () => (await places())!.part === before.part - 120);
+		await page.rest();
+		expect(await places()).toEqual({ name: before.name - 120, part: before.part - 120 });
 	}));
 
 	// Each reason hides the next one, so only the whole order shows that none is lost.

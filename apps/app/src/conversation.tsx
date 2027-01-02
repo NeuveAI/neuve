@@ -268,6 +268,7 @@ export const Conversation = memo(function Conversation(
 		if (log && transcript.older && told.length === count.current) transcript.more();
 		count.current = told.length;
 	}, [transcript.before]);
+	const running = log && transcript.busy ? transcript.turn : undefined;
 	const drawn = useMemo(
 		() =>
 			withRequests(
@@ -278,13 +279,14 @@ export const Conversation = memo(function Conversation(
 						transcript.builds.find((build) => build.agents.some((agent) => agent.chat === id))?.branch,
 						transcript.failures.filter((failure) => failure.from === id),
 						transcript.older,
+						running,
 					)
 					: told,
 				transcript.approvals,
 				(author, label) => author === user ? "you" : names[author] || label || unnamed(author),
 				transcript.older,
 			),
-		[beside, id, told, agents, transcript.builds, transcript.failures, transcript.approvals, transcript.older, user, names],
+		[beside, id, told, agents, transcript.builds, transcript.failures, transcript.approvals, transcript.older, running, user, names],
 	);
 	const sends = useMemo(() => commentSends(transcript.planComments), [transcript.planComments]);
 	const said = useMemo(
@@ -721,7 +723,8 @@ export const Conversation = memo(function Conversation(
 												: { name: channel.name, createdAt: Math.floor(channel.created / 1000) }}
 											onRangeChange={(range) => {
 												setPlaced(true);
-												if (range.start === 0 && range.end > 0) transcript.more();
+												// Older rows of a chat below the one read would push what is in view away, and go on loading while its first row is there.
+												if (range.read && range.start === 0 && range.end > 0) transcript.more();
 											}}
 											// The Diff tab shows the channel's own chat, not an agent's beside it.
 											onFileOpen={beside ? undefined : diff}
