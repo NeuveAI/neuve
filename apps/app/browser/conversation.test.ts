@@ -193,8 +193,9 @@ const openTeam = async (page: Page, ace: string, asking?: string, exporting = "w
 		};
 		const late = new WeakSet();
 		WebSocket.prototype.dispatchEvent = function (event) {
-			const { id, event: { kind, chat } = {} } = event.type === "message" ? JSON.parse(event.data) : {};
+			const { id, event: { kind, chat, usageChanged } = {} } = event.type === "message" ? JSON.parse(event.data) : {};
 			if (kind === "builds") return true;
+			if (kind === "run" || usageChanged) window.__asked.push("told " + chat);
 			if (${JSON.stringify(slow)}.includes(chat) && !late.has(event)) {
 				late.add(event);
 				return setTimeout(() => this.dispatchEvent(event), 1500);
@@ -209,7 +210,7 @@ const openTeam = async (page: Page, ace: string, asking?: string, exporting = "w
 	await page.press("button", "Channel team");
 	await page.find("tab", "Work log New");
 	await page.rest();
-	return Object.fromEntries(PARTS.map((part, index) => [part, chats[index + 1]!]));
+	return Object.fromEntries([["chat", chats[0]!], ...PARTS.map((part, index) => [part, chats[index + 1]!])]);
 };
 
 /** Unfolds the turn that ends in `End <code>` down to its steps and gives what its head said. */
@@ -1062,7 +1063,7 @@ describeAce("Ace's chat", (use, ace) => {
 
 	// Why: each tab beside the chat watches a chat of the channel, and what a caption cost is totalled in the Chat tab alone.
 	test("the tabs behind the chat read no chat's state again for what a run's captions cost", use(async (page) => {
-		await openTeam(page, ace().url);
+		const of = await openTeam(page, ace().url);
 		await page.press("tab", "Agent thread New");
 		await page.press("tab", "team");
 		await page.rest();
@@ -1072,10 +1073,11 @@ describeAce("Ace's chat", (use, ace) => {
 		await page.text("Looked");
 		await Bun.sleep(3000);
 		await page.rest();
-		const read = await page.tab.evaluate<number>(`window.__asked.slice(${before}).filter((each) => each.startsWith("info")).length`);
-		// What the Chat tab and the agent it waits on ask for a run and its captions.
-		expect(read).toBeGreaterThan(0);
-		expect(read).toBeLessThanOrEqual(6);
+		const asked = await page.tab.evaluate<string[]>(`window.__asked.slice(${before})`);
+		// A run's start and end, and each caption that settles after it, which on a busy computer are more.
+		const told = asked.filter((each) => each === `told ${of.chat}`).length;
+		expect(told).toBeGreaterThan(2);
+		expect(asked.filter((each) => each.startsWith("info"))).toHaveLength(told);
 		await forget(page);
 	}));
 
