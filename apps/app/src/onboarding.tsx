@@ -1,7 +1,7 @@
 import { atom, useAtom } from "jotai";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 
-import { Button, ChoiceCards, CopyField, Dialog, DialogContent, Input, LIST, Segmented, Spinner, Tooltip, TooltipContent, TooltipTrigger } from "@ace/ui";
+import { Button, ChoiceCards, CopyField, Dialog, DialogContent, Input, LIST, Segmented, Spinner, StatePill, Tooltip, TooltipContent, TooltipTrigger } from "@ace/ui";
 import { IconCheck, IconDatabase, IconLaptop, IconX } from "@ace/ui/icons";
 import type { Diagnostics, Member, ProviderId, Settings } from "@ace/host/protocol";
 import { useLocalAtom } from "@ace/ui/local-atom";
@@ -11,7 +11,7 @@ import { ChooseFolder } from "./folder-chooser";
 import { host } from "./host";
 import { hosted } from "./hosted";
 import { DIALOG_LIST, holdEnter, Link, Person, Row } from "./settings-layout";
-import { Checks, Footer, Header, OpenTeamLink, Pill, STEPS_LIST } from "./team-setup";
+import { Checks, Footer, Header, OpenTeamLink, STEPS_LIST } from "./team-setup";
 
 const DOWNLOAD = "https://ace.githubnext.com";
 const TAILSCALE_USERS = "https://login.tailscale.com/admin/users";
@@ -435,7 +435,7 @@ export function CreateDirectory({ onAdd, onClose }: { onAdd: () => void; onClose
 								{ value: "here", title: "This Mac", detail: "Nothing to deploy. Pauses while this Mac is offline." },
 								{
 									value: "machine",
-									title: <>A machine that stays on <Pill>Best for teams</Pill></>,
+									title: <>A machine that stays on <StatePill tone="success">Best for teams</StatePill></>,
 									detail: "A Mac mini or server on your tailnet that runs Neuve.",
 								},
 							]}

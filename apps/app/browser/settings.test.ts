@@ -216,6 +216,12 @@ describeAce("Ace's choices and questions", (use) => {
 		await page.press("radio", "Fly.io");
 		await page.rest();
 		expect(await chosen()).toBe("Fly.io");
+		// Where the system replaces every colour, as with high contrast, each provider has an outline, so the chosen one needs a ground the dialog doesn't have.
+		await page.tab.send("Emulation.setEmulatedMedia", { features: [{ name: "forced-colors", value: "active" }] });
+		await page.rest();
+		const [dialog, fly] = await page.tab.evaluate<string[]>(`["[role=dialog]", "[role=dialog] [role=radio][aria-checked=true]"].map((each) => getComputedStyle(document.querySelector(each)).backgroundColor)`);
+		expect(fly).not.toBe(dialog);
+		await page.motion("no-preference");
 		await focusCards();
 		expect(await held(page)).toBe(`${directory}: hosted`);
 	}));
@@ -376,6 +382,47 @@ describeAce("Ace's choices and questions", (use) => {
 		expect(await prefix()).toBe(kept);
 		await page.press("button", "Close");
 	}));
+
+	// Why: these dialogs stand outside the page, so leaving the section that opened one doesn't take it away by itself.
+	test("Back from a section of Settings closes the dialog open over it", use(async (page) => {
+		await intercept(page, { "folder-pick": false, folders: { path: "/made-up", parent: "/", folders: [] } });
+		await openSettings(page);
+		for (const [section, opens, dialog] of [["General", "Manage storage…", "Manage storage"], ["General", "Choose projects folder…", "Projects folder"], ["Team", "Add a teammate", "Add a teammate"]] as const) {
+			await choose(page, "Beta");
+			await choose(page, section);
+			await page.press("button", opens);
+			await page.find("dialog", dialog);
+			await page.rest();
+			await page.tab.evaluate("history.back()");
+			await page.gone("dialog", dialog);
+			await page.find("heading", "Beta");
+			await page.focuses("button", "Beta");
+		}
+		await page.press("button", "Close");
+	}));
+
+	// Why: where a row breaks is the browser's to decide, and it did so by widths the page reaches only in a wide window.
+	test("a row keeps its field's size in a narrow window, and its first button beside its words on a phone", use(narrow(async (page) => {
+		const key = { id: "anthropic", name: "Anthropic", source: "keychain", stored: true };
+		await intercept(page, { settings: { canManageSandboxes: false, providers: [key], plugins: [], models: [] } });
+		await openSettings(page);
+		await page.find("textbox", "Branch prefix");
+		const field = async (width: number) => {
+			await page.size(800, width);
+			await page.rest();
+			return page.tab.evaluate<number>(`document.querySelector("[aria-label='Branch prefix']").getBoundingClientRect().width`);
+		};
+		const wide = await field(1280);
+		expect(await field(820)).toBe(wide);
+		expect(await field(768)).toBe(wide);
+		await choose(page, "Providers");
+		await page.size(800, 375);
+		await page.rest();
+		const top = async (name: string) => (await page.find("button", name)).top;
+		const { bottom } = await page.tab.evaluate<{ bottom: number }>(`[...document.querySelectorAll("[data-slot=value]")].find((each) => each.checkVisibility() && each.textContent === "Saved in Keychain").getBoundingClientRect().toJSON()`);
+		expect(await top("Check Anthropic connection")).toBeLessThan(bottom);
+		expect(await top("Replace Anthropic key")).toBeGreaterThanOrEqual(bottom);
+	})));
 
 	// Why: in a narrow window the details lie over the channel, where Settings has to close them to be reached.
 	test("details open over the channel are open again once Settings closes, with the keyboard where it was in them", use(narrow(async (page) => {

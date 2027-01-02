@@ -19,7 +19,7 @@ function Segmented<T extends string>({ options, onValueChange, apart, className,
 				<SegmentedControlItem
 					key={value}
 					value={value}
-					// High contrast draws neither tone nor shadow, so there the chosen option has an outline, which focus takes over.
+					// High contrast draws neither tone nor shadow, so there the chosen option has an outline, which focus takes over, and `apart`, where each has one, the system's selected colours.
 					className={cn(
 						"inline-flex items-center justify-center gap-1.5 rounded-md font-medium touch:min-h-touch forced-colors:not-focus-visible:aria-checked:outline forced-colors:not-focus-visible:aria-checked:-outline-offset-1 motion-reduce:transition-none",
 						apart

@@ -296,7 +296,7 @@ export function StorageSettings({ settings, active, offline }: {
 
 	if (!operator) return null;
 	return (
-		<Group title="Storage" action={<Manage stores={stores} state={state} offline={offline} />}>
+		<Group title="Storage" action={<Manage stores={stores} state={state} active={active} offline={offline} />}>
 			<Row
 				id="sandboxes-label"
 				label="Run agents in sandboxes"
@@ -409,9 +409,11 @@ type Result = Cleaned & { words: Words; error?: string };
  * A failed read locks its own kind, since that list may be old. When only some storage could not be
  * measured, what was measured can still be cleaned.
  */
-function Manage({ stores, state, offline }: {
+function Manage({ stores, state, active, offline }: {
 	stores: Store[];
 	state: ReturnType<typeof storageState>;
+	/** Whether the section it is opened from shows. */
+	active: boolean;
 	offline: boolean;
 }) {
 	const [view, setView] = useAtom(state.view);
@@ -436,6 +438,9 @@ function Manage({ stores, state, offline }: {
 		setView((last) => ({ ...last, at: "closed" }));
 		if (cleanup.at === "done") setCleanup({ at: "rest" });
 	}
+	useEffect(() => {
+		if (!active && view.at !== "closed") close();
+	}, [active]);
 
 	/** Takes the purge question away. A list that has closed stays closed. */
 	const dismiss = () => setView((last) => last.at === "confirming" ? { ...last, at: "list" } : last);

@@ -63,7 +63,7 @@ function ChoiceCards<T extends string>({ label, labelHidden, compact, value, cho
 							{choice.detail && <>{compact && " "}<span className={compact ? undefined : "text-(--nv-ink-2)"}>{choice.detail}</span></>}
 						</span>
 					</label>
-					{choice.children && <div className="px-3 pb-2.5">{choice.children}</div>}
+					{choice.children && <div className="-mt-0.5 px-3 pb-2.5">{choice.children}</div>}
 				</div>
 			))}
 		</fieldset>

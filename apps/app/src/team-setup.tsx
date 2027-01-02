@@ -16,6 +16,7 @@ import {
 	Input,
 	LIST,
 	Segmented,
+	StatePill,
 	toast,
 	Spinner,
 } from "@ace/ui";
@@ -195,7 +196,7 @@ export function TeamSetup({ github, invite, inviting, onClose }: {
 							choices={[
 								{
 									value: "hosted",
-									title: <>Hosted directory <Pill>Recommended</Pill></>,
+									title: <>Hosted directory <StatePill tone="success">Recommended</StatePill></>,
 									detail: "Runs in your own cloud account.",
 									children: (
 										<Segmented
@@ -735,17 +736,6 @@ export function Footer({ back, next }: { back?: ReactNode; next: ReactNode }) {
 			<div className="mr-auto flex items-center gap-2">{back}</div>
 			{next}
 		</DialogFooter>
-	);
-}
-
-/** Marks the choice most teams want. */
-export function Pill({ children }: { children: ReactNode }) {
-	return (
-		<span
-			className="rounded-full bg-[light-dark(#dcefe3,#1f4a33)] px-1.75 text-xs font-semibold whitespace-nowrap text-(--nv-agt-ink)"
-		>
-			{children}
-		</span>
 	);
 }
 

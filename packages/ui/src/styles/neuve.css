@@ -389,7 +389,8 @@
 
 	/* Nor does it draw a tone, so what is open or on takes the system's selected colours. */
 	[data-status="active"],
-	[data-slot="button"][aria-pressed="true"] {
+	[data-slot="button"][aria-pressed="true"],
+	[class*="shadow-button"][aria-checked="true"] {
 		background: SelectedItem;
 		color: SelectedItemText;
 		forced-color-adjust: none;

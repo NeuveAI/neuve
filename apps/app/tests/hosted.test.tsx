@@ -1369,7 +1369,7 @@ test("a link to Settings over a channel opens that channel behind it, also where
 	expect(window.location.href).toBe(`${ORIGIN}/?channel=00000000000000aa`);
 });
 
-// Why: Back brings Settings' own older address with it, and a reload there opened the channel that one named.
+// Why: Back brings Settings' own older address with it, which has to name the channel open now for a reload to open that one.
 test("Back into Settings has the channel open now in the address, so a reload still opens it", async () => {
 	await open(`/?channel=${LINKED}`);
 	await act(async () => window.dispatchEvent(new window.Event("ace:settings")));

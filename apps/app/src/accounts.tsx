@@ -129,6 +129,7 @@ export function Accounts({
                   )}
                   {command && (
                     <CopyField
+                      word
                       value={command}
                       name={`${accountsCopy.copy} ${label}`}
                       refused={accountsCopy.copyFailed}

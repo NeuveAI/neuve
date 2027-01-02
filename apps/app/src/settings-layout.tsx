@@ -81,8 +81,8 @@ export function Row({ label, description, children, busy, footer, id, under }: {
 }) {
 	return (
 		<div className={`flex flex-col gap-2 pb-2.5 ${under ? "" : "pt-2.5"}`}>
-			<div className="flex min-h-8 flex-wrap items-center gap-2 @md:flex-nowrap">
-				<div className="flex min-w-0 grow basis-45 flex-col gap-px wrap-anywhere @md:pr-2">
+			<div className="flex min-h-8 flex-wrap items-center gap-2 md:flex-nowrap">
+				<div className="flex min-w-0 grow basis-45 flex-col gap-px wrap-anywhere md:pr-2">
 					<div id={id} className={`font-medium text-foreground ${under ? "text-ui" : "text-sm"}`}>{label}</div>
 					{description && (
 						<div data-slot="value" className="text-xs/4.5 text-pretty text-(--nv-ink-2)">
@@ -90,8 +90,8 @@ export function Row({ label, description, children, busy, footer, id, under }: {
 						</div>
 					)}
 				</div>
-				{busy && <div className="order-last basis-full @md:order-none @md:basis-auto"><Status>{busy}</Status></div>}
-				{children && <div className="flex max-w-full shrink-0 flex-wrap items-center gap-2">{children}</div>}
+				{busy && <div className="order-last basis-full md:order-none md:basis-auto"><Status>{busy}</Status></div>}
+				{children && <div className="contents shrink-0 flex-wrap items-center gap-2 md:flex md:max-w-[calc(100%-5.5rem)]">{children}</div>}
 			</div>
 			{footer}
 		</div>
@@ -156,7 +156,7 @@ export function TextRow({ label, description, saved, onSave, field: Field = Inpu
 			<Field
 				spellCheck={false}
 				aria-label={label}
-				className="@xl:w-80"
+				className="md:w-80"
 				value={value}
 				disabled={locked}
 				onChange={(event) => setDraft(event.target.value)}
@@ -184,7 +184,7 @@ export function TextRow({ label, description, saved, onSave, field: Field = Inpu
 		>
 			{control
 				? (
-					<div className="flex min-w-0 flex-wrap items-center gap-2 @md:justify-end">
+					<div className="flex min-w-0 flex-wrap items-center gap-2 md:justify-end">
 						{form}
 						{control(save, locked)}
 					</div>

@@ -6,6 +6,7 @@ import type { FolderListing } from "@ace/host/protocol";
 
 import { desktop } from "./desktop";
 import { host } from "./host";
+import { useSettingsSection } from "./settings-address";
 import { Problem, TextRow } from "./settings-layout";
 
 /** A path for `name` inside `folder`, which may be the root. */
@@ -101,6 +102,9 @@ export function useFolderPicker({ title, start, onChoose, onError }: FolderChoic
 	/** Closes the list and drops an answer still to come. */
 	const close = () => setPhase(REST);
 	useEffect(() => close, []);
+	const section = useSettingsSection();
+	// An open list stays with the section of Settings it was opened in, or with the page.
+	useEffect(() => () => setPhase((last) => "listing" in last ? REST : last), [section]);
 
 	async function choose(path: string) {
 		try {
@@ -218,7 +222,7 @@ export function FolderRow({ footer, onSave, reset, ...props }:
 		<TextRow
 			{...props}
 			field={PathInput}
-			className="w-full @xl:w-61"
+			className="w-full md:w-61"
 			title={props.saved}
 			footer={(footer || error) && (
 				<>

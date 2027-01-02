@@ -129,7 +129,7 @@ export function SetupProject({ project, opened, starting, onSetup, onClose }: {
 							<PathInput
 								tall
 								id={`${id}-path`}
-								className="min-w-48 flex-1"
+								className="min-w-24 flex-1"
 								title={path}
 								value={path}
 								disabled={busy}

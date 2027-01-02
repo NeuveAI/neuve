@@ -68,11 +68,11 @@ export function Rename(
 
 	return (
 		<Dialog open onOpenChange={next => (next || busy ? undefined : onCancel())}>
-			<DialogContent className="sm:max-w-80" showCloseButton={false}>
+			<DialogContent className="w-80" showCloseButton={false}>
 				<form className="flex flex-col gap-3.5" onSubmit={save}>
 					<DialogTitle>{title}</DialogTitle>
 					<div className="grid gap-1.5">
-						<label htmlFor={id} className="text-xs/4 font-medium">{label}</label>
+						<label htmlFor={id} className="text-xs/4.5 font-semibold text-(--nv-ink-2)">{label}</label>
 						<Input
 							ref={input}
 							id={id}
@@ -90,7 +90,7 @@ export function Rename(
 							spellCheck={false}
 						/>
 						{error && <p role="alert" className="text-xs/4.5 text-destructive">{error}</p>}
-						<DialogDescription className={description && !error ? "text-xs/4.5 text-(--nv-ink-2)" : "sr-only"}>
+						<DialogDescription className={description && !error ? "text-xs/4" : "sr-only"}>
 							{description || "Set a custom tab name."}
 						</DialogDescription>
 					</div>

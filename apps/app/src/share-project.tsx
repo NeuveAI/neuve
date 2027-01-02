@@ -116,7 +116,8 @@ export function ShareProject({ project, name, user, channels, onClose }: Props) 
 
 	return (
 		<Dialog open onOpenChange={(next) => next || busy ? undefined : onClose()}>
-			<DialogContent // What it asks takes its place, and gives it back.
+			{/* What it asks takes its place, and gives it back. */}
+			<DialogContent
 				className={`sm:max-w-110 ${pending ? "opacity-0" : ""}`}
 			>
 				<DialogHeader>
@@ -135,7 +136,7 @@ export function ShareProject({ project, name, user, channels, onClose }: Props) 
 									Only people who can read it on GitHub, or whose folder it is, can share it.
 								</p>
 							)}
-							<div className="flex items-center gap-3">
+							<div className="flex min-h-6 items-center gap-3">
 								<label htmlFor={everyone} className="flex-1">Everyone on the team</label>
 								{busy === TEAM && <Status>Saving…</Status>}
 								<Switch
@@ -188,7 +189,7 @@ export function ShareProject({ project, name, user, channels, onClose }: Props) 
 				{/* Inside this dialog, so the keyboard returns to what asked, and then to what opened this. */}
 				{pending && (
 					<ConfirmDialog
-						className="sm:max-w-100"
+						className="w-100"
 						title={`Share ${name} with ${pending.person === TEAM ? "the whole team" : pending.name}?`}
 						description={
 							<>

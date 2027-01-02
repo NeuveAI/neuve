@@ -9,7 +9,7 @@ type Props = {
 export function DeleteMessage({ onDelete, onCancel }: Props) {
 	return (
 		<ConfirmDialog
-			className="sm:max-w-90"
+			className="w-90"
 			title="Delete message?"
 			description="Everyone in the channel sees that it was deleted. Agents won’t read it again, but runs that already read it keep what they learned."
 			action="Delete message"
